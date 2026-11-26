@@ -1,0 +1,105 @@
+{
+  "threads": 6,
+  "isa": "avx2-fma-f16c",
+  "model": "bonsai-2b",
+  "rows": [
+    {
+      "t": 2,
+      "rep": 0,
+      "plain_s": 0.765,
+      "batch_s": 0.914,
+      "rows_equiv": 2.391
+    },
+    {
+      "t": 3,
+      "rep": 0,
+      "plain_s": 1.14,
+      "batch_s": 1.165,
+      "rows_equiv": 3.066
+    },
+    {
+      "t": 4,
+      "rep": 0,
+      "plain_s": 1.509,
+      "batch_s": 1.518,
+      "rows_equiv": 4.023
+    },
+    {
+      "t": 5,
+      "rep": 0,
+      "plain_s": 1.878,
+      "batch_s": 1.796,
+      "rows_equiv": 4.781
+    },
+    {
+      "t": 6,
+      "rep": 0,
+      "plain_s": 2.248,
+      "batch_s": 2.155,
+      "rows_equiv": 5.751
+    },
+    {
+      "t": 7,
+      "rep": 0,
+      "plain_s": 2.653,
+      "batch_s": 2.499,
+      "rows_equiv": 6.594
+    },
+    {
+      "t": 8,
+      "rep": 0,
+      "plain_s": 3.007,
+      "batch_s": 2.836,
+      "rows_equiv": 7.546
+    },
+    {
+      "t": 2,
+      "rep": 1,
+      "plain_s": 0.755,
+      "batch_s": 0.892,
+      "rows_equiv": 2.362
+    },
+    {
+      "t": 3,
+      "rep": 1,
+      "plain_s": 1.133,
+      "batch_s": 1.164,
+      "rows_equiv": 3.083
+    },
+    {
+      "t": 4,
+      "rep": 1,
+      "plain_s": 1.51,
+      "batch_s": 1.488,
+      "rows_equiv": 3.941
+    },
+    {
+      "t": 5,
+      "rep": 1,
+      "plain_s": 1.91,
+      "batch_s": 1.758,
+      "rows_equiv": 4.603
+    },
+    {
+      "t": 6,
+      "rep": 1,
+      "plain_s": 2.266,
+      "batch_s": 2.088,
+      "rows_equiv": 5.529
+    },
+    {
+      "t": 7,
+      "rep": 1,
+      "plain_s": 2.635,
+      "batch_s": 2.451,
+      "rows_equiv": 6.51
+    },
+    {
+      "t": 8,
+      "rep": 1,
+      "plain_s": 3.017,
+      "batch_s": 2.803,
+      "rows_equiv": 7.433
+    }
+  ]
+}

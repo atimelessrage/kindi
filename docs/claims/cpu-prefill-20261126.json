@@ -1,0 +1,297 @@
+{
+  "gate": "cpu-prefill-20261126",
+  "title": "C2 chunked prefill: TTFT baseline and the batch path losing at every width",
+  "measured": "2026-11-26",
+  "commit": "unreleased",
+  "command": "bench-logs/ttft_27b.py (untracked) <27b-pack> ttft-27b.json (2048-token feed, 6 threads, ctx 4096); bench-logs/batch_sweep_2b.py (untracked) <pack> <out> (T=2..8 plain-vs-batch, two reps, 6 threads, 2B and 27B)",
+  "notes": "Row equivalents = batch seconds / (plain seconds / T); break-even is 1.0 per row, the C2 gate needs ~0.33. Means of two reps live in results.json; raw per-rep rows in batch-sweep-2b/27b.json. Exactness half moot: batch rows are plain decode row for row by construction (same order, shared stream only), pinned by tests/test_cpu_batch.py.",
+  "evidence": [
+    "docs/benchmarks/2026-11-26-i7-8086k-cpu-prefill/README.md",
+    "docs/benchmarks/2026-11-26-i7-8086k-cpu-prefill/batch-sweep-27b.json",
+    "docs/benchmarks/2026-11-26-i7-8086k-cpu-prefill/batch-sweep-2b.json",
+    "docs/benchmarks/2026-11-26-i7-8086k-cpu-prefill/results.json",
+    "docs/benchmarks/2026-11-26-i7-8086k-cpu-prefill/ttft-27b.json"
+  ],
+  "numbers": [
+    {
+      "id": "ttft-load-s",
+      "display": "67.5",
+      "quoted_in": [
+        "docs/benchmarks/2026-11-26-i7-8086k-cpu-prefill/README.md"
+      ],
+      "check": {
+        "kind": "json",
+        "file": "docs/benchmarks/2026-11-26-i7-8086k-cpu-prefill/results.json",
+        "pointer": "/ttft_27b/load_s",
+        "expect": 67.5
+      }
+    },
+    {
+      "id": "ttft-s",
+      "display": "815.9",
+      "quoted_in": [
+        "docs/benchmarks/2026-11-26-i7-8086k-cpu-prefill/README.md",
+        "docs/ROADMAP.md"
+      ],
+      "check": {
+        "kind": "json",
+        "file": "docs/benchmarks/2026-11-26-i7-8086k-cpu-prefill/results.json",
+        "pointer": "/ttft_27b/ttft_s",
+        "expect": 815.9
+      }
+    },
+    {
+      "id": "ttft-rate",
+      "display": "2.51",
+      "quoted_in": [
+        "docs/benchmarks/2026-11-26-i7-8086k-cpu-prefill/README.md",
+        "docs/ROADMAP.md"
+      ],
+      "check": {
+        "kind": "json",
+        "file": "docs/benchmarks/2026-11-26-i7-8086k-cpu-prefill/results.json",
+        "pointer": "/ttft_27b/prompt_tok_s",
+        "expect": 2.51
+      }
+    },
+    {
+      "id": "ttft-q1",
+      "display": "195.1",
+      "quoted_in": [
+        "docs/benchmarks/2026-11-26-i7-8086k-cpu-prefill/README.md"
+      ],
+      "check": {
+        "kind": "json",
+        "file": "docs/benchmarks/2026-11-26-i7-8086k-cpu-prefill/results.json",
+        "pointer": "/ttft_27b/quarter_s/0",
+        "expect": 195.1
+      }
+    },
+    {
+      "id": "ttft-q2",
+      "display": "201.2",
+      "quoted_in": [
+        "docs/benchmarks/2026-11-26-i7-8086k-cpu-prefill/README.md"
+      ],
+      "check": {
+        "kind": "json",
+        "file": "docs/benchmarks/2026-11-26-i7-8086k-cpu-prefill/results.json",
+        "pointer": "/ttft_27b/quarter_s/1",
+        "expect": 201.2
+      }
+    },
+    {
+      "id": "ttft-q3",
+      "display": "206.6",
+      "quoted_in": [
+        "docs/benchmarks/2026-11-26-i7-8086k-cpu-prefill/README.md"
+      ],
+      "check": {
+        "kind": "json",
+        "file": "docs/benchmarks/2026-11-26-i7-8086k-cpu-prefill/results.json",
+        "pointer": "/ttft_27b/quarter_s/2",
+        "expect": 206.6
+      }
+    },
+    {
+      "id": "ttft-q4",
+      "display": "213.0",
+      "quoted_in": [
+        "docs/benchmarks/2026-11-26-i7-8086k-cpu-prefill/README.md"
+      ],
+      "check": {
+        "kind": "json",
+        "file": "docs/benchmarks/2026-11-26-i7-8086k-cpu-prefill/results.json",
+        "pointer": "/ttft_27b/quarter_s/3",
+        "expect": 213.0
+      }
+    },
+    {
+      "id": "2b-t2",
+      "display": "3.0",
+      "quoted_in": [
+        "docs/benchmarks/2026-11-26-i7-8086k-cpu-prefill/README.md",
+        "docs/ROADMAP.md"
+      ],
+      "check": {
+        "kind": "json",
+        "file": "docs/benchmarks/2026-11-26-i7-8086k-cpu-prefill/results.json",
+        "pointer": "/batch_rows_equiv_mean_2b/2",
+        "expect": 3.0
+      }
+    },
+    {
+      "id": "27b-t2",
+      "display": "2.4",
+      "quoted_in": [
+        "docs/benchmarks/2026-11-26-i7-8086k-cpu-prefill/README.md",
+        "docs/ROADMAP.md"
+      ],
+      "check": {
+        "kind": "json",
+        "file": "docs/benchmarks/2026-11-26-i7-8086k-cpu-prefill/results.json",
+        "pointer": "/batch_rows_equiv_mean_27b/2",
+        "expect": 2.4
+      }
+    },
+    {
+      "id": "2b-t3",
+      "display": "3.9",
+      "quoted_in": [
+        "docs/benchmarks/2026-11-26-i7-8086k-cpu-prefill/README.md"
+      ],
+      "check": {
+        "kind": "json",
+        "file": "docs/benchmarks/2026-11-26-i7-8086k-cpu-prefill/results.json",
+        "pointer": "/batch_rows_equiv_mean_2b/3",
+        "expect": 3.9
+      }
+    },
+    {
+      "id": "27b-t3",
+      "display": "3.1",
+      "quoted_in": [
+        "docs/benchmarks/2026-11-26-i7-8086k-cpu-prefill/README.md"
+      ],
+      "check": {
+        "kind": "json",
+        "file": "docs/benchmarks/2026-11-26-i7-8086k-cpu-prefill/results.json",
+        "pointer": "/batch_rows_equiv_mean_27b/3",
+        "expect": 3.1
+      }
+    },
+    {
+      "id": "2b-t4",
+      "display": "5.0",
+      "quoted_in": [
+        "docs/benchmarks/2026-11-26-i7-8086k-cpu-prefill/README.md"
+      ],
+      "check": {
+        "kind": "json",
+        "file": "docs/benchmarks/2026-11-26-i7-8086k-cpu-prefill/results.json",
+        "pointer": "/batch_rows_equiv_mean_2b/4",
+        "expect": 5.0
+      }
+    },
+    {
+      "id": "27b-t4",
+      "display": "4.0",
+      "quoted_in": [
+        "docs/benchmarks/2026-11-26-i7-8086k-cpu-prefill/README.md"
+      ],
+      "check": {
+        "kind": "json",
+        "file": "docs/benchmarks/2026-11-26-i7-8086k-cpu-prefill/results.json",
+        "pointer": "/batch_rows_equiv_mean_27b/4",
+        "expect": 4.0
+      }
+    },
+    {
+      "id": "2b-t5",
+      "display": "6.1",
+      "quoted_in": [
+        "docs/benchmarks/2026-11-26-i7-8086k-cpu-prefill/README.md"
+      ],
+      "check": {
+        "kind": "json",
+        "file": "docs/benchmarks/2026-11-26-i7-8086k-cpu-prefill/results.json",
+        "pointer": "/batch_rows_equiv_mean_2b/5",
+        "expect": 6.1
+      }
+    },
+    {
+      "id": "27b-t5",
+      "display": "4.7",
+      "quoted_in": [
+        "docs/benchmarks/2026-11-26-i7-8086k-cpu-prefill/README.md"
+      ],
+      "check": {
+        "kind": "json",
+        "file": "docs/benchmarks/2026-11-26-i7-8086k-cpu-prefill/results.json",
+        "pointer": "/batch_rows_equiv_mean_27b/5",
+        "expect": 4.7
+      }
+    },
+    {
+      "id": "2b-t6",
+      "display": "7.5",
+      "quoted_in": [
+        "docs/benchmarks/2026-11-26-i7-8086k-cpu-prefill/README.md",
+        "docs/ROADMAP.md"
+      ],
+      "check": {
+        "kind": "json",
+        "file": "docs/benchmarks/2026-11-26-i7-8086k-cpu-prefill/results.json",
+        "pointer": "/batch_rows_equiv_mean_2b/6",
+        "expect": 7.5
+      }
+    },
+    {
+      "id": "27b-t6",
+      "display": "5.6",
+      "quoted_in": [
+        "docs/benchmarks/2026-11-26-i7-8086k-cpu-prefill/README.md"
+      ],
+      "check": {
+        "kind": "json",
+        "file": "docs/benchmarks/2026-11-26-i7-8086k-cpu-prefill/results.json",
+        "pointer": "/batch_rows_equiv_mean_27b/6",
+        "expect": 5.6
+      }
+    },
+    {
+      "id": "2b-t7",
+      "display": "8.9",
+      "quoted_in": [
+        "docs/benchmarks/2026-11-26-i7-8086k-cpu-prefill/README.md"
+      ],
+      "check": {
+        "kind": "json",
+        "file": "docs/benchmarks/2026-11-26-i7-8086k-cpu-prefill/results.json",
+        "pointer": "/batch_rows_equiv_mean_2b/7",
+        "expect": 8.9
+      }
+    },
+    {
+      "id": "27b-t7",
+      "display": "6.6",
+      "quoted_in": [
+        "docs/benchmarks/2026-11-26-i7-8086k-cpu-prefill/README.md"
+      ],
+      "check": {
+        "kind": "json",
+        "file": "docs/benchmarks/2026-11-26-i7-8086k-cpu-prefill/results.json",
+        "pointer": "/batch_rows_equiv_mean_27b/7",
+        "expect": 6.6
+      }
+    },
+    {
+      "id": "2b-t8",
+      "display": "10.3",
+      "quoted_in": [
+        "docs/benchmarks/2026-11-26-i7-8086k-cpu-prefill/README.md",
+        "docs/ROADMAP.md"
+      ],
+      "check": {
+        "kind": "json",
+        "file": "docs/benchmarks/2026-11-26-i7-8086k-cpu-prefill/results.json",
+        "pointer": "/batch_rows_equiv_mean_2b/8",
+        "expect": 10.3
+      }
+    },
+    {
+      "id": "27b-t8",
+      "display": "7.5",
+      "quoted_in": [
+        "docs/benchmarks/2026-11-26-i7-8086k-cpu-prefill/README.md",
+        "docs/ROADMAP.md"
+      ],
+      "check": {
+        "kind": "json",
+        "file": "docs/benchmarks/2026-11-26-i7-8086k-cpu-prefill/results.json",
+        "pointer": "/batch_rows_equiv_mean_27b/8",
+        "expect": 7.5
+      }
+    }
+  ]
+}
