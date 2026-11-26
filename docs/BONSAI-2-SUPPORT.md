@@ -214,7 +214,7 @@ What is **not** verified and must not be claimed:
   `KINDI_SPEC=mtp` still drafts only with the 2B's registered `.npz` head: Kindi's `MTPDraft` is
   written for that head's geometry on the tensor-core plan engine, and the 27B's embedded head is not
   wired to it. The catalog therefore lists the file (so `kindi use`/`kindi models` handle it) without
-  implying a speedup.
+  implying a speedup. The 27B head itself runs on the CPU engine for acceptance studies (`docs/MTP.md`, 8.3-13.9% accepted so far), but nothing drafts with it on any backend.
 - The `mmproj` vision artifacts are unsupported as before (section 4.1): the 2.5 ships the same separate
   BF16/Q8_0 mmproj files, and an image request against a text pack is answered with 400.
 - The 2.5 `PQ2_0` and `Q2_0` files use the same container types the converter handles, but none was
@@ -223,7 +223,7 @@ What is **not** verified and must not be claimed:
   (7242 MB, 851 tensors) and `kindi intel-step`/`kindi intel-run` produce the CPU engine's tokens on
   one card: 4/4 teacher-forced, max |Δlogit| 2.18e-04, 779.14 ms/step. It is a correctness result,
   not a speed one, and not support: see `docs/INTEL-ARC.md`'s acceptance matrix and
-  `docs/benchmarks/2026-11-26-i7-8086k-arc-a770-bonsai25-27b/`.
+  `docs/benchmarks/2026-11-26-i7-8086k-arc-a770-bonsai25-27b/`. The `-mtp` file runs the same way as a base model (4/4 exact, 869.65 ms/step; head recorded, unused): `docs/benchmarks/2026-11-26-i7-8086k-arc-a770-bonsai25-27b-mtp/`.
 
 ## 2. Formats: what to support and in what order
 
