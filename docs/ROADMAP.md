@@ -968,7 +968,7 @@ cap, local memory) without launching a kernel; each row below still needs its ow
 live run already corrects two premises: `cl_khr_fp16` and the Intel subgroup extensions are
 advertised, so fp16 arithmetic and subgroup operations are back on the table — but advertisement
 is not arithmetic. An fp16-computing kernel and a sub-group shuffle/reduce kernel must each match
-a host reference before rows I1/I5/I7 may rely on them.
+a host reference before rows I1/I5/I7 may rely on them. `intel-caps` itself is landed (2026-11-26): CPU-only tests plus a live A770 run recorded as a benchmark page. Device identity rides with it - the probe records the UUID/PCI fields strictly (both unusable on this driver: stub UUID, empty bus id), so the card is identified by its (name, memory, driver) triple and probes select by name instead of device order. `kindi plan --device intel` sizes the dense placement against the probed Arc memory (a capacity estimate, not a backend), with CPU-only tests and a live 27B estimate on the A770.
 
 | # | item | why it might pay | first gate | status |
 |---|---|---|---|---|
