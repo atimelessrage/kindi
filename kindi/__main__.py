@@ -522,6 +522,19 @@ def cmd_intel_sycl(cfg, a):
     return 0 if report["result"] == "pass" else 1
 
 
+def cmd_intel_caps(cfg, a):
+    """Device-capability probe for the Arc decode hypotheses; no kernel or model."""
+    from . import intel_caps
+
+    report = intel_caps.run_probe(loader=a.loader, device=a.device,
+                                  device_name=a.device_name)
+    if a.json:
+        print(intel_caps.dumps(report))
+    else:
+        print(intel_caps.render(report))
+    return 0 if report["result"] == "pass" else 1
+
+
 def cmd_intel_gemm(cfg, a):
     """Ternary GEMM in the engine's q8 shape on an Intel GPU; no backend or support claim."""
     from . import intel_gemm
@@ -838,6 +851,13 @@ def _build_parser():
     s.add_argument("--device-name", default="A770",
                    help="the device name the child must report (default A770)")
     s.add_argument("--json", action="store_true", help="print the whole report as JSON")
+    s = sub.add_parser("intel-caps", help="device caps behind the Arc decode hypotheses (no kernel, model or backend)")
+    s.add_argument("--device", type=int, default=0, help="Intel OpenCL GPU index (default 0)")
+    s.add_argument("--device-name", default=None, metavar="SUBSTR",
+                   help="pick the GPU whose name contains SUBSTR (e.g. Arc) instead of --device; "
+                        "the driver's device order is not stable")
+    s.add_argument("--loader", default=None, help="OpenCL loader name/path (default: the host loader)")
+    s.add_argument("--json", action="store_true", help="print the whole report as JSON")
     s = sub.add_parser("intel-gemm", help="ternary GEMM in the engine's q8 shape on an Intel GPU (no backend)")
     s.add_argument("--rows", type=int, default=128, help="matrix rows, a multiple of 128 (default 128)")
     s.add_argument("--tokens", type=int, default=128,
@@ -977,6 +997,7 @@ _COMMANDS = {
     "intel-info": cmd_intel_info,
     "intel-smoke": cmd_intel_smoke,
     "intel-cl": cmd_intel_cl,
+    "intel-caps": cmd_intel_caps,
     "intel-gemm": cmd_intel_gemm,
     "intel-sycl": cmd_intel_sycl,
     "intel-ternary": cmd_intel_ternary,

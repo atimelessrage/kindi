@@ -936,6 +936,8 @@ none is a support claim. Several premises come from vendor material and must be 
 card before the work starts, because a wrong premise would waste the experiment: mixed `s8 x s2`
 DPAS on DG2, `s2 x s2` at K=64, LSC 2D block loads with VNNI transform on DG2, and whether the
 driver's OpenCL C 1.2 profile exposes any of it at all (it may need ESIMD/SYCL instead).
+`kindi intel-caps` records those premises on the card (profile, extensions, per-allocation
+cap, local memory) without launching a kernel; each row below still needs its own gate.
 
 | # | item | why it might pay | first gate | status |
 |---|---|---|---|---|

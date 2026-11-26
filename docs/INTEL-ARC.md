@@ -378,6 +378,16 @@ of a decode token. Attention, norms, the GDN state update and the output head's 
 excluded, so a backend will be slower. It is not a model run, engine result or support claim, and
 M2 stays partial (Windows, OpenCL probe, no `libksycl.so`, no device selection in the engine).
 
+### M2 device-capability probe: the hypotheses' premises (2026-11-26)
+
+`kindi intel-caps [--device-name Arc] [--json]` records the capability fields the decode
+hypotheses rest on: the OpenCL C profile, the extension list, compute units and clocks,
+global memory, the per-allocation cap and local memory. It launches no kernel and allocates
+no device buffer, so it is read-only like `intel-info`. Its verdicts are premises, not results:
+the OpenCL C profile exposes no DPAS/XMX path (that work needs SYCL/ESIMD, roadmap row I1),
+and whether one 27B code buffer fits decides if the step must chunk codes on tensor boundaries.
+No backend, model, engine or support claim; M2 stays partial.
+
 ### M2 ternary GEMM in the engine's q8 shape (2026-11-24)
 
 `kindi intel-gemm` runs the arithmetic the engine's prompt path does, at the CUDA kernels' tile,
