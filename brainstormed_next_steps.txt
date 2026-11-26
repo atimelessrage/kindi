@@ -116,6 +116,8 @@ Size and tensor accounting already imply identical trunks (the `-mtp` file diffe
 **F3. Acceptance-vs-position sweep with a k-policy and per-card presets.**
 Acceptance is one number (8.3-13.9%) on two prompts at k=4; presets (NVIDIA 3 drafts at min-p 0.1, M4 1 draft) are borrowed, not measured. Gate: the sweep parked road-map row 5 already names (512/8K/24K, two prompt families, predicts tok/s within 10%), then per-card k/min-p. Only scores once a verify kernel exists (CP1 miss stands).
 
+Design recorded 2026-11-26: `docs/MTP-ACCEPTANCE-SWEEP.md` fixes families, k = 1..4, the per-position schema, the tok/s prediction model and both gates (fidelity now, speedup bar for a kernel later).
+
 **F4. Server-wiring prerequisites, gated on drafting paying.**
 Head-KV in prompt-cache checkpoints (the head needs no GDN state by construction, only its 64-pos ring), an MTP flag in the cache key plus saved openings, a documented draft2b-vs-MTP precedence for the 27B (2B drafter is the better source today at 30.6% vs 8.3-13.9%, but on Bonsai-2 distributions), and per-slot draft state (llama.cpp's `-np 1` equivalent). None exists; none should be built before F3 shows a win.
 
