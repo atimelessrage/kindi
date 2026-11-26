@@ -793,7 +793,13 @@ def _build_parser():
     s.add_argument("--vram-sample-s", type=float, default=None, help="VRAM sampling interval in seconds (default: 0.5)")
     _tandem_args(s)
     s = sub.add_parser("plan", help="dry-run placement report without loading weights (--assume-* for an absent card)")
-    s.add_argument("--ctx", type=int, default=None)
+    # Global `--ctx` and this flag share one namespace: with default=None the plan-level
+    # flag would overwrite a global `--ctx N` with None. SUPPRESS leaves the attribute
+    # unset when absent, so the global value survives and both positions keep working.
+    s.add_argument("--ctx", type=int, default=argparse.SUPPRESS)
+    s.add_argument("--device", choices=("auto", "intel"), default=None,
+                   help="plan against an Intel Arc card's probed memory instead of CUDA "
+                        "(capacity estimate; no backend)")
     _tandem_args(s)
     s.add_argument("--assume-vram-gib", type=float, default=None, help="the card's free VRAM, instead of probing it")
     s.add_argument("--assume-ram-gib", type=float, default=None, help="the host RAM, instead of probing it")

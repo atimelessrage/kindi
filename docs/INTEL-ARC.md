@@ -409,6 +409,21 @@ baseline, and a re-check against the unbuffered `kindi io` disk rate on the same
 misses, so no tier is wired and A3 is closed as measured. Copies only: no kernel, model,
 engine, tier or support claim.
 
+### M2 Arc-aware placement estimate: `plan --device intel` (A6, 2026-11-26)
+
+`kindi --pack PACK --ctx N plan --device intel` sizes the dense placement (weights plus K/V
+at the requested context) against the caps-probed Arc memory instead of CUDA, with no CUDA
+needed on the host. The vram line names the probed card and says capacity estimate; the
+follow-up and verify lines say there is no runnable Arc command yet and point at `intel-step`
+as the probe path. MoE packs and `--portfolio` stay on the existing paths: the former still
+needs `--assume-vram-gib`, and the latter compares CUDA placements and refuses `--device
+intel`. No backend, engine, model or support claim; M2 stays partial.
+
+This also fixed a shadowing bug that predates the flag: the plan subparser declared its own
+`--ctx`, which overwrote a global `--ctx N` with None, so every plan silently ran at the
+configured default. The plan-level flag now leaves the global value alone, so the global and
+plan-level positions both reach the planner.
+
 ### M2 ternary GEMM in the engine's q8 shape (2026-11-24)
 
 `kindi intel-gemm` runs the arithmetic the engine's prompt path does, at the CUDA kernels' tile,

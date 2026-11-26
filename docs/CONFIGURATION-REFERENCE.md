@@ -240,7 +240,7 @@ direct sites.
 | `KINDI_LT_SELFCHECK` | `1` | `kindi/lightning_gen.py:252` |
 | `KINDI_LT_SM75` | (unset) | `kindi/lightning.py:150` |
 | `KINDI_LT_TC` | `1` | `kindi/lightning.py:145` |
-| `KINDI_LT_USAGE` | (unset) | `kindi/plan.py:608` |
+| `KINDI_LT_USAGE` | (unset) | `kindi/plan.py:659` |
 | `KINDI_MASK_CACHE_MB` | `64` | `kindi/token_classes.py:51` |
 | `KINDI_MAX_BODY_MB` | `16` | `kindi/dsv41_server.py:78` (+1 more) |
 | `KINDI_MEM_RESERVE_MB` | `96` or `256` or `32` | `kindi/engine.py:345` (+4 more) |
@@ -416,7 +416,7 @@ direct sites.
 | `KINDI_SPLIT_GROUPS` | `128` | `kindi/engine.py:227` |
 | `KINDI_STATE_DIR` | `~/.kindi/state` | `kindi/dsv41_xcal.py:107` |
 | `KINDI_TANDEM_DEBUG_TIMING` | `0` | `kindi/tandem.py:733` |
-| `KINDI_TANDEM_GPU` | `auto` | `kindi/plan.py:207` (+2 more) |
+| `KINDI_TANDEM_GPU` | `auto` | `kindi/plan.py:250` (+2 more) |
 | `KINDI_TANDEM_HEAD_SPLIT` | (empty) | `kindi/tandem.py:677` |
 | `KINDI_TANDEM_RATIO` | (unset) | `kindi/tandem.py:355` |
 | `KINDI_TANDEM_RESERVE_MB` | `512` | `kindi/__main__.py:197` (+3 more) |

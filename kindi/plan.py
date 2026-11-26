@@ -44,6 +44,30 @@ def _free_vram_gib():
     return free / 2 ** 30, total / 2 ** 30
 
 
+def _intel_mem_gib(device_name=None):
+    """(total GiB, display name) of one Intel GPU via the read-only caps probe.
+
+    Returns None when no OpenCL loader or Intel GPU is usable here. This is a
+    capacity input for `kindi plan --device intel`, not a backend: the planner
+    sizes weights + K/V at --ctx against it and labels the result an estimate.
+    """
+    try:
+        from . import intel_caps
+    except Exception:
+        return None
+    try:
+        report = intel_caps.run_probe(device_name=device_name)
+    except Exception:
+        return None
+    if not report or report.get("result") != "pass":
+        return None
+    device = report.get("device") or {}
+    mib = device.get("global_mem_mib")
+    if not mib:
+        return None
+    return mib / 1024.0, device.get("name") or "Intel GPU"
+
+
 def _physical_ram_gib():
     """The RAM budget Kindi should plan against, in GiB.
 
@@ -149,8 +173,16 @@ def _moe_free_bytes(assume_vram_gib):
 def describe(pack, ctx, spec, mode="cpu-first", gpu_kind=None,
              assume_vram_gib=None, assume_ram_gib=None, assume_cores=None, reserve_mib=512,
              usage_path=None, moe_cache_mib=None, dcache=None,
-             chunk_tokens=None, chunk_lane="copy", rates=None, vram_budget_mib=None):
+             chunk_tokens=None, chunk_lane="copy", rates=None, vram_budget_mib=None,
+             device=None):
     """The placement report as a dict; no weight tensor is read, only indexes and the manifest."""
+    normalized = str(device or "auto").strip().lower()
+    if normalized not in ("auto", "intel"):
+        raise SystemExit("kindi: plan --device must be auto or intel (got %r)" % device)
+    intel = normalized == "intel"
+    if intel and assume_vram_gib is not None:
+        raise SystemExit("kindi: --device intel plans against the Arc's probed memory; "
+                         "drop --assume-vram-gib or drop --device intel")
     man = _manifest(pack)
     if man.get("backend") == "kindi_lightning":
         return describe_moe(pack, ctx, _moe_free_bytes(assume_vram_gib),
@@ -170,17 +202,28 @@ def describe(pack, ctx, spec, mode="cpu-first", gpu_kind=None,
     sizes = _t.pack_bytes(pack, man)
     pack_gib = sum(sizes["layers"].values()) / 2 ** 30 + sizes["f32"] / 2 ** 30
 
-    vram = _free_vram_gib()
+    vram = None if intel else _free_vram_gib()
     if assume_vram_gib is not None:
         free_gib = float(assume_vram_gib)
         lines.append(("vram", "assumed %.1f GiB free; the planner runs on this number, "
                       "not the local card's" % free_gib))
+    elif intel:
+        intel_mem = _intel_mem_gib()
+        if intel_mem is None:
+            # No usable Intel GPU here: same honest shape as the no-CUDA branch.
+            free_gib = None
+            lines.append(("vram", "no Intel GPU visible to the caps probe; re-run where "
+                          "the Arc is installed or pass --assume-vram-gib"))
+        else:
+            free_gib = intel_mem[0]
+            lines.append(("vram", "%s: %.1f GiB device memory (probed; capacity "
+                          "estimate only, no Arc backend)" % (intel_mem[1], intel_mem[0])))
     elif vram is None:
         # No usable CUDA here: the split planner needs a free-VRAM number, so report the model
         # byte accounting only and name the live command that needs the hardware.
         free_gib = None
-        lines.append(("vram", "no CUDA device visible here; re-run `kindi plan` on the rig "
-                      "or pass --assume-vram-gib"))
+        lines.append(("vram", "no CUDA device visible here; re-run `kindi plan` on the rig, "
+                      "pass --assume-vram-gib, or plan an Arc card with --device intel"))
     else:
         free_gib = vram[0]
         lines.append(("vram", "%.2f of %.2f GiB free now" % vram))
@@ -205,7 +248,7 @@ def describe(pack, ctx, spec, mode="cpu-first", gpu_kind=None,
         lines.append(("cpu threads", "thread count not probed on this platform"))
 
     owner = _owner(gpu_kind or os.environ.get("KINDI_TANDEM_GPU", "auto"),
-                   assume_vram_gib is not None)
+                   assume_vram_gib is not None or intel)
     lines.append(("gpu owner", "%s (the plan engine reads per tensor, so offloaded layers free "
                   "their weights and K/V)" % owner if owner == "plan"
                   else "%s (whole f32 file uploaded; offloaded layers free weights and K/V only)"
@@ -219,7 +262,7 @@ def describe(pack, ctx, spec, mode="cpu-first", gpu_kind=None,
                       "~%.1f GiB of weights + K/V at %d tokens"
                       % (pack_gib, int(ctx))))
         out["command"] = _command(pack, mode, spec, vram_budget_mib=vram_budget_mib,
-                                  reserve_mib=reserve_mib)
+                                  reserve_mib=reserve_mib, intel=intel)
         return out
 
     free_bytes = int(free_gib * 2 ** 30)
@@ -273,7 +316,7 @@ def describe(pack, ctx, spec, mode="cpu-first", gpu_kind=None,
         lines.append(("placement", str(e)[len("kindi: "):]))
         out["cpu_layers"], out["fit"], out["estimate_mib"] = None, False, None
         out["command"] = _command(pack, mode, spec, vram_budget_mib=vram_budget_mib,
-                                  reserve_mib=reserve_mib)
+                                  reserve_mib=reserve_mib, intel=intel)
         return out
 
     est = _t.gpu_estimate(dims, sizes, int(ctx), chosen, owner=owner)
@@ -295,7 +338,7 @@ def describe(pack, ctx, spec, mode="cpu-first", gpu_kind=None,
                       "budget): the pick is insufficient; reduce --ctx or add free VRAM"
                       % (len(chosen), est // 2 ** 20, budget // 2 ** 20)))
     out["command"] = _command(pack, mode, spec, vram_budget_mib=vram_budget_mib,
-                              reserve_mib=reserve_mib)
+                              reserve_mib=reserve_mib, intel=intel)
     return out
 
 
@@ -313,7 +356,12 @@ def _pasteable(argv):
     return subprocess.list2cmdline(argv) if _WINDOWS else shlex.join(argv)
 
 
-def _command(pack, mode, spec, ctx=None, vram_budget_mib=None, reserve_mib=None):
+def _command(pack, mode, spec, ctx=None, vram_budget_mib=None, reserve_mib=None,
+             intel=False):
+    if intel:
+        # No bench runs on the Arc (no backend): point at the probe path instead.
+        return ("no runnable follow-up on Arc (no backend): probe with "
+                "`kindi intel-step --pack %s --device-name Arc`" % pack)
     argv = [sys.executable, "-m", "kindi", "--pack", pack]
     if ctx is not None:
         argv += ["--ctx", str(int(ctx))]
@@ -333,7 +381,7 @@ def _plain_command(pack, ctx):
 
 def portfolio(pack, ctx, spec="auto", gpu_kind=None,
               assume_vram_gib=None, assume_ram_gib=None, assume_cores=None, reserve_mib=512,
-              vram_budget_mib=None):
+              vram_budget_mib=None, device=None):
     """Compare the dense placements the runtime can build, without loading a weight.
 
     The list is deliberately small and honest: no split, a CPU prefix (`cpu-first`) and a CPU
@@ -347,6 +395,9 @@ def portfolio(pack, ctx, spec="auto", gpu_kind=None,
     the rows carry the estimated peak so a caller can choose headroom over the recommendation.
     `kindi autotune` is the measured follow-up; this report never claims a throughput number.
     """
+    if str(device or "auto").strip().lower() == "intel":
+        raise SystemExit("kindi: --portfolio compares CUDA dense placements; drop it for "
+                         "an Arc capacity estimate (`kindi plan --device intel`)")
     man = _manifest(pack)
     if man.get("backend") in ("kindi_lightning", "kindi_nanbeige", "kindi_gemma4",
                               "kindi_dsv41", "kindi_cascade"):
@@ -793,12 +844,13 @@ def run(cfg, a, log=print):
         reserve = cfg.get("tandem_reserve_mb")
     if reserve is None:
         reserve = int(os.environ.get("KINDI_TANDEM_RESERVE_MB", "512"))
+    device = getattr(a, "device", None)
     if getattr(a, "portfolio", False):
         rep = portfolio(pack, cfg.get("ctx", 24576), spec, gpu_kind=gpu_kind,
                         assume_vram_gib=getattr(a, "assume_vram_gib", None),
                         assume_ram_gib=getattr(a, "assume_ram_gib", None),
                         assume_cores=getattr(a, "assume_cores", None),
-                        reserve_mib=reserve, vram_budget_mib=budget)
+                        reserve_mib=reserve, vram_budget_mib=budget, device=device)
         for line in rep["lines"]:
             log(line)
         if getattr(a, "json", None):
@@ -819,6 +871,7 @@ def run(cfg, a, log=print):
                    assume_vram_gib=getattr(a, "assume_vram_gib", None),
                    assume_ram_gib=getattr(a, "assume_ram_gib", None),
                    assume_cores=getattr(a, "assume_cores", None),
+                   device=device,
                    usage_path=getattr(a, "usage", None),
                    moe_cache_mib=getattr(a, "moe_cache_mib", None),
                    dcache=getattr(a, "dcache", None),
@@ -829,10 +882,14 @@ def run(cfg, a, log=print):
     for choice, reason in rep["lines"]:
         log("%-11s %s" % (choice + ":", reason))
     log("follow up: %s" % rep["command"])
-    verify = (_verify_command(pack) if rep.get("strategy") == "moe-expert-tiers"
-              else _verify_command(pack, med, spec, vram_budget_mib=budget,
-                                   reserve_mib=reserve))
-    log("verify:    %s" % verify)
+    if str(device or "auto").strip().lower() == "intel":
+        log("verify:    n/a on Arc (no backend: `kindi intel-step` compares device "
+            "math against the CPU engine)")
+    else:
+        verify = (_verify_command(pack) if rep.get("strategy") == "moe-expert-tiers"
+                  else _verify_command(pack, med, spec, vram_budget_mib=budget,
+                                       reserve_mib=reserve))
+        log("verify:    %s" % verify)
     if getattr(a, "json", None):
         from .bench import bench_json
         bench_json(rep, a.json)
