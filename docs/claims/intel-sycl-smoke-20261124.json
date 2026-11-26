@@ -15,7 +15,7 @@
       "id": "sycl-result",
       "display": "0 mismatches",
       "quoted_in": [
-        "CURRENT-VS-KINDI-0.7.md"
+        "UPSTREAM-COMPARISON.md"
       ],
       "check": {
         "kind": "text",
@@ -27,7 +27,7 @@
       "id": "sycl-driver",
       "display": "1.17.39894+6",
       "quoted_in": [
-        "CURRENT-VS-KINDI-0.7.md"
+        "UPSTREAM-COMPARISON.md"
       ],
       "check": {
         "kind": "text",

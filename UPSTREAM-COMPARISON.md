@@ -1,28 +1,49 @@
-# Current fork vs official Kindi 0.7.2
+# This fork vs official Kindi 0.7.2
+
+This is the fork's live comparison against the **newest official release, Kindi v0.7.2** (`22af8d4`,
+published 2026-11-25). It was named `CURRENT-VS-KINDI-0.7.md` until 2026-11-26 and is linked from the
+README as `UPSTREAM-COMPARISON.md`.
+
+**How to read it.** The headline counts are re-derived at the baseline commit each block names, and every
+one of them is registered in `docs/claims/upstream-delta.json`, so `python tools/check_claims.py` fails on a
+number that no longer reproduces. Comparisons against older releases (`v0.7.1`, `v0.7.0`, `v0.6.1`) are kept
+as *historical records*: they say which release they measured and are never presented as the current gap.
+The benchmark figures in §3 and §4 were taken on the stock release named in their row, mostly `v0.6.1` at a
+time when it was the newest release; they were not re-run against 0.7.2 because this host has no CUDA
+device, no model packs for the 0.7.x engines and no second card.
 
 ## TLDR - too long didnt read
 
 **The comparison:** official Kindi **v0.7.2** (commit `22af8d4`, published 2026-11-25) against this fork at
-**`6852b83`** on `merge/upstream-0.7.0` (the 0.7.0 merge `35e4697`, the v0.7.1 and v0.7.2 content ports, and the
-rounds since). Re-derived 2026-11-25: **807 commits ahead of `v0.7.1` (`1cb59d2`) and 0 behind**, and **807
-ahead of `v0.7.2` (`22af8d4`) with 3 commits behind** - the three release commits themselves, whose content is
-in the tree.
+**`067be84`** on `merge/upstream-0.7.0` (the 0.7.0 merge `35e4697`, the v0.7.1 and v0.7.2 content ports, and the
+rounds since). Re-derived 2026-11-26: **3 commits behind** - the three release commits themselves, whose
+content is in the tree - and **813 commits ahead**, **1,097 changed files (+159,595/−2,327)**, **1,227
+tracked files against 235 upstream**, 31 numbered requirements. Against `v0.7.1` (`1cb59d2`) the same tree
+reads **0 behind, 813 ahead, 1,095 files (+160,189/−2,269)**.
+
+**The 2026-11-25 read, for the record (at `6852b83`):** **3 commits behind, 807 ahead, 1,094 files
+(+158,609/−2,325), 1,224 tracked files against 235**; against `v0.7.1`, 0 behind and 807 ahead with 1,092
+files (+159,203/−2,267).
 
 **The newest release is ported by content.** GitHub's latest release is **Kindi 0.7.2** (`22af8d4`, tag object
 `787f63a`, published 2026-11-25T02:05:13Z): **3 commits** and **26 files** on top of `v0.7.1`. All of it is in this
 tree now (commit `6852b83`): the two `load_json` fixes were already here, and the 2026-11-24 round added the LoRA
 adapter path, the router's OpenAI error bodies and the 0.7.2-fork version. Only the commits themselves are absent:
-**3 commits past v0.7.1 that this history does not contain**. Two upstream paths have no counterpart here, by
-name only: `kindi/apierr.py` (`kindi/api/errors.py` carries the same body contract, plus `OpenAIError` and
-`response`) and the root-level `test_inkling2_engine.py` harness (it needs an Inkling pack this host does not
-have; `kindi/inkling2*` is present but unrun).
+**3 commits past v0.7.1 that this history does not contain**. Of the 235 upstream paths, 233 have the same
+name here, one is renamed (`test_inkling2_engine.py` -> `tools/verify_inkling2.py`, 98% similarity) and one is
+folded (`kindi/apierr.py` into `kindi/api/errors.py`, which carries the same body contract plus `OpenAIError`
+and `response`). `git diff --diff-filter=D --name-only v0.7.2 HEAD` lists only `kindi/apierr.py`.
 
-**Branch state (2026-11-25, `main` at `6852b83`):** `main`, `merge/upstream-0.7.0` and this session's worktree
-are the same commit and clean. `origin/main` is the 3-commit v0.7.2 line, ported by content above; `myfork/main`
-is fully contained (no commit of its own). The `pr/*` linked worktrees and the `wip/*` branches hold either the
-open PRs' own deltas or work that is already in `main` by content - the five backend adapters and their contract
-(`kindi/backends/*`), the dense tandem runtime and its placements (`kindi/tandem.py`, the plan engine). Checked
-with `git cherry` per branch and by the modules themselves; nothing on a local branch is missing from `main`
+**Branch state (2026-11-26):** `merge/upstream-0.7.0` and this session's worktree are the same commit
+(`067be84`) and clean, and every number on this page is measured there. `origin/main` is the 3-commit v0.7.2
+line, ported by content above. `main` and `myfork/main` are the same commit (`a4ab5d9`), a separate line that
+holds the fork-PR history and the branch cleanup: since the `v0.7.1` merge base it has 862 commits this branch
+does not and this branch has 126 it does not. Syncing the two lines is a task of its own, so no count here mixes
+them - the 2026-11-25 snapshot above was taken when the two were one commit. The `pr/*` linked worktrees and the
+`wip/*` branches hold either the open PRs' own deltas or work that is already in `067be84` by content - the five
+backend adapters and their contract (`kindi/backends/*`), the dense tandem runtime and its placements
+(`kindi/tandem.py`, the plan engine). Checked with `git cherry` per branch and by the modules themselves; nothing
+on a local branch is missing from `067be84`
 except the open PRs' diffs, which are review artefacts rather than unreleased work.
 
 **What 0.7.1 adds (now in the tree):** the **Inkling 2 Mini** engine (`inkling2.py`, `inkling2_gpu.cu`,
@@ -39,9 +60,7 @@ reviewed sub-warp masks, 0 unguarded legacy intrinsics. Writing it found two rea
 `k_q8x_T2` bypassed the file's own `KSHFLX` macro and `kindi.cu` `wsum_d`/`wsum_f` used bare `__shfl_xor` on every
 arch.
 
-**Measured 2026-11-25 against `v0.7.2` (`22af8d4`) at `6852b83`:** **3 commits behind, 807 ahead, 1,094 files
-changed (+158,609/-2,325), 1,224 tracked files against 235**; against `v0.7.1` (`1cb59d2`) the same tree is 0
-behind, 807 ahead, 1,092 files (+159,203/-2,267). Before the 2026-11-25 audit round (`d58dbf0`) the v0.7.1 read was **0 commits behind, 800 commits ahead, 1,079
+**The earlier reads stay as records.** Before the 2026-11-25 audit round (`d58dbf0`) the v0.7.1 read was **0 commits behind, 800 commits ahead, 1,079
 changed files (+155,723/−2,262), 1,211 tracked files against 232 upstream**, no upstream file missing
 against `v0.7.1` (the two 0.7.2 paths named above are the only exception), 31 numbered
 requirements. Before the 0.7.2 port (`7cab9d8`) the same read was 797 commits / 1,077 files / 1,209 tracked.
@@ -58,7 +77,7 @@ validator (`oai.py`, upstream #38), the pack-size gate (`packcheck.py`), DeepSee
 0.7.0 test and doc updates. It also fixes upstream issue #44 (the Gemma 4 pinned-host leak) the way this fork did, and carries four of this
 fork's PRs by content (see the PR status below).
 
-**Still the fork's own, measured on 0.6.1-era hardware:** the tensor-core plan path (**354.9 vs 180.5 tok/s** on the 2B
+**Still the fork's own - historical runs on 0.6.1-era hardware (not re-measured since):** the tensor-core plan path (**354.9 vs 180.5 tok/s** on the 2B
 `gen @100`, **118.3 vs 83.8** on the 9B), same-settings decode parity (every median within **2.6%**, **12/12**
 token-exact), the 27B tandem memory split (**7,721 -> 6,091 MiB** peak, 49,152 tokens where unsplit reduces to 30,976),
 the adaptive draft policy (**+15.8%** on the 2B), mode A's **k=1** default (**1.12-1.13x**), sessions, `kindi plan` /
@@ -95,8 +114,9 @@ leaves 31 rebased, 2 included and no superseded branch. A merge rehearsal on `1c
 foundation (#49, #50, #59, #60, #73, #57, #55, #72, #54, #61, #65, #66, #75, #51; #67 and #68 follow); the rest
 conflict in `kindi/__main__.py`, `kindi/server.py`, `kindi/backends/__init__.py` or the token-class/engine files.
 
-Report date: **2026-11-25**. Baseline: this fork at **`d58dbf0`** against official **Kindi 0.7.1** (tag `v0.7.1`,
-commit `1cb59d2`, released 2026-11-23) on this fork's `merge/upstream-0.7.0` branch. The v0.7.0 comparison that
+Report date: **2026-11-26**. Baseline: this fork at **`067be84`** against official **Kindi 0.7.2** (tag
+`v0.7.2`, commit `22af8d4`, released 2026-11-25) on this fork's `merge/upstream-0.7.0` branch; the previous
+pin was `d58dbf0` against `v0.7.1` (`1cb59d2`). The v0.7.0 comparison that
 produced most of this report used `8298a0f` at the merge commit `35e4697`, and the 0.6.1-era figures below were
 measured at `60a039b`. The earlier comparison, its 0.6.1 measurements and the
 round-by-round history stay in `detailed-fork-changelog.md`; the speeds and quality figures below are the 0.6.1-era runs
@@ -169,7 +189,15 @@ The delta moved with them: **778 → 797 commits**, **1,027 → 1,077 changed fi
 
 ## 1. Baseline
 
-> **At `d58dbf0` (2026-11-25, after the official v0.7.2 port; official `v0.7.1` = `1cb59d2`):** **0 commits
+> **Current baseline: this fork at `067be84` (2026-11-26) against official `v0.7.2` (`22af8d4`).**
+> **3 commits behind** (the release commits), **813 commits ahead**, **1,097 changed files
+> (+159,595/−2,327)**, **1,227 tracked files against 235 upstream**, 31 numbered requirements. Against
+> `v0.7.1` (`1cb59d2`): 0 behind, 813 ahead, 1,095 files (+160,189/−2,269). One upstream path is renamed
+> (`test_inkling2_engine.py` -> `tools/verify_inkling2.py`) and one is folded into an existing module
+> (`kindi/apierr.py` into `kindi/api/errors.py`), so the only `--diff-filter=D` hit is that file. The command
+> block below is re-run at the new pin.
+>
+> **Previous read, at `d58dbf0` (2026-11-25, after the official v0.7.2 port; official `v0.7.1` = `1cb59d2`):** **0 commits
 > behind, 800 commits ahead, 1,079 changed files (+155,723/−2,262), 1,211 tracked files vs 232 upstream**, no
 > upstream file missing, 31 numbered requirements (command block below). `v0.7.1`'s tree is an ancestor of
 > this branch. `v0.7.2` is `22af8d4` (published 2026-11-25T02:05:13Z): its three commits are not ancestors of
@@ -190,7 +218,22 @@ The delta moved with them: **778 → 797 commits**, **1,027 → 1,077 changed fi
 > file missing. The paragraphs below the two blocks are the 0.6.1 baseline they were written at and stay as the
 > measurement record, including their `v0.6.1..HEAD` command block (683 / 897 / +127,213/−1,417 at that time).
 
-The current delta is re-derived, not quoted, by these commands (run at `d58dbf0`):
+The current delta is re-derived, not quoted, by these commands (run at `067be84`, 2026-11-26):
+
+```sh
+git rev-list --count HEAD..v0.7.2                     # 3 commits behind: the release commits, content ported
+git rev-list --count v0.7.2..HEAD                     # 813 commits ahead
+git diff --shortstat v0.7.2 HEAD                      # 1097 files changed, 159595 insertions(+), 2327 deletions(-)
+git diff --diff-filter=D --name-only v0.7.2 HEAD      # 1 path: kindi/apierr.py, folded into kindi/api/errors.py
+git diff -M --name-status v0.7.2 HEAD | grep -c '^R'  # 1 rename: test_inkling2_engine.py -> tools/verify_inkling2.py
+git rev-list --count v0.7.1..HEAD                     # 813 commits ahead of v0.7.1 too
+git diff --shortstat v0.7.1 HEAD                      # 1095 files changed, 160189 insertions(+), 2269 deletions(-)
+git ls-tree -r --name-only v0.7.2 | wc -l             # 235 upstream files
+git ls-tree -r --name-only HEAD | wc -l               # 1227 tracked files
+ls docs/development/requirements/REQ-*.md | wc -l     # 31 numbered requirements
+```
+
+The previous pin, for the record (`d58dbf0`, 2026-11-25):
 
 ```sh
 git rev-list --count HEAD..v0.7.1                     # 0 commits behind
@@ -269,7 +312,7 @@ surface is the part measured; the GPU and model paths were not re-run for this s
 A previously clean coverage run at `539a504` remains **1,241 passed / 28 skipped / 0 failed**.
 The preview chips are computed at render time from the committed baseline and its shortstat, and show the working-tree delta separately when it differs.
 
-## 2. Upstream 0.6.x features present here
+## 2. Upstream features already present here (the 0.6.x table; 0.7.x arrivals are in §0)
 
 | 0.6.0 item | in this tree | status here |
 |---|---|---|
@@ -281,7 +324,11 @@ The preview chips are computed at render time from the committed baseline and it
 | Turn-save cache (`turn_keep`, `turn_disk_mb`), priority scheduler, `/v1/tokenize` + `/detokenize`, `dry_run` | present (merged) | CPU-tested; the Windows run covered the installer, not this path (§4.3) |
 | New card classes (M5000 sm_52 fix, Lightning offers, DSpine profile) | present (merged) | rig-measured cards remain `not measured` except the 4060 Ti (§4) |
 
-## 3. What this fork has *beyond* stock (better, verified; measured against 0.6.1)
+## 3. What this fork has beyond official 0.7.2
+
+Every row is absent from `v0.7.2` unless it says otherwise. The measurements were taken against stock
+`v0.6.1` when it was the newest release, on the hardware named in each row; they were not re-run against
+0.7.1 or 0.7.2, so read them as *this fork versus the stock engine of that day*, not as a fresh 0.7.2 A/B.
 
 | fork item | evidence |
 |---|---|
@@ -320,8 +367,17 @@ The preview chips are computed at render time from the committed baseline and it
 | **Mode A now defaults to its measured k=1 win** (`kindi/spec.py`, 2026-11-19) | explicit `KINDI_SPEC=mtp` now defaults to `KINDI_SPEC_K=1`; the 2B path is 4/4 token-exact, 160/160 tokens with 65/94 drafts accepted on the live ctx-1024 check. k=4 remains available but no longer silently selected; the other drafters keep k=4 (`docs/MTP.md`) |
 | **Controlled 9B CPU-only vs CPU+GPU tandem pairs** (2026-11-19/20) | three controlled `cpu-first` six-layer pairs at ctx 24,576: three-run median CPU-only **2.4** vs tandem **14.8** tok/s at 24K (**6.2x** over CPU-only), **4.1x** at 100 with runs spanning **3.0x-4.2x**. Run 3 after a passive >7 h cooldown reproduced run 2's tandem row within 8% and its CPU row within 4-10% except CPU-only 24K (1.8 -> 2.4, +33%), so run 2 was not a run-wide outlier; run 1 is the high side. Run 1 verified both placements 4/4, 133/133; runs 2-3 were throughput only. Corrects the old cross-run shallow-context 4.3x; the split stays below the full-GPU 9B row and buys headroom only. `docs/benchmarks/2026-11-19-i7-8086k-rtx4060ti-9b-controlled/` |
 
-## 3a. Upstream pull-request coverage (2026-11-25)
+## 3a. Upstream pull-request coverage (measured 2026-11-25)
 
+> **2026-11-26: five branches left the fork because the maintainer took their content by hand.** Upstream's own
+> `CHANGELOG.md` credits #48, #49, #72 and #76's `tc_hp_for` default in 0.7.0 and #50 and #58 in 0.7.2 (the
+> 0.7.2 entry names both by number); each fix was re-checked in `origin/main` and in this tree - `kindi/jsonio.py`
+> reads through the handle-closing `load_json`, and `kindi/api/errors.py` builds the OpenAI error body - before
+> `pr/02-hostram-cgroup-limit`, `pr/03-tokenizer-corrupt-pack`, `pr/04-json-handles`, `pr/12-api-errors` and
+> `pr/20-mtp-k1` were deleted. Their tips are kept as local `pr/<name>-merged` tags, which is why the
+> PR-footprint arithmetic below still re-derives (`refs/*/pr/*`). #76 stays: only its `tc_hp_for` default landed,
+> and the branch carries the unmerged #75 Turing tensor-core kernels.
+>
 > **Status at the 0.7.0 merge:** **33 fork PRs (#47-#79) open, 0 merged, 7 drafts** (#67-#71, #74, #76); external #37
 > open and dirty. Upstream still has no CI check suites and no maintainer review. The union is **122 paths**, of which
 > **92 are in the 931-path 0.7.0 delta** and 30 are now identical to upstream after the merge. **#48, #49, #72 and #76
@@ -471,7 +527,7 @@ open branches.
 tests or measurements that no PR proposes; it is an inventory of what could be proposed next,
 not a promise that each item should be.
 
-## 4. What is worse, missing, or unverified vs official Kindi (measured against 0.6.1)
+## 4. What is worse, missing or unverified against official 0.7.2
 
 Re-derived at the committed baseline `ee2ba46` (2026-11-20) against official `v0.6.1` (`7fececb`,
 published 2026-11-16), with `v0.6.0` (`179710c`) and the shared base `dce89df` kept for the release
@@ -551,7 +607,7 @@ this machine, which is why `docs/MANUAL-HELP-NEEDED.md` lists them as owner acti
 The same-settings A/B is no longer on that list: §4.6 records it on the 2B and 9B. The
 controlled 9B CPU/tandem pair in §3 is a placement correction, not a stock A/B.
 
-### 4.6 Same-settings A/B against official v0.6.1 (2026-11-17)
+### 4.6 Historical same-settings A/B against official v0.6.1 (2026-11-17; kept as the record)
 
 The comparison is no longer only code-level. Stock `v0.6.1` (`7fececb`, extracted with
 `git archive v0.6.1`, not the release tarball or a container image) and this tree at
