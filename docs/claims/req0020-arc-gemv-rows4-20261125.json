@@ -18,7 +18,7 @@
         "docs/benchmarks/2026-11-25-i7-8086k-arc-a770-gemv-rows4/README.md",
         "docs/development/requirements/REQ-0020.md",
         "docs/ROADMAP.md",
-        "CURRENT-VS-KINDI-0.7.md"
+        "UPSTREAM-COMPARISON.md"
       ],
       "check": {
         "kind": "json",
@@ -34,7 +34,7 @@
         "docs/benchmarks/2026-11-25-i7-8086k-arc-a770-gemv-rows4/README.md",
         "docs/development/requirements/REQ-0020.md",
         "docs/ROADMAP.md",
-        "CURRENT-VS-KINDI-0.7.md"
+        "UPSTREAM-COMPARISON.md"
       ],
       "check": {
         "kind": "json",
@@ -51,7 +51,7 @@
         "docs/benchmarks/2026-11-25-i7-8086k-arc-a770-gemv-rows4/README.md",
         "docs/development/requirements/REQ-0020.md",
         "docs/ROADMAP.md",
-        "CURRENT-VS-KINDI-0.7.md"
+        "UPSTREAM-COMPARISON.md"
       ],
       "check": {
         "kind": "json",
@@ -152,7 +152,7 @@
         "docs/benchmarks/2026-11-25-i7-8086k-arc-a770-gemv-rows4/README.md",
         "docs/development/requirements/REQ-0020.md",
         "docs/ROADMAP.md",
-        "CURRENT-VS-KINDI-0.7.md"
+        "UPSTREAM-COMPARISON.md"
       ],
       "check": {
         "kind": "json",

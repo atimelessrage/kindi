@@ -603,6 +603,33 @@ def cmd_intel_sycl(cfg, a):
     return 0 if report["result"] == "pass" else 1
 
 
+def cmd_intel_caps(cfg, a):
+    """Device-capability probe for the Arc decode hypotheses; no kernel or model."""
+    from . import intel_caps
+
+    report = intel_caps.run_probe(loader=a.loader, device=a.device,
+                                  device_name=a.device_name)
+    if a.json:
+        print(intel_caps.dumps(report))
+    else:
+        print(intel_caps.render(report))
+    return 0 if report["result"] == "pass" else 1
+
+
+def cmd_intel_tier(cfg, a):
+    """Cold-tier gate probe: device-to-host copy rate vs a disk baseline."""
+    from . import intel_tier
+
+    report = intel_tier.run_probe(a.mib, repeats=a.repeats, loader=a.loader,
+                                  device=a.device, device_name=a.device_name,
+                                  disk_dir=a.disk_dir)
+    if a.json:
+        print(intel_tier.dumps(report))
+    else:
+        print(intel_tier.render(report))
+    return 0 if report["result"] == "pass" else 1
+
+
 def cmd_intel_gemm(cfg, a):
     """Ternary GEMM in the engine's q8 shape on an Intel GPU; no backend or support claim."""
     from . import intel_gemm
@@ -632,7 +659,25 @@ def cmd_loop_info(cfg, a):
         raise SystemExit("kindi loop-info: " + changed)
     report = looped.layout(g)
     if report is None:
-        raise SystemExit("kindi loop-info: %s is not a recognized looped GGUF (REQ-0031)" % a.gguf)
+        from . import dory
+
+        changed = dory.mismatch(g)
+        if changed:
+            raise SystemExit("kindi loop-info: " + changed)
+        spec = dory.spec_from_gguf(g)
+        if spec is None:
+            raise SystemExit("kindi loop-info: %s is not a recognized looped GGUF (REQ-0031)" % a.gguf)
+        try:
+            loops = spec.loops if a.loops is None else a.loops
+            plan = dory.plan(spec, loops)
+        except ValueError as e:
+            raise SystemExit("kindi loop-info: %s" % e) from None
+        if a.json:
+            print(json.dumps(dory.report_dict(spec, loops), indent=2, sort_keys=True))
+        else:
+            for line in dory.render(spec, loops):
+                print(line)
+        return 0 if len(plan) == dory.spec_virtual_layers(spec, loops) else 1
     if a.json:
         print(json.dumps(looped.report_dict(report), indent=2, sort_keys=True))
     else:
@@ -833,7 +878,13 @@ def _build_parser():
     s.add_argument("--vram-sample-s", type=float, default=None, help="VRAM sampling interval in seconds (default: 0.5)")
     _tandem_args(s)
     s = sub.add_parser("plan", help="dry-run placement report without loading weights (--assume-* for an absent card)")
-    s.add_argument("--ctx", type=int, default=None)
+    # Global `--ctx` and this flag share one namespace: with default=None the plan-level
+    # flag would overwrite a global `--ctx N` with None. SUPPRESS leaves the attribute
+    # unset when absent, so the global value survives and both positions keep working.
+    s.add_argument("--ctx", type=int, default=argparse.SUPPRESS)
+    s.add_argument("--device", choices=("auto", "intel"), default=None,
+                   help="plan against an Intel Arc card's probed memory instead of CUDA "
+                        "(capacity estimate; no backend)")
     _tandem_args(s)
     s.add_argument("--assume-vram-gib", type=float, default=None, help="the card's free VRAM, instead of probing it")
     s.add_argument("--assume-ram-gib", type=float, default=None, help="the host RAM, instead of probing it")
@@ -918,6 +969,24 @@ def _build_parser():
                    help="ONEAPI_DEVICE_SELECTOR for the child (default level_zero:gpu)")
     s.add_argument("--device-name", default="A770",
                    help="the device name the child must report (default A770)")
+    s.add_argument("--json", action="store_true", help="print the whole report as JSON")
+    s = sub.add_parser("intel-caps", help="device caps behind the Arc decode hypotheses (no kernel, model or backend)")
+    s.add_argument("--device", type=int, default=0, help="Intel OpenCL GPU index (default 0)")
+    s.add_argument("--device-name", default=None, metavar="SUBSTR",
+                   help="pick the GPU whose name contains SUBSTR (e.g. Arc) instead of --device; "
+                        "the driver's device order is not stable")
+    s.add_argument("--loader", default=None, help="OpenCL loader name/path (default: the host loader)")
+    s.add_argument("--json", action="store_true", help="print the whole report as JSON")
+    s = sub.add_parser("intel-tier", help="cold-tier gate: device-to-host copy rate vs a disk baseline (no model or backend)")
+    s.add_argument("--mib", type=int, default=64, help="copy chunk in MiB (default 64, 1-1024)")
+    s.add_argument("--repeats", type=int, default=5, help="timed copies per side (default 5, max 20)")
+    s.add_argument("--device", type=int, default=0, help="Intel OpenCL GPU index (default 0)")
+    s.add_argument("--device-name", default=None, metavar="SUBSTR",
+                   help="pick the GPU whose name contains SUBSTR (e.g. Arc) instead of --device; "
+                        "the driver's device order is not stable")
+    s.add_argument("--loader", default=None, help="OpenCL loader name/path (default: the host loader)")
+    s.add_argument("--disk-dir", default=None, help="where to write the disk-baseline temp file "
+                   "(default: the system temp dir; the path is never recorded)")
     s.add_argument("--json", action="store_true", help="print the whole report as JSON")
     s = sub.add_parser("intel-gemm", help="ternary GEMM in the engine's q8 shape on an Intel GPU (no backend)")
     s.add_argument("--rows", type=int, default=128, help="matrix rows, a multiple of 128 (default 128)")
@@ -1010,6 +1079,8 @@ def _build_parser():
     s = sub.add_parser("loop-info", help="inspect a looped-transformer GGUF map (no tensor data loaded)")
     s.add_argument("gguf")
     s.add_argument("--json", action="store_true", help="print the whole report as JSON")
+    s.add_argument("--loops", type=int, default=None,
+                   help="Dory: plan this loop count (1-4, default: the file's dory.num_loops)")
     s = sub.add_parser("io", help="measure this host's memory-tier rates: RAM copy, disk read, PCIe copies")
     s.add_argument("--mib", type=int, default=128, help="buffer/file size per probe in MiB (default 128)")
     s.add_argument("--disk-dir", default=None, help="where to create the temporary disk-probe file (default: the system temp dir)")
@@ -1094,6 +1165,8 @@ _COMMANDS = {
     "intel-gemm": cmd_intel_gemm,
     "intel-sycl": cmd_intel_sycl,
     "mmproj": cmd_mmproj,
+    "intel-caps": cmd_intel_caps,
+    "intel-tier": cmd_intel_tier,
     "intel-ternary": cmd_intel_ternary,
     "intel-pack": cmd_intel_pack,
     "intel-norm": cmd_intel_norm,

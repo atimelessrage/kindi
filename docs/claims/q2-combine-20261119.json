@@ -21,7 +21,7 @@
       "quoted_in": [
         "docs/ROADMAP.md",
         "docs/MOE-TANDEM.md",
-        "CURRENT-VS-KINDI-0.7.md",
+        "UPSTREAM-COMPARISON.md",
         "CHANGELOG.md"
       ],
       "check": {
@@ -37,7 +37,7 @@
       "quoted_in": [
         "docs/ROADMAP.md",
         "docs/MOE-TANDEM.md",
-        "CURRENT-VS-KINDI-0.7.md",
+        "UPSTREAM-COMPARISON.md",
         "CHANGELOG.md"
       ],
       "check": {

@@ -1,8 +1,10 @@
 # Dory1.0-4B: long-term looped-model support goal
 
-Status: **planning only, 2026-11-11. Dory1.0-4B is not in `kindi/catalog.py`, has no converter,
-engine, pack, installer offer or measured result. This is a goal and an acceptance contract, not a
-support claim.**
+Status: **D1 in progress, 2026-11-26. Kindi recognizes the file, checks its recurrence metadata and
+prints the virtual layer map for any loop count (`kindi/dory.py`, `kindi loop-info --loops K`), and
+`kindi convert` refuses it with that reason. There is still no Dory converter, nGPT sublayer,
+looped engine, pack, catalog entry, installer offer or measured result, so this remains a goal and
+an acceptance contract, not a support claim.**
 
 The target is an OpenAI-compatible Kindi server for `nvidia/NVIDIA-Nemotron-Labs-Dory1.0-4B`, with a
 runtime-selectable number of recurrent loops. Dory is the first model in this project whose depth is
@@ -81,6 +83,32 @@ Two properties matter for the engine design:
   footprint becomes independent of k. NVIDIA measures a −2.12 to +0.42 point change at k=4 versus
   per-loop, with nearly unchanged output lengths. It therefore cannot be token-exact and must be a
   named, tested mode behind a flag, in the same spirit as `k8v4`.
+
+### Reference semantics (pinned 2026-11-26)
+
+Transcribed from the D0 reference - llama.cpp PR 30306, `src/models/dory.cpp` at `1c3cdd2`, the
+revision the goldens were produced with. These were the plan's open questions 1-3; nothing below is
+inferred from a dense engine, and `kindi/dory.py` mirrors the checks of `load_arch_hparams`
+(`n_loops` 1-4, `block_count` = input + recurrent + output, a `layer_pattern` over `S`, `*` and `-`,
+a RoPE profile of 1 or 2, `per_loop` or `last_loop`).
+
+| step | reference behaviour |
+|---|---|
+| loop boundary | at the first recurrent layer of every pass: `cur = L2(cur + x)`, where `x` is the input block's output and never changes during the run |
+| normalization | L2 (ggml's GDN L2 norm, epsilon 1e-6) after every sublayer; no RMSNorm or LayerNorm anywhere |
+| MLP (pattern `-`) | `g = ffn_gate*h`, `u = ffn_up*h`, `g *= suv_gate*sqrt(n_embd)`, `u *= suv_up*sqrt(n_embd)`, `h = L2(silu(g)*u)`, `h = ffn_down*h` |
+| attention (pattern `S` or `*`) | q, k, v from `attn_q/k/v`; RoPE on q and k over all `head_dim` dims with the layer's own base; then `q = L2(q) * (sqk*sqrt(head_dim)/init_std)^2` and `k = L2(k)` |
+| output gate | `gate = sigmoid((attn_gate*h) * (gate_scale*sqrt(gate_init)/init_std)^2)`, then `h = L2(attn(q,k,v) * gate)` and `h = attn_output*h` |
+| residual | `a = L2(residual)`, `b = L2(h)`, `alpha = abs(alpha_vec * alpha_init/init_std)`, `h = L2(a + (b - a)*alpha)` |
+| loop end | after the last recurrent layer of a pass: `h = L2(h)` |
+| logits | `logits = (output*h) * (logit_scale / init_std)`, untied head |
+| RoPE bases | profile entry `2` uses `freq_base_2` (1e4, the sliding layers), entry `1` uses `freq_base` (1e7, the full layers) |
+| KV | `per_loop` keeps one cache per loop for the recurrent attention layers, `last_loop` reuses one cache and is lossy; the input and output attention layers always have a single cache, because their layers run once |
+
+Two consequences the map check now enforces: the layer pattern is *not* "attention then MLP" per
+decoder layer - each physical block is a single sublayer, `S` or `*` for attention and `-` for MLP -
+and the loop count is file metadata, not a runtime approximation, so a plan for a different `k` is a
+different function over the same weights.
 
 ## What "supported" means
 
@@ -184,7 +212,7 @@ older `98a74…` pin predates CPU-placement fixes). A four-prompt, 32-token gree
 in `bench-logs/dory-d0/goldens/goldens.json`; all 12 runs exited 0 and the k=2 repeat matched
 token-for-token. This is reference evidence, not Kindi support; D1 is still pending.
 
-### D1 — GGUF import and CPU reference
+### D1 - GGUF import and CPU reference
 
 - extend `kindi/convert.py` with a Dory tensor map and pack manifest (no new quant format yet);
 - implement a straightforward CPU reference for the nGPT sublayer, the layer schedule, the loop
@@ -194,6 +222,46 @@ token-for-token. This is reference evidence, not Kindi support; D1 is still pend
 
 **Gate:** 4/4 greedy prompts token-exact at k=1, 1K-2K context; peak RSS within the BF16 or Q5_K_M
 envelope; no runtime disk reads.
+
+**D1 progress (2026-11-26): the intake half has landed; the reference forward is next.**
+
+- `kindi/dory.py` recognizes `general.architecture = dory`, checks every recurrence key against the
+  reference's own contract (`problems`) and returns a validated spec only when the file would pass
+  `dory.cpp`'s checks; a broken value names itself instead of being guessed.
+- `dory.plan(spec, k)` returns the virtual order - physical block, phase (`input`/`loop`/`output`),
+  loop pass, sublayer kind (`attn-swa`/`attn`/`mlp`) and RoPE base - for k = 1..4; the stored index
+  is the identity here, so the map is the run order, not a second name for a block.
+- `dory.kv_envelope(spec, k, mode, context)` computes the per-configuration KV footprint from the
+  file's own heads and window, which re-derives the planning table above instead of quoting it.
+- `kindi loop-info FILE.gguf --loops K` prints that plan; `kindi convert` now refuses a Dory file
+  with the family, the block partition, the loop count and this document's path, instead of the
+  generic "expected a qwen35" error.
+- `tests/test_dory.py` pins the metadata contract (17 broken-value cases), the four plans, the
+  attention counts, the per-layer RoPE bases and the KV envelope; the released file is checked when
+  `KINDI_DORY_GGUF` points at it.
+
+Measured on the pinned Q5_K_M file (the one named in the D0 section; `KINDI_DORY_GGUF` points at it
+for the test):
+
+```text
+$ python -m kindi loop-info NVIDIA-Nemotron-Labs-Dory1.0-4B-Q5_K_M.gguf --loops 2
+Dory1.0-4B (dory)
+  physical blocks: 72 = 16 input + 40 recurrent + 16 output; every block is stored
+  loops: file declares 4; this plan runs 2 -> 112 layer applications (prefix 32 + 40 x recurrent)
+  attention: 42 sliding-window + 14 full (window 1024, heads 16/4, key 256); RoPE 1e+07 / 10000
+  plan: input 0-15; loop pass 1 16-55; loop pass 2 56-95; output 96-111
+  KV per_loop at 262144 tokens, 2 B/element: 14.16 GiB (sliding 0.16 + full 14.00)
+  KV last_loop at 262144 tokens, 2 B/element: 9.11 GiB (sliding 0.11 + full 9.00)
+  no Dory nGPT sublayer or looped engine is implemented (D1 in docs/DORY.md); this is a map and metadata check.
+```
+
+The same command at `--loops 1` (72 applications) reports 9.11 GiB for both cache modes and at
+`--loops 4` (192 applications) 24.28 / 12.11 GiB, so the envelope table above is re-derived from the
+file's own metadata rather than quoted.
+
+Still open for D1: the K-quant dequantized reference forward (Q5_K and Q6_K weights, BF16 scales),
+the nGPT sublayer arithmetic in the table above, greedy decode against the four pinned prompts at
+k=1, and the peak-RSS measurement. Nothing in this paragraph is a speed or support claim.
 
 ### D2 — GPU nGPT core
 
@@ -298,10 +366,16 @@ All cells are pending. A checked cell requires a measured result and a link to i
 
 ## Open questions
 
-1. What are the exact nGPT residual formula and per-channel parameter names, and is the update a
-   blend or a spherical interpolation (slerp) in the released code?
-2. Where exactly is the Q/K normalization applied relative to RoPE, and what form does it take?
-3. What does `attention_output_gate_logit_scale_init: null` mean for the released checkpoint?
+1. **Answered 2026-11-26** by the pinned reference: it is a per-channel blend, not a slerp -
+   `alpha = abs(alpha_vec * alpha_init/init_std)`, `h = L2(a + (b - a)*alpha)` where `a` and `b` are
+   the L2-normalized residual and sublayer output; the per-channel parameter is
+   `blk.<p>.residual_alpha`.
+2. **Answered 2026-11-26:** RoPE first, then L2 on q and k; q additionally takes the per-channel
+   `(sqk*sqrt(head_dim)/init_std)^2` scale, k does not. Both cover all `head_dim` dims.
+3. **Answered 2026-11-26:** nothing per-checkpoint is needed - the released file has
+   `gate_init = 50.596` and a per-channel `blk.<p>.attn_gate_scale`; the gate is
+   `sigmoid((attn_gate*h) * (gate_scale*sqrt(gate_init)/init_std)^2)`, multiplied into the
+   normalized attention output before `attn_output`.
 4. What is the exact tokenizer and chat template, and how are reasoning blocks delimited?
 5. **Answered by D0:** 507 tensors (252 Q5_K, 36 Q6_K, 219 BF16) and 44 metadata keys; see
    `bench-logs/dory-d0/tensor-inventory.json`.

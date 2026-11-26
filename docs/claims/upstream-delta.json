@@ -1,555 +1,762 @@
 {
-  "gate": "upstream-delta",
-  "title": "The fork's delta against official Kindi v0.7.1 (and the historical v0.6.1 figures), re-derived from the tags",
-  "measured": "2026-11-25",
-  "commit": "d58dbf0",
-  "command": "git rev-list --count / git diff --shortstat / diff --name-only against official tag v0.7.1 (1cb59d2) and HEAD 7cab9d8, with v0.7.2 (22af8d4) for the newest-release gap; the no-PR figures use `commits` and `paths` with exclude_glob refs/*/pr/* (the local pre-rebase PR snapshots: branches for the open PRs and the pr/<name>-merged tags for the five the maintainer merged by hand, whose branches were deleted on 2026-11-26; matching both namespaces keeps the footprint stable); the v0.6.1 numbers stay pinned to v0.6.1 (7fececb), its parent dce89df, v0.6.0 (179710c) and ee2ba46",
-  "notes": "CURRENT-VS-KINDI-0.7.md now reports v0.7.1 at d58dbf0: 0 behind, 800 commits, 1,079 files, +155,723/-2,262, 1,211 tracked files against 232, 31 requirements, no upstream file missing. All 800 commits and 989 of the 1,079 changed files are touched by no pr/* branch, whose whole footprint is 113 files. Official v0.7.2 (22af8d4, published 2026-11-25) is 3 commits and 26 files past v0.7.1; its three commits are not ancestors here, but its content is ported in d58dbf0 (LoRA adapters, the OpenAI error body, the 0.7.2-fork version; kindi/apierr.py is folded into kindi/api/errors.py). The 2026-11-24 refresh moved 19 commits and 86 files (+7,247/-115) on top of 3288ba1; the pre-port baseline was 7cab9d8 (797 commits, 1,077 files, +154,573/-2,238, 1,209 tracked). The v0.6.1 block stays in the same doc as the measurement record and keeps its own pins: the published v0.6.0..v0.6.1 range is 16 files, +336/-43; the 0.6.1 commit itself (dce89df..v0.6.1) is 15 files, +52/-36; v0.6.1..ee2ba46 is 676 commits and 891 files, +125,781/-1,407, zero deletions, 992 tracked files against 172 upstream and 28 requirements.",
-  "evidence": [
-    "ref:v0.6.0",
-    "ref:v0.6.1",
-    "ref:dce89df",
-    "ref:ee2ba46",
-    "ref:f934a55",
-    "ref:v0.7.1",
-    "ref:v0.7.2",
-    "ref:7cab9d8",
-    "ref:d58dbf0"
-  ],
-  "numbers": [
-    {
-      "id": "v061-files",
-      "display": "16 files",
-      "quoted_in": [
-        "CURRENT-VS-KINDI-0.7.md"
-      ],
-      "check": {
-        "kind": "git",
-        "op": "diffstat",
-        "revs": [
-          "v0.6.0",
-          "v0.6.1"
-        ],
-        "field": "files",
-        "expect": 16
-      }
-    },
-    {
-      "id": "v061-insertions",
-      "display": "+336",
-      "quoted_in": [
-        "CURRENT-VS-KINDI-0.7.md"
-      ],
-      "check": {
-        "kind": "git",
-        "op": "diffstat",
-        "revs": [
-          "v0.6.0",
-          "v0.6.1"
-        ],
-        "field": "insertions",
-        "expect": 336
-      }
-    },
-    {
-      "id": "v061-deletions",
-      "display": "\u221243",
-      "quoted_in": [
-        "CURRENT-VS-KINDI-0.7.md"
-      ],
-      "check": {
-        "kind": "git",
-        "op": "diffstat",
-        "revs": [
-          "v0.6.0",
-          "v0.6.1"
-        ],
-        "field": "deletions",
-        "expect": 43
-      }
-    },
-    {
-      "id": "v061-commit-files",
-      "display": "15 files",
-      "quoted_in": [
-        "CURRENT-VS-KINDI-0.7.md"
-      ],
-      "check": {
-        "kind": "git",
-        "op": "diffstat",
-        "revs": [
-          "dce89df",
-          "v0.6.1"
-        ],
-        "field": "files",
-        "expect": 15
-      }
-    },
-    {
-      "id": "v061-commit-insertions",
-      "display": "+52",
-      "quoted_in": [
-        "CURRENT-VS-KINDI-0.7.md"
-      ],
-      "check": {
-        "kind": "git",
-        "op": "diffstat",
-        "revs": [
-          "dce89df",
-          "v0.6.1"
-        ],
-        "field": "insertions",
-        "expect": 52
-      }
-    },
-    {
-      "id": "v061-commit-deletions",
-      "display": "\u221236",
-      "quoted_in": [
-        "CURRENT-VS-KINDI-0.7.md"
-      ],
-      "check": {
-        "kind": "git",
-        "op": "diffstat",
-        "revs": [
-          "dce89df",
-          "v0.6.1"
-        ],
-        "field": "deletions",
-        "expect": 36
-      }
-    },
-    {
-      "id": "base-commits",
-      "display": "676 commits",
-      "quoted_in": [
-        "CURRENT-VS-KINDI-0.7.md"
-      ],
-      "check": {
-        "kind": "git",
-        "op": "commits",
-        "revs": [
-          "v0.6.1",
-          "ee2ba46"
-        ],
-        "expect": 676
-      }
-    },
-    {
-      "id": "base-files",
-      "display": "891 files",
-      "quoted_in": [
-        "CURRENT-VS-KINDI-0.7.md"
-      ],
-      "check": {
-        "kind": "git",
-        "op": "diffstat",
-        "revs": [
-          "v0.6.1",
-          "ee2ba46"
-        ],
-        "field": "files",
-        "expect": 891
-      }
-    },
-    {
-      "id": "base-insertions",
-      "display": "125,781",
-      "quoted_in": [
-        "CURRENT-VS-KINDI-0.7.md"
-      ],
-      "check": {
-        "kind": "git",
-        "op": "diffstat",
-        "revs": [
-          "v0.6.1",
-          "ee2ba46"
-        ],
-        "field": "insertions",
-        "expect": 125781
-      }
-    },
-    {
-      "id": "base-deletions",
-      "display": "1,407",
-      "quoted_in": [
-        "CURRENT-VS-KINDI-0.7.md"
-      ],
-      "check": {
-        "kind": "git",
-        "op": "diffstat",
-        "revs": [
-          "v0.6.1",
-          "ee2ba46"
-        ],
-        "field": "deletions",
-        "expect": 1407
-      }
-    },
-    {
-      "id": "base-tracked",
-      "display": "992 tracked files",
-      "quoted_in": [
-        "CURRENT-VS-KINDI-0.7.md"
-      ],
-      "check": {
-        "kind": "git",
-        "op": "treefiles",
-        "rev": "ee2ba46",
-        "expect": 992
-      }
-    },
-    {
-      "id": "v061-tracked",
-      "display": "172 upstream",
-      "quoted_in": [
-        "CURRENT-VS-KINDI-0.7.md"
-      ],
-      "check": {
-        "kind": "git",
-        "op": "treefiles",
-        "rev": "v0.6.1",
-        "expect": 172
-      }
-    },
-    {
-      "id": "base-requirements",
-      "display": "28 numbered requirements",
-      "quoted_in": [
-        "CURRENT-VS-KINDI-0.7.md"
-      ],
-      "check": {
-        "kind": "git",
-        "op": "treefiles",
-        "rev": "ee2ba46",
-        "path": "docs/development/requirements",
-        "match": "REQ-*.md",
-        "expect": 28
-      }
-    },
-    {
-      "id": "base-zero-deletions",
-      "display": "zero file deletions",
-      "quoted_in": [
-        "CURRENT-VS-KINDI-0.7.md"
-      ],
-      "check": {
-        "kind": "git",
-        "op": "deleted",
-        "revs": [
-          "v0.6.1",
-          "ee2ba46"
-        ],
-        "expect": 0
-      }
-    },
-    {
-      "id": "v071-behind",
-      "display": "0 commits\nbehind",
-      "quoted_in": [
-        "CURRENT-VS-KINDI-0.7.md"
-      ],
-      "check": {
-        "kind": "git",
-        "op": "commits",
-        "revs": [
-          "d58dbf0",
-          "v0.7.1"
-        ],
-        "expect": 0
-      }
-    },
-    {
-      "id": "v071-commits",
-      "display": "800 commits ahead",
-      "quoted_in": [
-        "CURRENT-VS-KINDI-0.7.md"
-      ],
-      "check": {
-        "kind": "git",
-        "op": "commits",
-        "revs": [
-          "v0.7.1",
-          "d58dbf0"
-        ],
-        "expect": 800
-      }
-    },
-    {
-      "id": "v071-files",
-      "display": "1,079 changed files",
-      "quoted_in": [
-        "CURRENT-VS-KINDI-0.7.md"
-      ],
-      "check": {
-        "kind": "git",
-        "op": "diffstat",
-        "revs": [
-          "v0.7.1",
-          "d58dbf0"
-        ],
-        "field": "files",
-        "expect": 1079
-      }
-    },
-    {
-      "id": "v071-insertions",
-      "display": "155,723",
-      "quoted_in": [
-        "CURRENT-VS-KINDI-0.7.md"
-      ],
-      "check": {
-        "kind": "git",
-        "op": "diffstat",
-        "revs": [
-          "v0.7.1",
-          "d58dbf0"
-        ],
-        "field": "insertions",
-        "expect": 155723
-      }
-    },
-    {
-      "id": "v071-deletions",
-      "display": "2,262",
-      "quoted_in": [
-        "CURRENT-VS-KINDI-0.7.md"
-      ],
-      "check": {
-        "kind": "git",
-        "op": "diffstat",
-        "revs": [
-          "v0.7.1",
-          "d58dbf0"
-        ],
-        "field": "deletions",
-        "expect": 2262
-      }
-    },
-    {
-      "id": "v071-tracked",
-      "display": "1,211 tracked files",
-      "quoted_in": [
-        "CURRENT-VS-KINDI-0.7.md"
-      ],
-      "check": {
-        "kind": "git",
-        "op": "treefiles",
-        "rev": "7cab9d8",
-        "expect": 1211
-      }
-    },
-    {
-      "id": "v071-upstream-tracked",
-      "display": "232 upstream",
-      "quoted_in": [
-        "CURRENT-VS-KINDI-0.7.md"
-      ],
-      "check": {
-        "kind": "git",
-        "op": "treefiles",
-        "rev": "v0.7.1",
-        "expect": 232
-      }
-    },
-    {
-      "id": "v071-requirements",
-      "display": "31 numbered requirements",
-      "quoted_in": [
-        "CURRENT-VS-KINDI-0.7.md"
-      ],
-      "check": {
-        "kind": "git",
-        "op": "treefiles",
-        "rev": "7cab9d8",
-        "path": "docs/development/requirements",
-        "match": "REQ-*.md",
-        "expect": 31
-      }
-    },
-    {
-      "id": "v071-no-deletions",
-      "display": "no upstream file missing",
-      "quoted_in": [
-        "CURRENT-VS-KINDI-0.7.md"
-      ],
-      "check": {
-        "kind": "git",
-        "op": "deleted",
-        "revs": [
-          "v0.7.1",
-          "d58dbf0"
-        ],
-        "expect": 0
-      }
-    },
-    {
-      "id": "v071-no-pr-commits",
-      "display": "800 commits since v0.7.1",
-      "quoted_in": [
-        "CURRENT-VS-KINDI-0.7.md"
-      ],
-      "check": {
-        "kind": "git",
-        "op": "commits",
-        "revs": [
-          "v0.7.1",
-          "d58dbf0"
-        ],
-        "expect": 800,
-        "exclude_glob": "refs/*/pr/*"
-      }
-    },
-    {
-      "id": "v071-pr-footprint",
-      "display": "113 of the 1,079 changed files",
-      "quoted_in": [
-        "CURRENT-VS-KINDI-0.7.md"
-      ],
-      "check": {
-        "kind": "git",
-        "op": "paths",
-        "revs": [
-          "v0.7.1",
-          "d58dbf0"
-        ],
-        "field": "union",
-        "exclude_glob": "refs/*/pr/*",
-        "expect": 113
-      }
-    },
-    {
-      "id": "v071-no-pr-files",
-      "display": "989 changed files",
-      "quoted_in": [
-        "CURRENT-VS-KINDI-0.7.md"
-      ],
-      "check": {
-        "kind": "git",
-        "op": "paths",
-        "revs": [
-          "v0.7.1",
-          "d58dbf0"
-        ],
-        "exclude_glob": "refs/*/pr/*",
-        "expect": 989
-      }
-    },
-    {
-      "id": "v072-behind",
-      "display": "3 commits past v0.7.1 that this history does not contain",
-      "quoted_in": [
-        "CURRENT-VS-KINDI-0.7.md"
-      ],
-      "check": {
-        "kind": "git",
-        "op": "commits",
-        "revs": [
-          "d58dbf0",
-          "v0.7.2"
-        ],
-        "expect": 3
-      }
-    },
-    {
-      "id": "v072-commits",
-      "display": "3 commits",
-      "quoted_in": [
-        "CURRENT-VS-KINDI-0.7.md"
-      ],
-      "check": {
-        "kind": "git",
-        "op": "commits",
-        "revs": [
-          "v0.7.1",
-          "v0.7.2"
-        ],
-        "expect": 3
-      }
-    },
-    {
-      "id": "v072-files",
-      "display": "26 files",
-      "quoted_in": [
-        "CURRENT-VS-KINDI-0.7.md"
-      ],
-      "check": {
-        "kind": "git",
-        "op": "diffstat",
-        "revs": [
-          "v0.7.1",
-          "v0.7.2"
-        ],
-        "field": "files",
-        "expect": 26
-      }
-    },
-    {
-      "id": "refresh-commits",
-      "display": "19 commits",
-      "quoted_in": [
-        "CURRENT-VS-KINDI-0.7.md"
-      ],
-      "check": {
-        "kind": "git",
-        "op": "commits",
-        "revs": [
-          "3288ba1",
-          "7cab9d8"
-        ],
-        "expect": 19
-      }
-    },
-    {
-      "id": "refresh-files",
-      "display": "86 files",
-      "quoted_in": [
-        "CURRENT-VS-KINDI-0.7.md"
-      ],
-      "check": {
-        "kind": "git",
-        "op": "diffstat",
-        "revs": [
-          "3288ba1",
-          "7cab9d8"
-        ],
-        "field": "files",
-        "expect": 86
-      }
-    },
-    {
-      "id": "refresh-insertions",
-      "display": "7,247",
-      "quoted_in": [
-        "CURRENT-VS-KINDI-0.7.md"
-      ],
-      "check": {
-        "kind": "git",
-        "op": "diffstat",
-        "revs": [
-          "3288ba1",
-          "7cab9d8"
-        ],
-        "field": "insertions",
-        "expect": 7247
-      }
-    },
-    {
-      "id": "refresh-deletions",
-      "display": "\u2212115",
-      "quoted_in": [
-        "CURRENT-VS-KINDI-0.7.md"
-      ],
-      "check": {
-        "kind": "git",
-        "op": "diffstat",
-        "revs": [
-          "3288ba1",
-          "7cab9d8"
-        ],
-        "field": "deletions",
-        "expect": 115
-      }
-    }
-  ]
+ "gate": "upstream-delta",
+ "title": "The fork's delta against official Kindi v0.7.1 (and the historical v0.6.1 figures), re-derived from the tags",
+ "measured": "2026-11-25",
+ "commit": "d58dbf0",
+ "command": "git rev-list --count / git diff --shortstat / diff --name-only against official tag v0.7.1 (1cb59d2) and HEAD 7cab9d8, with v0.7.2 (22af8d4) for the newest-release gap; the no-PR figures use `commits` and `paths` with exclude_glob refs/*/pr/* (the local pre-rebase PR snapshots: branches for the open PRs and the pr/<name>-merged tags for the merged-and-deleted ones; matching both namespaces keeps the footprint stable); the v0.6.1 numbers stay pinned to v0.6.1 (7fececb), its parent dce89df, v0.6.0 (179710c) and ee2ba46",
+ "notes": "UPSTREAM-COMPARISON.md now reports v0.7.1 at d58dbf0: 0 behind, 800 commits, 1,079 files, +155,723/-2,262, 1,211 tracked files against 232, 31 requirements, no upstream file missing. All 800 commits and 989 of the 1,079 changed files are touched by no pr/* branch, whose whole footprint is 113 files. Official v0.7.2 (22af8d4, published 2026-11-25) is 3 commits and 26 files past v0.7.1; its three commits are not ancestors here, but its content is ported in d58dbf0 (LoRA adapters, the OpenAI error body, the 0.7.2-fork version; kindi/apierr.py is folded into kindi/api/errors.py). The 2026-11-24 refresh moved 19 commits and 86 files (+7,247/-115) on top of 3288ba1; the pre-port baseline was 7cab9d8 (797 commits, 1,077 files, +154,573/-2,238, 1,209 tracked). The v0.6.1 block stays in the same doc as the measurement record and keeps its own pins: the published v0.6.0..v0.6.1 range is 16 files, +336/-43; the 0.6.1 commit itself (dce89df..v0.6.1) is 15 files, +52/-36; v0.6.1..ee2ba46 is 676 commits and 891 files, +125,781/-1,407, zero deletions, 992 tracked files against 172 upstream and 28 requirements. The 2026-11-26 refresh re-pins the current baseline at 067be84 against v0.7.2 (22af8d4): 3 commits behind, 813 ahead, 1,097 files (+159,595/-2,327), 1,227 tracked files against 235, 31 requirements, and one upstream path absent by name (kindi/apierr.py, folded into kindi/api/errors.py); test_inkling2_engine.py is a rename to tools/verify_inkling2.py, so it is not a deletion. The previous v0.7.1 reads stay as the record, and the doc was renamed from CURRENT-VS-KINDI-0.7.md on the same day.",
+ "evidence": [
+  "ref:v0.6.0",
+  "ref:v0.6.1",
+  "ref:dce89df",
+  "ref:ee2ba46",
+  "ref:f934a55",
+  "ref:v0.7.1",
+  "ref:v0.7.2",
+  "ref:7cab9d8",
+  "ref:d58dbf0"
+ ],
+ "numbers": [
+  {
+   "id": "v061-files",
+   "display": "16 files",
+   "quoted_in": [
+    "UPSTREAM-COMPARISON.md"
+   ],
+   "check": {
+    "kind": "git",
+    "op": "diffstat",
+    "revs": [
+     "v0.6.0",
+     "v0.6.1"
+    ],
+    "field": "files",
+    "expect": 16
+   }
+  },
+  {
+   "id": "v061-insertions",
+   "display": "+336",
+   "quoted_in": [
+    "UPSTREAM-COMPARISON.md"
+   ],
+   "check": {
+    "kind": "git",
+    "op": "diffstat",
+    "revs": [
+     "v0.6.0",
+     "v0.6.1"
+    ],
+    "field": "insertions",
+    "expect": 336
+   }
+  },
+  {
+   "id": "v061-deletions",
+   "display": "−43",
+   "quoted_in": [
+    "UPSTREAM-COMPARISON.md"
+   ],
+   "check": {
+    "kind": "git",
+    "op": "diffstat",
+    "revs": [
+     "v0.6.0",
+     "v0.6.1"
+    ],
+    "field": "deletions",
+    "expect": 43
+   }
+  },
+  {
+   "id": "v061-commit-files",
+   "display": "15 files",
+   "quoted_in": [
+    "UPSTREAM-COMPARISON.md"
+   ],
+   "check": {
+    "kind": "git",
+    "op": "diffstat",
+    "revs": [
+     "dce89df",
+     "v0.6.1"
+    ],
+    "field": "files",
+    "expect": 15
+   }
+  },
+  {
+   "id": "v061-commit-insertions",
+   "display": "+52",
+   "quoted_in": [
+    "UPSTREAM-COMPARISON.md"
+   ],
+   "check": {
+    "kind": "git",
+    "op": "diffstat",
+    "revs": [
+     "dce89df",
+     "v0.6.1"
+    ],
+    "field": "insertions",
+    "expect": 52
+   }
+  },
+  {
+   "id": "v061-commit-deletions",
+   "display": "−36",
+   "quoted_in": [
+    "UPSTREAM-COMPARISON.md"
+   ],
+   "check": {
+    "kind": "git",
+    "op": "diffstat",
+    "revs": [
+     "dce89df",
+     "v0.6.1"
+    ],
+    "field": "deletions",
+    "expect": 36
+   }
+  },
+  {
+   "id": "base-commits",
+   "display": "676 commits",
+   "quoted_in": [
+    "UPSTREAM-COMPARISON.md"
+   ],
+   "check": {
+    "kind": "git",
+    "op": "commits",
+    "revs": [
+     "v0.6.1",
+     "ee2ba46"
+    ],
+    "expect": 676
+   }
+  },
+  {
+   "id": "base-files",
+   "display": "891 files",
+   "quoted_in": [
+    "UPSTREAM-COMPARISON.md"
+   ],
+   "check": {
+    "kind": "git",
+    "op": "diffstat",
+    "revs": [
+     "v0.6.1",
+     "ee2ba46"
+    ],
+    "field": "files",
+    "expect": 891
+   }
+  },
+  {
+   "id": "base-insertions",
+   "display": "125,781",
+   "quoted_in": [
+    "UPSTREAM-COMPARISON.md"
+   ],
+   "check": {
+    "kind": "git",
+    "op": "diffstat",
+    "revs": [
+     "v0.6.1",
+     "ee2ba46"
+    ],
+    "field": "insertions",
+    "expect": 125781
+   }
+  },
+  {
+   "id": "base-deletions",
+   "display": "1,407",
+   "quoted_in": [
+    "UPSTREAM-COMPARISON.md"
+   ],
+   "check": {
+    "kind": "git",
+    "op": "diffstat",
+    "revs": [
+     "v0.6.1",
+     "ee2ba46"
+    ],
+    "field": "deletions",
+    "expect": 1407
+   }
+  },
+  {
+   "id": "base-tracked",
+   "display": "992 tracked files",
+   "quoted_in": [
+    "UPSTREAM-COMPARISON.md"
+   ],
+   "check": {
+    "kind": "git",
+    "op": "treefiles",
+    "rev": "ee2ba46",
+    "expect": 992
+   }
+  },
+  {
+   "id": "v061-tracked",
+   "display": "172 upstream",
+   "quoted_in": [
+    "UPSTREAM-COMPARISON.md"
+   ],
+   "check": {
+    "kind": "git",
+    "op": "treefiles",
+    "rev": "v0.6.1",
+    "expect": 172
+   }
+  },
+  {
+   "id": "base-requirements",
+   "display": "28 numbered requirements",
+   "quoted_in": [
+    "UPSTREAM-COMPARISON.md"
+   ],
+   "check": {
+    "kind": "git",
+    "op": "treefiles",
+    "rev": "ee2ba46",
+    "path": "docs/development/requirements",
+    "match": "REQ-*.md",
+    "expect": 28
+   }
+  },
+  {
+   "id": "base-zero-deletions",
+   "display": "zero file deletions",
+   "quoted_in": [
+    "UPSTREAM-COMPARISON.md"
+   ],
+   "check": {
+    "kind": "git",
+    "op": "deleted",
+    "revs": [
+     "v0.6.1",
+     "ee2ba46"
+    ],
+    "expect": 0
+   }
+  },
+  {
+   "id": "v071-behind",
+   "display": "0 commits\nbehind",
+   "quoted_in": [
+    "UPSTREAM-COMPARISON.md"
+   ],
+   "check": {
+    "kind": "git",
+    "op": "commits",
+    "revs": [
+     "d58dbf0",
+     "v0.7.1"
+    ],
+    "expect": 0
+   }
+  },
+  {
+   "id": "v071-commits",
+   "display": "800 commits ahead",
+   "quoted_in": [
+    "UPSTREAM-COMPARISON.md"
+   ],
+   "check": {
+    "kind": "git",
+    "op": "commits",
+    "revs": [
+     "v0.7.1",
+     "d58dbf0"
+    ],
+    "expect": 800
+   }
+  },
+  {
+   "id": "v071-files",
+   "display": "1,079 changed files",
+   "quoted_in": [
+    "UPSTREAM-COMPARISON.md"
+   ],
+   "check": {
+    "kind": "git",
+    "op": "diffstat",
+    "revs": [
+     "v0.7.1",
+     "d58dbf0"
+    ],
+    "field": "files",
+    "expect": 1079
+   }
+  },
+  {
+   "id": "v071-insertions",
+   "display": "155,723",
+   "quoted_in": [
+    "UPSTREAM-COMPARISON.md"
+   ],
+   "check": {
+    "kind": "git",
+    "op": "diffstat",
+    "revs": [
+     "v0.7.1",
+     "d58dbf0"
+    ],
+    "field": "insertions",
+    "expect": 155723
+   }
+  },
+  {
+   "id": "v071-deletions",
+   "display": "2,262",
+   "quoted_in": [
+    "UPSTREAM-COMPARISON.md"
+   ],
+   "check": {
+    "kind": "git",
+    "op": "diffstat",
+    "revs": [
+     "v0.7.1",
+     "d58dbf0"
+    ],
+    "field": "deletions",
+    "expect": 2262
+   }
+  },
+  {
+   "id": "v071-tracked",
+   "display": "1,211 tracked files",
+   "quoted_in": [
+    "UPSTREAM-COMPARISON.md"
+   ],
+   "check": {
+    "kind": "git",
+    "op": "treefiles",
+    "rev": "7cab9d8",
+    "expect": 1211
+   }
+  },
+  {
+   "id": "v071-upstream-tracked",
+   "display": "232 upstream",
+   "quoted_in": [
+    "UPSTREAM-COMPARISON.md"
+   ],
+   "check": {
+    "kind": "git",
+    "op": "treefiles",
+    "rev": "v0.7.1",
+    "expect": 232
+   }
+  },
+  {
+   "id": "v071-requirements",
+   "display": "31 numbered requirements",
+   "quoted_in": [
+    "UPSTREAM-COMPARISON.md"
+   ],
+   "check": {
+    "kind": "git",
+    "op": "treefiles",
+    "rev": "7cab9d8",
+    "path": "docs/development/requirements",
+    "match": "REQ-*.md",
+    "expect": 31
+   }
+  },
+  {
+   "id": "v071-no-deletions",
+   "display": "no upstream file missing",
+   "quoted_in": [
+    "UPSTREAM-COMPARISON.md"
+   ],
+   "check": {
+    "kind": "git",
+    "op": "deleted",
+    "revs": [
+     "v0.7.1",
+     "d58dbf0"
+    ],
+    "expect": 0
+   }
+  },
+  {
+   "id": "v071-no-pr-commits",
+   "display": "800 commits since v0.7.1",
+   "quoted_in": [
+    "UPSTREAM-COMPARISON.md"
+   ],
+   "check": {
+    "kind": "git",
+    "op": "commits",
+    "revs": [
+     "v0.7.1",
+     "d58dbf0"
+    ],
+    "expect": 800,
+    "exclude_glob": "refs/*/pr/*"
+   }
+  },
+  {
+   "id": "v071-pr-footprint",
+   "display": "113 of the 1,079 changed files",
+   "quoted_in": [
+    "UPSTREAM-COMPARISON.md"
+   ],
+   "check": {
+    "kind": "git",
+    "op": "paths",
+    "revs": [
+     "v0.7.1",
+     "d58dbf0"
+    ],
+    "field": "union",
+    "exclude_glob": "refs/*/pr/*",
+    "expect": 113
+   }
+  },
+  {
+   "id": "v071-no-pr-files",
+   "display": "989 changed files",
+   "quoted_in": [
+    "UPSTREAM-COMPARISON.md"
+   ],
+   "check": {
+    "kind": "git",
+    "op": "paths",
+    "revs": [
+     "v0.7.1",
+     "d58dbf0"
+    ],
+    "exclude_glob": "refs/*/pr/*",
+    "expect": 989
+   }
+  },
+  {
+   "id": "v072-behind",
+   "display": "3 commits past v0.7.1 that this history does not contain",
+   "quoted_in": [
+    "UPSTREAM-COMPARISON.md"
+   ],
+   "check": {
+    "kind": "git",
+    "op": "commits",
+    "revs": [
+     "d58dbf0",
+     "v0.7.2"
+    ],
+    "expect": 3
+   }
+  },
+  {
+   "id": "v072-commits",
+   "display": "3 commits",
+   "quoted_in": [
+    "UPSTREAM-COMPARISON.md"
+   ],
+   "check": {
+    "kind": "git",
+    "op": "commits",
+    "revs": [
+     "v0.7.1",
+     "v0.7.2"
+    ],
+    "expect": 3
+   }
+  },
+  {
+   "id": "v072-files",
+   "display": "26 files",
+   "quoted_in": [
+    "UPSTREAM-COMPARISON.md"
+   ],
+   "check": {
+    "kind": "git",
+    "op": "diffstat",
+    "revs": [
+     "v0.7.1",
+     "v0.7.2"
+    ],
+    "field": "files",
+    "expect": 26
+   }
+  },
+  {
+   "id": "refresh-commits",
+   "display": "19 commits",
+   "quoted_in": [
+    "UPSTREAM-COMPARISON.md"
+   ],
+   "check": {
+    "kind": "git",
+    "op": "commits",
+    "revs": [
+     "3288ba1",
+     "7cab9d8"
+    ],
+    "expect": 19
+   }
+  },
+  {
+   "id": "refresh-files",
+   "display": "86 files",
+   "quoted_in": [
+    "UPSTREAM-COMPARISON.md"
+   ],
+   "check": {
+    "kind": "git",
+    "op": "diffstat",
+    "revs": [
+     "3288ba1",
+     "7cab9d8"
+    ],
+    "field": "files",
+    "expect": 86
+   }
+  },
+  {
+   "id": "refresh-insertions",
+   "display": "7,247",
+   "quoted_in": [
+    "UPSTREAM-COMPARISON.md"
+   ],
+   "check": {
+    "kind": "git",
+    "op": "diffstat",
+    "revs": [
+     "3288ba1",
+     "7cab9d8"
+    ],
+    "field": "insertions",
+    "expect": 7247
+   }
+  },
+  {
+   "id": "refresh-deletions",
+   "display": "−115",
+   "quoted_in": [
+    "UPSTREAM-COMPARISON.md"
+   ],
+   "check": {
+    "kind": "git",
+    "op": "diffstat",
+    "revs": [
+     "3288ba1",
+     "7cab9d8"
+    ],
+    "field": "deletions",
+    "expect": 115
+   }
+  },
+  {
+   "id": "v072b-behind",
+   "display": "3 commits behind",
+   "quoted_in": [
+    "UPSTREAM-COMPARISON.md"
+   ],
+   "check": {
+    "kind": "git",
+    "op": "commits",
+    "revs": [
+     "067be84",
+     "v0.7.2"
+    ],
+    "expect": 3
+   }
+  },
+  {
+   "id": "v072b-commits",
+   "display": "813 commits ahead",
+   "quoted_in": [
+    "UPSTREAM-COMPARISON.md"
+   ],
+   "check": {
+    "kind": "git",
+    "op": "commits",
+    "revs": [
+     "v0.7.2",
+     "067be84"
+    ],
+    "expect": 813
+   }
+  },
+  {
+   "id": "v072b-files",
+   "display": "1,097 changed files",
+   "quoted_in": [
+    "UPSTREAM-COMPARISON.md"
+   ],
+   "check": {
+    "kind": "git",
+    "op": "diffstat",
+    "revs": [
+     "v0.7.2",
+     "067be84"
+    ],
+    "field": "files",
+    "expect": 1097
+   }
+  },
+  {
+   "id": "v072b-insertions",
+   "display": "+159,595",
+   "quoted_in": [
+    "UPSTREAM-COMPARISON.md"
+   ],
+   "check": {
+    "kind": "git",
+    "op": "diffstat",
+    "revs": [
+     "v0.7.2",
+     "067be84"
+    ],
+    "field": "insertions",
+    "expect": 159595
+   }
+  },
+  {
+   "id": "v072b-deletions",
+   "display": "−2,327",
+   "quoted_in": [
+    "UPSTREAM-COMPARISON.md"
+   ],
+   "check": {
+    "kind": "git",
+    "op": "diffstat",
+    "revs": [
+     "v0.7.2",
+     "067be84"
+    ],
+    "field": "deletions",
+    "expect": 2327
+   }
+  },
+  {
+   "id": "v072b-tracked",
+   "display": "1,227 tracked files",
+   "quoted_in": [
+    "UPSTREAM-COMPARISON.md"
+   ],
+   "check": {
+    "kind": "git",
+    "op": "treefiles",
+    "rev": "067be84",
+    "expect": 1227
+   }
+  },
+  {
+   "id": "v072b-upstream-tracked",
+   "display": "235 upstream",
+   "quoted_in": [
+    "UPSTREAM-COMPARISON.md"
+   ],
+   "check": {
+    "kind": "git",
+    "op": "treefiles",
+    "rev": "v0.7.2",
+    "expect": 235
+   }
+  },
+  {
+   "id": "v072b-requirements",
+   "display": "31 numbered requirements",
+   "quoted_in": [
+    "UPSTREAM-COMPARISON.md"
+   ],
+   "check": {
+    "kind": "git",
+    "op": "treefiles",
+    "rev": "067be84",
+    "path": "docs/development/requirements",
+    "match": "REQ-*.md",
+    "expect": 31
+   }
+  },
+  {
+   "id": "v072b-deleted",
+   "display": "1 path: kindi/apierr.py",
+   "quoted_in": [
+    "UPSTREAM-COMPARISON.md"
+   ],
+   "check": {
+    "kind": "git",
+    "op": "deleted",
+    "revs": [
+     "v0.7.2",
+     "067be84"
+    ],
+    "expect": 1
+   }
+  },
+  {
+   "id": "v071b-commits",
+   "display": "813 commits ahead of v0.7.1",
+   "quoted_in": [
+    "UPSTREAM-COMPARISON.md"
+   ],
+   "check": {
+    "kind": "git",
+    "op": "commits",
+    "revs": [
+     "v0.7.1",
+     "067be84"
+    ],
+    "expect": 813
+   }
+  },
+  {
+   "id": "v071b-files",
+   "display": "1,095 files",
+   "quoted_in": [
+    "UPSTREAM-COMPARISON.md"
+   ],
+   "check": {
+    "kind": "git",
+    "op": "diffstat",
+    "revs": [
+     "v0.7.1",
+     "067be84"
+    ],
+    "field": "files",
+    "expect": 1095
+   }
+  },
+  {
+   "id": "v071b-insertions",
+   "display": "+160,189",
+   "quoted_in": [
+    "UPSTREAM-COMPARISON.md"
+   ],
+   "check": {
+    "kind": "git",
+    "op": "diffstat",
+    "revs": [
+     "v0.7.1",
+     "067be84"
+    ],
+    "field": "insertions",
+    "expect": 160189
+   }
+  },
+  {
+   "id": "v071b-deletions",
+   "display": "−2,269",
+   "quoted_in": [
+    "UPSTREAM-COMPARISON.md"
+   ],
+   "check": {
+    "kind": "git",
+    "op": "diffstat",
+    "revs": [
+     "v0.7.1",
+     "067be84"
+    ],
+    "field": "deletions",
+    "expect": 2269
+   }
+  }
+ ]
 }

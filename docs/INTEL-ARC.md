@@ -461,6 +461,52 @@ of a decode token. Attention, norms, the GDN state update and the output head's 
 excluded, so a backend will be slower. It is not a model run, engine result or support claim, and
 M2 stays partial (Windows, OpenCL probe, no `libksycl.so`, no device selection in the engine).
 
+### M2 device-capability probe: the hypotheses' premises (2026-11-26)
+
+`kindi intel-caps [--device-name Arc] [--json]` records the capability fields the decode
+hypotheses rest on: the OpenCL C profile, the extension list, compute units and clocks,
+global memory, the per-allocation cap and local memory. It launches no kernel and allocates
+no device buffer, so it is read-only like `intel-info`. Its verdicts are premises, not results:
+the OpenCL C profile exposes no DPAS/XMX path (that work needs SYCL/ESIMD, roadmap row I1),
+and whether one 27B code buffer fits decides if the step must chunk codes on tensor boundaries.
+The live run corrects one premise in each direction: `cl_khr_fp16` and the Intel subgroup
+extensions (`cl_intel_subgroups` and friends) **are** advertised, so fp16 arithmetic and
+subgroup operations are candidates again â€” but an advertised extension is not working
+arithmetic. Before any norm, RoPE, or attention work claims fp16, an OpenCL kernel that
+computes in half (with the extension pragma enabled) must match a host reference element for
+element; before any design leans on subgroups, a kernel using sub-group shuffle or reduce must
+prove the reported sub-group size and the result against the same host check. Until those two kernel tests pass, fp16 and subgroups stay premises with the same status as the DPAS row.
+The probe also answers which hardware identity a run can claim: neither KHR identity extension
+delivers on this driver â€” the UUID query succeeds but writes only a stub, and the PCI bus id comes
+back empty â€” so the report records both as null and identifies the card by its (name, memory, driver)
+triple instead of guessing. No backend, model, engine or support claim; M2 stays partial.
+
+### M2 cold-tier gate probe (A3, 2026-11-26)
+
+`kindi intel-tier [--mib N] [--json]` asks whether the A770 can serve as the cold-expert
+store instead of NVMe: it allocates one expert-sized device buffer, writes a pattern once,
+times blocking device-to-host reads with byte-exact verification, and compares against a
+rough same-host disk baseline measured in-process. The gate clears only when host-visible VRAM reads beat that baseline by a clear multiple with the chunk fitting the per-allocation
+cap; otherwise wiring the tier is not built. The first live run missed against a warm page-cache
+baseline, and a re-check against the unbuffered `kindi io` disk rate on the same host still
+misses, so no tier is wired and A3 is closed as measured. Copies only: no kernel, model,
+engine, tier or support claim.
+
+### M2 Arc-aware placement estimate: `plan --device intel` (A6, 2026-11-26)
+
+`kindi --pack PACK --ctx N plan --device intel` sizes the dense placement (weights plus K/V
+at the requested context) against the caps-probed Arc memory instead of CUDA, with no CUDA
+needed on the host. The vram line names the probed card and says capacity estimate; the
+follow-up and verify lines say there is no runnable Arc command yet and point at `intel-step`
+as the probe path. MoE packs and `--portfolio` stay on the existing paths: the former still
+needs `--assume-vram-gib`, and the latter compares CUDA placements and refuses `--device
+intel`. No backend, engine, model or support claim; M2 stays partial.
+
+This also fixed a shadowing bug that predates the flag: the plan subparser declared its own
+`--ctx`, which overwrote a global `--ctx N` with None, so every plan silently ran at the
+configured default. The plan-level flag now leaves the global value alone, so the global and
+plan-level positions both reach the planner.
+
 ### The work list on a real pack (2026-11-25)
 
 `kindi intel-pack` now runs both paths on the same bytes: the per-shape four-row GEMV with its reduce

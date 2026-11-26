@@ -120,6 +120,37 @@ anything it holds is folded in here, and a stray one is now visible to
   examples, the way earlier rows were), or rewrite that branch before it is pushed or merged.
 - **When done, tell the agent:** which of the two, and the baseline count afterwards.
 
+## 3b. Put the installed C compiler on `PATH` for the CPU engine (Windows host)
+
+- **State:** resolved in code on 2026-11-24; the owner action is now optional tidying.
+- **What:** clang+LLVM 18.1.8 (with libomp) is installed under Program Files, but `clang` is not on
+  `PATH`. Either add its `bin` to `PATH`, or set `KINDI_CC` to the `clang.exe` and `KINDI_LLVM` to
+  the install root; the engine now also finds a standard LLVM install on its own.
+- **Why this was open:** `kindi/kcpu.c` is compiled at first use into a content-keyed cache
+  (`~/.cache/kindi/libkcpu-<key>.dll`). The engine only looked for the literal name `clang`, so
+  every live CPU-engine run failed with `kindi: could not run clang` and the CPU path looked
+  unavailable although the compiler was installed. `kindi/cpu.py:_find_cc` now resolves `KINDI_CC`,
+  then `PATH`, then `Program Files/clang+llvm-*` or `LLVM*` (newest first), and `kindi caps` uses the
+  same resolver.
+- **Measured after the fix on this host:** a library builds from the current `kcpu.c` in 6.3 s;
+  `KINDI_DEVICE=cpu kindi verify` is 4/4 token-exact on the 2B (24.6-29.6 tok/s) and on the 27B
+  (3.7 tok/s, 340 s load); `kindi info` reports `AVX=yes, AVX2=yes, FMA3=yes, F16C=yes`.
+- **Ran after the fix:** the live half of REQ-0028 A4 on the 2B pack (`kindi selftest`: `dialects agree`,
+  exit 0, 23.5 s).
+- **Still unrun here:** `kindi selftest` on the 27B pack (its two dialect requests pay the same 7-minute
+  load) and native-hardware CPU rows on other machines.
+
+## 3c. Decide four unbaselined history rows on `pr/07-intel-probe`
+
+- **State:** open; a maintainer decision, not a code change.
+- **What:** `python tools/check_secret_history.py` (its default range is `--all`, so it covers every ref) fails on
+  `tests/test_intel.py: local drive path +8 (baseline 4)`. The eight rows come from three 2026-11-22 commits on
+  `pr/07-intel-probe` (`b8d8b70`, `e7270c8`, `658a885`) that no other ref contains; this branch adds none
+  (`--range 0d3c474..HEAD` is clean).
+- **Why it is open:** either review those rows and re-record them with `--update-baseline` (endorsing them as
+  examples, the way earlier rows were), or rewrite that branch before it is pushed or merged.
+- **When done, tell the agent:** which of the two, and the baseline count afterwards.
+
 ## 4. Tests and runs on other hardware
 
 All of these need machines the owner controls; the agent can only write the
