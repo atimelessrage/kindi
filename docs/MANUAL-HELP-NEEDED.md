@@ -81,7 +81,7 @@ anything it holds is folded in here, and a stray one is now visible to
   unblocks all of them; right now each of those gates is stuck on "no reference".
 - **When done, tell the agent:** the binary path (or that `llama-server` is
   on PATH), and the version.
-- **Also open (2026-11-26 review): a llama.cpp reference file for the 2.5 27B GGUF.** `kindi verify
+- **Resolved 2026-11-26 for the 2.5 27B (was: also open).** The PrismML fork's win-cpu build generated the greedy reference on this host; `kindi/reference-2.5-27b.json` is tracked, `verify` routes 2.5 packs to it, and `KINDI_DEVICE=cpu kindi verify` is ALL PASS. No pinned `llama-server` was needed for this one (the fork writes the JSON `load_reference` accepts); the main ask above still stands for the Nanbeige/Gemma/Cascade/Dory/proxy gates. `kindi verify
   --reference FILE` can verify the 2.5 pack with no bundled reference, but nothing in the tree can
   produce that file (the bundled references are the old 27B's), so every 2.5 claim stays
   "load, generate, deterministic" rather than token-exact. Once a pinned `llama-server` exists:

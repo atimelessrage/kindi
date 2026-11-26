@@ -92,8 +92,16 @@ Status going in: the plain and `-mtp` 2.5 27B files both run on CPU (4.02 tok/s 
 **F1. Trunk byte-hash test: `-mtp` file vs base file (cheap, do now).**
 Size and tensor accounting already imply identical trunks (the `-mtp` file differs by exactly `blk.64` + 928 B of header/alignment), but no test asserts a byte hash. Gate: a tracked test comparing the trunk tensor bytes of the two catalog files; runs wherever the files are, skips cleanly where they are not. Half a day.
 
+
+
+**DONE 2026-11-26 (on main).** `tests/test_convert.py` hashes all 851 trunk tensor bytes base-vs-`-mtp` (byte-identical; skips cleanly where the files are absent).
+
 **F2. Exactness against another engine (needs the PrismML fork or Q2_0-capable llama.cpp).**
 `kindi verify` exits 2 for 2.5 by design (no reference here) and the `--reference` route works (self-reference 8/8, route check only). The tokens still have to come from outside: the PrismML fork, or stock llama.cpp at b11556+ where Q2_0 loads correctly. Owner/hardware-bound; coordinate with upstream issue 84 if that is where the two-variant support is being tracked. No Kindi code needed first.
+
+
+
+**DONE 2026-11-26 (on main).** The PrismML fork (prism-b12178-03ec600, win-cpu) generated the greedy reference outside Kindi; `kindi/reference-2.5-27b.json` is tracked, `verify.reference_for` routes 2.5 packs to it, and `KINDI_DEVICE=cpu kindi verify` is ALL PASS instead of exit 2. The stock-llama.cpp binary ask is closed for 2.5 (MANUAL-HELP-NEEDED.md section 3's other gates still need a pinned server).
 
 **F3. Acceptance-vs-position sweep with a k-policy and per-card presets.**
 Acceptance is one number (8.3-13.9%) on two prompts at k=4; presets (NVIDIA 3 drafts at min-p 0.1, M4 1 draft) are borrowed, not measured. Gate: the sweep parked road-map row 5 already names (512/8K/24K, two prompt families, predicts tok/s within 10%), then per-card k/min-p. Only scores once a verify kernel exists (CP1 miss stands).
@@ -105,7 +113,7 @@ Head-KV in prompt-cache checkpoints (the head needs no GDN state by construction
 Adapters touch trunk projections, the head stays unadapted, so acceptance should drop — unmeasured and undocumented. Gate: one acceptance run with a LoRA-loaded trunk vs without, recorded in `docs/MTP.md`, before any LoRA+MTP speed claim.
 
 **F6. Arc Phase B/C order (the only route to the P5 5 tok/s cell).**
-At 27B the token is ~130 blocking reads plus 48 layers of host numpy, not the GEMV stream (6.7 GB/token is ~28 ms at 240 GB/s once reads are gone). Order: K5+K6 on device (host time, no new read), then delta rule + attention per layer K7-K10 (the only change that removes reads), K4's remainder only inside that move, GEMV tuning last. No new premise; the artifact doc carries the numbers.
+At 27B the token is ~130 blocking reads plus 48 layers of host numpy, not the GEMV stream (6.7 GB/token is ~28 ms at 240 GB/s once reads are gone). Order (2.5 path first): K5+K6 on device **landed 2026-11-26: 876.3 -> 833.4 ms/step at 27B, same tokens (claim `arc-a770-k5k6-20261126`)**, then delta rule + attention per layer K7-K10 (the only change that removes reads; the measured framing is -100 ms-class, not a fixed percent), K4's remainder only inside that move, GEMV tuning last. No new premise; the artifact doc carries the numbers.
 
 **F7. Old-card (K420/K1200/GTX 1080) T-row verify kernels.**
 CP1/CP3/C2 closed the AVX2 CPU path; the CUDA-core T-row verify for cards without tensor cores was never measured. Gate-only until a card is available.
