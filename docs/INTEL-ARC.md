@@ -388,6 +388,17 @@ the OpenCL C profile exposes no DPAS/XMX path (that work needs SYCL/ESIMD, roadm
 and whether one 27B code buffer fits decides if the step must chunk codes on tensor boundaries.
 No backend, model, engine or support claim; M2 stays partial.
 
+### M2 cold-tier gate probe (A3, 2026-11-26)
+
+`kindi intel-tier [--mib N] [--json]` asks whether the A770 can serve as the cold-expert
+store instead of NVMe: it allocates one expert-sized device buffer, writes a pattern once,
+times blocking device-to-host reads with byte-exact verification, and compares against a
+rough same-host disk baseline measured in-process. The gate clears only when host-visible
+VRAM reads beat that baseline by a clear multiple with the chunk fitting the per-allocation
+cap; otherwise wiring the tier is not built. The first live run does not clear the gate
+against a warm page-cache baseline, so A3 stays a measured NO-GO pending a re-check against
+the unbuffered `kindi io` rate. Copies only: no kernel, model, engine, tier or support claim.
+
 ### M2 ternary GEMM in the engine's q8 shape (2026-11-24)
 
 `kindi intel-gemm` runs the arithmetic the engine's prompt path does, at the CUDA kernels' tile,

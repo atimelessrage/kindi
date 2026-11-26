@@ -535,6 +535,20 @@ def cmd_intel_caps(cfg, a):
     return 0 if report["result"] == "pass" else 1
 
 
+def cmd_intel_tier(cfg, a):
+    """Cold-tier gate probe: device-to-host copy rate vs a disk baseline."""
+    from . import intel_tier
+
+    report = intel_tier.run_probe(a.mib, repeats=a.repeats, loader=a.loader,
+                                  device=a.device, device_name=a.device_name,
+                                  disk_dir=a.disk_dir)
+    if a.json:
+        print(intel_tier.dumps(report))
+    else:
+        print(intel_tier.render(report))
+    return 0 if report["result"] == "pass" else 1
+
+
 def cmd_intel_gemm(cfg, a):
     """Ternary GEMM in the engine's q8 shape on an Intel GPU; no backend or support claim."""
     from . import intel_gemm
@@ -858,6 +872,17 @@ def _build_parser():
                         "the driver's device order is not stable")
     s.add_argument("--loader", default=None, help="OpenCL loader name/path (default: the host loader)")
     s.add_argument("--json", action="store_true", help="print the whole report as JSON")
+    s = sub.add_parser("intel-tier", help="cold-tier gate: device-to-host copy rate vs a disk baseline (no model or backend)")
+    s.add_argument("--mib", type=int, default=64, help="copy chunk in MiB (default 64, 1-1024)")
+    s.add_argument("--repeats", type=int, default=5, help="timed copies per side (default 5, max 20)")
+    s.add_argument("--device", type=int, default=0, help="Intel OpenCL GPU index (default 0)")
+    s.add_argument("--device-name", default=None, metavar="SUBSTR",
+                   help="pick the GPU whose name contains SUBSTR (e.g. Arc) instead of --device; "
+                        "the driver's device order is not stable")
+    s.add_argument("--loader", default=None, help="OpenCL loader name/path (default: the host loader)")
+    s.add_argument("--disk-dir", default=None, help="where to write the disk-baseline temp file "
+                   "(default: the system temp dir; the path is never recorded)")
+    s.add_argument("--json", action="store_true", help="print the whole report as JSON")
     s = sub.add_parser("intel-gemm", help="ternary GEMM in the engine's q8 shape on an Intel GPU (no backend)")
     s.add_argument("--rows", type=int, default=128, help="matrix rows, a multiple of 128 (default 128)")
     s.add_argument("--tokens", type=int, default=128,
@@ -998,6 +1023,7 @@ _COMMANDS = {
     "intel-smoke": cmd_intel_smoke,
     "intel-cl": cmd_intel_cl,
     "intel-caps": cmd_intel_caps,
+    "intel-tier": cmd_intel_tier,
     "intel-gemm": cmd_intel_gemm,
     "intel-sycl": cmd_intel_sycl,
     "intel-ternary": cmd_intel_ternary,
