@@ -1,0 +1,164 @@
+{
+ "gate": "arc-a770-k5k6-20261126",
+ "title": "K5/K6 on the Arc at 27B: ssm gates + conv1d on the device, token time -4.9%",
+ "measured": "2026-11-26",
+ "commit": "b4c9824",
+ "command": "python -m kindi intel-run --pack ~/.kindi/packs/bonsai-2.5-27b --device-name Arc --prompt \"The first sixteen prime numbers are 2, 3, 5,\" --tokens 16 --json run-gates.json (plus KINDI_INTEL_GATES=0 run-fallback.json and run-gates-repeat.json); python -m kindi intel-step --pack ~/.kindi/packs/bonsai-2b --device-name Arc --steps 2 --json step-2b-gates.json (plus fallback)",
+ "notes": "The concat4 group read [cs|gb|gg|zv] replaces [xn|qkv|gate] at the same read count and fewer bytes; the two kernels cost +2 enqueues per GDN layer. The -4.9% is the greedy 16-token A/B at 27B; exactness is token identity there and the 2B oracle pair (2/2, dlogit at the pre-existing level).",
+ "evidence": [
+  "docs/benchmarks/2026-11-26-i7-8086k-arc-a770-bonsai25-27b-k5k6/run-fallback.json",
+  "docs/benchmarks/2026-11-26-i7-8086k-arc-a770-bonsai25-27b-k5k6/run-gates.json",
+  "docs/benchmarks/2026-11-26-i7-8086k-arc-a770-bonsai25-27b-k5k6/run-gates-repeat.json",
+  "docs/benchmarks/2026-11-26-i7-8086k-arc-a770-bonsai25-27b-k5k6/step-2b-fallback.json",
+  "docs/benchmarks/2026-11-26-i7-8086k-arc-a770-bonsai25-27b-k5k6/step-2b-gates.json",
+  "docs/benchmarks/2026-11-26-i7-8086k-arc-a770-bonsai25-27b-k5k6/README.md"
+ ],
+ "numbers": [
+  {
+   "id": "fallback-ms",
+   "display": "876.271",
+   "quoted_in": [
+    "docs/benchmarks/2026-11-26-i7-8086k-arc-a770-bonsai25-27b-k5k6/README.md"
+   ],
+   "check": {
+    "kind": "json",
+    "file": "docs/benchmarks/2026-11-26-i7-8086k-arc-a770-bonsai25-27b-k5k6/run-fallback.json",
+    "pointer": "/ms_per_step",
+    "expect": 876.271
+   }
+  },
+  {
+   "id": "gates-ms",
+   "display": "833.134",
+   "quoted_in": [
+    "docs/benchmarks/2026-11-26-i7-8086k-arc-a770-bonsai25-27b-k5k6/README.md"
+   ],
+   "check": {
+    "kind": "json",
+    "file": "docs/benchmarks/2026-11-26-i7-8086k-arc-a770-bonsai25-27b-k5k6/run-gates.json",
+    "pointer": "/ms_per_step",
+    "expect": 833.134
+   }
+  },
+  {
+   "id": "repeat-ms",
+   "display": "833.644",
+   "quoted_in": [
+    "docs/benchmarks/2026-11-26-i7-8086k-arc-a770-bonsai25-27b-k5k6/README.md"
+   ],
+   "check": {
+    "kind": "json",
+    "file": "docs/benchmarks/2026-11-26-i7-8086k-arc-a770-bonsai25-27b-k5k6/run-gates-repeat.json",
+    "pointer": "/ms_per_step",
+    "expect": 833.644
+   }
+  },
+  {
+   "id": "delta-ratio",
+   "display": "-4.9%",
+   "quoted_in": [
+    "docs/benchmarks/2026-11-26-i7-8086k-arc-a770-bonsai25-27b-k5k6/README.md"
+   ],
+   "check": {
+    "kind": "ratio",
+    "a": {
+     "file": "docs/benchmarks/2026-11-26-i7-8086k-arc-a770-bonsai25-27b-k5k6/run-gates.json",
+     "pointer": "/ms_per_step"
+    },
+    "b": {
+     "file": "docs/benchmarks/2026-11-26-i7-8086k-arc-a770-bonsai25-27b-k5k6/run-fallback.json",
+     "pointer": "/ms_per_step"
+    },
+    "expect": 0.9507720785008291
+   }
+  },
+  {
+   "id": "delta-ms",
+   "display": "-43.1 ms/step",
+   "quoted_in": [
+    "docs/benchmarks/2026-11-26-i7-8086k-arc-a770-bonsai25-27b-k5k6/README.md"
+   ],
+   "check": {
+    "kind": "text",
+    "file": "docs/benchmarks/2026-11-26-i7-8086k-arc-a770-bonsai25-27b-k5k6/README.md",
+    "needle": "-43.1 ms/step"
+   }
+  },
+  {
+   "id": "enqueues-gates",
+   "display": "1462.0",
+   "quoted_in": [
+    "docs/benchmarks/2026-11-26-i7-8086k-arc-a770-bonsai25-27b-k5k6/README.md"
+   ],
+   "check": {
+    "kind": "json",
+    "file": "docs/benchmarks/2026-11-26-i7-8086k-arc-a770-bonsai25-27b-k5k6/run-gates.json",
+    "pointer": "/enqueues_per_step",
+    "expect": 1462.0
+   }
+  },
+  {
+   "id": "enqueues-fallback",
+   "display": "1366.0",
+   "quoted_in": [
+    "docs/benchmarks/2026-11-26-i7-8086k-arc-a770-bonsai25-27b-k5k6/README.md"
+   ],
+   "check": {
+    "kind": "json",
+    "file": "docs/benchmarks/2026-11-26-i7-8086k-arc-a770-bonsai25-27b-k5k6/run-fallback.json",
+    "pointer": "/enqueues_per_step",
+    "expect": 1366.0
+   }
+  },
+  {
+   "id": "tokens-identical",
+   "display": "identical 16-token sequence",
+   "quoted_in": [
+    "docs/benchmarks/2026-11-26-i7-8086k-arc-a770-bonsai25-27b-k5k6/README.md"
+   ],
+   "check": {
+    "kind": "text",
+    "file": "docs/benchmarks/2026-11-26-i7-8086k-arc-a770-bonsai25-27b-k5k6/README.md",
+    "needle": "identical 16-token sequence"
+   }
+  },
+  {
+   "id": "exact-2b",
+   "display": "2/2 match",
+   "quoted_in": [
+    "docs/benchmarks/2026-11-26-i7-8086k-arc-a770-bonsai25-27b-k5k6/README.md"
+   ],
+   "check": {
+    "kind": "text",
+    "file": "docs/benchmarks/2026-11-26-i7-8086k-arc-a770-bonsai25-27b-k5k6/README.md",
+    "needle": "2/2 match"
+   }
+  },
+  {
+   "id": "dlogit-2b",
+   "display": "9.42e-05",
+   "quoted_in": [
+    "docs/benchmarks/2026-11-26-i7-8086k-arc-a770-bonsai25-27b-k5k6/README.md"
+   ],
+   "check": {
+    "kind": "json",
+    "file": "docs/benchmarks/2026-11-26-i7-8086k-arc-a770-bonsai25-27b-k5k6/step-2b-gates.json",
+    "pointer": "/steps/0/max_abs_diff",
+    "expect": 9.417533874511719e-05
+   }
+  },
+  {
+   "id": "ms-2b",
+   "display": "152.478",
+   "quoted_in": [
+    "docs/benchmarks/2026-11-26-i7-8086k-arc-a770-bonsai25-27b-k5k6/README.md"
+   ],
+   "check": {
+    "kind": "json",
+    "file": "docs/benchmarks/2026-11-26-i7-8086k-arc-a770-bonsai25-27b-k5k6/step-2b-gates.json",
+    "pointer": "/ms_per_step",
+    "expect": 152.478
+   }
+  }
+ ]
+}
