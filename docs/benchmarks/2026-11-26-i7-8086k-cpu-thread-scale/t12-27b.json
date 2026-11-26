@@ -1,0 +1,13 @@
+{
+  "threads_requested": 12,
+  "threads_engine": 12,
+  "isa": "avx2-fma-f16c",
+  "ctx": 2048,
+  "load_s": 59.6,
+  "read_tokens": 256,
+  "read_pos0": 108,
+  "read_tok_s": 2.39,
+  "gen_tokens": 10,
+  "gen_pos0": 364,
+  "gen_tok_s": 2.26
+}

@@ -418,6 +418,33 @@ startup cost and another source of variance; 10/12 must remain bounded. A user w
 workload can set `OMP_NUM_THREADS=8`. Raw probe logs are in `bench-logs/thread-sweep-20261110/`
 (untracked).
 
+### Thread-count sweep: 1–12 threads on 2B and 27B (2026-11-26)
+
+Brainstorm C3 closed the low end the 2026-11-10 sweep never measured (it stopped at 6) and
+adds the 27B: one fresh process per setting, `OMP_NUM_THREADS` 1/2/3/4/6/8/12, 2B by full
+`kindi bench --split-at none` (ctx 24576, decode at position 100) and 27B by a lean harness
+(ctx 2048, 256-token feed plus 10 decode steps; a full bench per setting would take hours).
+
+| threads | 2B decode@100 | 27B decode |
+|---|---:|---:|
+| 1 | 10.6 | 0.73 |
+| 2 | 19.3 | 1.49 |
+| 3 | 23.9 | 1.99 |
+| 4 | 29.9 | 2.13 |
+| 6 | 32.5 | 2.46 |
+| 8 | 39.8 | 2.95 |
+| 12 | 29.7 | 2.26 |
+
+Peak at 8 threads on both models: 39.8 tok/s is 1.22x the 6-thread 32.5 tok/s on 2B, and
+2.95 tok/s is 1.20x the 6-thread 2.46 tok/s on 27B. Twelve threads regresses below 6 on
+both (29.7 and 2.26 tok/s: 0.75x and 0.77x of the 8-thread rates). So two SMT pairs help
+on this build while full doubling hurts — the opposite of the 2026-11-10 native finding,
+where 8 lost; the engine has changed since, and this sweep is one run per setting (two for
+2B at 6/8), so 8 stays an explicit `OMP_NUM_THREADS=8` opt-in, not the default, pending a
+median-of-runs re-check. Full tables, prompt-read rates, method and the backlog re-aim:
+[benchmark page](benchmarks/2026-11-26-i7-8086k-cpu-thread-scale/), claim
+`cpu-thread-scale-20261126`.
+
 ## Work packages
 
 ### P0 — detect the CPU before downloading or compiling

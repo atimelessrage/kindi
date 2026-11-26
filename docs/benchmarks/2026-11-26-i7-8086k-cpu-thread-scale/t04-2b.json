@@ -1,0 +1,58 @@
+{
+  "cpu_layers": null,
+  "ctx": 24576,
+  "ctx_reduced": false,
+  "ctx_requested": 24576,
+  "device": "cpu",
+  "gen_tok_s": {
+    "exact:100": 29.9,
+    "exact:16000": 9.4,
+    "exact:2000": 20.9,
+    "exact:24000": 6.8,
+    "exact:8000": 13.4
+  },
+  "model": "Ternary-Bonsai-2-2B",
+  "pack": "C:\\Users\\ICH\\.kindi\\packs\\bonsai-2b",
+  "read_tok_s": 44.6,
+  "runtime": {
+    "chunk": null,
+    "chunk_requested": null,
+    "ctx_active": 24576,
+    "ctx_requested": 24576,
+    "engine": "Engine",
+    "head": "exact",
+    "head_requested": "exact",
+    "hp": false,
+    "kv_cache": null,
+    "loaded": true,
+    "pack_id": null,
+    "spec": {
+      "drafter": null,
+      "enabled": false,
+      "head": null,
+      "head_sha256": null,
+      "last": null,
+      "method": null,
+      "reason": "this engine has no speculative path",
+      "requested": "0"
+    },
+    "tensor_cores": false,
+    "threads": 4,
+    "variant": null,
+    "vram_budget_mb": 0,
+    "vram_reserve_mb": 512
+  },
+  "spec": {
+    "acceptance_ratio": null,
+    "accepted": null,
+    "drafted": null,
+    "head": null,
+    "head_sha256": null,
+    "k": null,
+    "mode": null,
+    "requested": "0"
+  },
+  "tandem": "off",
+  "vram_budget_mib": null,
+  "vram_reserve_mib": 512
+}
