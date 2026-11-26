@@ -87,6 +87,16 @@ Three families, three dialects of "stored block → logical layer"; they will dr
 
 ## 4. Bonsai 2.5 27B + MTP head follow-ups (2026-11-26: both files run, nothing drafts)
 
+**Sprint focus, filed 2026-11-26 (2.5 path first).** Three goals; everything else is phase 2+:
+
+| goal | scope this sprint |
+|---|---|
+| MTP drafting core | F3 acceptance-vs-position sweep design, then the CP1 GPU batched-verify design; no server wiring (F4) until F3 shows a win |
+| Arc Phase B | K7-K10 (delta rule + attention, the only read-remover; the measured framing is -100 ms-class) then K11 argmax, then re-measure against the P5 5 tok/s cell |
+| Owner unblock, narrowed | Linux A770 host for SYCL/M2 only; the llama-server ask no longer gates the 2.5 path (reference tracked, CPU verify ALL PASS, claim `cpu-bonsai25-27b-verify-20261126`) |
+
+Corrections to the proposed prioritization: F2 is resolved for 2.5 (reference `kindi/reference-2.5-27b.json`, `verify` routes to it, ALL PASS 4/4), so the owner binary only gates the non-2.5 references; decode sits at 833 ms/step (~1.2 tok/s) post-K5/K6 - the 779 ms figure is the teacher-forced step, not decode. Phase 2+ (Dory engine, adaptive looping, CP3 on AVX2, old-card T-row kernels) consumes no capacity until the three goals deliver.
+
 Status going in: the plain and `-mtp` 2.5 27B files both run on CPU (4.02 tok/s best) and on one Arc A770 (4/4 teacher-forced vs the CPU engine, 1.3 tok/s plain, ~1.1 tok/s `-mtp` file as base model); the head forward runs on CPU (`kindi/mtp_cpu.py`, 8.3-13.9% acceptance) but spec decode is a measured NO-GO (CP1 0.51x, C2 batch loses, CP3 byte-lane loses, C7 SDE done). What is left is verification debt and wiring that only pays once drafting pays.
 
 **F1. Trunk byte-hash test: `-mtp` file vs base file (cheap, do now).**
