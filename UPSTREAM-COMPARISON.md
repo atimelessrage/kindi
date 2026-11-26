@@ -139,7 +139,20 @@ at `60a039b` unless a table says otherwise.
 
 ## What changed since the last report update
 
-The last report update was `b04cca8`, which still used `60a039b` for its counts. Since `60a039b`, the committed tree has **7 commits, 161 files, +19,341/−917** and **63 more tracked files**:
+**2026-11-26 (this update).** The report itself moved: it is now `UPSTREAM-COMPARISON.md` (it was
+`CURRENT-VS-KINDI-0.7.md`) so that it sits beside the README, the primary baseline moved from `d58dbf0` against
+`v0.7.1` to `067be84` against `v0.7.2`, and its headline counts are now `git` claims (`v072b-*` in
+`docs/claims/upstream-delta.json`), so this page cannot silently drift from the tags again. The tree gained two
+things since the 2026-11-25 read: the **Dory 1.0 4B intake** (`kindi/dory.py` recognizes the architecture,
+`kindi loop-info FILE.gguf --loops K` plans the virtual layer order for k=1..4, `kindi convert` refuses the file
+with its family and reason, `docs/DORY.md` pins the reference semantics; there is **no Dory engine**, so it is
+an unverified row in §4.3, not a support claim), and the requirement-history refresh that recorded the round
+against the requirement docs. Five fork-PR branches also left the fork because upstream took their content by
+hand (§3a).
+
+**The 2026-11-19 record (at `b04cca8`).** That update still used
+`60a039b` for its counts. Since `60a039b`, the committed tree had **7 commits, 161 files, +19,341/−917** and
+**63 more tracked files**:
 
 | commit | change |
 |---|---|
@@ -557,7 +570,7 @@ is mode A speculation at an explicit k=4, and it is no longer the default (mode 
 | FP8 E4M3 K/V (`KINDI_KV=fp8`) | KLD **2.48e-06** (2K) / **2.80e-06** (8K), ~9–14x q8_0, verify 3/4, same cache size as q8_0 (8.5 bits/value) | experimental opt-in, never a default | a lossless 8-bit format; keep it off otherwise |
 | Recursive GBNF (`KINDI_GBNF_MAX_DEPTH`) | opt-in and bounded: llama.cpp's `json.gbnf` reaches array nesting 2 inside the 20,000-state cap, and depth 7 is 398,268 states; `json_schema` is the unbounded path | exact expansion is what keeps the accepted language honest (the old rule cache was 20x smaller by widening it) | shared states or a token-class mask (REQ-0027) |
 
-### 4.2 Missing vs official 0.6.1
+### 4.2 Missing vs official 0.6.1 (that baseline; the 0.7.x additions are in §0)
 
 | item | official release | here | consequence / closure |
 |---|---|---|---|
@@ -578,6 +591,7 @@ is mode A speculation at an explicit k=4, and it is no longer the default (mode 
 | 5 | Structured output on the non-dense families (Gemma 4, Lightning, Nanbeige) | all four families pass the CPU end-to-end gate, but only the dense 2B has had the GPU grammar gate; Lightning's GPU verify/bench gate is closed (5 exact + 7 ties, 0 fail; read 788.3–821.3, write 165.96–167.41 tok/s at ctx 8192; `docs/benchmarks/2026-11-16-i7-8086k-rtx4060ti-lightning-30b/RESULTS.md`) | the same grammar gate that closed for the dense 2B, on each family's GPU path |
 | 6 | `install.ps1` complete install | a real run on 2026-11-17 covered PC checks, rootfs download with a SHA256SUMS match, `wsl --import`, systemd, the GPU check and the Start-menu/uninstall entries (94 s); Docker integration, the model download and a served request were skipped | a clean box with Docker; then `/health` and one chat completion |
 | 7 | `kindi autotune` two-card and MoE candidates | one card and no Lightning pack; `tp-2-*` and `dcache-*` are unit-tested only | a second card and a Lightning pack; a placement-changing winner still needs `kindi verify` |
+| 8 | Dory 1.0 4B (looped normalized-GPT, the fork's newest intake) | `kindi/dory.py` and `tests/test_dory.py` cover metadata, the virtual layer plan and the refusal; there is no converter, nGPT sublayer, looped engine, pack or catalog row, and the K-quant reference forward has not been run, let alone 4/4 k=1 exactness | an engine, then `kindi verify` on the released pack at k=1-4 (`docs/DORY.md` is the acceptance contract) |
 | 8 | Five legacy cards, Arc A770, Intel iGPU | no physical cards (the A770 is in transit); iGPU G1+ needs an 11th-gen+ iGPU and oneAPI | MANUAL-HELP §4 |
 | 9 | AVX-512 / AMX CPU kernels | no host can compile or verify; the 2026-11-09 draft stays archived and `kindi caps` reports the flags only | an AVX-512 host, then kernels and tests |
 | 10 | Calibration's `>=20 s` startup clause | NVIDIA tuning is 0.2 s; the clause needs HIP | a HIP rig |
