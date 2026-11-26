@@ -70,7 +70,7 @@ Each key can also be set from the environment as `KINDI_<KEY>` (for example `KIN
 | `lookup` | int | `5` | Nanbeige: prompt-lookup drafting, up to this many tokens per check (0: off) |
 | `mtp_head` | string | (empty) | Nanbeige: an MTP head file, a second draft source (empty: none) |
 | `kv_cache` | string | `auto` | Nanbeige: the K/V cache, auto, f16 or q8_0 (auto: f16 when it fits, else q8_0) |
-| `reasoning_effort` | string | (empty) | 27B template: xhigh \| high \| medium \| low (empty: the template default, xhigh; low and high render the xhigh instruction) |
+| `reasoning_effort` | string | (empty) | 27B template: xhigh \| medium \| low (empty: the template default, xhigh) |
 
 ### generation defaults (a request's own values win)
 
@@ -123,7 +123,7 @@ direct sites.
 | `KINDI_CKPT_VRAM` | `0` | `kindi/spec.py:592` |
 | `KINDI_CONFIG` | (unset) | `kindi/config.py:128` (+1 more) |
 | `KINDI_CPU_CACHE` | (unset) | `kindi/cpu.py:253` (+7 more) |
-| `KINDI_CPU_ISA` | (empty) or `auto` | `kindi/__main__.py:584` (+1 more) |
+| `KINDI_CPU_ISA` | (empty) or `auto` | `kindi/__main__.py:602` (+1 more) |
 | `KINDI_CUDA_ARCH` | `sm_86` | `kindi/dsv41.py:49` |
 | `KINDI_D1` | `1` or `0` | `kindi/spec.py:750` (+1 more) |
 | `KINDI_DATA` | `/data` | `kindi/container.py:243` |
@@ -182,7 +182,7 @@ direct sites.
 | `KINDI_G4_PAD` | `1` | `kindi/gemma4.py:611` |
 | `KINDI_G4_PARK_MAX` | `4` | `kindi/gemma4_cache.py:33` |
 | `KINDI_G4_PLE_HOST` | `auto` | `kindi/gemma4.py:493` |
-| `KINDI_G4_PREFILL_BATCH` | `512` | `kindi/server.py:762` |
+| `KINDI_G4_PREFILL_BATCH` | `512` | `kindi/server.py:773` |
 | `KINDI_G4_PROMPT_CACHE` | `1` | `kindi/gemma4_cache.py:31` |
 | `KINDI_G4_Q5_DP4A` | `1` | `kindi/gemma4.py:85` |
 | `KINDI_G4_RESERVE_MB` | `1024` | `kindi/gemma4.py:555` |

@@ -140,6 +140,10 @@ def convert(gguf_path, out_dir, log=print):
     loop_reason = looped_refusal(g)
     if loop_reason:
         raise SystemExit("kindi convert: " + loop_reason)
+    from .dory import refusal as dory_refusal
+    dory_reason = dory_refusal(g)
+    if dory_reason:
+        raise SystemExit("kindi convert: " + dory_reason)
     from .moe_compat import unsupported_reason
     if arch == "gemma4":
         from .gemma4 import inspect_model

@@ -551,7 +551,25 @@ def cmd_loop_info(cfg, a):
         raise SystemExit("kindi loop-info: " + changed)
     report = looped.layout(g)
     if report is None:
-        raise SystemExit("kindi loop-info: %s is not a recognized looped GGUF (REQ-0031)" % a.gguf)
+        from . import dory
+
+        changed = dory.mismatch(g)
+        if changed:
+            raise SystemExit("kindi loop-info: " + changed)
+        spec = dory.spec_from_gguf(g)
+        if spec is None:
+            raise SystemExit("kindi loop-info: %s is not a recognized looped GGUF (REQ-0031)" % a.gguf)
+        try:
+            loops = spec.loops if a.loops is None else a.loops
+            plan = dory.plan(spec, loops)
+        except ValueError as e:
+            raise SystemExit("kindi loop-info: %s" % e) from None
+        if a.json:
+            print(json.dumps(dory.report_dict(spec, loops), indent=2, sort_keys=True))
+        else:
+            for line in dory.render(spec, loops):
+                print(line)
+        return 0 if len(plan) == dory.spec_virtual_layers(spec, loops) else 1
     if a.json:
         print(json.dumps(looped.report_dict(report), indent=2, sort_keys=True))
     else:
@@ -876,6 +894,8 @@ def _build_parser():
     s = sub.add_parser("loop-info", help="inspect a looped-transformer GGUF map (no tensor data loaded)")
     s.add_argument("gguf")
     s.add_argument("--json", action="store_true", help="print the whole report as JSON")
+    s.add_argument("--loops", type=int, default=None,
+                   help="Dory: plan this loop count (1-4, default: the file's dory.num_loops)")
     s = sub.add_parser("io", help="measure this host's memory-tier rates: RAM copy, disk read, PCIe copies")
     s.add_argument("--mib", type=int, default=128, help="buffer/file size per probe in MiB (default 128)")
     s.add_argument("--disk-dir", default=None, help="where to create the temporary disk-probe file (default: the system temp dir)")
