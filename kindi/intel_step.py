@@ -7,13 +7,16 @@ loop sequences them into a layer.  This probe is that loop.
 
 What runs where, per layer (2B geometry: 24 layers, every 4th attention, the rest GDN):
 
-- **Device:** K1's `rms_sum` + `fold_sign` (residual add, RMS, signed FWHT), and `pack_gemv4` for every
-  ternary matrix (qkv+gate, ssm_out, ffn gate/up/down, q/k/v/o, head).  One enqueue per kernel, one
-  blocking read per matrix; the residual stream itself stays on the host (uploads are 2 KB, the
-  `h += y` adds are host numpy), so every enqueue is counted and timed.
-- **Host (numpy, fp32, mirroring `kcpu.c`):** the GDN gates (beta/alpha), conv + silu, the per-head L2
-  norms and the delta rule, the gate+permute, FFN `silu(g)*u`, attention norms/RoPE/KV/softmax/gated V,
-  and the argmax.  The GDN `M`/`conv` state and the K/V cache are host arrays, reset per run.
+- **Device:** K1's `rms_sum` + `fold_sign` (residual add, RMS, signed FWHT), `pack_gemv4` for every
+  ternary matrix (qkv+gate, ssm_out, ffn gate/up/down, q/k/v/o, head), and (K5/K6) the GDN gates
+  (`ssm_gates`: beta/alpha f32 matvecs plus sigmoid/softplus on the resident folded input) and the
+  depthwise conv + silu (`conv1d_silu`, state on the device).  One enqueue per kernel, one blocking
+  read per GEMV group; the residual stream itself stays on the host (uploads are 2 KB, the `h += y`
+  adds are host numpy), so every enqueue is counted and timed.
+- **Host (numpy, fp32, mirroring `kcpu.c`):** the per-head L2 norms and the delta rule, the
+  gate+permute, FFN `silu(g)*u`, attention norms/RoPE/KV/softmax/gated V, and the argmax.  The GDN
+  `M` state and the K/V cache are host arrays, reset per run; the conv state lives on the device.
+  `KINDI_INTEL_GATES=0` keeps the old host gates/conv path for A/B measurement.
 
 The oracle is `kindi.cpu.Engine` decode on the same pack: the Arc token's argmax and logits are compared
 against the CPU's at each of a few positions, with teacher forcing (both sides see the CPU's token), so a
@@ -102,6 +105,68 @@ __kernel void silu_mul(__global const float *g, __global const float *u, __globa
 }
 """
 
+GATES_SOURCE = """
+#pragma OPENCL FP_CONTRACT OFF
+/* K5 (ssm_gates) + K6 (conv1d_silu): the GDN gates and depthwise conv on the device.
+///
+/// The folded input xn and the qkv GEMV output are already resident when these launch, and the
+/// gate/conv weights are uploaded once per layer, so neither kernel adds a read: their outputs
+/// (gb, gg, cs) ride the one group read that replaces the old [xn|qkv|gate] read.  FP_CONTRACT is
+/// off so the mult/add order is fixed: the conv accumulation is bit-identical to the numpy line,
+/// the gate dots reduce sequentially (agreeing with the host BLAS dot to ~1e-7), and only
+/// exp/log1p may differ from the host by a ulp, which the token-exact step comparison absorbs. */
+__kernel void ssm_gates(__global const float *xn,
+                        __global const float *w,
+                        __global const float *dt,
+                        __global const float *sa,
+                        __global float *gb,
+                        __global float *gg,
+                        uint D, uint NV) {
+    uint r = get_global_id(0);
+    if (r >= NV) return;
+    __global const float *wb = w + (size_t)r * D;
+    __global const float *wa = w + ((size_t)NV + r) * D;
+    float sb = 0.0f, sadd = 0.0f;
+    for (uint i = 0; i < D; i++) { sb += wb[i] * xn[i]; sadd += wa[i] * xn[i]; }
+    gb[r] = 1.0f / (1.0f + exp(-sb));
+    float av = sadd + dt[r];
+    float sp = av > 20.0f ? av : log1p(exp(fmin(av, 20.0f)));
+    gg[r] = sp * sa[r];
+}
+
+__kernel void conv1d_silu(__global const float *x,
+                          __global const float *w,
+                          __global float *state,
+                          __global float *o,
+                          uint CC, uint base) {
+    uint i = get_global_id(0);
+    if (i >= CC) return;
+    size_t s = (size_t)base + i;
+    float s0 = state[s], s1 = state[s + CC], s2 = state[s + 2u * CC];
+    float xv = x[i];
+    float t0 = s0 * w[4 * i], t1 = s1 * w[4 * i + 1];
+    float t2 = s2 * w[4 * i + 2], t3 = xv * w[4 * i + 3];
+    float y = t0 + t1;
+    y += t2;
+    y += t3;
+    state[s] = s1;
+    state[s + CC] = s2;
+    state[s + 2u * CC] = xv;
+    o[i] = y / (1.0f + exp(-y));
+}
+
+/* Four-input concat for the gates group read: [cs | gb | gg | zv], read once. */
+__kernel void concat4(__global const float *a, __global const float *b,
+                      __global const float *c, __global const float *d,
+                      __global float *o, uint na, uint nb, uint nc, uint nd) {
+    uint i = get_global_id(0);
+    if (i < na) { o[i] = a[i]; }
+    if (i < nb) { o[na + i] = b[i]; }
+    if (i < nc) { o[na + nb + i] = c[i]; }
+    if (i < nd) { o[na + nb + nc + i] = d[i]; }
+}
+"""
+
 
 class _Device(object):
     """The OpenCL plumbing shared by the kernels: two programs, counted enqueues."""
@@ -153,6 +218,10 @@ class _Device(object):
         concat_program = self._build(CONCAT_SOURCE, "concat3")
         self.concat = self._kernel(concat_program, b"concat3")
         self.silu_mul = self._kernel(concat_program, b"silu_mul")
+        gates_program = self._build(GATES_SOURCE, "ssm_gates")
+        self.gates = self._kernel(gates_program, b"ssm_gates")
+        self.conv1d = self._kernel(gates_program, b"conv1d_silu")
+        self.concat4 = self._kernel(gates_program, b"concat4")
         self.buffers = []
 
     def _build(self, source, kernel_name):
@@ -210,12 +279,13 @@ class _Device(object):
 
 
 class ArcStep(object):
-    """One decode token on the Arc: device folds + GEMVs, host conv/delta/attention state."""
+    """One decode token on the Arc: device folds + GEMVs + gates/conv, host delta/attention state."""
 
     def __init__(self, pack_dir, loader=None, opener=None, device=0, device_name=None, ctx=2048):
         self.report = {"returncodes": {}, "warnings": [], "platforms": [], "pack": {"dir": pack_dir},
                        "loader": {"available": True}, "ok": False}
         self.pack_dir = pack_dir
+        self.use_gates = os.environ.get("KINDI_INTEL_GATES", "1") != "0"
         manifest = json.load(open(os.path.join(pack_dir, "kindi_pack.json"), encoding="utf-8"))
         self.manifest = manifest
         d = manifest["dimensions"]
@@ -349,14 +419,54 @@ class ArcStep(object):
                 self.norm_buf[nm] = dev.buffer(
                     np.ascontiguousarray(self._f32(nm)), CL_MEM_READ_ONLY | CL_MEM_COPY_HOST_PTR,
                     "clCreateBufferNorm")
+        # K5/K6 weights, uploaded once per GDN layer: [beta; alpha] stacked, dt/a, conv (CC, 4).
+        self.gate = {}
+        gate_rows = set()
+        for il in range(self.NL):
+            if il in self.attn_layers:
+                continue
+            gp = "blk.%d." % il
+            gate_rows.add(int(self.bc[gp + "attn_gate.weight"]["rows"]))
+            stacked = np.concatenate([
+                self._f32(gp + "ssm_beta.weight").reshape(self.NV, self.D),
+                self._f32(gp + "ssm_alpha.weight").reshape(self.NV, self.D)], axis=0)
+            flags = CL_MEM_READ_ONLY | CL_MEM_COPY_HOST_PTR
+            self.gate[il] = {
+                "w": dev.buffer(np.ascontiguousarray(stacked, dtype=np.float32), flags,
+                                "clCreateBufferGateW%d" % il),
+                "dt": dev.buffer(np.ascontiguousarray(self._f32(gp + "ssm_dt.bias")), flags,
+                                 "clCreateBufferGateDt%d" % il),
+                "a": dev.buffer(np.ascontiguousarray(self._f32(gp + "ssm_a")), flags,
+                                "clCreateBufferGateA%d" % il),
+                "cw": dev.buffer(np.ascontiguousarray(
+                    self._f32(gp + "ssm_conv1d.weight").reshape(self.CC, 4)), flags,
+                    "clCreateBufferConvW%d" % il),
+            }
+        assert len(gate_rows) == 1, gate_rows
+        self.gate_rows = gate_rows.pop()
+        # COPY_HOST_PTR alone is CL_MEM_READ_WRITE plus the initial copy.
+        rwcopy = CL_MEM_COPY_HOST_PTR
+        self.cs = dev.buffer(np.zeros(self.CC, dtype=np.float32),
+                             CL_MEM_WRITE_ONLY, "clCreateBufferCs")
+        self.gb = dev.buffer(np.zeros(self.NV, dtype=np.float32),
+                             CL_MEM_WRITE_ONLY, "clCreateBufferGb")
+        self.gg = dev.buffer(np.zeros(self.NV, dtype=np.float32),
+                             CL_MEM_WRITE_ONLY, "clCreateBufferGg")
+        self._conv_zeros = np.zeros(self.NL * 3 * self.CC, dtype=np.float32)
+        self.conv_state = dev.buffer(self._conv_zeros, rwcopy, "clCreateBufferConvState")
+        self.ggroup = dev.buffer(np.zeros(self.CC + 2 * self.NV + self.gate_rows,
+                                          dtype=np.float32),
+                                 CL_MEM_WRITE_ONLY, "clCreateBufferGGroup")
 
     def reset(self):
         self.M = {il: np.zeros((self.NV, self.HK, self.HK), dtype=np.float32) for il in range(self.NL)}
-        self._read_xn_with_group = False
         self._xn_cache = None
         self.conv = {il: np.zeros(3 * self.CC, dtype=np.float32) for il in range(self.NL)}
         self.Kc = {il: np.zeros((self.ctx, self.NKV, self.HD), dtype=np.float16) for il in self.attn_layers}
         self.Vc = {il: np.zeros((self.ctx, self.NKV, self.HD), dtype=np.float16) for il in self.attn_layers}
+        # The device conv state persists across tokens like the host dict; reset() re-zeroes it.
+        # _conv_zeros is kept alive because the write is non-blocking.
+        self.dev.write(self.conv_state, self._conv_zeros, "clEnqueueWriteConvState")
 
     # -- device calls --
     def _norm_fold(self, h, w_name):
@@ -435,6 +545,51 @@ class ArcStep(object):
         """One ternary GEMV with the folded input in xp; returns the output row."""
         return self._gemv_multi([name])[0]
 
+    def _gemv_launch(self, names):
+        """Launch one ternary GEMV per name into ybuf/ybuf2/ybuf3; the caller reads later."""
+        dev = self.dev
+        lib = dev.lib
+        bufs = (self.ybuf, self.ybuf2, self.ybuf3)
+        rows_list = []
+        for i, name in enumerate(names):
+            entry = self.bc[name]
+            rows, cols = int(entry["rows"]), int(entry["ne0"])
+            rows_list.append(rows)
+            codes, coff = self._codes_args(name)
+            _set_gemv_args(lib, dev.gemv, int(codes), int(self.scales[name]),
+                           int(self.xp), int(bufs[i]), rows, cols, 1, coff, 0)
+            _launch_2d(lib, dev.queue, dev.gemv, (rows + 3) // 4, 1, self.report, "clEnqueueGemv")
+            dev.enqueues += 1
+        return bufs, rows_list
+
+    def _gemv_multi_xn(self, names):
+        """The pre-gates group read: [xn | out0 | out1], copied on the device, read once.
+
+        Only the KINDI_INTEL_GATES=0 fallback uses this; the device-gates path reads
+        [cs | gb | gg | zv] instead, at the same read count."""
+        dev = self.dev
+        lib = dev.lib
+        bufs, rows_list = self._gemv_launch(names)
+        counts = (rows_list + [0, 0])[:2]
+        _set_arg(lib, dev.concat, 0, ctypes.c_void_p(int(self.xn)))
+        _set_arg(lib, dev.concat, 1, ctypes.c_void_p(int(bufs[0])))
+        _set_arg(lib, dev.concat, 2, ctypes.c_void_p(int(bufs[1])))
+        _set_arg(lib, dev.concat, 3, ctypes.c_void_p(int(self.ygroup)))
+        _set_arg(lib, dev.concat, 4, ctypes.c_uint32(self.D))
+        _set_arg(lib, dev.concat, 5, ctypes.c_uint32(counts[0]))
+        _set_arg(lib, dev.concat, 6, ctypes.c_uint32(counts[1]))
+        _launch(lib, dev.queue, dev.concat, max(counts + [self.D]), 1, self.report,
+                "clEnqueueConcat")
+        dev.enqueues += 1
+        total = self.D + counts[0] + counts[1]
+        raw = dev.read(self.ygroup, total, "clEnqueueReadY")
+        self._xn_cache = raw[: self.D].copy()
+        out, off = [], self.D
+        for rows in rows_list:
+            out.append(raw[off:off + rows].copy())
+            off += rows
+        return out
+
     def _gemv_multi(self, names):
         """Several independent GEMVs launched back to back, concatenated on the device, one read.
 
@@ -455,26 +610,6 @@ class ArcStep(object):
                            int(self.xp), int(bufs[i]), rows, cols, 1, coff, 0)
             _launch_2d(lib, dev.queue, dev.gemv, (rows + 3) // 4, 1, self.report, "clEnqueueGemv")
             dev.enqueues += 1
-        if self._read_xn_with_group:
-            counts = (rows_list + [0, 0, 0])[:3]
-            _set_arg(lib, dev.concat, 0, ctypes.c_void_p(int(self.xn)))
-            _set_arg(lib, dev.concat, 1, ctypes.c_void_p(int(bufs[0])))
-            _set_arg(lib, dev.concat, 2, ctypes.c_void_p(int(bufs[1])))
-            _set_arg(lib, dev.concat, 3, ctypes.c_void_p(int(self.ygroup)))
-            _set_arg(lib, dev.concat, 4, ctypes.c_uint32(self.D))
-            _set_arg(lib, dev.concat, 5, ctypes.c_uint32(counts[0]))
-            _set_arg(lib, dev.concat, 6, ctypes.c_uint32(counts[1]))
-            _launch(lib, dev.queue, dev.concat, max(counts + [self.D]), 1, self.report,
-                    "clEnqueueConcat")
-            dev.enqueues += 1
-            total = self.D + counts[0] + counts[1]
-            raw = dev.read(self.ygroup, total, "clEnqueueReadY")
-            self._xn_cache = raw[: self.D].copy()
-            out, off = [], self.D
-            for rows in rows_list:
-                out.append(raw[off:off + rows].copy())
-                off += rows
-            return out
         counts = (rows_list + [0, 0, 0])[:3]
         _set_arg(lib, dev.concat, 0, ctypes.c_void_p(int(bufs[0])))
         _set_arg(lib, dev.concat, 1, ctypes.c_void_p(int(bufs[1])))
@@ -501,27 +636,26 @@ class ArcStep(object):
         D, NV, NK, HK, CC = self.D, self.NV, self.NK, self.HK, self.CC
         p = "blk.%d." % il
         self._norm_fold(h, p + "attn_norm.weight")
-        self._read_xn_with_group = True
-        try:
-            qkv, zv = self._gemv_multi([p + "attn_qkv.weight", p + "attn_gate.weight"])
-        finally:
-            self._read_xn_with_group = False
-        xn = self._xn_cache
-        beta_w = self._f32(p + "ssm_beta.weight").reshape(NV, D)
-        alpha_w = self._f32(p + "ssm_alpha.weight").reshape(NV, D)
-        gb = _sigm(beta_w @ xn)
-        a = alpha_w @ xn + self._f32(p + "ssm_dt.bias")
-        gg = np.where(a > 20.0, a, np.log1p(np.exp(np.minimum(a, 20.0)))).astype(np.float32) \
-            * self._f32(p + "ssm_a")
-        conv_w = self._f32(p + "ssm_conv1d.weight").reshape(CC, 4)
-        cv = self.conv[il]
-        nwent = qkv[:CC]
-        o = cv[:CC] * conv_w[:, 0] + cv[CC:2 * CC] * conv_w[:, 1] \
-            + cv[2 * CC:] * conv_w[:, 2] + nwent * conv_w[:, 3]
-        cv[:CC] = cv[CC:2 * CC].copy()
-        cv[CC:2 * CC] = cv[2 * CC:].copy()
-        cv[2 * CC:] = nwent
-        cs = _silu(o.astype(np.float32))
+        if self.use_gates:
+            cs, gb, gg, zv = self._gdn_gates(il, p, CC, NV)
+        else:
+            qkv, zv = self._gemv_multi_xn([p + "attn_qkv.weight", p + "attn_gate.weight"])
+            xn = self._xn_cache
+            beta_w = self._f32(p + "ssm_beta.weight").reshape(NV, D)
+            alpha_w = self._f32(p + "ssm_alpha.weight").reshape(NV, D)
+            gb = _sigm(beta_w @ xn)
+            a = alpha_w @ xn + self._f32(p + "ssm_dt.bias")
+            gg = np.where(a > 20.0, a, np.log1p(np.exp(np.minimum(a, 20.0)))).astype(np.float32) \
+                * self._f32(p + "ssm_a")
+            conv_w = self._f32(p + "ssm_conv1d.weight").reshape(CC, 4)
+            cv = self.conv[il]
+            nwent = qkv[:CC]
+            o = cv[:CC] * conv_w[:, 0] + cv[CC:2 * CC] * conv_w[:, 1] \
+                + cv[2 * CC:] * conv_w[:, 2] + nwent * conv_w[:, 3]
+            cv[:CC] = cv[CC:2 * CC].copy()
+            cv[CC:2 * CC] = cv[2 * CC:].copy()
+            cv[2 * CC:] = nwent
+            cs = _silu(o.astype(np.float32))
         qk = np.empty((2 * NK, HK), dtype=np.float32)
         for r in range(2 * NK):
             xr = cs[r * HK:(r + 1) * HK].astype(np.float32)
@@ -555,6 +689,50 @@ class ArcStep(object):
         self._fold_only(m, NV * HK, NV * HK)
         y = self._gemv(p + "ssm_out.weight")
         return h, y
+
+    def _gdn_gates(self, il, p, CC, NV):
+        # K5 + K6 on the device: gates and conv from the resident GEMV outputs, one group read.
+        # ssm_gates reads the folded input xn (resident since _norm_fold) and the uploaded gate
+        # weights; conv1d_silu reads the qkv GEMV output and the per-layer device conv state,
+        # which it rotates in place. Both outputs ride one concat4 read as [cs|gb|gg|zv]: the
+        # same read count as the old [xn|qkv|gate] read, fewer bytes.
+        dev, lib = self.dev, self.dev.lib
+        bufs, rows_list = self._gemv_launch([p + "attn_qkv.weight", p + "attn_gate.weight"])
+        gate_rows = rows_list[1]
+        g = self.gate[il]
+        _set_arg(lib, dev.gates, 0, ctypes.c_void_p(int(self.xn)))
+        _set_arg(lib, dev.gates, 1, ctypes.c_void_p(int(g["w"])))
+        _set_arg(lib, dev.gates, 2, ctypes.c_void_p(int(g["dt"])))
+        _set_arg(lib, dev.gates, 3, ctypes.c_void_p(int(g["a"])))
+        _set_arg(lib, dev.gates, 4, ctypes.c_void_p(int(self.gb)))
+        _set_arg(lib, dev.gates, 5, ctypes.c_void_p(int(self.gg)))
+        _set_arg(lib, dev.gates, 6, ctypes.c_uint32(self.D))
+        _set_arg(lib, dev.gates, 7, ctypes.c_uint32(NV))
+        _launch(lib, dev.queue, dev.gates, NV, 1, self.report, "clEnqueueSsmGates")
+        dev.enqueues += 1
+        _set_arg(lib, dev.conv1d, 0, ctypes.c_void_p(int(bufs[0])))
+        _set_arg(lib, dev.conv1d, 1, ctypes.c_void_p(int(g["cw"])))
+        _set_arg(lib, dev.conv1d, 2, ctypes.c_void_p(int(self.conv_state)))
+        _set_arg(lib, dev.conv1d, 3, ctypes.c_void_p(int(self.cs)))
+        _set_arg(lib, dev.conv1d, 4, ctypes.c_uint32(CC))
+        _set_arg(lib, dev.conv1d, 5, ctypes.c_uint32(il * 3 * CC))
+        _launch(lib, dev.queue, dev.conv1d, CC, 1, self.report, "clEnqueueConv1dSilu")
+        dev.enqueues += 1
+        _set_arg(lib, dev.concat4, 0, ctypes.c_void_p(int(self.cs)))
+        _set_arg(lib, dev.concat4, 1, ctypes.c_void_p(int(self.gb)))
+        _set_arg(lib, dev.concat4, 2, ctypes.c_void_p(int(self.gg)))
+        _set_arg(lib, dev.concat4, 3, ctypes.c_void_p(int(bufs[1])))
+        _set_arg(lib, dev.concat4, 4, ctypes.c_void_p(int(self.ggroup)))
+        _set_arg(lib, dev.concat4, 5, ctypes.c_uint32(CC))
+        _set_arg(lib, dev.concat4, 6, ctypes.c_uint32(NV))
+        _set_arg(lib, dev.concat4, 7, ctypes.c_uint32(NV))
+        _set_arg(lib, dev.concat4, 8, ctypes.c_uint32(gate_rows))
+        total = CC + 2 * NV + gate_rows
+        _launch(lib, dev.queue, dev.concat4, total, 1, self.report, "clEnqueueConcatGates")
+        dev.enqueues += 1
+        raw = dev.read(self.ggroup, total, "clEnqueueReadGates")
+        return (raw[:CC].copy(), raw[CC:CC + NV].copy(),
+                raw[CC + NV:CC + 2 * NV].copy(), raw[CC + 2 * NV:].copy())
 
     def _attn(self, il, h, pos):
         NH, NKV, HD, rh = self.NH, self.NKV, self.HD, self.rh
@@ -820,7 +998,7 @@ def render_generate(report):
 
 
 def render(report):
-    lines = ["Arc decode step (K3 wiring): device folds + GEMVs, host conv/delta/attention; "
+    lines = ["Arc decode step (K3 wiring): device folds + GEMVs + gates/conv, host delta/attention; "
              "compared against the CPU engine, teacher-forced"]
     pack = report["pack"]
     lines.append("  pack: %s" % pack.get("dir"))

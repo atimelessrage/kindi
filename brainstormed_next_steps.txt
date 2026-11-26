@@ -1,0 +1,114 @@
+Before ranking, let me check what already exists so the ideas aren't repeats of shipped work.
+
+Recon done — I checked the existing roadmap rows (Arc I1–I8, the CPU/load paths, REQ-0031's three looped families) so these are gaps, not restatements. Nothing below is started.
+
+Update 2026-11-26: A1, A3, A4 and A6 have since landed and merged to main (each marked DONE below, with the gate variance noted); A2, A5 and everything in sections 2 and 3 is still unstarted.
+
+## 1. Arc path (`kindi/` + A770, 16 GB, OpenCL 1.2 driver, SYCL 2026.2 on L0)
+
+**A1. `kindi intel-caps` — one probe that settles the four vendor premises the whole I-table hangs on.**
+Roadmap rows I1–I7 each depend on an unverified premise (mixed `s8×s2` DPAS on DG2, `s2×s2` at K=64, LSC 2D block loads, whether OpenCL C 1.2 exposes any of it vs needing ESIMD/SYCL). Today a wrong premise costs days before the first real measurement. One command that compiles four micro-kernels and fails loudly with the reason would convert "proposed; premise unverified" into go/no-go in an hour, and its JSON can be pinned like a claim so the answers stay re-derivable. *Why it ranks first:* it is the cheapest item here and it decides whether to spend a week on A2–A4 at all. Gate: each probe either runs bit-exact or exits non-zero naming the missing capability. ~1–2 days.
+
+**DONE 2026-11-26 (on main).** `kindi intel-caps` landed with CPU-only tests and a live A770 evidence page (docs/benchmarks/2026-11-26-i7-8086k-arc-a770-caps/). It corrected two premises the same day (fp16 and subgroup extensions are advertised, but advertisement is not arithmetic) and, as the gate required, refuses to guess: unusable identity fields are recorded as missing, never filled in.
+
+**A2. Sustained clock/power measurement, and a "steady-state" convention for Arc numbers.**
+Every Arc figure so far is a burst number (20.0 tok/s at 143 GB/s, the 0.041 ms dispatch floor). The A770 is power/thermally limited, so if clocks sag 10–20% over ten minutes, the gate thresholds on I1 (+1.5x) and I2 (+1.2x) shift, and every published rate needs a footnote. Nobody in the repo measures clocks at all. Gate: a 10-minute `intel-pack` loop logging tok/s, GPU clock, temp and power; report 60 s vs 600 s ratio and publish only the steady-state rate if the ratio is below 0.9. Half a day.
+
+**A3. Make the A770 the MoE *cold tier* instead of only a compute target.**
+The `KINDI_LT_COLD` tier is blocked on "a pack larger than RAM" and currently falls back to NVMe. The card is 16 GB of memory at an order of magnitude more bandwidth than the disk, and the fork's MoE story (Lightning, DeepSeek, Raana/Gemma goals) is entirely host-RAM bound. This needs no engine: read expert-sized slabs from host RAM vs A770 VRAM vs NVMe and publish the three rates. *Why:* it is the only Arc proposal that yields a user-visible win without a working Intel backend, and it composes with the existing expert-cache arithmetic. Gate: `kindi intel-tier` slab-read benchmark, 3 repeats, and a decision on a device tier for `cold_experts.py`. 2–3 days.
+
+**DONE 2026-11-26 (on main) - result NO-GO.** `kindi intel-tier` landed with CPU-only tests; the A770 run missed against a warm page-cache baseline, and a re-check against the unbuffered `kindi io` disk rate on the same host still missed. No tier is wired; the roadmap's memory-tier row records the miss, so this one is closed as measured, exactly as the gate allowed.
+
+**A4. Durable Intel device identity (`--device-id`/BDF/UUID) instead of name matching.**
+The driver's device order is already unstable enough that the probes added `--device-name Arc` because the iGPU came back first. Name matching silently measures the wrong device the moment order changes again or a second Intel GPU exists — that is a correctness bug in the measurement path, not a porting task. Gate: `kindi intel-info --devices` lists UUID/BDF/memory per device; `intel-*` accepts an explicit id; a test asserts an explicit id wins over order. ~1 day, and it protects every number A1–A3 produce.
+
+**DONE in reduced form 2026-11-26 (on main).** What landed is the protection, not the CLI the gate asked for: probes select by device name instead of device order (the iGPU enumerates first on this host), and `intel-caps` records the UUID/PCI fields strictly - stub UUID and empty bus id on this driver, so neither KHR extension identifies the card and the identity is the (name, memory, driver) triple. There is still no `--device-id`/`--devices` surface; if a second Intel dGPU ever appears here, that half of the gate reopens.
+
+**A5. Close REQ-0020's "two cards" question with one measurement on the iGPU.**
+The plan mentions two cards and CPU+Arc tandem; this host's second Intel device is the iGPU. If its effective GEMV bandwidth is ~20–30 GB/s, the "two cards" phase is a measured no-go on this hardware and a whole planned phase retires. Gate: rows4 GEMV on the iGPU, bit-exact, GB/s reported beside the dGPU and the CPU. Half a day, negative result is a success.
+
+**A6. `kindi intel-plan --ctx` — the fit question, not the op question.**
+I5 builds non-ternary ops; nothing in the table answers "how much context fits in 16 GB for this pack" (weights + KV + scratch), which is what a user actually needs before caring about tok/s. The plan arithmetic already exists for other devices. Gate: a memory model per KV mode, checked against one real allocation; support matrix gets a computed cell instead of `not measured`. ~2 days, only worth it once I5 exists.
+
+**DONE, minus the gate's tail, 2026-11-26 (on main).** `kindi plan --device intel` sizes the dense placement against the caps-probed Arc memory (a capacity estimate, not a backend), with CPU-only tests and a live 27B estimate on the A770; it also fixed a `--ctx` shadowing bug that made one position always win. It did not wait for I5, and the support-matrix computed cell was not part of it - that half of the gate is still open.
+
+*Not ranked highly on purpose:* I1–I8 themselves (already your table), and a self-hosted A770 CI runner (useful for catching driver regressions across 1.17.x updates, but it duplicates the existing "GPU CI runner" gate and needs owner action).
+
+## 2. Bonsai 2.5 CPU work (27B: 4/4 exact at 3.7 tok/s, 6c/12t, AVX2 only)
+
+**C1. Persist the CPU-native weight layout — kill the 340 s load.**
+`kindi/cpu.py` decodes base-3 trits into the interleaved `uint32` layout on every load (`Pack bytes → uint32 [R/8][C/128][64]`). That conversion, not the disk, is the 5.7-minute startup, and it is paid again by every A/B, every mask run and every CI job. `fast-head` already proves the pattern of a precomputed artifact. Gate: `kindi convert --cpu-pack` writes the layout plus a manifest hash; load drops toward <20 s on the 27B, and the first 32 logits are bit-identical to the unpacked path. *Why it ranks first:* it multiplies the throughput of every other item in this list. 2–3 days.
+
+**C2. Batched prefill: a matmul over prompt tokens instead of one full weight read per token.**
+`cpu.py` has no prefill path — prompt tokens go through the decode loop, so a 2K prompt costs 2K weight sweeps. For agent/RAG use the prompt dominates time-to-first-token, and batching collapses N reads into 1. Gate: measure current CPU prompt-read t/s on the 27B (the GPU numbers exist; the CPU ones are unrecorded), then a 64-token chunked prefill with AVX2 GEMM, requiring ≥3x prompt t/s at 2K and bit-exact logits at the final position. ~1 week; biggest latency lever not yet on any list.
+
+**DONE as a measured miss 2026-11-26 (on main).** Baseline first: a 2048-token 27B prompt costs 815.9 s at 6 threads (2.51 tok/s, quarters 195.1/201.2/206.6/213.0 s -- per-token cost rises with K/V) -- that is the prize. Then the only in-tree batch mechanism, kc_step_batch, was swept T=2..8 against sequential feed on both models (two reps, one process each): the batch costs MORE than sequential at every width (2B 3.0-10.3 plain-row equivalents, 27B 2.4-7.5), trending worse with T, so chunked prefill on this path loses and the >=3x gate is unreachable without a new kernel. No 64-token prefill was built (KC_MAXB caps the path at 8 rows, and the trend says a lift would lose more). The exactness half would come free -- batch rows are plain decode row for row by construction, pinned by tests/test_cpu_batch.py. Reopen needs CP3's named kernel work (AVX-512 VBMI or transposed codes). Evidence `docs/benchmarks/2026-11-26-i7-8086k-cpu-prefill/`, claim `cpu-prefill-20261126`; ROADMAP CP3 carries the verdict.
+
+**C3. Publish the thread-scaling curve (a pure measurement, no code needed).**
+The knob already exists (`OMP_NUM_THREADS`, `cores.py` pinning), but no 1→12 curve exists, so nobody knows whether 3.7 tok/s is bandwidth-bound (stop optimizing ALU, go to C4/C5) or ALU-bound (kernel work pays). Gate: decode tok/s at 1,2,3,4,6,8,12 threads on 2B and 27B, knee identified, SMT recorded as a measured no-go if it does not help. ~1 day, and it re-aims the whole CPU backlog.
+
+**DONE 2026-11-26 (on main).** Full curve measured, one fresh process per setting: 2B by `kindi bench --split-at none` (ctx 24576, position-100 decode), 27B by a lean harness (ctx 2048, 256-token feed + 10 decode steps -- a full bench per setting would take hours). Knee at 4-6 threads (2B) / 3-4 steep then gains to 8 (27B); peak at 8 on both (2B 39.8 tok/s = 1.22x the 6-thread rate, 27B 2.95 = 1.20x); 12 regresses below 6 on both (0.75x/0.77x of the 8-thread rates) -- full SMT doubling is the measured no-go, while two SMT pairs help on this build (opposite of the 2026-11-10 native finding; the engine changed since and these are single runs, so 8 stays opt-in). Re-aim: still scaling through 8 = bandwidth-bound, so C4/C5 first and ALU kernels must beat more threads. Evidence `docs/benchmarks/2026-11-26-i7-8086k-cpu-thread-scale/`, claim `cpu-thread-scale-20261126`, table in `docs/CPU-SUPPORT.md`.
+
+**C4. Huge pages / prefault for the memory-mapped pack.**
+8 GB of weights through 4 KiB pages is TLB pressure on a bandwidth-bound GEMV; `madvise(MADV_HUGEPAGE)` (Linux) or a large-page working set plus an explicit prefault pass is a plausible 3–10% for an afternoon's work. There is no mmap advice anywhere in the tree. Gate: same seeds, 5 runs, median delta ≥3% to keep, memory footprint unchanged. Half a day.
+
+**C5. A self-filling CPU exactness matrix (`kindi verify --matrix --device cpu`).**
+CPU exactness is currently recorded by hand in prose ("27B 4/4", "2.5 27B CPU 4/4"); every installed pack × 3 prompt classes could write rows the support matrix consumes, and a claims op could re-derive them. That is the project's own thesis applied to its weakest evidence class, and it retires `unverified` debt mechanically instead of one ad-hoc run at a time. ~2–3 days.
+
+**C6. CPU speculative decoding that actually pays: `ngram`, not MTP.**
+MTP failed on acceptance, but the `ngram` mode needs no head and was never measured on CPU — where each token is a full weight sweep, so any accepted draft is nearly free. Target the shapes where it is strongest: prompt echo, code edit, RAG context. Gate: `kindi bench --spec ngram` acceptance and tok/s on three prompt shapes on the 27B CPU; adopt where acceptance ≥0.5 and tok/s up ≥15%. ~2 days, no new kernels.
+
+**C7. Settle the archived AVX-512 kernels with Intel SDE — no AVX-512 host required.**
+`rows16_avx512`/`fwht_block_avx512` are parked because "no host here has AVX-512", which conflates *functional* with *performance* verification. SDE runs AVX-512 binaries on AVX2 hosts, so the kernels can be checked bit-exact against AVX2 on five shapes and either shipped as "bit-exact, perf unmeasured" or deleted with evidence. 1–2 days, and it converts a permanent ledger entry into a decision. **DONE as delete-with-evidence 2026-11-26 (on main).** SDE 10.13.1 (-skx, SHA-verified) ran both archived kernels verbatim on the i7-8086K, five shapes each against the shipped kernels (reference validated native 16/16, four byte-identical SDE runs): rows16 first 8 lanes 8/8 exact but lanes 8-15 0/8 (maxabs 32-355) -- the 16-wide arithmetic port is sound, only the blocking is broken; fwht 0/N on all five sizes (maxabs 3.25e4-1.22e5) -- the h=1,2,4,8 stages compute overlapping sums, plus up to 15 floats of overrun that killed the first unpadded SDE run. Nothing ships; page + claim `cpu-avx512-sde-20261126` is the evidence they must not be ported as-is, ROADMAP row 10 carries the verdict. Reopen needs corrected kernels plus SDE-or-host verification in CI.
+
+*Lower value / likely already covered:* int8 KV modes for long context on CPU (check `kindi plan --kv` first — KV modes may already exist), CPU tok/J accounting, and a CPU micro-kernel autotune sweep (only worth it after C3 says you are ALU-bound).
+
+## 3. Looping models (Dory 1.0 4B intake landed; SenseNova-Loop-9B and Inkling 2 Mini mapped; no engine)
+
+**L1. Measure the k → quality/latency frontier with the reference, before writing an engine.**
+The whole area is a bet that "depth is a per-request dial" is worth having, and nobody has checked whether k=2 or k=4 actually beats k=1 on anything, at what rate, on the released weights. The pinned llama.cpp fork plus the D0 goldens answer it in a day on a 4B. A null result re-shapes REQ-0031 and saves months of engine work; a positive one is the headline for the whole feature. Gate: 20–40 fixed prompts, greedy and sampled, k=1..4, accuracy/perplexity plus tok/s, published as a table. *Ranks first:* it de-risks everything below.
+
+**L2. Per-boundary activation goldens, so the K-quant forward can be debugged.**
+Looped models fail at loop boundaries, and today the only oracle is final tokens — a mismatch means bisecting 40 blocks × k. Checkpointing the nGPT residual state at each boundary from the reference makes the Python↔C comparison localize in one run, which is what "K-quant reference forward next" actually needs. Gate: one tensor file per (prompt, boundary, k), a test that compares at ≤1e-6 relative on boundary 0 with a documented growth per loop. 2–3 days, directly unblocks D1.
+
+**L3. Adaptive loops: early exit when the residual settles.**
+Fixed k burns compute on tokens that converge early. Because depth is a runtime parameter, a per-token residual-norm-delta threshold can spend k=2 on easy tokens and k=4 on hard ones — the looped analogue of speculative decoding, and a speed story no other engine has. The first gate needs no engine: on the reference, check whether the boundary-delta distribution separates easy from hard tokens and whether a single threshold preserves the k=4 tokens on ≥95% of prompts. Research-first, then a gate.
+
+**L4. Make `loops` a first-class planning axis (`kindi plan --loops`, `autotune` candidate `loops-<k>`, request field, `/health` echo).**
+`dory.plan`/`kv_envelope` already computes the map for k=1..4; the planner, autotuner and server do not know loops exist. "What k fits at 32K on 8 GiB, and what does it cost" is the user-visible product of owning Dory, and it is pure arithmetic plus a decision about the API surface (a Kindi extension field, not an OpenAI one). Gate: plan/autotune output for k=1..4 at 8/16 GiB, tested, no engine required. ~2 days.
+
+**L5. Pick the engine's quantization by measuring error growth per loop, not per layer.**
+Looping compounds quantization error, so a Q4_K that is safe for a dense 4B may not be for k=4. The converter needs evidence: reference k=1..4 under Q5_K_M and a 4-bit quant on the same prompts, divergence plotted per loop, with a stated tolerance against BF16 at k=4 before any pack is blessed. 1–2 days, reference-only, and it prevents a converter decision made by habit.
+
+**L6. A conformance suite over the three loop maps (`dory.py` + `looped.py` + Inkling).**
+Three families, three dialects of "stored block → logical layer"; they will drift. `kindi loop-info --check` should assert coverage (no missing/duplicate logical layer), attention pattern per logical layer, KV count per loop and RoPE base per phase on any of the three GGUFs, in tests. That makes the fourth family a table row instead of a fourth one-off, and keeps `convert`'s refusal message honest. ~2 days, low risk.
+
+**L7 (small, cheap, worth noting).** Looped-family chat templates and stop-token parity, and a depth hint per agent role (k=1 for tool-call parsing, k=4 for reasoning) once L1/L4 exist — fold into those rather than tracking separately.
+
+## 4. Bonsai 2.5 27B + MTP head follow-ups (2026-11-26: both files run, nothing drafts)
+
+Status going in: the plain and `-mtp` 2.5 27B files both run on CPU (4.02 tok/s best) and on one Arc A770 (4/4 teacher-forced vs the CPU engine, 1.3 tok/s plain, ~1.1 tok/s `-mtp` file as base model); the head forward runs on CPU (`kindi/mtp_cpu.py`, 8.3-13.9% acceptance) but spec decode is a measured NO-GO (CP1 0.51x, C2 batch loses, CP3 byte-lane loses, C7 SDE done). What is left is verification debt and wiring that only pays once drafting pays.
+
+**F1. Trunk byte-hash test: `-mtp` file vs base file (cheap, do now).**
+Size and tensor accounting already imply identical trunks (the `-mtp` file differs by exactly `blk.64` + 928 B of header/alignment), but no test asserts a byte hash. Gate: a tracked test comparing the trunk tensor bytes of the two catalog files; runs wherever the files are, skips cleanly where they are not. Half a day.
+
+**F2. Exactness against another engine (needs the PrismML fork or Q2_0-capable llama.cpp).**
+`kindi verify` exits 2 for 2.5 by design (no reference here) and the `--reference` route works (self-reference 8/8, route check only). The tokens still have to come from outside: the PrismML fork, or stock llama.cpp at b11556+ where Q2_0 loads correctly. Owner/hardware-bound; coordinate with upstream issue 84 if that is where the two-variant support is being tracked. No Kindi code needed first.
+
+**F3. Acceptance-vs-position sweep with a k-policy and per-card presets.**
+Acceptance is one number (8.3-13.9%) on two prompts at k=4; presets (NVIDIA 3 drafts at min-p 0.1, M4 1 draft) are borrowed, not measured. Gate: the sweep parked road-map row 5 already names (512/8K/24K, two prompt families, predicts tok/s within 10%), then per-card k/min-p. Only scores once a verify kernel exists (CP1 miss stands).
+
+**F4. Server-wiring prerequisites, gated on drafting paying.**
+Head-KV in prompt-cache checkpoints (the head needs no GDN state by construction, only its 64-pos ring), an MTP flag in the cache key plus saved openings, a documented draft2b-vs-MTP precedence for the 27B (2B drafter is the better source today at 30.6% vs 8.3-13.9%, but on Bonsai-2 distributions), and per-slot draft state (llama.cpp's `-np 1` equivalent). None exists; none should be built before F3 shows a win.
+
+**F5. LoRA (0.7.2) times MTP acceptance note.**
+Adapters touch trunk projections, the head stays unadapted, so acceptance should drop — unmeasured and undocumented. Gate: one acceptance run with a LoRA-loaded trunk vs without, recorded in `docs/MTP.md`, before any LoRA+MTP speed claim.
+
+**F6. Arc Phase B/C order (the only route to the P5 5 tok/s cell).**
+At 27B the token is ~130 blocking reads plus 48 layers of host numpy, not the GEMV stream (6.7 GB/token is ~28 ms at 240 GB/s once reads are gone). Order: K5+K6 on device (host time, no new read), then delta rule + attention per layer K7-K10 (the only change that removes reads), K4's remainder only inside that move, GEMV tuning last. No new premise; the artifact doc carries the numbers.
+
+**F7. Old-card (K420/K1200/GTX 1080) T-row verify kernels.**
+CP1/CP3/C2 closed the AVX2 CPU path; the CUDA-core T-row verify for cards without tensor cores was never measured. Gate-only until a card is available.
+
+## If only three
+**C1** (persist the CPU layout — it accelerates every other measurement), **L1** (does the loop dial even pay), **A1** (one probe that decides the entire Arc table). Cheapest three to start, and each one either unlocks or kills a larger body of planned work. Update 2026-11-26: A1 is done - of what remains, the cheapest Arc starts are A2 and A5 at half a day each.

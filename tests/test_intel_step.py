@@ -88,3 +88,51 @@ def test_run_generate_reports_the_platform_error_instead_of_raising(tmp_path, mo
     assert report["ok"] is False
     assert "no device" in report["error"]
     assert "error" in intel_step.render_generate(report)
+def test_gates_transcription_matches_vectorized_host_math():
+    """The K5/K6 device kernels transcribe the host numpy lines op-for-op.
+
+    GATES_SOURCE cannot run on CPU-only CI, so this pins its arithmetic: a float32 scalar
+    transcription of ssm_gates/conv1d_silu (accumulation order included) is compared against
+    the vectorized host path the kernels replaced. The gate dots reduce sequentially while
+    numpy calls BLAS, so gb/gg agree to ~1e-7 (the softplus branch is exercised with a forced
+    a > 20 entry); the conv mult/add chain has no reduction and no exp, so it is bit-exact.
+    """
+    rng = np.random.RandomState(11)
+    D, NV, CC = 512, 9, 320
+    xn = rng.randn(D).astype(np.float32)
+    beta = rng.randn(NV, D).astype(np.float32)
+    alpha = rng.randn(NV, D).astype(np.float32)
+    dt = rng.randn(NV).astype(np.float32)
+    dt[0] = np.float32(25.0)
+    sa = (0.5 + rng.rand(NV)).astype(np.float32)
+    gb_v = intel_step._sigm(beta @ xn)
+    a = alpha @ xn + dt
+    gg_v = np.where(a > 20.0, a, np.log1p(np.exp(np.minimum(a, 20.0)))).astype(np.float32) * sa
+    gb_t = np.empty(NV, dtype=np.float32)
+    gg_t = np.empty(NV, dtype=np.float32)
+    for r in range(NV):
+        sb = np.float32(0.0)
+        sadd = np.float32(0.0)
+        for i in range(D):
+            sb = np.float32(sb + np.float32(beta[r, i] * xn[i]))
+            sadd = np.float32(sadd + np.float32(alpha[r, i] * xn[i]))
+        gb_t[r] = np.float32(1.0) / np.float32(np.float32(1.0) + np.exp(-sb).astype(np.float32))
+        av = np.float32(sadd + dt[r])
+        sp = av if av > np.float32(20.0) else np.log1p(np.exp(min(av, np.float32(20.0))))
+        gg_t[r] = np.float32(sp * sa[r])
+    assert a[0] > 20.0
+    np.testing.assert_allclose(gb_t, gb_v, rtol=1e-6, atol=1e-7)
+    np.testing.assert_allclose(gg_t, gg_v, rtol=1e-6, atol=1e-7)
+    w = rng.randn(CC, 4).astype(np.float32)
+    cv = rng.randn(3 * CC).astype(np.float32)
+    nwent = rng.randn(CC).astype(np.float32)
+    o_v = cv[:CC] * w[:, 0] + cv[CC:2 * CC] * w[:, 1] + cv[2 * CC:] * w[:, 2] + nwent * w[:, 3]
+    o_t = np.empty(CC, dtype=np.float32)
+    for i in range(CC):
+        s0, s1, s2 = cv[i], cv[CC + i], cv[2 * CC + i]
+        y = np.float32(s0 * w[i, 0]) + np.float32(s1 * w[i, 1])
+        y = np.float32(y + np.float32(s2 * w[i, 2]))
+        y = np.float32(y + np.float32(nwent[i] * w[i, 3]))
+        o_t[i] = y
+    np.testing.assert_array_equal(o_t, o_v)
+    np.testing.assert_array_equal(intel_step._silu(o_t), intel_step._silu(o_v))
