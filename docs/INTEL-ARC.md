@@ -386,18 +386,28 @@ global memory, the per-allocation cap and local memory. It launches no kernel an
 no device buffer, so it is read-only like `intel-info`. Its verdicts are premises, not results:
 the OpenCL C profile exposes no DPAS/XMX path (that work needs SYCL/ESIMD, roadmap row I1),
 and whether one 27B code buffer fits decides if the step must chunk codes on tensor boundaries.
-No backend, model, engine or support claim; M2 stays partial.
+The live run corrects one premise in each direction: `cl_khr_fp16` and the Intel subgroup
+extensions (`cl_intel_subgroups` and friends) **are** advertised, so fp16 arithmetic and
+subgroup operations are candidates again — but an advertised extension is not working
+arithmetic. Before any norm, RoPE, or attention work claims fp16, an OpenCL kernel that
+computes in half (with the extension pragma enabled) must match a host reference element for
+element; before any design leans on subgroups, a kernel using sub-group shuffle or reduce must
+prove the reported sub-group size and the result against the same host check. Until those two kernel tests pass, fp16 and subgroups stay premises with the same status as the DPAS row.
+The probe also answers which hardware identity a run can claim: neither KHR identity extension
+delivers on this driver — the UUID query succeeds but writes only a stub, and the PCI bus id comes
+back empty — so the report records both as null and identifies the card by its (name, memory, driver)
+triple instead of guessing. No backend, model, engine or support claim; M2 stays partial.
 
 ### M2 cold-tier gate probe (A3, 2026-11-26)
 
 `kindi intel-tier [--mib N] [--json]` asks whether the A770 can serve as the cold-expert
 store instead of NVMe: it allocates one expert-sized device buffer, writes a pattern once,
 times blocking device-to-host reads with byte-exact verification, and compares against a
-rough same-host disk baseline measured in-process. The gate clears only when host-visible
-VRAM reads beat that baseline by a clear multiple with the chunk fitting the per-allocation
-cap; otherwise wiring the tier is not built. The first live run does not clear the gate
-against a warm page-cache baseline, so A3 stays a measured NO-GO pending a re-check against
-the unbuffered `kindi io` rate. Copies only: no kernel, model, engine, tier or support claim.
+rough same-host disk baseline measured in-process. The gate clears only when host-visible VRAM reads beat that baseline by a clear multiple with the chunk fitting the per-allocation
+cap; otherwise wiring the tier is not built. The first live run missed against a warm page-cache
+baseline, and a re-check against the unbuffered `kindi io` disk rate on the same host still
+misses, so no tier is wired and A3 is closed as measured. Copies only: no kernel, model,
+engine, tier or support claim.
 
 ### M2 ternary GEMM in the engine's q8 shape (2026-11-24)
 
