@@ -6,6 +6,24 @@ the resume protocol and the local audit follow-up. It is kept verbatim (only thi
 it is the reasoning behind the current rules; the live handoff is `AGENTS.md` and the durable record
 starts at `docs/development/README.md`.
 
+## 2026-11-27 -- A2: sustained 27B decode + steady-state convention (power/clocks: not queryable, drift is the signal)
+
+Ran the brainstorm's A2: one 96-token greedy 27B run with per-step times plus 1 Hz
+`typeperf` over every GPU-engine counter. Steps: mean 591.66, median 591.7/592.9,
+range 575.4-609.0, slope +0.169 ms/step (+2.7% over the run); first 5 fastest, so no
+warmup cut. The drift is partly structural (`n` grows 17 -> 112, host attention does
+more work per step), so same-`n` medians are the comparable unit. The counters read
+0.0 on the decode path -- unusable; and clocks/power watts have no CLI on Windows Arc
+at all (no xpu-smi/intel-smi/clinfo, OpenCL has no frequency query, Arc Control is
+GUI-only), so the convention judges steady state by step drift: median of steps 10+,
+fixed prompt/tokens/flags/driver, drift slope on runs over 32 steps, stop above +5%.
+Standing number unchanged (583.310, consistent with this run's band). Page
+`docs/benchmarks/2026-11-27-i7-8086k-arc-a770-steady-state/` (96-step JSON + raw
+counters CSV); CARDS.md A770 section rewritten (was stale: "not installed yet") with
+the convention. `kindi intel-info` gap for ReBAR/clocks stands as documented.
+
+---
+
 ## 2026-11-27 -- A770 GPU gate (15/15 green, 27B default path re-confirmed)
 
 Ran the gate the goal needs: `KINDI_INTEL_LIVE=1 pytest tests/test_intel_step.py` is
