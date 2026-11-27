@@ -1,0 +1,467 @@
+# Intel Arc A770 Backend — Detailed Design Proposal
+
+**Status:** Design proposal for M2/M3 milestones (SYCL backend + engine integration).
+Reconciled 2026-11-27 against the tree: kernel numbers now match the measured
+K1–K11 sequence, and every file reference is tagged
+`[TRACKED]`, `[UNTRACKED-SCRATCH]` or `[PROPOSED]` so nobody tries to execute a
+path that does not exist.
+**Based on:** AGENTS.md 2026-11-26, INTEL-ARC.md, completed K1–K6 probes
+**Target:** Linux A770 16 GB, oneAPI 2026.2+, Level Zero 1.17+
+**Milestones:** M2 (probe measured on Linux) → M3 (engine path, `kindi verify` passes)
+
+## 0. Reconciliation record (2026-11-27 — read this first)
+
+### 0.1 Canonical kernel numbers
+
+The tree numbers Arc decode kernels K1–K11 cheapest-first. The 2026-11-26 draft
+of this document mislabeled them (its "K5" was the tree's K7, its "K8" the
+tree's K8–K10 block, and its K5/K6 GDN-gate specs were missing entirely).
+Canonical, with status:
+
+| Kernel | What | Status 2026-11-27 |
+|---|---|---|
+| K1 | `rms_sum` + `fold_sign` (residual add, RMS, signed FWHT) | landed, OpenCL (`kindi/intel_ternary.py` shares the GEMV path; norm/fold run in the K1–K6 probes) |
+| K2 | `embed_row` (token embedding + fold) | landed, OpenCL |
+| K3 | `pack_gemv4` ternary GEMV, 4 rows/WI | landed, OpenCL (`kindi/intel_ternary.py`, `kindi/intel_pack.py`, `kindi/intel_gemm.py` [TRACKED]) |
+| K4a | `concat3` GEMV group read reduction | landed (73 reads/step) |
+| K4b | `silu_mul` + fold (FFN gate activation) | landed-measured (−4.9% step time); kernel source in `kindi/intel_step.py` [UNTRACKED-SCRATCH, unwired — no `intel-step` CLI] |
+| K5 | `ssm_gates` (beta/alpha f32 matvecs + sigmoid/softplus on the resident folded input) | measured 2026-11-26 (`docs/benchmarks/2026-11-26-i7-8086k-arc-a770-bonsai25-27b-k5k6/`); source in `kindi/intel_step.py` [UNTRACKED-SCRATCH] |
+| K6 | `conv1d_silu` (depthwise 4-tap conv + silu, device state buffer, rotated in place) | measured 2026-11-26 (same page); source in `kindi/intel_step.py` [UNTRACKED-SCRATCH] |
+| K7 | GDN delta rule (M, conv state) on device | OPEN — next |
+| K8–K10 | attention per layer on device (Q/K norm, RoPE, KV write, scores, softmax, gated V, O proj) | OPEN — after K7; removes ~130 blocking reads/token |
+| K11 | device argmax (993 KiB logits → token id) | OPEN — after K7–K10 |
+
+The K5/K6 evidence is real numbers (27B: 876.271 → 833.134 ms/step, −43.1 ms,
++96 enqueues = +2 per GDN layer; 2B oracle 2/2 match, max |Δlogit| 9.42e-05)
+but the code that produced them is **not committed**: `kindi/intel_step.py` is
+untracked and `kindi plan` can only *point at* `kindi intel-step`
+(`kindi/plan.py:364`, `kindi/plan.py:885`) — there is no such CLI command
+(`kindi/__main__.py` has `intel-info/smoke/sycl/caps/tier/gemm/ternary/pack/cl`
+only). Stage K4b/K5/K6 (wire + tests) before citing them as landed code.
+
+### 0.2 Measured inputs since the draft
+
+- **XPU DPAS pilot (2026-11-27, ROADMAP row I1):** the third-party ESIMD
+`s8×s2` sketch (`kindi_xpu.cpp` / `kindi_xpu.py` / `xpu_pack.py`) was compiled
+with this host's oneAPI 2026.2 after 3 minimal fixes (all in the sketch's own
+flagged version-sensitive spots: `rndne` → `rnde<float, GS>`, materialize the
+`simd_view` before `convert<float>`, `__declspec(dllexport)` for the C ABI).
+Device selftest on the A770: **5/5 shapes match the fp32 reference to ~1e-7**
+(G2 passes — the sketch's bit-order and src1 assumptions are correct on this
+driver). Bench at N=K=5120: **78.1 GB/s at M=1 (~14% of 560 GB/s)** — the
+sketch's own ≥60% gate (G4) is missed ~4.3×, so I1 stays a pilot, not a path.
+The sketch is not staged in the tree (no license header, German comments, its
+own tile layout = a second packer, i.e. ROADMAP row I2).
+- **Windows is a valid kernel-bring-up host:** oneAPI 2026.2 at `S:/oneAPI`
+(`KINDI_ONEAPI_ROOT`), MSVC vcvars at `T:/VisualStudio/18/Community`, Level
+Zero enumerates the A770 (`kindi intel-info`), and `kindi intel-sycl` passes on
+Level Zero. Linux remains the M2 *integration* target, but K7–K11 and the I1
+follow-ups do not wait on it.
+- **What exists today:** OpenCL probes (`intel-smoke/cl/sycl/caps/tier/gemm/
+ternary/pack`), `kindi plan --device intel` (Arc capacity estimate, A6), the
+SYCL vector-add smoke. What does not: `kindi intel-step`, `kindi intel-run`,
+`kindi verify --device`, any `kindi/backends/arc.py`, any `kindi/sycl/` tree.
+
+### 0.3 How to read the rest
+
+`[PROPOSED]` = does not exist; design intent only. Sections that described
+proposal as fact have been retagged; §2.2, §4–§7 and §9–§10 were rewritten
+accordingly. The execution order (one kernel at a time, exactness first,
+claims-gated) is unchanged.
+
+---
+
+## 1. Overall Architecture
+
+### 1.1 Design Principles
+
+| Principle | Rationale |
+|-----------|-----------|
+| **SYCL/oneAPI + Level Zero** | Vendor-supported, portable to future Intel GPUs, matches llama.cpp SYCL path |
+| **C ABI + ctypes** | Same pattern as CPU engine (`kcpu.c` → `libkcpu.so`); Python owns pack/layout/server. On Windows the loader needs `os.add_dll_directory()` on the oneAPI bin dirs (as `kindi/cpu.py` does for its own DLL) |
+| **Exactness first** | Every kernel validated against CPU oracle (the 2B-oracle pattern: greedy-token identity plus max |Δlogit|) |
+| **USM everywhere** | Device USM for weights/KV/state; host USM for staging; no hidden copies |
+| **Kernel-per-operation** | One kernel launch per logical op; concat kernels reduce read round-trips |
+| **Claims-gated** | Every milestone has a `docs/claims/*.json` + benchmark page |
+
+### 1.2 Component Diagram
+
+```
+┌─────────────────────────────────────────────────────────────────┐
+│                      Python Layer (kindi/)                    │
+│  ┌─────────────┐  ┌─────────────┐  ┌─────────────┐              │
+│  │  Backend    │  │   Engine    │  │   Server    │              │
+│  │  Registry   │──│  make_engine│──│  /v1/chat   │              │
+│  └──────┬──────┘  └──────┬──────┘  └──────┬──────┘              │
+└─────────┼────────────────┼────────────────┼─────────────────────┘
+          │                │                │
+          ▼                ▼                ▼
+┌─────────────────────────────────────────────────────────────────┐
+│                   C ABI Boundary (ctypes)  [PROPOSED]           │
+│  ┌─────────────────────────────────────────────────────────┐   │
+│  │  libksycl.so  (SYCL/oneAPI, built for DG2, Level Zero)  │   │
+│  │  ┌──────────┐ ┌──────────┐ ┌──────────┐ ┌────────────┐  │   │
+│  │  │ Context  │ │  USM     │ │ Kernels  │ │  Pipeline  │  │   │
+│  │  │  Mgmt    │ │  Alloc   │ │  Launch  │ │  Orchestrat│  │   │
+│  │  └──────────┘ └──────────┘ └──────────┘ └────────────┘  │   │
+│  └─────────────────────────────────────────────────────────┘   │
+└─────────────────────────────────────────────────────────────────┘
+                              │
+                              ▼
+┌─────────────────────────────────────────────────────────────────┐
+│                    Intel Arc A770 (DG2)                         │
+│  ┌──────────┐ ┌──────────┐ ┌──────────┐ ┌──────────────────┐   │
+│  │  Xe      │  │  L3      │  │  SLM     │ │  Level Zero      │   │
+│  │  Cores   │  │  Cache   │  │ (64 KB)  │ │  Driver          │   │
+│  └──────────┘ └──────────┘ └──────────┘ └──────────────────┘   │
+└─────────────────────────────────────────────────────────────────┘
+```
+
+### 1.3 C ABI Surface (libksycl — [PROPOSED])
+
+```c
+// kindi/sycl/ksycl.h — stable C ABI  [PROPOSED: no kindi/sycl/ tree exists]
+
+// Opaque handles
+typedef struct KSyclContext* ksycl_ctx_t;
+typedef struct KSyclPack* ksycl_pack_t;
+typedef struct KSyclModel* ksycl_model_t;
+
+// Context lifecycle
+ksycl_ctx_t ksycl_create(const char* device_name);  // "Arc" → Level Zero GPU
+void ksycl_destroy(ksycl_ctx_t ctx);
+
+// Pack upload (one-time, at load)
+ksycl_pack_t ksycl_pack_upload(ksycl_ctx_t ctx, const char* pack_dir);
+
+// Model instantiation (per-context, per-ctx-size)
+ksycl_model_t ksycl_model_create(ksycl_ctx_t ctx, ksycl_pack_t pack, int ctx_size);
+void ksycl_model_destroy(ksycl_model_t model);
+
+// Decode step (single token, teacher-forced or generative)
+int ksycl_step(ksycl_model_t model, int token, int pos, int* out_token);
+
+// Batch step (for MTP/verify) — optional, later
+int ksycl_step_batch(ksycl_model_t model, const int* tokens, int nt, int pos0, int* out_tokens);
+
+// Logits access (for verification/sampling)
+const float* ksycl_logits(ksycl_model_t model);
+
+// KV cache management
+void ksycl_kv_reset(ksycl_model_t model);
+void ksycl_kv_snapshot(ksycl_model_t model);  // for rollback
+void ksycl_kv_rollback(ksycl_model_t model, int keep);
+
+// Device info
+void ksycl_device_info(ksycl_ctx_t ctx, char* name, int* vram_mb, int* xe_cores);
+```
+
+---
+
+## 2. Kernel Designs (K1–K11, canonical numbers)
+
+### 2.1 Kernel Inventory
+
+| Kernel | Tree status | Purpose | Input → Output | Launch config |
+|--------|-------------|---------|----------------|---------------|
+| **K1: rms_sum + fold_sign** | landed (OpenCL) | Residual add + RMS norm + signed FWHT (also post-attention reuse) | `(h, y) → h'`, `h' → xp` | 1D, 256 WI, 1 WG per row |
+| **K2: embed_row** | landed (OpenCL) | Token embedding + fold | `tok → h → xp` | 1D, 256 WI, 1 WG |
+| **K3: pack_gemv4** | landed (OpenCL, `kindi/intel_ternary.py` [TRACKED]) | Ternary GEMV, 4 rows/WI | `xp (packed) → y = W·xp` | 2D, (rows/4)×parts WI |
+| **K4a: concat3** | landed (73 reads/step) | GEMV group read reduction | `[xn\|qkv\|gate] → xp` | 1D, max(na,nb,nc) WI |
+| **K4b: silu_mul** | landed-measured, source [UNTRACKED-SCRATCH] | FFN gate activation | `g, u → silu(g) * u` | 1D, NFF WI |
+| **K5: ssm_gates** | measured 2026-11-26, source [UNTRACKED-SCRATCH] | GDN beta/alpha matvecs + sigmoid/softplus on resident folded input | `xp → gb, gg` | 1D over NV; rides one `concat4` group read `[cs\|gb\|gg\|zv]` |
+| **K6: conv1d_silu** | measured 2026-11-26, source [UNTRACKED-SCRATCH] | Depthwise 4-tap conv + silu, device state buffer rotated in place | `qkv → zv` | 1D over CC |
+| **K7: delta_rule** | OPEN (next) | GDN delta rule (M, conv) | `qkv, gate → M, conv` | 1D, NV WI |
+| **K8–K10: attention** | OPEN (after K7) | Full attention per layer | `q,k,v → y` | 1D, NH WI, 1 WG per layer |
+| **K11: argmax** | OPEN (after K7–K10) | Device token selection | `logits → token_id` | 1D, 256 WI, 1 WG |
+
+The draft's "K9: rms_fold_post" and "K10: ffn" were not new kernels: the
+post-attention norm+fold is K1 reused, and the FFN is K3 + K4b + K3. They are
+folded back into the pipeline in §4.1 rather than listed here.
+
+### 2.2 Kernel Specifications
+
+#### K1–K4a (landed — behavior, not code)
+
+K1–K4a run in the tracked OpenCL probes. Their reference implementations are
+`kindi/intel_ternary.py` (K3 `pack_gemv4`, K4a concat), `kindi/intel_pack.py`
+(K3 at 27B geometry), and `kindi/intel_gemm.py` (q8 GEMM bit-exact baseline).
+No new spec is needed; per-kernel changes re-validate against these.
+
+```cpp
+// K4a: concat3 (read reduction) — as measured
+__kernel void concat3_kernel(
+    const float* a, const float* b, const float* c,
+    float* out, int na, int nb, int nc
+) {
+    int i = get_global_id(0);
+    if (i < na) out[i] = b[i];
+    if (i < nb) out[na + i] = b[i];
+    if (i < nc) out[na + nb + i] = c[i];
+}
+```
+
+#### K4b: silu_mul (landed-measured; stage before reusing)
+
+FFN gate activation on device, then fold (K1 reuse). Measured −4.9% step time
+in the K4 phase. The kernel source currently lives in `kindi/intel_step.py`
+[UNTRACKED-SCRATCH]: wire it (`intel-step` CLI), add the CPU-oracle test, and
+commit it before K7 work cites it.
+
+#### K5: ssm_gates (measured 2026-11-26; stage before reusing)
+
+Beta/alpha f32 matvecs plus sigmoid/softplus over the resident folded input;
+outputs ride one `concat4` group read as `[cs | gb | gg | zv]` — same read
+count as the old `[xn|qkv|gate]` group, fewer bytes (16,480 vs 21,504 floats
+at 27B). Measured: +2 enqueues per GDN layer (48 × 2 = +96 at 27B),
+876.271 → 833.134 ms/step with identical 16-token greedy output.
+Device exp/log1p may differ from numpy by 1 ulp; the 2B-oracle bound absorbs
+it (2/2 match, max |Δlogit| 9.42e-05 — the pre-change level).
+
+#### K6: conv1d_silu (measured 2026-11-26; stage before reusing)
+
+Depthwise 4-tap convolution plus silu with the state in a device buffer,
+rotated in place. Same staging requirement as K4b/K5.
+
+#### K7: delta_rule (OPEN — the next kernel)
+
+```cpp
+// [PROPOSED] port of the kcpu.c gdn_b() scan to one launch per layer
+__kernel void delta_rule_kernel(
+    const float* qkv,      // [CC] qkv output for this pass/layer
+    const float* gate,     // [NG] gate output
+    float* M,              // [NV, HK, HK] SSM matrix (read/write)
+    float* conv,           // [3*CC] conv state (read/write)
+    const float* beta_w,   // [NV, D]
+    const float* alpha_w,  // [NV, D]
+    const float* dt_b,     // [NV]
+    const float* ssm_a,    // [NV]
+    const float* conv_w,   // [4*CC]
+    const float* xn,       // [D] normed input
+    int D, int NV, int NK, int HK, int CC
+) {
+    int h = get_global_id(0);
+    if (h >= NV) return;
+    // Beta/alpha gates, conv update, M-matrix delta rule — same arithmetic
+    // and order as kcpu.c, spread over v-heads instead of looped.
+}
+```
+
+**Launch:** 1D, `NV` WI (NV ≤ 16 typically). **Gate:** 2/2-oracle match on the
+2B plus the K5/K6-style greedy-identity run before any step-time claim.
+
+#### K8–K10: attention per layer (OPEN — after K7)
+
+Q/K norm + RoPE, KV write at this position, scores over `0..pos`, softmax,
+weighted V + gate, O projection (K3 reuse). Removes the ~130 blocking
+host round-trips per token that the K5/K6 page names as the next −100 ms-class
+item. Same oracle gate as K7. State the KV layout decision (q8_0 like the
+CUDA 27B, or fp16) in the benchmark page; do not bake it into this doc.
+
+#### K11: argmax (OPEN — after K7–K10)
+
+Single work-group max-reduction over the vocab on device; removes the final
+logit download (993 KiB at 27B vocab). Gate: token identity with the host
+argmax over the K8–K10 validation prompts.
+
+---
+
+## 3. Memory Management [PROPOSED — sizing only; nothing is allocated yet]
+
+### 3.1 USM Allocation Strategy
+
+| Buffer | USM type | Size (27B) | Lifetime |
+|--------|----------|------------|----------|
+| Pack codes (bcodes) | Device | 6.75 GB | Pack lifetime |
+| Pack scales (dpm) | Device | 0.39 GB | Pack lifetime |
+| Pack index/metadata | Host | ~10 MB | Pack lifetime |
+| KV cache | Device | estimate only (layout decision is K8–K10 work) | Model lifetime |
+| GDN state (M, conv) | Device | estimate only | Model lifetime |
+| Residual stream (h) | Device | 20 KiB × 2 | Per-step |
+| GEMV partials | Device | 4 MB | Per-step |
+| Logits | Device | ~1 MB | Per-step |
+| Host staging | Host/shared | 20 MB | Per-step |
+
+The draft's "2.1 GB @ 8K ctx" KV figure assumed an fp16 layout the tree has
+not chosen; keep it an estimate until the K8–K10 page fixes the layout.
+
+### 3.2 Pack Upload (One-Time) [PROPOSED]
+
+Chunk any single allocation at the driver cap (the 4095 MiB boundary the A770
+driver enforces — the draft's 2 GiB chunking is unnecessarily conservative;
+confirm against the cap in the first upload probe).
+
+### 3.3 Per-Pass Buffers [PROPOSED]
+
+Per-pass GEMV partials, concat outputs, GEMV input `xp`, logits, and GDN
+snapshots for rollback — sized by the K7–K11 pages when they land, not here.
+
+---
+
+## 4. Execution Pipeline [PROPOSED]
+
+### 4.1 Single Token Step (ksycl_step)
+
+Per-layer: K1 → (attention layers: K3 q/k/v/o, K8–K10, K1 reuse, K3+K4b+K3
+FFN) or (GDN layers: K3 qkv+gate, K5, K6, K7 when landed, K3 ssm_out,
+K3+K4b+K3 FFN) → output head (K1 reuse, K3 head, K11 when landed). Sampling
+stays on the host (logits download) until K11 lands.
+
+Today's actually-running per-token loop is the host-orchestrated
+`kindi/intel_step.py` [UNTRACKED-SCRATCH, unwired]; the device-side `ksycl_step`
+above replaces it kernel by kernel, it does not already exist.
+
+### 4.2 Batch Step (ksycl_step_batch) — For MTP/Verify [PROPOSED]
+
+Same step with per-token residual streams and GDN snapshot/rollback for
+rejected drafts. Requires nt ≤ 8, nt ≥ 2. This is the device counterpart of
+the untracked `kindi/.tmp_batch.c` CPU sketch (roadmap CP1); neither is
+committed, and neither gates the other.
+
+---
+
+## 5. Backend Integration [PROPOSED]
+
+### 5.1 Backend Registration
+
+`kindi/backends/arc.py` does not exist. When written, it registers through
+`kindi/backends/registry.py` beside `bonsai.py`, `lightning.py`, `gemma4.py`
+et al (all [TRACKED]), declaring `qwen35` architecture and `bonsai2.5-27b`
+model id. `supports_speculation` stays false until MTP-on-Arc is measured
+(roadmap CP1/CP2 gate Arc-side work, not a flag flip).
+
+### 5.2 Engine Selection
+
+`make_engine` has no Intel path today. What exists is `kindi plan --device
+intel` (Arc capacity estimate against caps-probed memory, A6 [TRACKED]) and
+the explicit pointer in `kindi/plan.py:885` (`verify: n/a on Arc (no backend:
+kindi intel-step ...)`). An engine path (`KINDI_DEVICE=intel` or a
+`--device` on `verify`/`bench` — neither flag exists) is M3 work, gated on
+K7–K11 plus ARC-6 below.
+
+---
+
+## 6. Validation & Claims Gates
+
+### 6.1 Per-Kernel Validation
+
+The draft's `tools/arc_kernel_val.py` [PROPOSED] does not exist. Existing
+validators, in order of closeness to the K7 work:
+
+1. `kindi/intel_pack.py`, `intel-ternary`, `intel-gemm` [TRACKED] — OpenCL
+   device-vs-host checks at 27B geometry.
+2. `kindi/intel_step.py` teacher-forced 2B-oracle pattern
+   [UNTRACKED-SCRATCH] — stage this (wire + tests) and it becomes the K7–K11
+   harness; until then, extend the tracked probes instead of citing it.
+3. The XPU DPAS pilot's `device_selftest` pattern (exact int32 group sums,
+   fp32 reference, negative control) for any I1 follow-up.
+
+### 6.2 Milestone Claims
+
+| Milestone | Claim file | Gate (all currently unregistered) |
+|-----------|------------|-----------------------------------|
+| K1–K4a exact | — | already covered by tracked probe pages; no new claim needed |
+| K4b stage | `arc-k4b-2026xxxx.json` | wire + CPU-oracle test; −4.9% step-time row re-measured from committed code |
+| K5–K6 stage | `arc-k5k6-2026xxxx.json` | wire + tests; re-measure the 876.271 → 833.134 ms/step row from committed code (today's page cites untracked source and greedy-token identity, not 8/8 — do not overstate it) |
+| K7–K10 | `arc-k7k10-2026xxxx.json` | blocking host reads → ~73/step, tokens exact vs 2B oracle |
+| K11 | `arc-k11-2026xxxx.json` | argmax on device, tokens exact |
+| ARC-6 (2.5 27B verify) | `arc-verify-25-27b-2026xxxx.json` | 4/4 exact — requires the §5 engine path first; `verify` has no `--device` flag today |
+| P5 gate | `arc-p5-2026xxxx.json` | ≥5 tok/s on 2.5 27B |
+
+### 6.3 Benchmark Pages
+
+Each claim gets a `docs/benchmarks/2026-11-xx-i7-8086k-arc-a770-<milestone>/`
+with `README.md`, machine-readable JSON, and the claim entry — the same shape
+as the K5/K6 page, except with committed code behind the numbers.
+
+---
+
+## 7. Build System [PROPOSED]
+
+No CMake precedent exists in the tree. The working precedent is
+`kindi/intel_sycl.py` [TRACKED]: resolve the compiler under `KINDI_ONEAPI_ROOT`
+(default `C:/Program Files (x86)/Intel/oneAPI`, this host uses `S:/oneAPI`),
+take MSVC from `KINDI_VCVARS` (this host: `T:/VisualStudio/18/Community`),
+drive `icpx -fsycl` from a generated `.bat`, and record compiler + oneAPI root
+in the report. The 2026-11-27 XPU pilot built this way (vcvars + icpx
+`-fsycl -O2 -shared`); note its two Windows-specific findings for any
+`libksycl` attempt: `os.add_dll_directory()` is required before `ctypes.CDLL`
+(Python ≥3.8 ignores PATH), and exported C functions need
+`__declspec(dllexport)` (Linux default visibility does not apply).
+
+---
+
+## 8. Risk Mitigation
+
+| Risk | Likelihood | Mitigation |
+|------|------------|------------|
+| Level Zero driver bugs | Medium | Test on multiple driver versions; the repo probe (`kindi intel-info`) already records loader + driver per run |
+| USM allocation failures (4 GB cap) | High | Chunk pack upload at the 4095 MiB driver cap; use shared USM for staging |
+| Kernel compile time | Low | AOT build; cache SPIR-V binaries |
+| SYCL kernel divergence from OpenCL | Medium | Line-by-line port from verified OpenCL; same 2B-oracle validation |
+| P5 gate (5 tok/s) unreachable | Medium | Phase B target −100 ms/step; if miss, document honestly |
+| Linux A770 unavailable | Medium, not blocking | Kernel bring-up (K7–K11, I1 follow-ups) proceeds on Windows — oneAPI 2026.2 + Level Zero already enumerate and run here. Linux is the M2 *integration* target only |
+| DPAS slower than vector path (I1/G3) | Measured-open | XPU pilot 2026-11-27: correct (~1e-7) but 78 GB/s at M=1 vs the 336 GB/s gate. Prefetch / 2D block loads / DP4A-for-M1 are the named follow-ups; vector path stays default until one wins ≥1.5× |
+
+---
+
+## 9. File Manifest
+
+### New files
+
+```text
+[PROPOSED] kindi/sycl/
+  CMakeLists.txt (or follow the intel_sycl.py vcvars+icpx precedent — no CMake in tree)
+  include/ksycl.h
+  src/abi.cpp, context.cpp, usm.cpp, pack.cpp, model.cpp
+  src/kernels/: rms_norm, pack_gemv, concat, silu_mul, ssm_gates, conv1d_silu,
+    delta_rule, attention, argmax, embed  (names follow K1–K11, not the draft's)
+[PROPOSED] kindi/backends/arc.py
+[PROPOSED] tools/arc_kernel_val.py  (or extend the tracked intel-* probes)
+[PROPOSED] docs/claims/arc-*.json (per milestone)
+```
+
+### To stage first (exist as scratch, block citations)
+
+```text
+[UNTRACKED-SCRATCH] kindi/intel_step.py  (K4b/K5/K6 + teacher-forced oracle)
+[UNTRACKED-SCRATCH] kindi/mmproj.py     (vision-projector tier, unrelated to Arc decode)
+[UNTRACKED-SCRATCH] kindi/.tmp_batch.c  (CP1 CPU batch sketch)
+```
+
+### Modified files (all [PROPOSED], none implemented)
+
+```text
+kindi/engine.py          # make_engine → ArcBackend (no Intel path today)
+kindi/__main__.py        # CLI integration (no intel-step/intel-run/--device on verify)
+kindi/verify.py          # Arc verify path (plan.py currently reports n/a on Arc)
+kindi/bench.py           # Arc bench path
+docs/INTEL-ARC.md        # Status update
+docs/ROADMAP.md          # Phase B milestones
+docs/MANUAL-HELP-NEEDED.md # Linux A770 status (M2 integration target)
+```
+
+---
+
+## 10. Timeline & Dependencies (re-grounded)
+
+| Week | Deliverable | Depends on |
+|------|-------------|------------|
+| 1 | Stage K4b/K5/K6: wire `intel-step`, add oracle tests, re-measure from committed code | untracked scratch review |
+| 2 | K7 delta rule on device; 2B-oracle match | staged K5/K6 |
+| 3 | K8–K10 attention on device; blocking reads → ~73/step | K7 |
+| 4 | K11 device argmax; P5 re-measure | K8–K10 |
+| 5 | I1 follow-ups (prefetch / 2D loads / DP4A-for-M1) or park I1 with measured no-go | XPU pilot |
+| 6 | ArcBackend + `make_engine` path; SYCL lib build by the §7 precedent | K7–K11 |
+| 7 | ARC-6 verify on 2.5 27B (needs a `verify` device path); claims recorded | engine path |
+| 8 | Docs + claims + benchmark pages | all above |
+
+**Critical path:** staging the untracked K4b/K5/K6 code (Week 1) — everything
+else is sequential kernel bring-up with exactness gates. Linux A770 is needed
+for Week 7 only; Weeks 1–6 run on this Windows host.
+
+---
+
+**Design Owner:** Agent (execution) + Owner (Linux A770 for M2 integration;
+Windows kernel work needs no owner action)
+**Review Date:** 2026-12-03 (Week 1 checkpoint: K4b/K5/K6 staged?)
