@@ -6,6 +6,20 @@ the resume protocol and the local audit follow-up. It is kept verbatim (only thi
 it is the reasoning behind the current rules; the live handoff is `AGENTS.md` and the durable record
 starts at `docs/development/README.md`.
 
+## 2026-11-27 -- Dory roadmap: community operating envelope + plan alignment (agreed items only)
+
+Folded the Dory community report and LOOPING_MODELS_PLAN_20261126.md into the ROADMAP Dory
+row, agreed items only, external numbers attributed (not gates, not Kindi measurements): k=2
+default (k=1 routing, k=4 edits), last_loop KV, temp 1.0/top-p 0.95, ctx 16-64K; tool-call
+parsers (jinja / qwen3_coder + nemotron_v3); vLLM PR #60149 pinned in D0 next to llama.cpp
+#30306; eval on scoped in-context tasks not terminal/factual recall, English-only for
+reasoning; L6 wall-clock + output-token counts beside tok/s; no speculative drafting on the
+loop graph (MTP-for-Dory parked). Plan: phased engine approach agreed, multi-GPU/tandem +
+speculation parked until k=1 exactness, plan metadata sketch superseded by dory.py checks.
+The plan file itself stays untracked scratch.
+
+---
+
 ## 2026-11-27 -- A2: sustained 27B decode + steady-state convention (power/clocks: not queryable, drift is the signal)
 
 Ran the brainstorm's A2: one 96-token greedy 27B run with per-step times plus 1 Hz
