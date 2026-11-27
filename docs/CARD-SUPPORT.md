@@ -40,7 +40,20 @@ A card is supported when all of these hold:
 5. The setup is in `docs/CARDS.md` with its settings and a measured result.
 
 This is stricter than “the kernels compile”. A card that runs only after manual environment overrides is
-not supported. Measured per-card numbers land in the `## Cards` section of
+not supported. A card on no rig is not runnable regression hardware, however supported its path is.
+
+## Rigs (owner inventory, 2026-11-27)
+
+Arc A770 16 GB (i7 rig, 32 GB DDR4); RTX 5060 Ti 16 GB Blackwell (i9 rig 1, 64 GB DDR5);
+RTX 4060 Ti 8 GB Ada (i9 rig 1); RTX 4000 8 GB Turing (xeon rig 4, 96 GB DDR4);
+Quadro P4000 8 GB Pascal (xeon rig 4, paired with a P106); 2x P106-100 6 GB Pascal
+(rig 3 i5 for Kindi; xeon rig 4 with the P4000); Quadro M4000 8 GB Maxwell (rig 3 i5);
+GeForce 940M 2 GB (laptop, fixed); GT 1030 2 GB Pascal and GT 430 1 GB Fermi (spares).
+
+Consequence: **no Kepler card (K420/K1200/K6000), no GTX 1080/1070, no P100 and no RTX 3080
+exists on any rig**, so every gate that names them as run hardware is hardware-blocked until
+such a card arrives. Their historical results stay as history; they are not runnable
+regression hardware. Measured per-card numbers land in the `## Cards` section of
 [SUPPORT-MATRIX.md](SUPPORT-MATRIX.md) without hand-copying: `python -m kindi.support_matrix
 --from-verify <results.json>` folds a `tools/verify_matrix.py` run into the tracked registry
 `docs/benchmarks/card-results.json` (see [OLD-CARD-RIG.md](OLD-CARD-RIG.md)).
@@ -283,8 +296,10 @@ the 2×8 GB pair offers 27B, not 33B.
 
 12. Run single and dual verify/bench for every row that is advertised. Record the commit, driver, CUDA,
     context and tokens/s; add the result to the existing benchmark tables.
-13. Keep the legacy cards in the regression set: K420, K1200, K6000, GTX 1080, P100 and RTX 3080 must not
-    lose their current paths.
+13. Keep the runnable cards in the regression set: 4060 Ti, 5060 Ti, RTX 4000, P4000, P106-100,
+    M4000 and GT 1030 must not lose their current paths. K420, K1200, K6000, GTX 1080, P100 and
+    RTX 3080 are on no rig (2026-11-27 inventory), so their historical results stand as history
+    and any gate naming them as run hardware is hardware-blocked, not dropped by code.
 
 ## Acceptance matrix
 

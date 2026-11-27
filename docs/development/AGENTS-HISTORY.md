@@ -6,6 +6,20 @@ the resume protocol and the local audit follow-up. It is kept verbatim (only thi
 it is the reasoning behind the current rules; the live handoff is `AGENTS.md` and the durable record
 starts at `docs/development/README.md`.
 
+## 2026-11-27 -- Legacy-card gates re-scoped: no K420/K1200/GTX 1080 on any rig
+
+Owner inventory (Arc A770; 5060 Ti; 4060 Ti; RTX 4000; P4000; 2x P106-100; M4000; 940M;
+GT 1030 + GT 430 spares) has no Kepler, no GTX 1080/1070, no P100, no RTX 3080. CARD-SUPPORT.md
+gains the rig list and its consequence; P3 item 13's regression set is now the runnable cards
+(4060 Ti, 5060 Ti, RTX 4000, P4000, P106-100, M4000, GT 1030); ROADMAP row 2b is hardware-blocked
+(no Kepler hardware for the 2-bit vs 5-trit comparison); the Pascal tandem pass names P106-100/
+P4000 instead of the GTX 1080. Historical results (GTX 1080 27B proof, K420 2B proof point,
+CARDS.md card sections) stay as history. Note: the request said "update F7"; no card-related F7
+exists in this tree (F7 is decode slots, an unrelated live feature), so the legacy-card gate spots
+above were updated instead -- flag if a different F7 was meant.
+
+---
+
 ## 2026-11-27 -- Dory adaptive looping: agreed shape into the ROADMAP Dory row
 
 Compared ADAPTIVE_LOOPING_PLAN_20261126.md against the second agent's analysis and took the
