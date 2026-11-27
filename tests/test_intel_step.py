@@ -333,6 +333,73 @@ def test_attn_decode_helper_matches_host_math():
     assert np.all(np.isfinite(got))
 
 
+def test_attn_decode_online_matches_batch():
+    """The online twin is the batch twin's math: same result up to rescale rounding.
+
+    Pins the `attn_fused` decode contract (running max/sum with rescaling, single pass)
+    against the batch spec twin at a tolerance the rescale multiplications fit in; the
+    device kernel is then checked against the online twin by composition below."""
+    rng = np.random.RandomState(63)
+    n, HD = 9, 16
+    q = rng.randn(HD).astype(np.float32)
+    K = rng.randn(n, HD).astype(np.float32).astype(np.float16).astype(np.float32)
+    V = rng.randn(n, HD).astype(np.float32).astype(np.float16).astype(np.float32)
+    gate = rng.randn(HD).astype(np.float32)
+    got = intel_step._attn_decode_online_numpy(q, K, V, gate)
+    want = intel_step._attn_decode_numpy(q, K, V, gate)
+    np.testing.assert_allclose(got, want, rtol=1e-6, atol=1e-6)
+    assert np.all(np.isfinite(got))
+
+
+def test_attn_fused_order_matches_host_math():
+    """The ARC-1f op order: norm+RoPE, f16 append, online-softmax scores/weighted-V, gate.
+
+    Composes the two spec twins over one synthetic head through an f16 K/V cache and
+    checks the result against the host `_attn` lines computed independently: the fused
+    kernel must implement exactly this order, so the twin composition is its contract.
+    The online rescale rounding widens the tolerance to 1e-6 (verified tight above)."""
+    rng = np.random.RandomState(65)
+    HD, rh = 16, 4
+    qhalf = rng.randn(HD).astype(np.float32)
+    ksrc = rng.randn(HD).astype(np.float32)
+    vrow = rng.randn(HD).astype(np.float32)
+    wq = (0.5 + rng.rand(HD)).astype(np.float32)
+    wk = (0.5 + rng.rand(HD)).astype(np.float32)
+    cs = rng.randn(rh).astype(np.float32)
+    sn = rng.randn(rh).astype(np.float32)
+    gate = rng.randn(HD).astype(np.float32)
+    n = 3
+    Kh = rng.randn(n, HD).astype(np.float32)
+    Vh = rng.randn(n, HD).astype(np.float32)
+    q = intel_step._qk_norm_rope_numpy(qhalf, wq, cs, sn, HD, rh)
+    k = intel_step._qk_norm_rope_numpy(ksrc, wk, cs, sn, HD, rh)
+    K = np.concatenate([Kh, k[None, :]], axis=0)
+    V = np.concatenate([Vh, vrow[None, :]], axis=0)
+    Kf = K.astype(np.float16).astype(np.float32)
+    Vf = V.astype(np.float16).astype(np.float32)
+    got = intel_step._attn_decode_online_numpy(q, Kf, Vf, gate)
+    tmpq = intel_step._rms_rows(qhalf, wq, HD)
+    want_q = tmpq.copy()
+    a_, b_ = tmpq[:rh], tmpq[rh:2 * rh]
+    want_q[:rh] = a_ * cs - b_ * sn
+    want_q[rh:2 * rh] = a_ * sn + b_ * cs
+    tmpk = intel_step._rms_rows(ksrc, wk, HD)
+    want_k = tmpk.copy()
+    c_, d_ = tmpk[:rh], tmpk[rh:2 * rh]
+    want_k[:rh] = c_ * cs - d_ * sn
+    want_k[rh:2 * rh] = c_ * sn + d_ * cs
+    Kr = np.concatenate([Kh, want_k[None, :]], axis=0).astype(np.float16).astype(np.float32)
+    Vr = np.concatenate([Vh, vrow[None, :]], axis=0).astype(np.float16).astype(np.float32)
+    sc = np.sum(Kr * want_q[None, :], axis=1).astype(np.float32) * np.float32(0.0625)
+    mx = np.max(sc)
+    ex = np.exp(sc - mx)
+    pr = (ex / np.sum(ex)).astype(np.float32)
+    acc = np.sum(Vr * pr[:, None], axis=0).astype(np.float32)
+    want = (acc * intel_step._sigm(gate)).astype(np.float32)
+    np.testing.assert_allclose(got, want, rtol=1e-6, atol=1e-6)
+    assert np.all(np.isfinite(got))
+
+
 @pytest.mark.skipif(os.environ.get("KINDI_INTEL_LIVE") != "1",
                     reason="needs an Intel GPU and the 2B pack")
 def test_attn_live_matches_fallback(monkeypatch):
@@ -350,3 +417,26 @@ def test_attn_live_matches_fallback(monkeypatch):
     off = intel_step.run_step(pack, None, 2, device_name="Arc")
     assert on["ok"] and off["ok"]
     assert [s["tok"] for s in on["steps"]] == [s["tok"] for s in off["steps"]]
+
+
+@pytest.mark.skipif(os.environ.get("KINDI_INTEL_LIVE") != "1",
+                    reason="needs an Intel GPU and the 2B pack")
+def test_attn_fused_matches_fallback(monkeypatch):
+    """The ARC-1f gate: the fused single pass must reproduce the host path's tokens.
+
+    Runs the 2B teacher-forced oracle three ways (fused, split, host fallback); all
+    three must verify against the CPU engine with identical tokens. Skipped without
+    KINDI_INTEL_LIVE=1, so CPU-only CI never needs a GPU."""
+    pack = os.path.expanduser("~/.kindi/packs/bonsai-2b")
+    if not os.path.isdir(pack):
+        pytest.skip("no 2B pack")
+    monkeypatch.setenv("KINDI_INTEL_ATTN", "1")
+    monkeypatch.setenv("KINDI_INTEL_ATTN_FUSED", "1")
+    fused = intel_step.run_step(pack, None, 2, device_name="Arc")
+    monkeypatch.setenv("KINDI_INTEL_ATTN_FUSED", "0")
+    split = intel_step.run_step(pack, None, 2, device_name="Arc")
+    monkeypatch.setenv("KINDI_INTEL_ATTN", "0")
+    off = intel_step.run_step(pack, None, 2, device_name="Arc")
+    assert fused["ok"] and split["ok"] and off["ok"]
+    assert [s["tok"] for s in fused["steps"]] == [s["tok"] for s in split["steps"]]
+    assert [s["tok"] for s in fused["steps"]] == [s["tok"] for s in off["steps"]]

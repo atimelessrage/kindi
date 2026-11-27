@@ -83,8 +83,8 @@ Status: **have** = works and is bit-exact today; **missing** = nothing on device
 | K6 | `conv1d_silu` | 4-tap depthwise + state rotate | 10240 | 48 | **have** (landed 2026-11-26 as `conv1d_silu`; depthwise 4-tap conv plus silu, state in a device buffer rotated in place) | done |
 | K7 | `l2norm_heads` | 2 NK rows x HK | 32x128 | 48 | **have** (landed 2026-11-27 as `l2norm_heads` in `kindi/intel_step.py`: in-place L2 of the q/k rows, Kahan-compensated float sum matching kcpu.c's double accumulation; 27B A/B 802.8 -> 586.7 ms/step with K8, same tokens, +96 enqueues/layer-pair; page `benchmarks/2026-11-27-i7-8086k-arc-a770-bonsai25-27b-k7/`) | done |
 | K8 | `gdn_delta` | decay, `M^T k`, rank-1 update, `Mq`, per-head RMS + gamma | 48x128x128 (3.1 MB/layer) | 48 | **have** (landed 2026-11-27 as `gdn_delta`: one work-group per v head, M persists in a device buffer, per-head RMS with ssm_norm; 2B oracle 2/2 token-exact, max |dlogit| 7.63e-05; `KINDI_INTEL_DELTA=0` keeps the host path) | done |
-| K9 | `qk_norm_rope` | per-head RMS(256), partial RoPE(32), KV append f16 | 28 heads | 16 | **have** (landed 2026-11-27: Kahan RMS + partial RoPE + f16 KV append via `vstore_half`; 2B oracle 16/16 token-exact; opt-in, default off) | done |
-| K10 | `attn_decode` | GQA scores, softmax, weighted V, sigmoid gate | ctx<=2048 first | 16 | **have** (landed 2026-11-27: one WG per head, plain-order loops like kcpu.c, scores recomputed 3x, private acc with HD <= 256 guard; 27B 587.7 -> 591.2/595.5 ms/step -- no win, default off; page `benchmarks/2026-11-27-i7-8086k-arc-a770-bonsai25-27b-k9k10/`) | done |
+| K9 | `qk_norm_rope` | per-head RMS(256), partial RoPE(32), KV append f16 | 28 heads | 16 | **have** (landed 2026-11-27: Kahan RMS + partial RoPE + f16 KV append via `vstore_half`; 2B oracle 16/16 token-exact; opt-in, default off; fused with K10 as `attn_fused`, same landing) | done |
+| K10 | `attn_decode` | GQA scores, softmax, weighted V, sigmoid gate | ctx<=2048 first | 16 | **have** (landed 2026-11-27: one WG per head, plain-order loops like kcpu.c, scores recomputed 3x, private acc with HD <= 256 guard; 27B 587.7 -> 591.2/595.5 ms/step -- no win, default off; page `benchmarks/2026-11-27-i7-8086k-arc-a770-bonsai25-27b-k9k10/`; fused form `attn_fused` landed 2026-11-27: single WG, no `qr`/`kro` traffic, bit-identical with 2B fused-vs-split max|dlogit| 0.0, 27B wash, opt-in; online-softmax decode landed the same day: one K/V pass per layer (running max/sum, 4e-09 kernel-level twin diff), 2B tokens 16/16, fused-vs-host dlogits in the split band, 27B dead even with K7, opt-in; page `benchmarks/2026-11-27-i7-8086k-arc-a770-bonsai25-27b-attn-online/`) | done |
 | K11 | `argmax` | reduce 248,320 logits on device | 338 MB read | 1 | **have** (landed 2026-11-27 as `argmax_row`: one 256-lane WG, strict `>` so ties resolve first like np.argmax; 8 B back instead of 993 KiB; 2B oracle 16/16 token-exact with null dlogits; 27B 586.314 -> 583.914/583.310 ms/step, default on; page `benchmarks/2026-11-27-i7-8086k-arc-a770-bonsai25-27b-argmax/`) | done |
 | K12 | sampling | top-k / temperature / greedy | 993 KB logits | 1 | **not a kernel** | 0 |
 
@@ -189,10 +189,21 @@ launches, not a 1:1 transcription) to buy time.
    *Milestone: no host math for 48 of 64 layers; around 40 ms expected.*
 
 ### Phase C - attention optimization (open)
-K9/K10 transcribe the host loop 1:1 and buy nothing (see measured update above). What
-remains is kernel work, not coverage: fewer/smarter launches (fuse K9+K10, online
-softmax, widen to 32k) until `KINDI_INTEL_ATTN=1` measures strictly faster than the K7
-path -- only then does the default flip.
+K9/K10 transcribe the host loop 1:1 and buy nothing (see measured update above). The
+first fusion landed 2026-11-27 and also buys nothing: `attn_fused` runs the K9+K10 ops
+in one work-group (no `qr`/`kro` round-trip, -1 launch/layer), bit-identical to the
+split path (2B fused-vs-split max|dlogit| exactly 0.0), but 27B 582.4 -> 593.4
+ms/step (nominally +1.9%, inside the per-step noise) -- the barrier plus a live
+q+acc private pair costs what the launch saves. The same-day online-softmax upgrade
+replaces the three score passes with one running max/sum pass (two K-cache read
+passes saved per layer): 27B 580.434 vs K7 580.275 ms/step (+0.03%, dead even) and
+vs split 584.330, 2B tokens 16/16 with fused-vs-host dlogits in the split band
+(3.45e-04 vs 2.64e-04). The op count is down but the time is even, so the K7 path
+stays the default, the split kernels stay the `KINDI_INTEL_ATTN=1` default, and the
+fused online pass is opt-in (`KINDI_INTEL_ATTN_FUSED=1`). What remains is kernel
+work, not coverage: wider contexts, smaller private state, until
+`KINDI_INTEL_ATTN=1` measures strictly faster than the K7 path -- only then does
+the default flip.
 
    *Milestone: attention faster on device than on host; host sees only the token id.*
 
