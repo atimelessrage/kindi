@@ -6,6 +6,18 @@ the resume protocol and the local audit follow-up. It is kept verbatim (only thi
 it is the reasoning behind the current rules; the live handoff is `AGENTS.md` and the durable record
 starts at `docs/development/README.md`.
 
+## 2026-11-27 -- Dory adaptive looping: agreed shape into the ROADMAP Dory row
+
+Compared ADAPTIVE_LOOPING_PLAN_20261126.md against the second agent's analysis and took the
+intersection: routing (fast 1x/2x tier + deep 4x tier) and try-fast-escalate-on-failure come
+first (no engine changes, work once the base engine exists); engine-level early-exit stays
+parked behind k>1 exactness + per-pass exposure + a calibration gate, with min/patience/max
+guardrails. One correction: the ceiling is the trained k=4, not the plan's max_passes 8.
+Learned halter, task threshold tables and delta/entropy constants stay unmeasured proposals.
+Both plan files stay untracked scratch.
+
+---
+
 ## 2026-11-27 -- Dory roadmap: community operating envelope + plan alignment (agreed items only)
 
 Folded the Dory community report and LOOPING_MODELS_PLAN_20261126.md into the ROADMAP Dory
