@@ -6,6 +6,22 @@ the resume protocol and the local audit follow-up. It is kept verbatim (only thi
 it is the reasoning behind the current rules; the live handoff is `AGENTS.md` and the durable record
 starts at `docs/development/README.md`.
 
+## 2026-11-27 -- A770 GPU gate (15/15 green, 27B default path re-confirmed)
+
+Ran the gate the goal needs: `KINDI_INTEL_LIVE=1 pytest tests/test_intel_step.py` is
+15 passed (12 CPU + delta/attn/argmax live oracles, each 2B token-exact both ways
+against the CPU engine), and a fresh 27B greedy default-path run is ok with the
+identical 16-token sequence at 591.240 ms/step (range 587.1-600.4), ~1.3% above the
+K11 page mean with the whole band shifted up uniformly -- host-side machine-state
+noise, not a code change (same flags, same tokens, overlapping bands). Standing
+number stays 583.310; P5 still ~2.9x away and now almost entirely GEMV-bound.
+Page `docs/benchmarks/2026-11-27-i7-8086k-arc-a770-bonsai25-27b-gpugate/`. Decision
+from the result: correctness is solid on every path, so the next move is fusion
+work, not more kernels -- attention K9+K10 first (one launch per layer, online
+softmax) until `ATTN=1` measures faster than K7, then Phase D layer fusion.
+
+---
+
 ## 2026-11-27 -- K11 argmax_row on the A770 (exact, nominal win, default on)
 
 Removed the final host download: `argmax_row` reduces the resident head row with one
