@@ -81,8 +81,8 @@ Status: **have** = works and is bit-exact today; **missing** = nothing on device
 | K4 | `ewise` | silu-mul (FFN, done 2026-11-26 as `silu_mul`), residual, sigmoid-gate-mul, group permute - one kernel, mode switch | <=17408 | ~150 | half done (silu_mul shipped; residual, sigmoid-gate-mul and group permute move with K7-K10) | 1 d remainder |
 | K5 | `ssm_gates` | alpha/beta f32 matvec `[2 NV x D]`, softplus/sigmoid, x ssm_a | 94 MB/token | 48 | **have** (landed 2026-11-26 as `ssm_gates` in `kindi/intel_step.py`; 27B A/B 876.3 -> 833.4 ms/step, same tokens, +2 enqueues/layer; claim `arc-a770-k5k6-20261126`) | done |
 | K6 | `conv1d_silu` | 4-tap depthwise + state rotate | 10240 | 48 | **have** (landed 2026-11-26 as `conv1d_silu`; depthwise 4-tap conv plus silu, state in a device buffer rotated in place) | done |
-| K7 | `l2norm_heads` | 2 NK rows x HK | 32x128 | 48 | missing | 0.3 d |
-| K8 | `gdn_delta` | decay, `M^T k`, rank-1 update, `Mq`, per-head RMS + gamma | 48x128x128 (3.1 MB/layer) | 48 | missing | 2-3 d |
+| K7 | `l2norm_heads` | 2 NK rows x HK | 32x128 | 48 | **have** (landed 2026-11-27 as `l2norm_heads` in `kindi/intel_step.py`: in-place L2 of the q/k rows, Kahan-compensated float sum matching kcpu.c's double accumulation; 27B A/B 802.8 -> 586.7 ms/step with K8, same tokens, +96 enqueues/layer-pair; page `benchmarks/2026-11-27-i7-8086k-arc-a770-bonsai25-27b-k7/`) | done |
+| K8 | `gdn_delta` | decay, `M^T k`, rank-1 update, `Mq`, per-head RMS + gamma | 48x128x128 (3.1 MB/layer) | 48 | **have** (landed 2026-11-27 as `gdn_delta`: one work-group per v head, M persists in a device buffer, per-head RMS with ssm_norm; 2B oracle 2/2 token-exact, max |dlogit| 7.63e-05; `KINDI_INTEL_DELTA=0` keeps the host path) | done |
 | K9 | `qk_norm_rope` | per-head RMS(256), partial RoPE(32), KV append f16 | 28 heads | 16 | missing | 1 d |
 | K10 | `attn_decode` | GQA scores, softmax, weighted V, sigmoid gate | ctx<=2048 first | 16 | missing | 2 d |
 | K11 | `argmax` | reduce 248,320 logits on device | 338 MB read | 1 | missing | 0.3 d |
@@ -132,8 +132,15 @@ layout and 26.31 ms/token over a 256-row-blocked one, and - the part that matter
 the *pack layout* already reads at 405.0 GB/s, above the 385 GB/s anchor. The read pattern was never the
 limiter; about 8 ms of the 26.3 ms token is `TRI_DOT`'s decode, and 16.8 ms/token is the measured ceiling if
 it were free ([layout page](benchmarks/2026-11-26-i7-8086k-arc-a770-layout/README.md)). So Phase D's fusion
-target stays as written, but the per-matvec kernel has a bigger headroom than this file first assumed, and it
-is on the arithmetic side.
+target stays as written, but the per-matvec kernel has a bigger headroom than this file first assumed, and it is on the arithmetic side.
+
+**Measured update, 2026-11-27 - the host numpy loop was the bottleneck, not the launch tax.**
+With K7/K8 (L2 + delta rule) on the device, the 27B greedy token falls from 802.8 to
+586.7 ms/step (-26.9%, same 16 tokens, +96 enqueues to 1,558), and the 2B oracle stays
+2/2 token-exact (max |dlogit| 7.63e-05, below the old floor). The ~370 small numpy calls
+per GDN layer cost more than the two extra launches that replace them. Remaining host
+loops of this shape: the 16 attention layers (K8-K10 next) and the gate+permute (K4
+remainder). ([K7 page](benchmarks/2026-11-27-i7-8086k-arc-a770-bonsai25-27b-k7/README.md)).
 
 ## 6. Build order (cheapest first, by dependency depth and reuse)
 
@@ -152,7 +159,7 @@ is on the arithmetic side.
    scale per phase), a host read beside the token id; its fold is K1's second kernel with unit weight
    and unit scale, 27.99 us and 0 differing elements against `kcpu.c`'s embed.
 3. ~~**K3 wiring**~~ - **done 2026-11-26** (`kindi intel_step.py`): a layer loop over a resident
-   pack, device does norm/fold, every ternary GEMV, and since 2026-11-26 the GDN gates plus conv1d+silu; host does the delta rule, attention and the rest of the FFN elementwise
+   pack, device does norm/fold, every ternary GEMV, since 2026-11-26 the GDN gates plus conv1d+silu, and since 2026-11-27 the L2 norms plus the delta rule; host does attention and the rest of the FFN elementwise
    in numpy. 8/8 tokens match the CPU engine on the 2B, max |Δlogit| 2.63e-04, 141.72 ms/step at
    516 enqueues/step - the sync bound is the launches, not the streaming. The 27B pack is not on
    this host, so the step is verified at 2B geometry. Before the wiring, the GEMV kernels were
@@ -164,10 +171,9 @@ is on the arithmetic side.
 
    *Milestone: a real 27B decode, measured. Around 50 ms/token expected.*
 
-### Phase B - take the 48 GDN layers off the host (3-4 d remaining: K5+K6 landed 2026-11-26)
-4. **K4 `ewise`** (silu_mul done; remainder inside this phase), 5. ~~**K5 `ssm_gates`**~~ - **done 2026-11-26**, 6. ~~**K6 `conv1d_silu`**~~ - **done 2026-11-26**, 7. **K7 `l2norm_heads`**,
-   8. **K8 `gdn_delta`** (the only hard one: 128x128 state per head, 48 workgroups, M in global with 32x128
-   LDS tiles because 64 KB of LDS does not fit alongside the rest).
+### Phase B - take the 48 GDN layers off the host (done 2026-11-27: K5+K6 landed 2026-11-26, K7+K8 landed 2026-11-27)
+4. **K4 `ewise`** (silu_mul done; remainder inside this phase), 5. ~~**K5 `ssm_gates`**~~ - **done 2026-11-26**, 6. ~~**K6 `conv1d_silu`**~~ - **done 2026-11-26**, 7. ~~**K7 `l2norm_heads`**~~ - **done 2026-11-27** (in-place L2, rides the K8 launch sequence),
+   8. ~~**K8 `gdn_delta`**~~ - **done 2026-11-27** (one work-group per head after all: 2.5 KB of LDS per group, no tiling needed; M in a global device buffer, 151 MB at 27B).
 
    *Milestone: no host math for 48 of 64 layers; around 40 ms expected.*
 

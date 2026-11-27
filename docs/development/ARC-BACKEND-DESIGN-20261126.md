@@ -24,20 +24,21 @@ Canonical, with status:
 | K2 | `embed_row` (token embedding + fold) | landed, OpenCL |
 | K3 | `pack_gemv4` ternary GEMV, 4 rows/WI | landed, OpenCL (`kindi/intel_ternary.py`, `kindi/intel_pack.py`, `kindi/intel_gemm.py` [TRACKED]) |
 | K4a | `concat3` GEMV group read reduction | landed (73 reads/step) |
-| K4b | `silu_mul` + fold (FFN gate activation) | landed-measured (−4.9% step time); kernel source in `kindi/intel_step.py` [UNTRACKED-SCRATCH, unwired — no `intel-step` CLI] |
-| K5 | `ssm_gates` (beta/alpha f32 matvecs + sigmoid/softplus on the resident folded input) | measured 2026-11-26 (`docs/benchmarks/2026-11-26-i7-8086k-arc-a770-bonsai25-27b-k5k6/`); source in `kindi/intel_step.py` [UNTRACKED-SCRATCH] |
-| K6 | `conv1d_silu` (depthwise 4-tap conv + silu, device state buffer, rotated in place) | measured 2026-11-26 (same page); source in `kindi/intel_step.py` [UNTRACKED-SCRATCH] |
+| K4b | `silu_mul` + fold (FFN gate activation) | landed-measured (−4.9% step time); kernel source in `kindi/intel_step.py` [TRACKED since `ddbfa0c`] |
+| K5 | `ssm_gates` (beta/alpha f32 matvecs + sigmoid/softplus on the resident folded input) | measured 2026-11-26 (`docs/benchmarks/2026-11-26-i7-8086k-arc-a770-bonsai25-27b-k5k6/`); source in `kindi/intel_step.py` [TRACKED since `ddbfa0c`] |
+| K6 | `conv1d_silu` (depthwise 4-tap conv + silu, device state buffer, rotated in place) | measured 2026-11-26 (same page); source in `kindi/intel_step.py` [TRACKED since `ddbfa0c`] |
 | K7 | GDN delta rule (M, conv state) on device | OPEN — next |
 | K8–K10 | attention per layer on device (Q/K norm, RoPE, KV write, scores, softmax, gated V, O proj) | OPEN — after K7; removes ~130 blocking reads/token |
 | K11 | device argmax (993 KiB logits → token id) | OPEN — after K7–K10 |
 
 The K5/K6 evidence is real numbers (27B: 876.271 → 833.134 ms/step, −43.1 ms,
 +96 enqueues = +2 per GDN layer; 2B oracle 2/2 match, max |Δlogit| 9.42e-05)
-but the code that produced them is **not committed**: `kindi/intel_step.py` is
-untracked and `kindi plan` can only *point at* `kindi intel-step`
-(`kindi/plan.py:364`, `kindi/plan.py:885`) — there is no such CLI command
-(`kindi/__main__.py` has `intel-info/smoke/sycl/caps/tier/gemm/ternary/pack/cl`
-only). Stage K4b/K5/K6 (wire + tests) before citing them as landed code.
+and the code that produced them **is committed** since 2026-11-27
+(`ddbfa0c`: `kindi/intel_step.py` + `kindi/intel_layer.py` tracked,
+`intel-step`/`intel-run`/`intel-norm` wired, CPU-oracle tests, re-measured
+from the staged code). K7 landed the same way on 2026-11-27 (see K7 row).
+`kindi plan` can still only *point at* `kindi intel-step`
+(`kindi/plan.py:364`, `kindi/plan.py:885`) — the plan path does not run it yet.
 
 ### 0.2 Measured inputs since the draft
 
@@ -59,7 +60,8 @@ Level Zero. Linux remains the M2 *integration* target, but K7–K11 and the I1
 follow-ups do not wait on it.
 - **What exists today:** OpenCL probes (`intel-smoke/cl/sycl/caps/tier/gemm/
 ternary/pack`), `kindi plan --device intel` (Arc capacity estimate, A6), the
-SYCL vector-add smoke. What does not: `kindi intel-step`, `kindi intel-run`,
+SYCL vector-add smoke, and since `ddbfa0c` (2026-11-27) the tracked `kindi intel-step` /
+`intel-run` / `intel-norm` runner with K1–K8 on the device. What does not exist:
 `kindi verify --device`, any `kindi/backends/arc.py`, any `kindi/sycl/` tree.
 
 ### 0.3 How to read the rest
@@ -168,10 +170,10 @@ void ksycl_device_info(ksycl_ctx_t ctx, char* name, int* vram_mb, int* xe_cores)
 | **K2: embed_row** | landed (OpenCL) | Token embedding + fold | `tok → h → xp` | 1D, 256 WI, 1 WG |
 | **K3: pack_gemv4** | landed (OpenCL, `kindi/intel_ternary.py` [TRACKED]) | Ternary GEMV, 4 rows/WI | `xp (packed) → y = W·xp` | 2D, (rows/4)×parts WI |
 | **K4a: concat3** | landed (73 reads/step) | GEMV group read reduction | `[xn\|qkv\|gate] → xp` | 1D, max(na,nb,nc) WI |
-| **K4b: silu_mul** | landed-measured, source [UNTRACKED-SCRATCH] | FFN gate activation | `g, u → silu(g) * u` | 1D, NFF WI |
-| **K5: ssm_gates** | measured 2026-11-26, source [UNTRACKED-SCRATCH] | GDN beta/alpha matvecs + sigmoid/softplus on resident folded input | `xp → gb, gg` | 1D over NV; rides one `concat4` group read `[cs\|gb\|gg\|zv]` |
-| **K6: conv1d_silu** | measured 2026-11-26, source [UNTRACKED-SCRATCH] | Depthwise 4-tap conv + silu, device state buffer rotated in place | `qkv → zv` | 1D over CC |
-| **K7: delta_rule** | OPEN (next) | GDN delta rule (M, conv) | `qkv, gate → M, conv` | 1D, NV WI |
+| **K4b: silu_mul** | landed-measured [TRACKED] | FFN gate activation | `g, u → silu(g) * u` | 1D, NFF WI |
+| **K5: ssm_gates** | measured 2026-11-26 [TRACKED] | GDN beta/alpha matvecs + sigmoid/softplus on resident folded input | `xp → gb, gg` | 1D over NV; rides one `concat4` group read `[cs\|gb\|gg\|zv]` |
+| **K6: conv1d_silu** | measured 2026-11-26 [TRACKED] | Depthwise 4-tap conv + silu, device state buffer rotated in place | `qkv → zv` | 1D over CC |
+| **K7: delta_rule** | **landed 2026-11-27** (`l2norm_heads` in-place L2 + `gdn_delta`, one work-group per v head, M in a device buffer; 27B 802.8 → 586.7 ms/step, −26.9%, same tokens; 2B oracle 2/2, max |Δlogit| 7.63e-05; `KINDI_INTEL_DELTA=0` keeps the host path) | GDN L2 + delta rule (M on device) | `cs → outn` | l2norm 1D over 2NK; delta 2D (NV, HK), local (1, HK) |
 | **K8–K10: attention** | OPEN (after K7) | Full attention per layer | `q,k,v → y` | 1D, NH WI, 1 WG per layer |
 | **K11: argmax** | OPEN (after K7–K10) | Device token selection | `logits → token_id` | 1D, 256 WI, 1 WG |
 
@@ -204,9 +206,9 @@ __kernel void concat3_kernel(
 #### K4b: silu_mul (landed-measured; stage before reusing)
 
 FFN gate activation on device, then fold (K1 reuse). Measured −4.9% step time
-in the K4 phase. The kernel source currently lives in `kindi/intel_step.py`
-[UNTRACKED-SCRATCH]: wire it (`intel-step` CLI), add the CPU-oracle test, and
-commit it before K7 work cites it.
+in the K4 phase. The kernel source lived in untracked `kindi/intel_step.py` until 2026-11-27;
+`ddbfa0c` staged it (wired `intel-step` CLI, CPU-oracle tests, re-measured),
+so K7 work cites the tracked code.
 
 #### K5: ssm_gates (measured 2026-11-26; stage before reusing)
 
@@ -221,41 +223,27 @@ it (2/2 match, max |Δlogit| 9.42e-05 — the pre-change level).
 #### K6: conv1d_silu (measured 2026-11-26; stage before reusing)
 
 Depthwise 4-tap convolution plus silu with the state in a device buffer,
-rotated in place. Same staging requirement as K4b/K5.
+rotated in place. Staged with K4b/K5 in `ddbfa0c`.
 
-#### K7: delta_rule (OPEN — the next kernel)
+#### K7: delta_rule (landed 2026-11-27)
 
-```cpp
-// [PROPOSED] port of the kcpu.c gdn_b() scan to one launch per layer
-__kernel void delta_rule_kernel(
-    const float* qkv,      // [CC] qkv output for this pass/layer
-    const float* gate,     // [NG] gate output
-    float* M,              // [NV, HK, HK] SSM matrix (read/write)
-    float* conv,           // [3*CC] conv state (read/write)
-    const float* beta_w,   // [NV, D]
-    const float* alpha_w,  // [NV, D]
-    const float* dt_b,     // [NV]
-    const float* ssm_a,    // [NV]
-    const float* conv_w,   // [4*CC]
-    const float* xn,       // [D] normed input
-    int D, int NV, int NK, int HK, int CC
-) {
-    int h = get_global_id(0);
-    if (h >= NV) return;
-    // Beta/alpha gates, conv update, M-matrix delta rule — same arithmetic
-    // and order as kcpu.c, spread over v-heads instead of looped.
-}
-```
-
-**Launch:** 1D, `NV` WI (NV ≤ 16 typically). **Gate:** 2/2-oracle match on the
-2B plus the K5/K6-style greedy-identity run before any step-time claim.
+Two kernels in `kindi/intel_step.py` [TRACKED], not the one-launch sketch below
+(the L2 norm is its own launch; gates/conv stay K5/K6 launches): `l2norm_heads`
+normalizes the q/k rows of `cs` in place (Kahan-compensated float sum, no fp64
+on this driver), and `gdn_delta` runs one work-group per v head over M in a
+global device buffer (2.5 KB of LDS per group: ks/qs/v/dd/go scratch, so the
+feared 64 KB tiling was unnecessary). Measured 2026-11-27: 27B 802.804 →
+586.733 ms/step (−26.9%, identical 16 tokens, +96 enqueues to 1,558), 2B oracle
+2/2 token-exact at max |Δlogit| 7.63e-05. `KINDI_INTEL_DELTA=0` keeps the host
+L2 + delta path for A/B. Evidence:
+`docs/benchmarks/2026-11-27-i7-8086k-arc-a770-bonsai25-27b-k7/README.md`.
 
 #### K8–K10: attention per layer (OPEN — after K7)
 
 Q/K norm + RoPE, KV write at this position, scores over `0..pos`, softmax,
 weighted V + gate, O projection (K3 reuse). Removes the ~130 blocking
-host round-trips per token that the K5/K6 page names as the next −100 ms-class
-item. Same oracle gate as K7. State the KV layout decision (q8_0 like the
+host round-trips per token; the K5/K6 page named the delta loop as the next
+−100 ms-class item and K7 removed it (−26.9%). Same oracle gate as K7. State the KV layout decision (q8_0 like the
 CUDA 27B, or fp16) in the benchmark page; do not bake it into this doc.
 
 #### K11: argmax (OPEN — after K7–K10)
@@ -308,7 +296,7 @@ K3+K4b+K3 FFN) → output head (K1 reuse, K3 head, K11 when landed). Sampling
 stays on the host (logits download) until K11 lands.
 
 Today's actually-running per-token loop is the host-orchestrated
-`kindi/intel_step.py` [UNTRACKED-SCRATCH, unwired]; the device-side `ksycl_step`
+`kindi/intel_step.py` [TRACKED since `ddbfa0c`]; the device-side `ksycl_step`
 above replaces it kernel by kernel, it does not already exist.
 
 ### 4.2 Batch Step (ksycl_step_batch) — For MTP/Verify [PROPOSED]
@@ -350,9 +338,9 @@ validators, in order of closeness to the K7 work:
 
 1. `kindi/intel_pack.py`, `intel-ternary`, `intel-gemm` [TRACKED] — OpenCL
    device-vs-host checks at 27B geometry.
-2. `kindi/intel_step.py` teacher-forced 2B-oracle pattern
-   [UNTRACKED-SCRATCH] — stage this (wire + tests) and it becomes the K7–K11
-   harness; until then, extend the tracked probes instead of citing it.
+2. `kindi/intel_step.py` teacher-forced 2B-oracle pattern [TRACKED] — staged
+   in `ddbfa0c` (wire + CPU-oracle tests); it is the K7–K11 harness, and the
+   `KINDI_INTEL_GATES=0` / `KINDI_INTEL_DELTA=0` flags isolate each landing.
 3. The XPU DPAS pilot's `device_selftest` pattern (exact int32 group sums,
    fp32 reference, negative control) for any I1 follow-up.
 
@@ -421,10 +409,11 @@ in the report. The 2026-11-27 XPU pilot built this way (vcvars + icpx
 [PROPOSED] docs/claims/arc-*.json (per milestone)
 ```
 
-### To stage first (exist as scratch, block citations)
+### Staged since (scratch that blocked citations, now tracked)
 
 ```text
-[UNTRACKED-SCRATCH] kindi/intel_step.py  (K4b/K5/K6 + teacher-forced oracle)
+[TRACKED since ddbfa0c] kindi/intel_step.py  (K1–K6 + teacher-forced oracle)
+[TRACKED — lands with this doc update] kindi/intel_step.py  (K7 l2norm_heads + gdn_delta)
 [UNTRACKED-SCRATCH] kindi/mmproj.py     (vision-projector tier, unrelated to Arc decode)
 [UNTRACKED-SCRATCH] kindi/.tmp_batch.c  (CP1 CPU batch sketch)
 ```
@@ -433,7 +422,7 @@ in the report. The 2026-11-27 XPU pilot built this way (vcvars + icpx
 
 ```text
 kindi/engine.py          # make_engine → ArcBackend (no Intel path today)
-kindi/__main__.py        # CLI integration (no intel-step/intel-run/--device on verify)
+kindi/__main__.py        # CLI integration (intel-step/intel-run/intel-norm landed; no --device on verify)
 kindi/verify.py          # Arc verify path (plan.py currently reports n/a on Arc)
 kindi/bench.py           # Arc bench path
 docs/INTEL-ARC.md        # Status update
