@@ -494,6 +494,47 @@ def cmd_intel_ternary(cfg, a):
     return 0 if report["result"] == "pass" else 1
 
 
+def cmd_intel_step(cfg, a):
+    """cmd_kindi `intel-step`: one full decode step of the pack on an Intel GPU, tested against the CPU engine."""
+    from . import intel_step
+
+    report = intel_step.run_step(a.pack, None, a.steps, loader=a.loader, device=a.device,
+                                 device_name=a.device_name)
+    if a.json:
+        print(intel_step.dumps(report))
+    else:
+        print(intel_step.render(report))
+    return 0 if report.get("ok") else 1
+
+
+def cmd_intel_run(cfg, a):
+    """cmd_kindi `intel-run`: greedy decode of a prompt on an Intel GPU (no CPU engine)."""
+    from . import intel_step
+
+    tok = intel_step.load_tokenizer(a.pack)
+    text = a.prompt
+    if a.chat:
+        from . import chat
+        with open(os.path.join(a.pack, "kindi_pack.json"), encoding="utf-8") as f:
+            manifest = json.load(f)
+        variant = chat.template_variant(manifest)
+        body, generation = chat.render([{"role": "user", "content": a.prompt}], variant=variant,
+                                       enable_thinking=False)
+        text = body + generation
+    ids = tok.encode(text)
+    if not ids:
+        raise SystemExit("intel-run: the prompt encodes to no tokens")
+    report = intel_step.run_generate(a.pack, ids, a.tokens, loader=a.loader, device=a.device,
+                                     device_name=a.device_name, ctx=a.ctx, tok=tok)
+    report["prompt"] = a.prompt
+    report["chat"] = bool(a.chat)
+    if a.json:
+        print(intel_step.dumps(report))
+    else:
+        print(intel_step.render_generate(report))
+    return 0 if report.get("ok") else 1
+
+
 def cmd_intel_pack(cfg, a):
     """Time a converted pack's ternary shapes on an Intel GPU; no model run or support claim."""
     from . import intel_pack
@@ -506,6 +547,20 @@ def cmd_intel_pack(cfg, a):
         for line in intel_pack.render(report):
             print(line)
     return 0 if report["result"] == "pass" else 1
+
+
+def cmd_intel_norm(cfg, a):
+    """Time the decode step's norm+fold and the embedding row on an Intel GPU; no model run."""
+    from . import intel_layer
+
+    report = intel_layer.run_norm(a.pack, repeats=a.repeats, loader=a.loader, device=a.device,
+                                  device_name=a.device_name, trials=a.trials)
+    if a.json:
+        print(intel_layer.dumps(report))
+    else:
+        for line in intel_layer.render(report):
+            print(line)
+    return 0 if not report["errors"] else 1
 
 
 def cmd_intel_sycl(cfg, a):
@@ -853,6 +908,17 @@ def _build_parser():
     sub.add_parser("info", help="show configuration, pack and GPU")
     s = sub.add_parser("caps", help="what each card and this CPU can do, and which Kindi paths that enables")
     s.add_argument("--json", action="store_true", help="print the whole report as JSON")
+    s = sub.add_parser("intel-norm", help="time the norm+fold and the embedding row of a decode "
+                         "step on an Intel GPU (no model run or support claim)")
+    s.add_argument("--pack", required=True, help="a pack directory written by kindi convert")
+    s.add_argument("--repeats", type=int, default=9, help="timed calls per width (default 9, max 20)")
+    s.add_argument("--trials", type=int, default=12,
+                   help="random vectors for the sigma comparison (default 12, max 64)")
+    s.add_argument("--device", type=int, default=0, help="Intel OpenCL GPU index (default 0)")
+    s.add_argument("--device-name", default=None, metavar="SUBSTR",
+                   help="pick the GPU whose name contains SUBSTR (e.g. Arc) instead of --device")
+    s.add_argument("--loader", default=None, help="OpenCL loader name/path (default: the host loader)")
+    s.add_argument("--json", action="store_true", help="print the whole report as JSON")
     s = sub.add_parser("intel-info", help="read-only Intel M1 probe: CPU, display, NPU, Level Zero and OpenVINO (a probe: no backend)")
     s.add_argument("--json", action="store_true", help="print the whole probe as JSON")
     s = sub.add_parser("intel-smoke", help="Level Zero device-memory round trip on an Intel GPU (no kernel, no backend)")
@@ -927,6 +993,25 @@ def _build_parser():
     s.add_argument("--repeats", type=int, default=5, help="timed launches per shape (default 5, max 20)")
     s.add_argument("--parts", type=int, default=None,
                    help="phase groups run in parallel (default: one per 128-weight phase, capped at 64)")
+    s.add_argument("--device", type=int, default=0, help="Intel OpenCL GPU index (default 0)")
+    s.add_argument("--device-name", default=None, metavar="SUBSTR",
+                   help="pick the GPU whose name contains SUBSTR (e.g. Arc) instead of --device")
+    s.add_argument("--loader", default=None, help="OpenCL loader name/path (default: the host loader)")
+    s.add_argument("--json", action="store_true", help="print the whole report as JSON")
+    s = sub.add_parser("intel-step", help="one full decode step on an Intel GPU (norm/fold + pack GEMV on the device, host math for the rest); compared against the CPU engine")
+    s.add_argument("--pack", required=True, help="a pack directory written by kindi convert")
+    s.add_argument("--steps", type=int, default=4, help="decode steps per prompt (default 4)")
+    s.add_argument("--device", type=int, default=0, help="Intel OpenCL GPU index (default 0)")
+    s.add_argument("--device-name", default=None, metavar="SUBSTR",
+                   help="pick the GPU whose name contains SUBSTR (e.g. Arc) instead of --device")
+    s.add_argument("--loader", default=None, help="OpenCL loader name/path (default: the host loader)")
+    s.add_argument("--json", action="store_true", help="print the whole report as JSON")
+    s = sub.add_parser("intel-run", help="greedy-decode a prompt on an Intel GPU: the Arc step in a loop, no CPU engine, so packs larger than RAM can run")
+    s.add_argument("--pack", required=True, help="a pack directory written by kindi convert")
+    s.add_argument("--prompt", required=True, help="prompt text (with --chat it is wrapped in the pack's chat template)")
+    s.add_argument("--tokens", type=int, default=16, help="tokens to generate (default 16)")
+    s.add_argument("--chat", action="store_true", help="render the prompt as a user message with the pack's chat template")
+    s.add_argument("--ctx", type=int, default=2048, help="context length (default 2048; the pack's KV cost grows with it)")
     s.add_argument("--device", type=int, default=0, help="Intel OpenCL GPU index (default 0)")
     s.add_argument("--device-name", default=None, metavar="SUBSTR",
                    help="pick the GPU whose name contains SUBSTR (e.g. Arc) instead of --device")
@@ -1034,6 +1119,9 @@ _COMMANDS = {
     "intel-sycl": cmd_intel_sycl,
     "intel-ternary": cmd_intel_ternary,
     "intel-pack": cmd_intel_pack,
+    "intel-norm": cmd_intel_norm,
+    "intel-run": cmd_intel_run,
+    "intel-step": cmd_intel_step,
     "loop-info": cmd_loop_info,
     "io": cmd_io,
     "autotune": cmd_autotune,
