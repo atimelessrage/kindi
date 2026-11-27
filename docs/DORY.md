@@ -259,9 +259,7 @@ The same command at `--loops 1` (72 applications) reports 9.11 GiB for both cach
 `--loops 4` (192 applications) 24.28 / 12.11 GiB, so the envelope table above is re-derived from the
 file's own metadata rather than quoted.
 
-Still open for D1: the K-quant dequantized reference forward (Q5_K and Q6_K weights, BF16 scales),
-the nGPT sublayer arithmetic in the table above, greedy decode against the four pinned prompts at
-k=1, and the peak-RSS measurement. Nothing in this paragraph is a speed or support claim.
+**Reference forward started (2026-11-27):** `tools/dory_reference.py` transcribes the fetched `dory.cpp` graph (loop boundary/end norms, L2 justnorm, suv-gated MLP, sqk/gate-gated attention, per-channel residual blend, scaled untied head) with exact Q5_K/Q6_K/BF16 dequantization and the virtual order from `kindi/dory.py`; `tests/test_dory_reference.py` pins the dequant wiring and the nGPT math on synthetic weights (14 tests). Provisional until the released file lands: L2 eps placement, RoPE mode, GGUF tensor-name map (fails loudly), no KV cache (re-prefill decode). Still open for D1: the four pinned prompts at k=1 against the released Q5_K_M plus the pinned binary for 4/4 exactness, and the peak-RSS measurement. Nothing in this paragraph is a speed or support claim.
 
 ### D2 — GPU nGPT core
 
