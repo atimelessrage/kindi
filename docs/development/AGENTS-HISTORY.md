@@ -1286,6 +1286,8 @@ go.
 
 | Register Intel env flags in config reference | `<worktree>` | `merge/upstream-0.7.0` | `docs/CONFIGURATION-REFERENCE.md`, `AGENTS.md`, `docs/development/AGENTS-HISTORY.md` | done at `1e5a21f`. Regenerated the reference (`python -m kindi.config_reference`): 5 new env rows with the code's defaults -- KINDI_INTEL_GATES/DELTA/ATTN/ARGMAX as requested, plus KINDI_INTEL_ATTN_FUSED from the same scan (the test enforces every var read under kindi/, so omitting it would stay red); also refreshed the drifted KINDI_CPU_ISA site line. Checks: config_reference file 9 passed (the 2 previously failing now green), `--check` clean. |
 
+| Attn online softmax in the fused pass, A/B vs K7 | `<worktree>` | `merge/upstream-0.7.0` | `kindi/intel_step.py`, `tests/test_intel_step.py`, `docs/INTEL-ARC-KERNELS.md`, `docs/benchmarks/...-attn-online/`, `docs/CONFIGURATION-REFERENCE.md`, `AGENTS.md`, `docs/development/AGENTS-HISTORY.md` | done at `0f48c87`. `attn_fused` decodes with one online-softmax pass (running max/sum, rescaling): 2 K-cache read passes saved per layer. Twin-first caught a missing `m = m_new` update before any device run. 2B tokens 16/16 all paths, fused-vs-host dlogits in the split band; 27B fused-online 580.434 vs K7 580.275 (+0.03%, dead even) vs split 584.330 -- defaults stay. Checks: intel-step 17 passed/4 live-skipped, config_reference 9, `--check` clean, focused 30 total, `project_memory --check` clean, `git diff --check` clean. |
+
 ## Current-state bullets moved from AGENTS.md (2026-11-18)
 
 These dated bullets were moved verbatim from `AGENTS.md`'s live `Current state` section
