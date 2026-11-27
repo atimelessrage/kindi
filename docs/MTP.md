@@ -100,6 +100,33 @@ the reference tokens `[9624, 271, 2, 561]`. That is the base model running on th
 no drafting on the Arc because there is no 27B drafting anywhere yet.
 `docs/benchmarks/2026-11-26-i7-8086k-arc-a770-bonsai25-27b-mtp/`.
 
+### The head's forward on the Arc, and its gate (2026-11-27)
+
+The extraction and the head forward now exist; a verify loop does not, and that is deliberate:
+the measurement in [BONSAI-2-SUPPORT.md](BONSAI-2-SUPPORT.md) has a T-token verify pass costing
+about T single steps on this GEMV path, so a loop would not pay and nothing here claims speed.
+
+- `tools/mtp_arc_extract.py --gguf <mtp.gguf> --pack <pack>` writes `mtp_blk64.npz` next to the
+  pack: the 15 `blk.64` tensors (eight Q4_0 matrices as raw blocks, seven f32 norms) plus the
+  `output_norm.weight` row the head's output projection needs, 239.0 MB, no conversion of the head
+  into a pack layer. `kindi.intel_mtp.extract_blk64` is the same call from Python and refuses a
+  GGUF without the head instead of writing a partial file.
+- `kindi.intel_mtp.Head` is the forward. It subclasses `mtp_cpu.Head`, so the row math, the
+  window, the RoPE and the draft loop are the CPU head's code, not a transcription; it overrides
+  only tensor access: `_gemv` multiplies the once-dequantized float32 matrix (the Arc has no Q4_0
+  kernel, and 239 MB of Q4_0 is 1.70 GB of float32 in host RAM), and the embedding is the raw
+  PTQ1_0 row that blk.64 was trained on.
+- The output projection is not new work: `ArcStep._mtp_eng()` writes the already-folded vector
+  into the ternary GEMV's input buffer and runs the pack's own head GEMV, the kernel the trunk's
+  argmax already uses. `ArcStep.mtp_draft(toks, pos, k)` runs the trunk headless and drafts after
+  it, so the trunk's greedy output cannot change — the head only reads.
+- **The gate is token identity, and it passes.** `tests/test_intel_mtp.py`
+  (`KINDI_INTEL_LIVE=1`, real 27B `-mtp` pack and GGUF) takes one real row: the trunk residual
+  from the device, both embedding decoders, and the two projections (device fold + ternary GEMV on
+  one side, the host ternary reference on the other) agree on the output vector within 1e-4 and
+  pick the same token. The same file's synthetic twin and the sidecar shape/norm checks run
+  without the card.
+
 ### Which drafter, on the 27B CPU (2026-11-25)
 
 `kindi.mtp_cpu.score_drafts` takes either drafter through one interface (`reset()` and

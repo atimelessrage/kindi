@@ -1504,6 +1504,63 @@ class ArcStep(object):
         logits = self._gemv(self.head)
         return int(np.argmax(logits)), logits
 
+    def _mtp_eng(self):
+        """The output-projection stub the blk.64 head needs: the pack's own head GEMV.
+
+        ``x`` arrives already folded -- ``mtp_cpu.Head._logits`` folds it on the host, the
+        same way the twin does -- so it goes straight into the GEMV's input buffer and
+        through the same ternary kernel the trunk's own argmax uses, read back to the host.
+        No new kernel, and the trunk greedy path is untouched (the head only reads the
+        residual this returns)."""
+        step = self
+
+        class _Eng(object):
+            head_name = step.head
+            ylog_n = step.vocab
+            head_off = 0
+
+            def gemv_rows(self, name, rows, x):
+                lo, hi = int(rows[0]), int(rows[1])
+                step.dev.write(step.xp, np.ascontiguousarray(x, dtype=np.float32),
+                               "clEnqueueWriteXp")
+                return step._gemv(name)[lo:hi].copy()
+
+        return _Eng()
+
+    def _mtp_embed(self, tok):
+        """The raw PTQ1_0 embedding row, unfolded: what blk.64's Q4_0 matrices were trained on."""
+        return _row(self.bcodes, self.dpm16,
+                    self.bc["token_embd.weight"], int(tok)).astype(np.float32)
+
+    def mtp_draft(self, toks, pos, k=1, head=None):
+        """Draft up to k tokens with the blk.64 head after the trunk's own residual.
+
+        ``toks`` are the committed tokens with ``toks[-1]`` at ``pos`` (so ``pos`` must be
+        ``len(toks) - 1``); the trunk step runs headless and the head reads its residual plus
+        the raw embedding row, exactly the row convention the head was trained on.  Returns
+        the draft list.  With no head, the pack dir's ``mtp_blk64.npz`` sidecar loads (built
+        by ``tools/mtp_arc_extract.py``); the trunk's greedy output never changes -- the head
+        only reads."""
+        from . import intel_mtp
+        toks = [int(t) for t in toks]
+        pos, k = int(pos), int(k)
+        if k < 1 or len(toks) < 2:
+            return []
+        if pos != len(toks) - 1:
+            raise ValueError("kindi: mtp_draft needs pos == len(toks) - 1 (got %d for %d toks)"
+                             % (pos, len(toks)))
+        if head is None:
+            sidecar = os.path.join(self.pack_dir, intel_mtp.SIDECAR)
+            if not os.path.exists(sidecar):
+                raise ValueError(
+                    "kindi: no MTP head sidecar at %s "
+                    "(run tools/mtp_arc_extract.py --gguf <mtp.gguf> --pack %s)"
+                    % (sidecar, self.pack_dir))
+            head = intel_mtp.Head(sidecar, self._mtp_eng(), self._mtp_embed,
+                                  self.signs[self.D], self.HB, k=k)
+        h = self.step(toks[-1], pos, head=False)
+        return head.draft(toks, h, k)
+
     def _argmax_device(self, logits_buf, n):
         """K11 on the device: reduce the resident head row to its argmax, read back 8 bytes.
 

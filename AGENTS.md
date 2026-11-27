@@ -12,7 +12,7 @@ line of evidence (command + result). A task must be resumable from this file alo
 
 ### Handoff
 
-- **HEAD:** `da24ea9` on `main` (2026-11-27: **third sync, session line merged into `main`, so `main` is the best of both.**
+- **HEAD:** `aa651b0` on `main` (2026-11-27: **third sync, session line merged into `main`, so `main` is the best of both.**
   Keeps main's K3 wired step, 27B-on-A770 runs, CPU batch arena + pair-LUT, mmproj tier, Inkling engine, F3 gated plan
   and CPU-MTP work, and adds the session line's Bonsai 2.5 + Arc A770 report refresh (attn-online numbers, MTP baseline + scope).
   Table and HEAD line name the merge's first parent per rule 5a.)
@@ -22,6 +22,10 @@ line of evidence (command + result). A task must be resumable from this file alo
   **2026-11-24:** the llama.cpp proxy backend landed (wildcard; 12 CPU tests, live gate open, no
   arbitrary-GGUF claim) with REQ-0030's native-CPU 2B profile, and `Backend.capabilities` was declared
   instead of `None` (six adapters' mypy `assignment` finding gone, 59 -> 53). Suite: 1,633 / 47 / 0.
+  **2026-11-27: the 27B MTP head's forward runs on the Arc, token-identical.** blk.64 extracts to
+  `mtp_blk64.npz` (239.0 MB) and `intel_mtp.Head` runs it over the trunk's own device fold + ternary
+  head GEMV; the live gate picks the CPU head's token on a real row. No verify loop: T-token verify
+  measured at ~= T single steps, so no speed claim (`docs/MTP.md`).
   **2026-11-25 (round-5 audits, MiniMax round 5 + GLM-5.3-Flash):** `intel-pack` fails cleanly on a
   pack without `bcodes.bin` and reports `mean_ms` (both findings real); the 2.5 template accepts `high`
   as the `xhigh` alias and the 400 names `param: reasoning_effort` (DEC-0013 amended); the matrix says
@@ -225,8 +229,8 @@ Git object database, not the index or the files on disk:
 
 | worktree | branch | HEAD | role |
 |---|---|---|---|
-| `T:/kindi` | `main` | `da24ea9` | main checkout at this merge; CPU-MTP WIP still uncommitted here; hash names the merge's first parent per rule 5a |
-| `<worktree>` | `merge/upstream-0.7.0` | `da24ea9` | session branch, contained in `main` after this merge; Arc lease stays open there; hash names the merge's first parent per rule 5a |
+| `T:/kindi` | `main` | `5922911` | main checkout at this merge; CPU-MTP WIP still uncommitted here; hash names the merge's first parent per rule 5a |
+| `<worktree>` | `merge/upstream-0.7.0` | `aa651b0` | session branch, contained in `main` after this merge; Arc lease stays open there; hash names the merge's first parent per rule 5a |
 
 Read its copy only while that worktree has uncommitted changes; otherwise this file is the source of truth.
 
@@ -325,7 +329,7 @@ is what makes it trip.
 | task | worktree | branch | shared files | state |
 |---|---|---|---|---|
 | 2.5 MTP head acceptance (2026-11-25) | `T:/kindi` | `main` (`1009bfd`) | `docs/MTP.md`, `docs/ROADMAP.md`, `CHANGELOG.md` | **merged into `main`, unproven.** `kindi/mtp_cpu.py` normed hidden + `seed()`, `tools/mtp_cpu_probe.py`, one plumbing test; acceptance 8.3% -> 13.9% vs the 2B drafter's 30.6%, so no speedup claim, and CP1 builds against the 2B. Next measurement: seed the whole prompt and dump `u`/`out` per row, then re-run the probe. Evidence: tracked at `docs/benchmarks/2026-11-25-i7-8086k-27b-cpu-mtp-variants/` (claim `mtp-cpu-variants-20261125`), sanitized from `bench-logs/probe*.log`/`probe-out*.jsonl`; `docs/MTP.md` has the ladder. |
-| Bonsai 2.5 27B on Arc with/without MTP | `<worktree>` | `merge/upstream-0.7.0` | `kindi/intel_step.py`, `docs/MTP.md`, `docs/benchmarks/` | open: without-MTP baseline at HEAD 588.681 ms/step (16/16 prime tokens, exit 0); with-MTP scoped: blk.64 (15 tensors, nextn-style) left out of pack, source -mtp GGUF present, CUDA MTPDraft is 2B-geometry/cupy-only, Arc has no T-row GEMV -- needs head conversion + Arc head kernels + T-verify loop + acceptance/speed gate |
+| Bonsai 2.5 27B on Arc with/without MTP | `<worktree>` | `merge/upstream-0.7.0` | `kindi/intel_step.py`, `kindi/intel_mtp.py`, `tools/mtp_arc_extract.py`, `tests/test_intel_mtp.py`, `docs/MTP.md`, `docs/benchmarks/` | open, **head forward landed; no loop.** without-MTP baseline at HEAD 588.681 ms/step (16/16 prime tokens, exit 0); blk.64 now extracts to `mtp_blk64.npz` (239.0 MB, 18 arrays) and `intel_mtp.Head` runs it over the trunk's own device fold + ternary head GEMV; live gate (2026-11-27) picks the same token as `mtp_cpu.Head` on a real row. T-token verify measured at ~= T single steps, so no verify loop and no speed claim — next: acceptance on real prompts via `mtp_draft`, or a T-row GEMV kernel if a loop is ever wanted. |
 
 ## Layout
 
