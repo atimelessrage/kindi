@@ -5,7 +5,8 @@ for what a card can run today; this page is research and projection for the fami
 [README.md](README.md) is the index.
 
 Status: research, planning and the shipped Bonsai 2.5 facts, 2026-11-09; updated 2026-11-27 (Arc A/B
-numbers and the 588.681 baseline marked as separate dated runs with a variance note) and 2026-11-25 (section 1a
+numbers and the 588.681 baseline marked as separate dated runs with a variance note; the MTP head
+forward and 8.0% acceptance on the Arc; the long-context attention A/B) and 2026-11-25 (section 1a
 carries the file-level facts, the code that now accepts it, the template parity check, the CPU-engine
 run and the `kindi verify --reference` route; section 4.2 the publisher sampling sets and
 `reasoning_effort`). Sections 1a and 4.2 describe what
@@ -212,7 +213,12 @@ What is **not** verified and must not be claimed:
   `docs/benchmarks/2026-11-27-i7-8086k-arc-a770-bonsai25-27b-attn-online/`).
   Variance note: the per-step ranges overlap heavily (host 573.5-584.1, split 574.9-593.2,
   fused 571.8-589.5 ms/step), so the three means are indistinguishable run-to-run -- the fused
-  pass is opt-in: the op count is down but the time is even with K7, so nothing flips. On 2B the
+  pass is opt-in: the op count is down but the time is even with K7, so nothing flips. A long-context
+  follow-up (the short prompt repeated 70 times, 1050 tokens, 16 decode steps at pos 1049-1064)
+  shows the gap widening with n: +2.2% at n ~= 15 grows to +66.0% at n ~= 1050 (1056.374 vs
+  1753.291 ms/step), slopes +0.48 vs +0.95 ms/pos -- the fused pass is one work-group of 24 items
+  looping scalar over all positions while the host vectorizes across them (page
+  `docs/benchmarks/2026-11-27-i7-8086k-arc-a770-bonsai25-27b-attn-longctx/`). On 2B the
   fused/split/host paths agree on all 16 tokens with fused-vs-host dlogits in the split band
   (3.45e-04 vs 2.64e-04) -- greedy identity, not a 27B oracle check.
 - No CUDA run of any kind: this host has no CUDA device. Sampling beyond greedy, tool calling, long
@@ -225,15 +231,20 @@ What is **not** verified and must not be claimed:
   `KINDI_SPEC=mtp` still drafts only with the 2B's registered `.npz` head: Kindi's `MTPDraft` is
   written for that head's geometry on the tensor-core plan engine, and the 27B's embedded head is not
   wired to it. The catalog therefore lists the file (so `kindi use`/`kindi models` handle it) without
-  implying a speedup. The 27B head itself runs on the CPU engine for acceptance studies
-  (`docs/MTP.md`, 8.3-13.9% accepted so far), but nothing drafts with it on any backend.
+  implying a speedup.   The 27B head itself runs on the CPU engine for acceptance studies
+  (`docs/MTP.md`; 8.3-13.9% on the CPU ladder, 8.0% replayed on the Arc -- see below), but nothing
+  drafts with it on any backend.
   On the Arc the without-MTP baseline is a second dated run, 2026-11-27 commit `2fb7675`:
   588.681 ms/step at HEAD (16 prime tokens, identical sequence, exit 0; no tracked JSON --
   it was a HEAD check, not a saved page). Variance note: 588.681 sits ~8 ms above the next-day
   A/B's 580.275 mean, inside the observed per-step spread (571.8-593.2 ms/step), so it is the
-  same performance, not a regression. The with-MTP path is scoped but not built: the 15 `blk.64` tensors need converting
-  into an Arc-usable form, plus Arc head-block kernels, a T-token verify loop (the Arc has no
-  multi-row GEMV yet), and an acceptance + ms/step A/B against that baseline.
+  same performance, not a regression. Since then the with-MTP path exists as a head with no loop:
+  `tools/mtp_arc_extract.py` writes the 15 `blk.64` tensors to `mtp_blk64.npz` (239.0 MB) and
+  `intel_mtp.Head` runs the forward on the Arc -- token-identical gate on a real row, drafts
+  bit-identical to the CPU head's on 45/45 same-rows rounds, acceptance 13/162 = 8.0% at k=4
+  (page `docs/benchmarks/2026-11-27-i7-8086k-arc-a770-mtp-accept/`). Still no T-token verify loop
+  (a verify pass costs ~= T single steps on this GEMV path), so the `-mtp` file on the Arc still
+  buys no speed and still does not draft.
 - The `mmproj` vision artifacts are unsupported as before (section 4.1): the 2.5 ships the same separate
   BF16/Q8_0 mmproj files, and an image request against a text pack is answered with 400.
 - The 2.5 `PQ2_0` and `Q2_0` files use the same container types the converter handles, but none was
@@ -525,8 +536,9 @@ Performance:
    backend.
 6. **The 2.5 27B CPU half is done (2026-11-25):** the file was downloaded, converted, packchecked and
    run on the CPU engine, and `kindi verify` refuses it for lack of a llama.cpp reference instead of
-   scoring it against Bonsai 2. What is still missing is a **GPU** run on a card (the Arc toolchain is
-   probe-only) and a reference configuration to make `kindi verify` meaningful. The header and CPU
+   scoring it against Bonsai 2. What is still missing is a **CUDA** run on a card (the Arc runs the
+   model and the head for correctness -- 779.14 ms/step token-exact, 8.0% head acceptance -- but is
+   not a speed path) and a reference configuration to make `kindi verify` meaningful. The header and CPU
    checks do not substitute for that. The `-mtp` file is no longer a separate intake problem:
    it converts as its base model with the head recorded (DEC-0012), but drafting with that head
    remains open work and needs a GPU run.
