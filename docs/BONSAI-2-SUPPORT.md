@@ -154,9 +154,12 @@ What is **not** verified and must not be claimed:
 
 - No exactness result: there is no llama.cpp reference row for this release here, so nothing above is a
   token-for-token comparison with another engine. The support matrix row `bonsai-2.5-27b` reads
-  `load+generate, no reference` for CPU, `not run` for GPU, and `not converted` for PQ2_0/Q2_0.
-- No GPU run of any kind: the Arc A770 toolchain is still probe-only (`kindi intel-sycl`) and this host
-  has no CUDA device, so the GPU cells stay `not run`. Sampling beyond greedy, tool calling, long
+  `load+generate, no reference` for CPU, engine-`not run` for GPU, and `not converted` for PQ2_0/Q2_0.
+  The engine cells stay `not run` (there is no backend), but the Arc probe path runs this pack:
+  `kindi intel-run` greedy-decodes it on the A770 at 586.7 ms/step over 16 tokens (K7 page),
+  with token identity across the host/device-delta A/B and the 2B pack 2/2 token-exact against
+  the CPU engine -- greedy identity, not a 27B oracle check.
+- No CUDA run of any kind: this host has no CUDA device. Sampling beyond greedy, tool calling, long
   context (>2048 tokens) and a 2-vs-2.5 quality comparison are all unmeasured.
 - The `-mtp` files are converted, but their head is not used to draft. Prism ships the head as a
   65th block (`blk.64`): one decoder layer plus its `nextn.*` tensors, after the 64-block language

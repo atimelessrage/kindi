@@ -53,8 +53,8 @@ driver). Bench at N=K=5120: **78.1 GB/s at M=1 (~14% of 560 GB/s)** — the
 sketch's own ≥60% gate (G4) is missed ~4.3×, so I1 stays a pilot, not a path.
 The sketch is not staged in the tree (no license header, German comments, its
 own tile layout = a second packer, i.e. ROADMAP row I2).
-- **Windows is a valid kernel-bring-up host:** oneAPI 2026.2 at `S:/oneAPI`
-(`KINDI_ONEAPI_ROOT`), MSVC vcvars at `T:/VisualStudio/18/Community`, Level
+- **Windows is a valid kernel-bring-up host:** oneAPI 2026.2 under `KINDI_ONEAPI_ROOT`,
+MSVC vcvars found with vswhere, Level
 Zero enumerates the A770 (`kindi intel-info`), and `kindi intel-sycl` passes on
 Level Zero. Linux remains the M2 *integration* target, but K7–K11 and the I1
 follow-ups do not wait on it.
@@ -368,8 +368,8 @@ as the K5/K6 page, except with committed code behind the numbers.
 
 No CMake precedent exists in the tree. The working precedent is
 `kindi/intel_sycl.py` [TRACKED]: resolve the compiler under `KINDI_ONEAPI_ROOT`
-(default `C:/Program Files (x86)/Intel/oneAPI`, this host uses `S:/oneAPI`),
-take MSVC from `KINDI_VCVARS` (this host: `T:/VisualStudio/18/Community`),
+(default `C:\Program Files (x86)\Intel\oneAPI`, overridden on this host),
+take MSVC from `KINDI_VCVARS` (found with vswhere on this host),
 drive `icpx -fsycl` from a generated `.bat`, and record compiler + oneAPI root
 in the report. The 2026-11-27 XPU pilot built this way (vcvars + icpx
 `-fsycl -O2 -shared`); note its two Windows-specific findings for any
