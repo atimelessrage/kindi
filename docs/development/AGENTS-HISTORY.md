@@ -6,6 +6,17 @@ the resume protocol and the local audit follow-up. It is kept verbatim (only thi
 it is the reasoning behind the current rules; the live handoff is `AGENTS.md` and the durable record
 starts at `docs/development/README.md`.
 
+## 2026-11-27 -- External comparison review: parity table checked, almost nothing new
+
+Reconciled COMPARISON_KINDI_VS_OLLAMA_STRATA_LLAMACPP_20261126.md against the tree: proxy-GGUF,
+SYCL M2, adaptive looping, fork publication and GPU CI were already tracked; its "MTP missing"
+and "manual memory" premises were corrected (MTP exists gated; plan/autotune already measure);
+concurrency stays a measured NO-GO; general-loader, quant API, Metal/ROCm, embeddings/rerank,
+distributed and vision-encoder goals declined (ternary-specialized engine, parity not the goal).
+One dated paragraph in ROADMAP, no new gates. The comparison file stays untracked scratch.
+
+---
+
 ## 2026-11-27 -- Legacy-card gates re-scoped: no K420/K1200/GTX 1080 on any rig
 
 Owner inventory (Arc A770; 5060 Ti; 4060 Ti; RTX 4000; P4000; 2x P106-100; M4000; 940M;
