@@ -705,7 +705,7 @@ greedy 583.310 ms/step (step-10+ median, drift-checked) at 1,558 queue ops/token
 |---|---|
 | memory | 16 GB GDDR6, 256-bit |
 | models | bonsai-2.5-27b (greedy probe), bonsai-2b (teacher-forced oracle) |
-| variables | `KINDI_INTEL_GATES=1 DELTA=1 ATTN=0 ARGMAX=1` (defaults); `ATTN=1` opts into device attention |
+| variables | `KINDI_INTEL_GATES=1 DELTA=1 ATTN=0 ARGMAX=1` (defaults); `ATTN=1` opts into device attention, `ATTN_FUSED=1` into the fused single-pass form |
 
 ### Steady-state convention (Arc numbers, set 2026-11-27)
 

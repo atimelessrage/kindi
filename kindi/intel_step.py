@@ -12,11 +12,14 @@ What runs where, per layer (2B geometry: 24 layers, every 4th attention, the res
   (`ssm_gates`: beta/alpha f32 matvecs plus sigmoid/softplus on the resident folded input) and the
   depthwise conv + silu (`conv1d_silu`, state on the device), (K7) the per-head L2 norms
   (`l2norm_heads`, in place on cs) plus the delta rule (`gdn_delta`, M state on the device),
-  and (ARC-1, opt-in via `KINDI_INTEL_ATTN=1`) the attention head prep (`qk_norm_rope`:
-  per-row RMS with the q/k norm weight, partial RoPE, f16 K/V append, KV cache on the
-  device) plus the decode (`attn_decode`: GQA scores from the f16 K cache, max-shift
-  softmax, gated weighted V). The ARC-1 gate (strictly faster than K7 at 27B) missed,
-  so the default stays the K7 path. Finally (K11) the head argmax (`argmax_row`: one
+  and (ARC-1, opt-in via `KINDI_INTEL_ATTN=1`) the attention head prep plus decode in
+  one launch per layer (`attn_fused`: per-row RMS with the q/k norm weight, partial
+  RoPE, f16 K/V append, then GQA scores from the f16 K cache, max-shift softmax,
+  gated weighted V -- the K9 (`qk_norm_rope`) + K10 (`attn_decode`) ops fused, no
+  `qr`/`kro` round-trip; opt-in via `KINDI_INTEL_ATTN_FUSED=1`, the split kernels
+  stay the `KINDI_INTEL_ATTN=1` default for A/B).
+  The ARC-1 gate (strictly faster than K7 at 27B) missed, so the default stays the
+  K7 path. Finally (K11) the head argmax (`argmax_row`: one
   256-lane work-group, strict `>` so ties resolve to the first index like np.argmax) --
   the 993 KiB logits row never comes back, only the token.
   One enqueue per kernel, one blocking read per GEMV group; the residual stream itself stays on
@@ -28,8 +31,9 @@ What runs where, per layer (2B geometry: 24 layers, every 4th attention, the res
   the conv and M state live on the device.  `KINDI_INTEL_GATES=0` keeps the old host gates/conv
   path for A/B measurement; `KINDI_INTEL_DELTA=0` keeps the host L2 norms and delta rule (with
   the host M dict) on top of the device gates path, isolating K7; `KINDI_INTEL_ATTN=1`
-  takes the device attention path (K9/K10, with the device K/V cache) instead of the
-  default host RMS/RoPE/scores/softmax, isolating ARC-1; `KINDI_INTEL_ARGMAX=0` keeps
+  takes the device attention path (split K9+K10 by default, `KINDI_INTEL_ATTN_FUSED=1`
+  takes the fused single pass, device K/V cache) instead of the default host
+  RMS/RoPE/scores/softmax, isolating ARC-1; `KINDI_INTEL_ARGMAX=0` keeps
   the host argmax over the downloaded logits row (with dlogit comparison) on top of
   the device path, isolating K11.
 
@@ -471,6 +475,114 @@ __kernel void attn_decode(__global const float *qr,
         hout[(size_t)hh * HD + j] = acc[j] / (1.0f + exp(-gate[j]));
 }
 
+/// `attn_fused` (ARC-1f) runs one attention layer's head prep (K9) and decode (K10) in a
+/// single launch: one work-group of NH items, each item norms + RoPE-rotates its own q
+/// row into a private array (the `qr` global round-trip is gone), the first item of each
+/// GQA group appends that group's f16 K/V at [pos] exactly like `qk_norm_rope` (the `kro`
+/// round-trip is gone too), a global-memory barrier makes the appends visible to the whole
+/// group, and the same max-shift softmax + gated weighted V as `attn_decode` runs from
+/// the f16 cache. Op-for-op identical to K9+K10, so the host-twin dlogits agree bit for
+/// bit; one launch and two global round-trips saved per layer. The single work-group is
+/// what lets the barrier cover the appends: NH items (8 at 2B, 24 at 27B) each stage two
+/// 256-float private arrays, no LDS spill, and the queue stays in order so no other kernel
+/// touches the KV cache concurrently.
+__kernel void attn_fused(__global const float *qn, __global const float *kr,
+                         __global const float *vv,
+                         __global const float *qnw, __global const float *knw,
+                         __global ushort *Kdev, __global ushort *Vdev,
+                         __global const float *cosall, __global const float *sinall,
+                         uint moff, uint pos,
+                         __global float *hout,
+                         uint NH, uint NKV, uint G, uint HD, uint rh, uint n) {
+    uint hh = get_global_id(0);
+    if (hh >= NH) return;
+    uint kv = hh / G;
+    float q[ATTN_HD_MAX];
+    {
+        __global const float *src = qn + (size_t)hh * 2u * HD;
+        float sum = 0.0f, c = 0.0f;
+        for (uint j = 0; j < HD; j++) {
+            float y = src[j] * src[j] - c;
+            float t = sum + y;
+            c = (t - sum) - y;
+            sum = t;
+        }
+        float rcp = 1.0f / sqrt(sum / (float)HD + 1e-6f);
+        __global const float *cs = cosall + (size_t)pos * rh;
+        __global const float *sn = sinall + (size_t)pos * rh;
+        uint r2 = 2u * rh;
+        for (uint j = 0; j < HD; j++) {
+            float v;
+            if (j < r2) {
+                uint j0 = j % rh, j1 = j0 + rh;
+                float a = src[j0] * rcp * qnw[j0];
+                float b = src[j1] * rcp * qnw[j1];
+                v = (j < rh) ? (a * cs[j0] - b * sn[j0]) : (a * sn[j0] + b * cs[j0]);
+            } else {
+                v = src[j] * rcp * qnw[j];
+            }
+            q[j] = v;
+        }
+    }
+    if (hh % G == 0u) {
+        __global const float *src = kr + (size_t)kv * HD;
+        float sum = 0.0f, c = 0.0f;
+        for (uint j = 0; j < HD; j++) {
+            float y = src[j] * src[j] - c;
+            float t = sum + y;
+            c = (t - sum) - y;
+            sum = t;
+        }
+        float rcp = 1.0f / sqrt(sum / (float)HD + 1e-6f);
+        __global const float *cs = cosall + (size_t)pos * rh;
+        __global const float *sn = sinall + (size_t)pos * rh;
+        size_t kvo = moff + ((size_t)pos * NKV + kv) * HD;
+        uint r2 = 2u * rh;
+        for (uint j = 0; j < HD; j++) {
+            float v;
+            if (j < r2) {
+                uint j0 = j % rh, j1 = j0 + rh;
+                float a = src[j0] * rcp * knw[j0];
+                float b = src[j1] * rcp * knw[j1];
+                v = (j < rh) ? (a * cs[j0] - b * sn[j0]) : (a * sn[j0] + b * cs[j0]);
+            } else {
+                v = src[j] * rcp * knw[j];
+            }
+            vstore_half(v, kvo + j, Kdev);
+            vstore_half(vv[(size_t)kv * HD + j], kvo + j, Vdev);
+        }
+    }
+    barrier(CLK_GLOBAL_MEM_FENCE);
+    float mx = -1e30f;
+    for (uint t = 0; t < n; t++) {
+        size_t base = moff + ((size_t)t * NKV + kv) * HD;
+        float a = 0.0f;
+        for (uint j = 0; j < HD; j++) a += vload_half(base + j, Kdev) * q[j];
+        float s = a * 0.0625f;
+        mx = fmax(mx, s);
+    }
+    float tot = 0.0f;
+    for (uint t = 0; t < n; t++) {
+        size_t base = moff + ((size_t)t * NKV + kv) * HD;
+        float a = 0.0f;
+        for (uint j = 0; j < HD; j++) a += vload_half(base + j, Kdev) * q[j];
+        tot += exp(a * 0.0625f - mx);
+    }
+    float acc[ATTN_HD_MAX];
+    for (uint j = 0; j < HD; j++) acc[j] = 0.0f;
+    for (uint t = 0; t < n; t++) {
+        size_t kb = moff + ((size_t)t * NKV + kv) * HD;
+        float a = 0.0f;
+        for (uint j = 0; j < HD; j++) a += vload_half(kb + j, Kdev) * q[j];
+        float pt = exp(a * 0.0625f - mx) / tot;
+        size_t vb = moff + ((size_t)t * NKV + kv) * HD;
+        for (uint j = 0; j < HD; j++) acc[j] += pt * vload_half(vb + j, Vdev);
+    }
+    __global const float *gate = qn + (size_t)hh * 2u * HD + HD;
+    for (uint j = 0; j < HD; j++)
+        hout[(size_t)hh * HD + j] = acc[j] / (1.0f + exp(-gate[j]));
+}
+
 /// `argmax_row` (K11) reduces one logits row to its argmax on the device: one work-group
 /// of 256 lanes, each striding the row and keeping its local best with strict `>` (first
 /// max wins, like np.argmax and kcpu.c's head loop), then lane 0 reduces the 256 locals
@@ -560,6 +672,7 @@ class _Device(object):
         self.delta = self._kernel(gates_program, b"gdn_delta")
         self.qkrope = self._kernel(gates_program, b"qk_norm_rope")
         self.attndec = self._kernel(gates_program, b"attn_decode")
+        self.attnfused = self._kernel(gates_program, b"attn_fused")
         self.argmax = self._kernel(gates_program, b"argmax_row")
         self.buffers = []
 
@@ -630,6 +743,12 @@ class ArcStep(object):
         # page benchmarks/2026-11-27-i7-8086k-arc-a770-bonsai25-27b-k9k10/), so the K7
         # path stays the default until an attention kernel measures faster.
         self.use_attn = os.environ.get("KINDI_INTEL_ATTN", "0") != "0"
+        # ARC-1f fuses K9+K10 into one launch per attention layer (no qr/kro round-trip),
+        # op-for-op identical to the split path; measured a wash at 27B (barrier plus a
+        # live q+acc private pair costs what the launch saves), so the split kernels stay
+        # the default and KINDI_INTEL_ATTN_FUSED=1 opts into the fused form for A/B.
+        self.use_attn_fused = (self.use_attn
+                               and os.environ.get("KINDI_INTEL_ATTN_FUSED", "0") != "0")
         # K11 removes the final host download (993 KiB of logits at 27B vocab); the physics
         # says win-or-wash, and the 27B page below either confirms it or flips this to 0.
         self.use_argmax = os.environ.get("KINDI_INTEL_ARGMAX", "1") != "0"
@@ -649,7 +768,7 @@ class ArcStep(object):
         if self.HK > 128:
             raise ValueError("K7 gdn_delta stages at most 128 head channels, not %d" % self.HK)
         if self.HD > 256:
-            raise ValueError("K10 attn_decode stages at most 256 head channels, not %d" % self.HD)
+            raise ValueError("K10 attn_decode / attn_fused stage at most 256 head channels, not %d" % self.HD)
         self.vocab = int(manifest["vocab"])
         self.ctx = ctx
         self.dev = _Device(loader or DEFAULT_LOADER, opener, device, device_name, self.report)
@@ -1208,6 +1327,42 @@ class ArcStep(object):
         y = self._gemv(p + "attn_output.weight")
         return h, y
 
+    def _attn_fused(self, il, p, pos, NH, NKV, HD, rh, G, bufs, h):
+        """ARC-1f on the device: K9 head prep + K10 decode in one launch, no qr/kro traffic.
+
+        One work-group of NH items: each item norms + RoPE-rotates its own q row into a
+        private array, the first item of each GQA group appends that group's f16 K/V at
+        [pos], a barrier makes the appends visible, then the same softmax + gated V as
+        `_attn_device` runs from the f16 cache. Returns (h, y) like `_attn`: the residual
+        stream is untouched by attention, so the host h passes through."""
+        dev, lib = self.dev, self.dev.lib
+        ai = self.attn_layers.index(il)
+        moff = ai * self.ctx * self.NKV * self.HD
+        qnw, knw = self.qnwk[il]
+        _set_arg(lib, dev.attnfused, 0, ctypes.c_void_p(int(bufs[0])))
+        _set_arg(lib, dev.attnfused, 1, ctypes.c_void_p(int(bufs[1])))
+        _set_arg(lib, dev.attnfused, 2, ctypes.c_void_p(int(bufs[2])))
+        _set_arg(lib, dev.attnfused, 3, ctypes.c_void_p(int(qnw)))
+        _set_arg(lib, dev.attnfused, 4, ctypes.c_void_p(int(knw)))
+        _set_arg(lib, dev.attnfused, 5, ctypes.c_void_p(int(self.Kdev)))
+        _set_arg(lib, dev.attnfused, 6, ctypes.c_void_p(int(self.Vdev)))
+        _set_arg(lib, dev.attnfused, 7, ctypes.c_void_p(int(self.cosall)))
+        _set_arg(lib, dev.attnfused, 8, ctypes.c_void_p(int(self.sinall)))
+        _set_arg(lib, dev.attnfused, 9, ctypes.c_uint32(moff))
+        _set_arg(lib, dev.attnfused, 10, ctypes.c_uint32(pos))
+        _set_arg(lib, dev.attnfused, 11, ctypes.c_void_p(int(self.h)))
+        _set_arg(lib, dev.attnfused, 12, ctypes.c_uint32(NH))
+        _set_arg(lib, dev.attnfused, 13, ctypes.c_uint32(NKV))
+        _set_arg(lib, dev.attnfused, 14, ctypes.c_uint32(G))
+        _set_arg(lib, dev.attnfused, 15, ctypes.c_uint32(HD))
+        _set_arg(lib, dev.attnfused, 16, ctypes.c_uint32(rh))
+        _set_arg(lib, dev.attnfused, 17, ctypes.c_uint32(pos + 1))
+        _launch(lib, dev.queue, dev.attnfused, NH, NH, self.report, "clEnqueueAttnFused")
+        dev.enqueues += 1
+        self._fold_in_place(NH * HD)
+        y = self._gemv(p + "attn_output.weight")
+        return h, y
+
     def _attn(self, il, h, pos):
         NH, NKV, HD, rh = self.NH, self.NKV, self.HD, self.rh
         G = NH // NKV
@@ -1216,6 +1371,8 @@ class ArcStep(object):
         if self.use_attn:
             bufs, _ = self._gemv_launch([p + "attn_q.weight", p + "attn_k.weight",
                                          p + "attn_v.weight"])
+            if self.use_attn_fused:
+                return self._attn_fused(il, p, pos, NH, NKV, HD, rh, G, bufs, h)
             return self._attn_device(il, p, pos, NH, NKV, HD, rh, G, bufs, h)
         qn, kr, vv = self._gemv_multi([p + "attn_q.weight", p + "attn_k.weight",
                                       p + "attn_v.weight"])

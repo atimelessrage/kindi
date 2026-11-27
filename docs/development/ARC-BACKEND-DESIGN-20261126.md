@@ -28,7 +28,7 @@ Canonical, with status:
 | K5 | `ssm_gates` (beta/alpha f32 matvecs + sigmoid/softplus on the resident folded input) | measured 2026-11-26 (`docs/benchmarks/2026-11-26-i7-8086k-arc-a770-bonsai25-27b-k5k6/`); source in `kindi/intel_step.py` [TRACKED since `ddbfa0c`] |
 | K6 | `conv1d_silu` (depthwise 4-tap conv + silu, device state buffer, rotated in place) | measured 2026-11-26 (same page); source in `kindi/intel_step.py` [TRACKED since `ddbfa0c`] |
 | K7 | GDN delta rule (M, conv state) on device | landed 2026-11-27 (`l2norm_heads` + `gdn_delta`; 27B 802.8 → 586.7 ms/step, −26.9%; 2B oracle 2/2; `KINDI_INTEL_DELTA=0` keeps the host path) |
-| K8–K10 | attention per layer on device (Q/K norm, RoPE, KV write, scores, softmax, gated V, O proj) | landed 2026-11-27 as ARC-1 (`qk_norm_rope` + `attn_decode`, fp16 KV on device; exact but no win: 27B 587.7 → 591.2/595.5 ms/step, so `KINDI_INTEL_ATTN` defaults to 0; optimization open) |
+| K8–K10 | attention per layer on device (Q/K norm, RoPE, KV write, scores, softmax, gated V, O proj) | landed 2026-11-27 as ARC-1 (`qk_norm_rope` + `attn_decode`, fp16 KV on device; exact but no win: 27B 587.7 → 591.2/595.5 ms/step, so `KINDI_INTEL_ATTN` defaults to 0; optimization open); fused 2026-11-27 as ARC-1f (`attn_fused`: single WG, no `qr`/`kro` traffic, bit-identical with 2B fused-vs-split max\|dlogit\| 0.0; 27B 582.4 → 593.4 ms/step wash, so the split form stays the ATTN=1 default and `KINDI_INTEL_ATTN_FUSED=1` opts in) |
 | K11 | device argmax (993 KiB logits → token id) | landed 2026-11-27 (`argmax_row`, one 256-lane WG, strict `>`; 2B 16/16 token-exact, 27B 586.314 → 583.914/583.310 ms/step, default on; P5 still ~2.9x away) |
 
 The K5/K6 evidence is real numbers (27B: 876.271 → 833.134 ms/step, −43.1 ms,
