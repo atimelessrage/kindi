@@ -333,12 +333,31 @@ def test_attn_decode_helper_matches_host_math():
     assert np.all(np.isfinite(got))
 
 
+def test_attn_decode_online_matches_batch():
+    """The online twin is the batch twin's math: same result up to rescale rounding.
+
+    Pins the `attn_fused` decode contract (running max/sum with rescaling, single pass)
+    against the batch spec twin at a tolerance the rescale multiplications fit in; the
+    device kernel is then checked against the online twin by composition below."""
+    rng = np.random.RandomState(63)
+    n, HD = 9, 16
+    q = rng.randn(HD).astype(np.float32)
+    K = rng.randn(n, HD).astype(np.float32).astype(np.float16).astype(np.float32)
+    V = rng.randn(n, HD).astype(np.float32).astype(np.float16).astype(np.float32)
+    gate = rng.randn(HD).astype(np.float32)
+    got = intel_step._attn_decode_online_numpy(q, K, V, gate)
+    want = intel_step._attn_decode_numpy(q, K, V, gate)
+    np.testing.assert_allclose(got, want, rtol=1e-6, atol=1e-6)
+    assert np.all(np.isfinite(got))
+
+
 def test_attn_fused_order_matches_host_math():
-    """The ARC-1f op order: norm+RoPE, f16 append, scores/softmax/weighted-V, gate.
+    """The ARC-1f op order: norm+RoPE, f16 append, online-softmax scores/weighted-V, gate.
 
     Composes the two spec twins over one synthetic head through an f16 K/V cache and
     checks the result against the host `_attn` lines computed independently: the fused
-    kernel must implement exactly this order, so the twin composition is its contract."""
+    kernel must implement exactly this order, so the twin composition is its contract.
+    The online rescale rounding widens the tolerance to 1e-6 (verified tight above)."""
     rng = np.random.RandomState(65)
     HD, rh = 16, 4
     qhalf = rng.randn(HD).astype(np.float32)
@@ -358,7 +377,7 @@ def test_attn_fused_order_matches_host_math():
     V = np.concatenate([Vh, vrow[None, :]], axis=0)
     Kf = K.astype(np.float16).astype(np.float32)
     Vf = V.astype(np.float16).astype(np.float32)
-    got = intel_step._attn_decode_numpy(q, Kf, Vf, gate)
+    got = intel_step._attn_decode_online_numpy(q, Kf, Vf, gate)
     tmpq = intel_step._rms_rows(qhalf, wq, HD)
     want_q = tmpq.copy()
     a_, b_ = tmpq[:rh], tmpq[rh:2 * rh]
@@ -377,7 +396,7 @@ def test_attn_fused_order_matches_host_math():
     pr = (ex / np.sum(ex)).astype(np.float32)
     acc = np.sum(Vr * pr[:, None], axis=0).astype(np.float32)
     want = (acc * intel_step._sigm(gate)).astype(np.float32)
-    np.testing.assert_allclose(got, want, rtol=1e-6, atol=1e-7)
+    np.testing.assert_allclose(got, want, rtol=1e-6, atol=1e-6)
     assert np.all(np.isfinite(got))
 
 

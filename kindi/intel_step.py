@@ -14,7 +14,8 @@ What runs where, per layer (2B geometry: 24 layers, every 4th attention, the res
   (`l2norm_heads`, in place on cs) plus the delta rule (`gdn_delta`, M state on the device),
   and (ARC-1, opt-in via `KINDI_INTEL_ATTN=1`) the attention head prep plus decode in
   one launch per layer (`attn_fused`: per-row RMS with the q/k norm weight, partial
-  RoPE, f16 K/V append, then GQA scores from the f16 K cache, max-shift softmax,
+  RoPE, f16 K/V append, then one online-softmax pass over the f16 K/V cache
+  (running max/sum with rescaling: the batch max-shift result up to ~ulp) and the
   gated weighted V -- the K9 (`qk_norm_rope`) + K10 (`attn_decode`) ops fused, no
   `qr`/`kro` round-trip; opt-in via `KINDI_INTEL_ATTN_FUSED=1`, the split kernels
   stay the `KINDI_INTEL_ATTN=1` default for A/B).
@@ -200,6 +201,33 @@ def _attn_decode_numpy(q, K, V, gate):
         for j in range(HD):
             acc[j] = np.float32(acc[j] + np.float32(pt * np.float32(V[t, j])))
     return (acc * _sigm(gate)).astype(np.float32)
+
+
+def _attn_decode_online_numpy(q, K, V, gate):
+    """One attn_fused head: scores, online softmax, gated weighted V, single pass.
+
+    The spec twin of the fused device decode: running max + running sum with
+    rescaling, entry order, so one pass over K/V. Mathematically the batch max-shift
+    softmax -- but the rescale multiplications round differently, so it agrees with
+    `_attn_decode_numpy` up to ~ulp, not bit for bit. Assumes finite inputs."""
+    HD = q.shape[0]
+    n = K.shape[0]
+    m = np.float32(-1e30)
+    l = np.float32(0.0)
+    acc = np.zeros(HD, dtype=np.float32)
+    for t in range(n):
+        a = np.float32(0.0)
+        for j in range(HD):
+            a = np.float32(a + np.float32(np.float32(K[t, j]) * np.float32(q[j])))
+        s = np.float32(a * np.float32(0.0625))
+        m_new = np.maximum(m, s)
+        r = np.float32(np.exp(m - m_new))
+        e = np.float32(np.exp(s - m_new))
+        m = m_new
+        l = np.float32(l * r + e)
+        for j in range(HD):
+            acc[j] = np.float32(acc[j] * r + np.float32(e * np.float32(V[t, j])))
+    return ((acc / l) * _sigm(gate)).astype(np.float32)
 
 
 def _argmax_numpy(row):
@@ -480,9 +508,10 @@ __kernel void attn_decode(__global const float *qr,
 /// row into a private array (the `qr` global round-trip is gone), the first item of each
 /// GQA group appends that group's f16 K/V at [pos] exactly like `qk_norm_rope` (the `kro`
 /// round-trip is gone too), a global-memory barrier makes the appends visible to the whole
-/// group, and the same max-shift softmax + gated weighted V as `attn_decode` runs from
-/// the f16 cache. Op-for-op identical to K9+K10, so the host-twin dlogits agree bit for
-/// bit; one launch and two global round-trips saved per layer. The single work-group is
+/// group, then one online-softmax pass over the f16 cache (running max + running sum with
+/// rescaling) replaces the three score passes of the split K10: the batch max-shift result
+/// up to rescale rounding (~ulp), two K-cache read passes saved per layer on top of the one
+/// launch and two global round-trips. The single work-group is
 /// what lets the barrier cover the appends: NH items (8 at 2B, 24 at 27B) each stage two
 /// 256-float private arrays, no LDS spill, and the queue stays in order so no other kernel
 /// touches the KV cache concurrently.
@@ -553,34 +582,26 @@ __kernel void attn_fused(__global const float *qn, __global const float *kr,
         }
     }
     barrier(CLK_GLOBAL_MEM_FENCE);
-    float mx = -1e30f;
+    float m = -1e30f;
+    float l = 0.0f;
+    float acc[ATTN_HD_MAX];
+    for (uint j = 0; j < HD; j++) acc[j] = 0.0f;
     for (uint t = 0; t < n; t++) {
         size_t base = moff + ((size_t)t * NKV + kv) * HD;
         float a = 0.0f;
         for (uint j = 0; j < HD; j++) a += vload_half(base + j, Kdev) * q[j];
         float s = a * 0.0625f;
-        mx = fmax(mx, s);
-    }
-    float tot = 0.0f;
-    for (uint t = 0; t < n; t++) {
-        size_t base = moff + ((size_t)t * NKV + kv) * HD;
-        float a = 0.0f;
-        for (uint j = 0; j < HD; j++) a += vload_half(base + j, Kdev) * q[j];
-        tot += exp(a * 0.0625f - mx);
-    }
-    float acc[ATTN_HD_MAX];
-    for (uint j = 0; j < HD; j++) acc[j] = 0.0f;
-    for (uint t = 0; t < n; t++) {
-        size_t kb = moff + ((size_t)t * NKV + kv) * HD;
-        float a = 0.0f;
-        for (uint j = 0; j < HD; j++) a += vload_half(kb + j, Kdev) * q[j];
-        float pt = exp(a * 0.0625f - mx) / tot;
-        size_t vb = moff + ((size_t)t * NKV + kv) * HD;
-        for (uint j = 0; j < HD; j++) acc[j] += pt * vload_half(vb + j, Vdev);
+        float m_new = fmax(m, s);
+        float r = exp(m - m_new);
+        float e = exp(s - m_new);
+        m = m_new;
+        l = l * r + e;
+        for (uint j = 0; j < HD; j++) acc[j] = acc[j] * r + e * vload_half(base + j, Vdev);
     }
     __global const float *gate = qn + (size_t)hh * 2u * HD + HD;
+    float inv = 1.0f / l;
     for (uint j = 0; j < HD; j++)
-        hout[(size_t)hh * HD + j] = acc[j] / (1.0f + exp(-gate[j]));
+        hout[(size_t)hh * HD + j] = (acc[j] * inv) / (1.0f + exp(-gate[j]));
 }
 
 /// `argmax_row` (K11) reduces one logits row to its argmax on the device: one work-group
