@@ -12,7 +12,10 @@ line of evidence (command + result). A task must be resumable from this file alo
 
 ### Handoff
 
-- **HEAD:** `merge/upstream-0.7.0` third sync (2026-11-27: **merge `main` (`15bf780`) into the session line so it holds the best of both.**
+- **HEAD:** `da24ea9` on `main` (2026-11-27: **third sync, session line merged into `main`, so `main` is the best of both.**
+  Keeps main's K3 wired step, 27B-on-A770 runs, CPU batch arena + pair-LUT, mmproj tier, Inkling engine, F3 gated plan
+  and CPU-MTP work, and adds the session line's Bonsai 2.5 + Arc A770 report refresh (attn-online numbers, MTP baseline + scope).
+  Table and HEAD line name the merge's first parent per rule 5a.)
   Keeps main's K3 wired step, 27B-on-A770 runs, CPU batch arena + pair-LUT, mmproj tier, Inkling engine, F3 gated plan
   and CPU-MTP work, and adds the session line's Bonsai 2.5 + Arc A770 report refresh (attn-online numbers, MTP baseline + scope).
   Table names the merge parents per rule 5a; the displaced handoff paragraphs moved verbatim to AGENTS-HISTORY.md.)
@@ -222,8 +225,8 @@ Git object database, not the index or the files on disk:
 
 | worktree | branch | HEAD | role |
 |---|---|---|---|
-| `T:/kindi` | `main` | `15bf780` | main checkout; CPU-MTP WIP still uncommitted in that worktree; fast-forward to this merge is the pending step |
-| `<worktree>` | `merge/upstream-0.7.0` | `46cfd07` | this session; third sync merges `main` here (report refresh + main's latest); table names the merge's first parent per rule 5a |
+| `T:/kindi` | `main` | `da24ea9` | main checkout at this merge; CPU-MTP WIP still uncommitted here; hash names the merge's first parent per rule 5a |
+| `<worktree>` | `merge/upstream-0.7.0` | `da24ea9` | session branch, contained in `main` after this merge; Arc lease stays open there; hash names the merge's first parent per rule 5a |
 
 Read its copy only while that worktree has uncommitted changes; otherwise this file is the source of truth.
 
