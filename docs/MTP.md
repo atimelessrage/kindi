@@ -127,6 +127,17 @@ about T single steps on this GEMV path, so a loop would not pay and nothing here
   pick the same token. The same file's synthetic twin and the sidecar shape/norm checks run
   without the card.
 
+### The Arc head's acceptance (2026-11-27)
+
+`mtp_draft` on three real prompts, scored against the model's own greedy tokens: the CPU
+engine records each round's residual row and `mtp_cpu.Head`'s drafts, and `intel_mtp.Head`
+replays the same rows (sidecar dequant, device head GEMV). The Arc drafts are bit-identical
+to the CPU head's on all 45 rounds, so the Arc head's number is the CPU head's number:
+**13/162 (8.0%) at k=4**, depth [3, 2, 5, 3], implied k=1 rate 3/45 (6.7%). The two shared
+prompts reproduce the ladder's `eh` 9/108 exactly. Tracked evidence:
+[2026-11-27 page](benchmarks/2026-11-27-i7-8086k-arc-a770-mtp-accept/README.md).
+Still no verify loop, so still no speed claim.
+
 ### Which drafter, on the 27B CPU (2026-11-25)
 
 `kindi.mtp_cpu.score_drafts` takes either drafter through one interface (`reset()` and

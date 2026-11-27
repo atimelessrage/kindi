@@ -12,7 +12,7 @@ line of evidence (command + result). A task must be resumable from this file alo
 
 ### Handoff
 
-- **HEAD:** `9992a58` on `main` (2026-11-27: **third sync, session line merged into `main`, so `main` is the best of both.**
+- **HEAD:** `e833e78` on `main` (2026-11-27: **third sync, session line merged into `main`, so `main` is the best of both.**
   Keeps main's K3 wired step, 27B-on-A770 runs, CPU batch arena + pair-LUT, mmproj tier, Inkling engine, F3 gated plan
   and CPU-MTP work, and adds the session line's Bonsai 2.5 + Arc A770 report refresh (attn-online numbers, MTP baseline + scope).
   Table and HEAD line name the merge's first parent per rule 5a.)
@@ -28,25 +28,16 @@ line of evidence (command + result). A task must be resumable from this file alo
   `mtp_blk64.npz` (239.0 MB) and `intel_mtp.Head` runs it over the trunk's own device fold + ternary
   head GEMV; the live gate picks the CPU head's token on a real row. No verify loop: T-token verify
   measured at ~= T single steps, so no speed claim (`docs/MTP.md`).
+  **2026-11-27: the Arc head has an acceptance number.** Same-rows replay on 3 prompts x 16 tokens:
+  Arc drafts bit-identical to `mtp_cpu.Head` on 45/45 rounds, acceptance 13/162 (8.0%) at k=4,
+  reproducing the ladder's `eh` 9/108 on the shared prompts
+  (`docs/benchmarks/2026-11-27-i7-8086k-arc-a770-mtp-accept/`).
   **2026-11-25 (round-5 audits, MiniMax round 5 + GLM-5.3-Flash):** `intel-pack` fails cleanly on a
   pack without `bcodes.bin` and reports `mean_ms` (both findings real); the 2.5 template accepts `high`
   as the `xhigh` alias and the 400 names `param: reasoning_effort` (DEC-0013 amended); the matrix says
   `PTQ1_0 only` for the 2.5 rows; the docs record once that no 2.5 7B exists. **Open:** the CPU-MTP work is
   uncommitted in this worktree (`kindi/mtp_cpu.py`, its test and tool, `kindi/cpu.py`, `kindi/kcpu.c`,
-  `docs/MTP.md`, `docs/ROADMAP.md`); its measured acceptance is low, so CP1/CP2 gate any speedup claim.
-  **2026-11-25: the constrained mask's walk, cut exactly - and a memo withdrawn.** The walk's
-  cost is the automaton, not the trie (8,303 `_step` calls per schema miss, 8,219 of them one per
-  distinct token-start character, 91% rejected). An interim per-class edge memo measured 1.486x and
-  was **withdrawn the same day**: cached transitions embed the schema stack, so warm tables returned
-  masks the 248,320-entry sweep disagreed with. `JsonGrammar._accepted_chars` now returns a superset
-  of the characters a state accepts (None for `str`/`akey`, already safe-set pruned) and
-  `TokenClassTable` looks up only those per node: median miss 4.923 -> 0.119 ms (41.37x), steps
-  8,303 -> 38, the document's 23 first-visit masks 121.1 -> 24.9 ms, every mask equal to the sweep.
-  Served 23.11 -> 20.82 ms/token (9.9%), constrained gap 3.83 -> 1.65 (56.9%), control flat. A6's
-  mask and end-to-end bars are now met in Python, so no native variant was started. Tests: superset
-  check, hook-on/off mask parity, and a warm-table sweep guard that fails on the memo commit. Run page
-  `docs/benchmarks/2026-11-25-i7-8086k-cpu-key-chars/`, claim `req0030-key-chars-20261125.json`; the
-  memo page stays retracted. (2026-11-24's mask/pick -8.4% stands; no GPU run; suite below.)
+  `  docs/MTP.md`, `docs/ROADMAP.md`); its measured acceptance is low, so CP1/CP2 gate any speedup claim.
 ### Python quality ratchet
 
 Audit F9's Python quality ratchet is `tools/check_python_quality.py`: Ruff 0.16.0 (`F`, `E9`, `B`, `I`)
@@ -232,7 +223,7 @@ Git object database, not the index or the files on disk:
 | worktree | branch | HEAD | role |
 |---|---|---|---|
 | `T:/kindi` | `main` | `5922911` | main checkout at this merge; CPU-MTP WIP still uncommitted here; hash names the merge's first parent per rule 5a |
-| `<worktree>` | `merge/upstream-0.7.0` | `9992a58` | session branch, contained in `main` after this merge; Arc lease stays open there; hash names the merge's first parent per rule 5a |
+| `<worktree>` | `merge/upstream-0.7.0` | `e833e78` | session branch, contained in `main` after this merge; Arc lease stays open there; hash names the merge's first parent per rule 5a |
 
 Read its copy only while that worktree has uncommitted changes; otherwise this file is the source of truth.
 
