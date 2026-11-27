@@ -29,7 +29,7 @@ Canonical, with status:
 | K6 | `conv1d_silu` (depthwise 4-tap conv + silu, device state buffer, rotated in place) | measured 2026-11-26 (same page); source in `kindi/intel_step.py` [TRACKED since `ddbfa0c`] |
 | K7 | GDN delta rule (M, conv state) on device | landed 2026-11-27 (`l2norm_heads` + `gdn_delta`; 27B 802.8 → 586.7 ms/step, −26.9%; 2B oracle 2/2; `KINDI_INTEL_DELTA=0` keeps the host path) |
 | K8–K10 | attention per layer on device (Q/K norm, RoPE, KV write, scores, softmax, gated V, O proj) | landed 2026-11-27 as ARC-1 (`qk_norm_rope` + `attn_decode`, fp16 KV on device; exact but no win: 27B 587.7 → 591.2/595.5 ms/step, so `KINDI_INTEL_ATTN` defaults to 0; optimization open) |
-| K11 | device argmax (993 KiB logits → token id) | OPEN — after ARC-1 |
+| K11 | device argmax (993 KiB logits → token id) | landed 2026-11-27 (`argmax_row`, one 256-lane WG, strict `>`; 2B 16/16 token-exact, 27B 586.314 → 583.914/583.310 ms/step, default on; P5 still ~2.9x away) |
 
 The K5/K6 evidence is real numbers (27B: 876.271 → 833.134 ms/step, −43.1 ms,
 +96 enqueues = +2 per GDN layer; 2B oracle 2/2 match, max |Δlogit| 9.42e-05)
@@ -175,7 +175,7 @@ void ksycl_device_info(ksycl_ctx_t ctx, char* name, int* vram_mb, int* xe_cores)
 | **K6: conv1d_silu** | measured 2026-11-26 [TRACKED] | Depthwise 4-tap conv + silu, device state buffer rotated in place | `qkv → zv` | 1D over CC |
 | **K7: delta_rule** | **landed 2026-11-27** (`l2norm_heads` in-place L2 + `gdn_delta`, one work-group per v head, M in a device buffer; 27B 802.8 → 586.7 ms/step, −26.9%, same tokens; 2B oracle 2/2, max |Δlogit| 7.63e-05; `KINDI_INTEL_DELTA=0` keeps the host path) | GDN L2 + delta rule (M on device) | `cs → outn` | l2norm 1D over 2NK; delta 2D (NV, HK), local (1, HK) |
 | **K8–K10: attention** | **landed 2026-11-27 as ARC-1** (`qk_norm_rope`: Kahan RMS + partial RoPE + f16 KV append via `vstore_half`; `attn_decode`: one WG per head, plain-order loops like kcpu.c, scores recomputed 3x, private acc with HD <= 256 guard; 2B oracle 16/16 token-exact; 27B no win so default off) | Full attention per layer | `q,k,v → y` | K9 1D over NH+NKV; K10 1D over NH |
-| **K11: argmax** | OPEN (after ARC-1) | Device token selection | `logits → token_id` | 1D, 256 WI, 1 WG |
+| **K11: argmax** | **landed 2026-11-27** (`argmax_row` in `kindi/intel_step.py`; strict `>` ties-first like np.argmax; 8 B back; `KINDI_INTEL_ARGMAX=0` keeps the host path with dlogit comparison) | Device token selection | `logits → token_id` | 1D, 256 WI, 1 WG |
 
 The draft's "K9: rms_fold_post" and "K10: ffn" were not new kernels: the
 post-attention norm+fold is K1 reused, and the FFN is K3 + K4b + K3. They are
@@ -249,11 +249,14 @@ transcription buys no token time (27B 587.7 → 591.2/595.5 ms/step, page
 What remains is optimization, not coverage: fuse K9+K10, online softmax, widen to 32k,
 until `KINDI_INTEL_ATTN=1` measures strictly faster than the K7 path.
 
-#### K11: argmax (OPEN — after K7–K10)
+#### K11: argmax (landed 2026-11-27 — default on)
 
 Single work-group max-reduction over the vocab on device; removes the final
-logit download (993 KiB at 27B vocab). Gate: token identity with the host
-argmax over the K8–K10 validation prompts.
+logit download (993 KiB at 27B vocab). Gate was token identity with the host
+argmax over the validation prompts: met (2B oracle 16/16, 27B greedy identical
+sequence), with a nominal speedup (27B 586.314 → 583.914/583.310 ms/step), so
+`KINDI_INTEL_ARGMAX` defaults to 1. Page
+`docs/benchmarks/2026-11-27-i7-8086k-arc-a770-bonsai25-27b-argmax/`.
 
 ---
 
@@ -355,7 +358,7 @@ validators, in order of closeness to the K7 work:
 | K4b stage | `arc-k4b-2026xxxx.json` | wire + CPU-oracle test; −4.9% step-time row re-measured from committed code |
 | K5–K6 stage | `arc-k5k6-2026xxxx.json` | wire + tests; re-measure the 876.271 → 833.134 ms/step row from committed code (today's page cites untracked source and greedy-token identity, not 8/8 — do not overstate it) |
 | ARC-1 (K7–K10) | `arc-k7k10-2026xxxx.json` | still unregistered: the ARC-1 pages exist (`benchmarks/2026-11-27-...-2b-k9k10/`, `...-27b-k9k10/`) but the milestone claim file was never written; gate as stated (blocking reads → ~73/step, i.e. 16 fewer queue ops at 27B, tokens exact) is met on reads/exactness but NOT on speed (587.7 → 591.2/595.5) |
-| K11 | `arc-k11-2026xxxx.json` | argmax on device, tokens exact |
+| K11 | `arc-k11-2026xxxx.json` | still unregistered: the K11 pages exist (`benchmarks/2026-11-27-...-2b-argmax/`, `...-27b-argmax/`) but the milestone claim file was never written; gate as stated (argmax on device, tokens exact) is met, plus a nominal speedup |
 | ARC-6 (2.5 27B verify) | `arc-verify-25-27b-2026xxxx.json` | 4/4 exact — requires the §5 engine path first; `verify` has no `--device` flag today |
 | P5 gate | `arc-p5-2026xxxx.json` | ≥5 tok/s on 2.5 27B |
 
@@ -442,7 +445,7 @@ docs/MANUAL-HELP-NEEDED.md # Linux A770 status (M2 integration target)
 | 1 | Stage K4b/K5/K6: wire `intel-step`, add oracle tests, re-measure from committed code | untracked scratch review |
 | 2 | K7 delta rule on device; 2B-oracle match | staged K5/K6 |
 | 3 | K8–K10 attention on device; blocking reads → ~73/step | K7 (done 2026-11-27 as ARC-1: reads/exactness met, speed gate missed, default off) |
-| 4 | K11 device argmax; P5 re-measure | ARC-1 |
+| 4 | K11 device argmax; P5 re-measure | ARC-1 (done 2026-11-27: K11 exact + nominal win, default on; P5 re-measured at 583.310 ms/step, ~2.9x away) |
 | 5 | I1 follow-ups (prefetch / 2D loads / DP4A-for-M1) or park I1 with measured no-go | XPU pilot |
 | 6 | ArcBackend + `make_engine` path; SYCL lib build by the §7 precedent | K7–K11 |
 | 7 | ARC-6 verify on 2.5 27B (needs a `verify` device path); claims recorded | engine path |

@@ -16,17 +16,22 @@ What runs where, per layer (2B geometry: 24 layers, every 4th attention, the res
   per-row RMS with the q/k norm weight, partial RoPE, f16 K/V append, KV cache on the
   device) plus the decode (`attn_decode`: GQA scores from the f16 K cache, max-shift
   softmax, gated weighted V). The ARC-1 gate (strictly faster than K7 at 27B) missed,
-  so the default stays the K7 path.
+  so the default stays the K7 path. Finally (K11) the head argmax (`argmax_row`: one
+  256-lane work-group, strict `>` so ties resolve to the first index like np.argmax) --
+  the 993 KiB logits row never comes back, only the token.
   One enqueue per kernel, one blocking read per GEMV group; the residual stream itself stays on
   the host (uploads are 2 KB, the `h += y` adds are host numpy), so every enqueue is counted
   and timed.
-- **Host (numpy, fp32, mirroring `kcpu.c`):** the gate+permute, FFN `silu(g)*u`, and the
-  argmax.  The host K/V cache is reset per run but stays unread on the device path;
+- **Host (numpy, fp32, mirroring `kcpu.c`):** the gate+permute and FFN `silu(g)*u`.
+  The host K/V cache is reset per run but stays unread on the device path; the argmax
+  is host-side only with `KINDI_INTEL_ARGMAX=0` (oracle dlogit comparison needs the row);
   the conv and M state live on the device.  `KINDI_INTEL_GATES=0` keeps the old host gates/conv
   path for A/B measurement; `KINDI_INTEL_DELTA=0` keeps the host L2 norms and delta rule (with
   the host M dict) on top of the device gates path, isolating K7; `KINDI_INTEL_ATTN=1`
   takes the device attention path (K9/K10, with the device K/V cache) instead of the
-  default host RMS/RoPE/scores/softmax, isolating ARC-1.
+  default host RMS/RoPE/scores/softmax, isolating ARC-1; `KINDI_INTEL_ARGMAX=0` keeps
+  the host argmax over the downloaded logits row (with dlogit comparison) on top of
+  the device path, isolating K11.
 
 The oracle is `kindi.cpu.Engine` decode on the same pack: the Arc token's argmax and logits are compared
 against the CPU's at each of a few positions, with teacher forcing (both sides see the CPU's token), so a
@@ -191,6 +196,19 @@ def _attn_decode_numpy(q, K, V, gate):
         for j in range(HD):
             acc[j] = np.float32(acc[j] + np.float32(pt * np.float32(V[t, j])))
     return (acc * _sigm(gate)).astype(np.float32)
+
+
+def _argmax_numpy(row):
+    """One argmax_row row: strict-> first max wins, like np.argmax and kcpu.c's head loop.
+
+    The spec twin of the device K11 kernel: each lane strides the row keeping its local
+    best with `>`, then lane 0 reduces the locals in lane order -- also with `>`, so a
+    tied maximum resolves to the first index. Assumes finite inputs (logits are)."""
+    best, bi = row[0], 0
+    for i in range(1, len(row)):
+        if row[i] > best:
+            best, bi = row[i], i
+    return int(bi)
 
 
 def _launch_2d_local(lib, queue, kernel, dim0, dim1, loc0, loc1, report, key):
@@ -452,6 +470,35 @@ __kernel void attn_decode(__global const float *qr,
     for (uint j = 0; j < HD; j++)
         hout[(size_t)hh * HD + j] = acc[j] / (1.0f + exp(-gate[j]));
 }
+
+/// `argmax_row` (K11) reduces one logits row to its argmax on the device: one work-group
+/// of 256 lanes, each striding the row and keeping its local best with strict `>` (first
+/// max wins, like np.argmax and kcpu.c's head loop), then lane 0 reduces the 256 locals
+/// in lane order. The index lands in out[0]; out[1] carries the value bits for debugging.
+__kernel void argmax_row(__global const float *row, uint n, __global uint *out) {
+    uint lid = get_local_id(0);
+    uint nloc = get_local_size(0);
+    __local float bestv[256];
+    __local uint besti[256];
+    float bv = -3.402823e38f;
+    uint bi = 0u;
+    for (uint i = lid; i < n; i += nloc) {
+        float v = row[i];
+        if (v > bv) { bv = v; bi = i; }
+    }
+    bestv[lid] = bv;
+    besti[lid] = bi;
+    barrier(CLK_LOCAL_MEM_FENCE);
+    if (lid == 0u) {
+        float gv = bestv[0];
+        uint gi = besti[0];
+        for (uint w = 1u; w < nloc; w++) {
+            if (bestv[w] > gv) { gv = bestv[w]; gi = besti[w]; }
+        }
+        out[0] = gi;
+        out[1] = as_uint(gv);
+    }
+}
 """
 
 
@@ -513,6 +560,7 @@ class _Device(object):
         self.delta = self._kernel(gates_program, b"gdn_delta")
         self.qkrope = self._kernel(gates_program, b"qk_norm_rope")
         self.attndec = self._kernel(gates_program, b"attn_decode")
+        self.argmax = self._kernel(gates_program, b"argmax_row")
         self.buffers = []
 
     def _build(self, source, kernel_name):
@@ -582,6 +630,9 @@ class ArcStep(object):
         # page benchmarks/2026-11-27-i7-8086k-arc-a770-bonsai25-27b-k9k10/), so the K7
         # path stays the default until an attention kernel measures faster.
         self.use_attn = os.environ.get("KINDI_INTEL_ATTN", "0") != "0"
+        # K11 removes the final host download (993 KiB of logits at 27B vocab); the physics
+        # says win-or-wash, and the 27B page below either confirms it or flips this to 0.
+        self.use_argmax = os.environ.get("KINDI_INTEL_ARGMAX", "1") != "0"
         manifest = json.load(open(os.path.join(pack_dir, "kindi_pack.json"), encoding="utf-8"))
         self.manifest = manifest
         d = manifest["dimensions"]
@@ -793,6 +844,10 @@ class ArcStep(object):
                            "clCreateBufferQnw%d" % ail),
                 dev.buffer(np.ascontiguousarray(self._f32(agp + "attn_k_norm.weight")), roflags,
                            "clCreateBufferKnw%d" % ail))
+        # K11 token slot: [index, value bits]. The index comes back as 4 bytes instead of
+        # the 993 KiB logits row at 27B vocab.
+        self.tokbuf = dev.buffer(np.zeros(2, dtype=np.uint32),
+                                 CL_MEM_WRITE_ONLY, "clCreateBufferTok")
 
     def reset(self):
         self.M = {il: np.zeros((self.NV, self.HK, self.HK), dtype=np.float32) for il in range(self.NL)}
@@ -1265,8 +1320,29 @@ class ArcStep(object):
         if not head:
             return h
         self._norm_fold(h, "output_norm.weight")
+        if self.use_argmax:
+            bufs, _ = self._gemv_launch([self.head])
+            return self._argmax_device(bufs[0], self.vocab)
         logits = self._gemv(self.head)
         return int(np.argmax(logits)), logits
+
+    def _argmax_device(self, logits_buf, n):
+        """K11 on the device: reduce the resident head row to its argmax, read back 8 bytes.
+
+        Returns (token, None): the full logits row never comes back, so oracle dlogit
+        comparison is skipped on this path and token identity is the gate."""
+        dev, lib = self.dev, self.dev.lib
+        _set_arg(lib, dev.argmax, 0, ctypes.c_void_p(int(logits_buf)))
+        _set_arg(lib, dev.argmax, 1, ctypes.c_uint32(n))
+        _set_arg(lib, dev.argmax, 2, ctypes.c_void_p(int(self.tokbuf)))
+        _launch(lib, dev.queue, dev.argmax, 256, 256, self.report, "clEnqueueArgmax")
+        dev.enqueues += 1
+        raw = _read_back(lib, dev.queue, int(self.tokbuf), 2, self.report,
+                         "clEnqueueReadTok")
+        # Counted like every other queue op (cf. `Device.read`): the 8-byte token read is
+        # still a blocking drain.
+        dev.enqueues += 1
+        return int(np.frombuffer(raw, dtype=np.uint32)[0]), None
 
     def finish(self):
         _finish(self.dev.lib, self.dev.queue, self.report, "clFinish")
@@ -1306,12 +1382,18 @@ def run_step(pack_dir, prefix_ids, nsteps, loader=None, opener=None, device=0, d
             got_tok, got_logits = runner.step(tok, pos)
             dt = (time.perf_counter() - t0) * 1e3
             toks.append(ref_tok)
-            diff = np.abs(got_logits - ref_logits)
-            rel = diff / (np.abs(ref_logits) + 1e-6)
+            # The K11 device-argmax path returns no logits (the row never comes back),
+            # so dlogit comparison is skipped there and token identity is the gate.
+            if got_logits is None:
+                max_abs, max_rel = None, None
+            else:
+                diff = np.abs(got_logits - ref_logits)
+                rel = diff / (np.abs(ref_logits) + 1e-6)
+                max_abs, max_rel = float(diff.max()), float(rel.max())
             report["steps"].append({"pos": pos, "tok": tok, "ref_tok": ref_tok, "got_tok": got_tok,
                                      "match": bool(ref_tok == got_tok),
-                                     "max_abs_diff": float(diff.max()),
-                                     "max_rel_diff": float(rel.max()),
+                                     "max_abs_diff": max_abs,
+                                     "max_rel_diff": max_rel,
                                      "ms": round(dt, 3), "enqueues": dev.enqueues})
             dev.enqueues = 0
             pos += 1

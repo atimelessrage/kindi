@@ -6,6 +6,30 @@ the resume protocol and the local audit follow-up. It is kept verbatim (only thi
 it is the reasoning behind the current rules; the live handoff is `AGENTS.md` and the durable record
 starts at `docs/development/README.md`.
 
+## 2026-11-27 -- K11 argmax_row on the A770 (exact, nominal win, default on)
+
+Removed the final host download: `argmax_row` reduces the resident head row with one
+256-lane work-group (each lane strides the 248,320 logits keeping its local best with
+strict `>`, lane 0 reduces the locals in order -- first max wins like np.argmax and
+kcpu.c's head loop). 8 bytes come back instead of 993 KiB. `KINDI_INTEL_ARGMAX=1` is
+the default (win-or-wash confirmed); `=0` keeps the host argmax with dlogit comparison.
+The device path returns `(token, None)`, and `run_step` records null dlogits there with
+token identity as the gate.
+
+Measured: 2B oracle 16/16 token-exact both ways (argmax 116.136 vs noargmax 117.802
+ms/step, 588 queue ops both after a counter fix -- the first runs showed 587 because
+`_argmax_device` read via `_read_back` directly without the `enqueues += 1` that
+`Device.read` applies; every queue op is counted, so the fix re-ran all five runs);
+27B greedy identical 16-token sequence all three runs, noargmax 586.314 vs argmax
+583.914 / repeat 583.310 ms/step (-0.4%/-0.5%, nominal but directionally consistent
+with the 2B pair). Against K5/K6: -30% (833.134 -> 583.310); P5 (>= 5 tok/s) still
+~2.9x away. Spec twin `_argmax_numpy` (+ tie tests) and `test_argmax_live_matches_fallback`:
+14 CPU tests pass, live gate green. Pages
+`docs/benchmarks/2026-11-27-i7-8086k-arc-a770-bonsai25-{2b,27b}-argmax/`; kernel doc K11
+-> have, sampling note updated; design-doc K11 -> landed, timeline week 4 closed.
+
+---
+
 ## 2026-11-27 -- ARC-1: K9 qk_norm_rope + K10 attn_decode on the A770 (exact, no win, default off)
 
 Wired the last host reads on the 2.5 path: K9 does per-row RMS with the q/k norm weight, the partial RoPE rotation and the f16 K/V append at [pos] (`vstore_half`, round-to-nearest-even like kcpu.c's `f2h`); K10 runs one GQA head per work-item exactly like kcpu.c (scores from the f16 K cache via `vload_half`, x1/16, max-shift softmax, gated weighted V, plain sequential accumulation, scores recomputed 3x because n is dynamic, private acc with a host-side HD <= 256 guard). The KV cache for every attention layer lives on the device (`[nA, ctx, NKV, HD]` half bits, written before read within a run, no zeroing). `KINDI_INTEL_ATTN=1` opts in; the default stays 0.

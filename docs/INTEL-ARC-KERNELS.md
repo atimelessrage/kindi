@@ -85,7 +85,7 @@ Status: **have** = works and is bit-exact today; **missing** = nothing on device
 | K8 | `gdn_delta` | decay, `M^T k`, rank-1 update, `Mq`, per-head RMS + gamma | 48x128x128 (3.1 MB/layer) | 48 | **have** (landed 2026-11-27 as `gdn_delta`: one work-group per v head, M persists in a device buffer, per-head RMS with ssm_norm; 2B oracle 2/2 token-exact, max |dlogit| 7.63e-05; `KINDI_INTEL_DELTA=0` keeps the host path) | done |
 | K9 | `qk_norm_rope` | per-head RMS(256), partial RoPE(32), KV append f16 | 28 heads | 16 | **have** (landed 2026-11-27: Kahan RMS + partial RoPE + f16 KV append via `vstore_half`; 2B oracle 16/16 token-exact; opt-in, default off) | done |
 | K10 | `attn_decode` | GQA scores, softmax, weighted V, sigmoid gate | ctx<=2048 first | 16 | **have** (landed 2026-11-27: one WG per head, plain-order loops like kcpu.c, scores recomputed 3x, private acc with HD <= 256 guard; 27B 587.7 -> 591.2/595.5 ms/step -- no win, default off; page `benchmarks/2026-11-27-i7-8086k-arc-a770-bonsai25-27b-k9k10/`) | done |
-| K11 | `argmax` | reduce 248,320 logits on device | 338 MB read | 1 | missing | 0.3 d |
+| K11 | `argmax` | reduce 248,320 logits on device | 338 MB read | 1 | **have** (landed 2026-11-27 as `argmax_row`: one 256-lane WG, strict `>` so ties resolve first like np.argmax; 8 B back instead of 993 KiB; 2B oracle 16/16 token-exact with null dlogits; 27B 586.314 -> 583.914/583.310 ms/step, default on; page `benchmarks/2026-11-27-i7-8086k-arc-a770-bonsai25-27b-argmax/`) | done |
 | K12 | sampling | top-k / temperature / greedy | 993 KB logits | 1 | **not a kernel** | 0 |
 
 Device state to allocate once: weights **7.24 GB** (6.72 codes + 0.42 scales + 0.11 f32), GDN M 151 MB,
@@ -105,9 +105,9 @@ so the card holds the model with room for a 32k context.
    pattern: **47.4 ms/token (21 tok/s)**
    ([overhead page](benchmarks/2026-11-25-i7-8086k-arc-a770-gemv-overhead/README.md)). Fusion - not a new
    kernel - is the lever back toward 30 ms.
-3. **Sampling needs no kernel.** 248,320 logits is 993 KB; a host download plus numpy greedy/top-k is
-   about 0.05 ms of traffic. Put `argmax` on device (K11) only because it is nearly free, not because it is
-   needed.
+3. **Sampling needs no kernel -- but argmax is nearly free.** 248,320 logits is 993 KB; a host download plus numpy greedy/top-k is
+   about 0.05 ms of traffic. `argmax` went on device (K11, landed 2026-11-27) only because it is nearly free, not because it is
+   needed: 586.314 -> 583.914/583.310 ms/step at 27B, win-or-wash, default on.
 
 Also: the embedding is a **row**, never a stream - the 6.80 GB/token figure already excludes it. Keep it that
 way; a GEMV over the token-embedding matrix would add 338 MB/token for nothing.

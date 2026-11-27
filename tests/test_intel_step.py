@@ -238,6 +238,46 @@ def test_delta_live_matches_fallback(monkeypatch):
     assert [s["tok"] for s in on["steps"]] == [s["tok"] for s in off["steps"]]
 
 
+def test_argmax_helper_matches_numpy_with_ties():
+    """The K11 spec twin transcribes the first-max-wins rule.
+
+    `_argmax_numpy` (strict `>`, like the device `argmax_row` kernel and kcpu.c's head
+    loop) is compared against `np.argmax` on random rows and on rows with tied maxima
+    at several positions: ties must resolve to the first index, and the single-element
+    row exercises the loop boundary."""
+    rng = np.random.RandomState(63)
+    for trial in range(25):
+        row = rng.randn(int(rng.randint(1, 300))).astype(np.float32)
+        if trial % 3 == 0 and len(row) > 2:
+            row[rng.randint(0, len(row))] = row.max()
+        assert intel_step._argmax_numpy(row) == int(np.argmax(row))
+    tied = np.array([1.0, 5.0, 3.0, 5.0, 5.0], dtype=np.float32)
+    assert intel_step._argmax_numpy(tied) == 1
+
+
+@pytest.mark.skipif(os.environ.get("KINDI_INTEL_LIVE") != "1",
+                    reason="needs an Intel GPU and the 2B pack")
+def test_argmax_live_matches_fallback(monkeypatch):
+    """The K11 gate: device argmax must reproduce the host path's tokens, live on the Arc.
+
+    Runs the 2B teacher-forced oracle twice (KINDI_INTEL_ARGMAX=1 vs 0); both must verify
+    against the CPU engine with identical tokens. The device path returns no logits, so
+    the oracle records null dlogits there and token identity is the gate. Skipped without
+    KINDI_INTEL_LIVE=1, so CPU-only CI never needs a GPU."""
+    pack = os.path.expanduser("~/.kindi/packs/bonsai-2b")
+    if not os.path.isdir(pack):
+        pytest.skip("no 2B pack")
+    monkeypatch.setenv("KINDI_INTEL_ARGMAX", "1")
+    on = intel_step.run_step(pack, None, 2, device_name="Arc")
+    monkeypatch.setenv("KINDI_INTEL_ARGMAX", "0")
+    off = intel_step.run_step(pack, None, 2, device_name="Arc")
+    assert on["ok"] and off["ok"]
+    assert [s["tok"] for s in on["steps"]] == [s["tok"] for s in off["steps"]]
+    assert all(s["got_tok"] == s["ref_tok"] for s in on["steps"])
+    assert all(s["max_abs_diff"] is None for s in on["steps"])
+    assert all(s["max_abs_diff"] is not None for s in off["steps"])
+
+
 def test_qk_norm_rope_helper_matches_host_math():
     """The K9 spec twin transcribes the host RMS + partial RoPE row op-for-op.
 
