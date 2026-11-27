@@ -11,7 +11,6 @@ import pytest
 
 from kindi import plan as _plan
 
-
 ARC_MIB = 15932
 
 

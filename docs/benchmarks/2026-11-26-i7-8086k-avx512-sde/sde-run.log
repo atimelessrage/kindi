@@ -1,0 +1,11 @@
+GEMV C=  256: ref-vs-scalar 16/16 exact maxabs=0 | avx512-vs-ref first8 8/8 (0), lanes8-15 0/8 (32)
+GEMV C= 2048: ref-vs-scalar 16/16 exact maxabs=0 | avx512-vs-ref first8 8/8 (0), lanes8-15 0/8 (116)
+GEMV C= 5120: ref-vs-scalar 16/16 exact maxabs=0 | avx512-vs-ref first8 8/8 (0), lanes8-15 0/8 (167)
+GEMV C= 6144: ref-vs-scalar 16/16 exact maxabs=0 | avx512-vs-ref first8 8/8 (0), lanes8-15 0/8 (175)
+GEMV C=17408: ref-vs-scalar 16/16 exact maxabs=0 | avx512-vs-ref first8 8/8 (0), lanes8-15 0/8 (355)
+FWHT hb=  128: avx512-vs-scalar 0/128 exact maxabs=3.25e+04  <-- MISMATCH
+FWHT hb=  256: avx512-vs-scalar 0/256 exact maxabs=7.39e+04  <-- MISMATCH
+FWHT hb=  512: avx512-vs-scalar 0/512 exact maxabs=9.81e+04  <-- MISMATCH
+FWHT hb= 1024: avx512-vs-scalar 0/1024 exact maxabs=8.09e+04  <-- MISMATCH
+FWHT hb= 2048: avx512-vs-scalar 0/2048 exact maxabs=1.22e+05  <-- MISMATCH
+RESULT: MISMATCH

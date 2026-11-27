@@ -250,6 +250,32 @@ q8_0 remains the default and its kernels and arithmetic are untouched.
     floor is ~40 microseconds and a GEMV below ~2 MiB of packed weights is overhead-bound - the next
     lever for a backend, which would have to give up coalesced reads or exact sum order to remove it.
     ([run](benchmarks/2026-11-25-i7-8086k-arc-a770-gemv-rows4/README.md))
+  - **Single launch before occupancy (2026-11-25, re-checked 2026-11-26):** the overhead split takes
+    the 47.38 ms/token per-matrix token apart: CPU-side enqueue is 7.04 ms (15%, 802 launches at
+    8.78 us each), reading 6.80 GB at the measured 384.8 GB/s is 17.67 ms (37%), and GPU ramp/drain
+    idle around the 401 small launches is 22.67 ms (48%). One persistent launch over the same bytes
+    is 26.87 ms/token at 253.1 GB/s. So the first lever for the Arc work is fewer launches - a
+    persistent work list for the GEMV and fused launches once layers are dependent - not occupancy:
+    with the card already full, eight and sixteen rows per work-item are 29.93 ms and 29.84 ms. The
+    runnable decode still needs dependent launches, so this is the Phase D fusion target, not a claim
+    that one launch can run a layer.
+    ([split](benchmarks/2026-11-25-i7-8086k-arc-a770-gemv-overhead/README.md))
+  - **K3 wired: a full decode step on the A770 (2026-11-26):** `kindi intel-step` runs the whole 2B
+    step with norm/fold and every ternary GEMV on the device (host does conv, the GDN delta rule,
+    attention and the FFN elementwise math); 8/8 greedy tokens match the CPU engine, max
+    |Δlogit| 2.63e-04, at 141.72 ms/step and 516 enqueues/step - the launch+sync bound, not
+    streaming. Before the wiring, the GEMV kernels were found to truncate the folded input to
+    int32 (`(int)x[c]` in `TRI_DOT`); their "bit for bit" validation used integer test vectors
+    where int and float agree. The kernels and the host model now accumulate in float32 and the
+    validation inputs are fractional, so the check is meaningful; the 2026-11-25 pack pages'
+    GB/s stand as streaming rates but nothing there ran a real GEMV.
+    ([step](benchmarks/2026-11-26-i7-8086k-arc-a770-step/README.md), claim `intel-step-20261126`). Same day the step's launches were cut further: host writes go
+    non-blocking, a `concat3` kernel gives one read per GEMV group, and the FFN's silu×fold runs
+    on the device (K4's first half) — 141.72 ms/step at 516 enqueues, 8/8 tokens still exact.
+    Then the **27B itself ran on one card**: `kindi use bonsai-2.5-27b` (7242 MB pack) plus
+    `intel-step` 4/4 tokens exact at 779.14 ms/step, after fixing the driver's 4095 MiB
+    per-allocation cap, the untied `output.weight` head and the 7.1 GB codes read. Correct, and
+    1.3 tokens/s — the P5 floor is 5, so the cell stays open. The `-mtp` file runs the same way as a base model (4/4 exact at 869.65 ms/step; head recorded, unused). What follows is ordered by measurement, cheapest first: K5+K6 on the device (landed 2026-11-26: 876.3 -> 833.4 ms/step at 27B, same tokens, +2 enqueues/layer), then the delta rule and attention per layer (the only change that removes reads, about 130 a token today, and the only route to P5), K4's remainder only inside that move, and the GEMV stream last (6.7 GB per token is about 28 ms at 240 GB/s once the reads are gone).
   - **27B pack + K8/V4 on the A770 (2026-11-24, blocked):** the pack already exists as a copy in the
     model store's `packs/bonsai-27b`, and its `kindi_pack.json` source sha256 matches the 27B GGUF
     beside the store (verified the same day; the GGUF was not
@@ -349,7 +375,7 @@ the status stays proposed with no loader, pack or support claim.
 
 ## Inkling 2 Mini (2026-11-22)
 
-**Status: an experimental text path is merged from upstream and has not been run on this project's hardware, so no exactness, speed or support claim is made; there is no pack, catalog entry or installer offer.** The merged `inkling2_*` engine is reachable as `kindi inkling FILE.gguf "prompt"`, and its 24-to-48 layer map is the one `kindi/looped.py` checks with `kindi loop-info`.
+**Status: experimental backend merged from upstream 0.7.1 (`kindi/inkling2*.py/.c/.cu`, `kindi serve` backend `kindi_inkling2`, `kindi inkling`, and `kindi verify`/`kindi bench` dispatch); no catalog entry and no local verify run on this host, so no support claim beyond what `kindi verify` measures where a pack exists.**
 [Inkling 2 Mini](https://huggingface.co/thinkingmachines/Inkling-2-Mini) is Thinking Machines
 Lab's local model (released 2026-11-20, Apache-2.0): a **looped MoE** with **26.4B total** and
 **3.4B active** parameters (the model card and the HF launch post also give **5.4B weight
@@ -391,7 +417,7 @@ ternary experiment stay out of I4.
 | phase | gate | status |
 |---|---|---|
 | I0 reference | Pin one public GGUF (SHA-256, byte size, Apache-2.0 chain) and a greedy text-only run under a pinned mainline llama.cpp build; record the tokenizer revision, output token ids and the 24->48 map. No vision or DSpark. | **open; header inventoried 2026-11-22.** |
-| I1 loader | Host-RAM expert lane plus the loop remap and the MoE router; CPU tensor/layout tests; `kindi convert` must reject a missing stored block instead of reusing a neighbour. | **proposed; no code.** |
+| I1 loader | Host-RAM expert lane plus the loop remap and the MoE router; CPU tensor/layout tests; `kindi convert` must reject a missing stored block instead of reusing a neighbour. | **landed upstream as the `inkling2` engine (CPU, hetero/hybrid/full-VRAM modes); host-side contract pinned by `tests/test_inkling2.py`.** |
 | I2 exactness | `kindi verify` 4/4 token-exact at 2K text-only against I0, asserting the three loop passes and the top-8 router. | **proposed; needs I0/I1.** |
 | I3 memory | Record requested vs actual context and sampled peak; 8GB is expected to fail on file size, so record it as a no-go, not a reduced-context pass. Repeat on a 24GB card if available. | **hardware-dependent.** |
 | I4 speed | Same host, pack and context: p50 prefill/decode with the loop fused and unfused; DSpark measured separately, not folded into the base claim. | **after I2.** |
@@ -916,7 +942,7 @@ The ten proposals were checked against the current 5-trit lane layout (`kindi.cu
 | 2b | 5-trit base-3 decode on sm_30/sm_35 | The 5-trit lane path is selected from sm_60; K420/K1200 still use the 2-bit `k_g4` unpack path. A 5-trit table decode would read fewer weight bytes, but table lookups may be slower on Kepler. | On a K420 and a K1200, 2B (4B only if it fits): current 2-bit path versus 5-trit table decode; require `kindi verify` 4/4, p50 decode **>=1.05x** and peak VRAM no higher; otherwise no-go. | **hardware-blocked 2026-11-27: no Kepler card on any owner rig.** The 2-bit path stays as-is; the comparison has no runnable hardware. Reopen only if a K420/K1200 arrives. |
 | 5 | Zero-tile density audit and structured skip | The claim that about two thirds of ternary weights are zero is unverified, and the kernels skip nothing today. A useful skip needs all-zero tiles, not isolated zeros, so measure before any model or kernel work. | Scan the 2B/4B/9B packs (27B if present) at 8x8, 16x16 and 1x128 tile granularity; report zero and all-zero tile fractions per tensor and overall. Only if an aligned tensor has **>=15%** all-zero tiles, prototype a metadata skip; require `kindi verify` 4/4, p50 decode **>=1.05x** and no peak-VRAM growth; otherwise record a no-go. No retraining or pruning. | **proposed; gate only.** The density number is not measured here. |
 | 9 | Integer fast-head candidate path | The exact head is a large per-step cost, and the current fast head still scores fp32 centroids and rows. The existing `k_mm_g5q`/dp4a path can score int8 activations against int8 trits, so an opt-in integer shortlist is testable without a new dtype. | 2B/9B (4B if it fits), 256 greedy tokens: exact head versus the current fast head versus the int8 candidate path. Pass at **>=99.9%** top-token agreement and p50 decode **>=1.05x** the current fast head; the default stays exact, and the lossy path gets no `kindi verify` claim. A miss on either row is a no-go. | **proposed; gate only.** Builds on follow-up #8; shortlist size and head arithmetic are separate variables. |
-| 10 | AVX-512/VNNI CPU ternary path | `kcpu.c` is AVX2/FMA only. VNNI `vpdpbusd` can turn ternary x int8 into integer dots, but int8 activations are lossy and no VNNI host exists here. The W-2133 is AVX-512F without VNNI, so compiler auto-vectorization is a separate first check. | Stage 1 on a W-2133: current AVX2 versus `-mprefer-vector-width=256` and compiler AVX-512 auto-vectorization on 2B/4B/9B; require 4/4 exact and **>=1.05x**, else stop. Stage 2 on a VNNI host: opt-in ternary x int8 GEMV with `vpdpbusd`; require **>=99.9%** top-token agreement against fp32 and p50 decode **>=1.2x**; the default stays exact, with no `kindi verify` claim for the lossy path. AMX only after VNNI. A miss is a no-go. | **proposed; gate only.** Stage 1 hardware-blocked; stage 2 needs a VNNI host. |
+| 10 | AVX-512/VNNI CPU ternary path | `kcpu.c` is AVX2/FMA only. VNNI `vpdpbusd` can turn ternary x int8 into integer dots, but int8 activations are lossy and no VNNI host exists here. The W-2133 is AVX-512F without VNNI, so compiler auto-vectorization is a separate first check. | Stage 1 on a W-2133: current AVX2 versus `-mprefer-vector-width=256` and compiler AVX-512 auto-vectorization on 2B/4B/9B; require 4/4 exact and **>=1.05x**, else stop. Stage 2 on a VNNI host: opt-in ternary x int8 GEMV with `vpdpbusd`; require **>=99.9%** top-token agreement against fp32 and p50 decode **>=1.2x**; the default stays exact, with no `kindi verify` claim for the lossy path. AMX only after VNNI. A miss is a no-go. | **proposed; gate only.** Stage 1 hardware-blocked; stage 2 needs a VNNI host. **measured 2026-11-26 (C7): the archived kernels do not ship.** Intel SDE 10.13.1 (-skx) on the i7-8086K ran the snapshot's rows16_avx512 and fwht_block_avx512 verbatim against the shipped kernels: rows16 first 8 lanes 8/8 exact but lanes 8-15 0/8 on all five shapes (shift counts wrap mod 32, 16-wide scale load eats next-group scales), fwht 0/N on all five sizes (h=1,2,4,8 stages wrong plus up to 15 floats of overrun), VNNI variant an unfinished stub by inspection. Evidence [benchmarks/2026-11-26-i7-8086k-avx512-sde](benchmarks/2026-11-26-i7-8086k-avx512-sde/README.md), claim `cpu-avx512-sde-20261126`. |
 
 The rest are already present or measured: (1) decode reads packed 5-trit bytes through 243-entry tables without unpacking, and the prompt GEMM unpacks each weight tile once for up to 128 tokens; (2) the 5-trit base-3 lane layout is already in use on sm_60+ (1.75 bits per weight including scales), while K420/K1200 still use the 2-bit path, which is why 2b is gated; (3) those tables replace per-weight FP multiplies in decode; (4) the 5-trit decode and q8 prompt path scale group sums once; (6) continuous batching is a measured **NO-GO** (0.69x at B=4); (7) the prompt GEMM already reuses a weight tile across tokens, while batch-1 decode has no reuse; (8) the 2B drafter, DSpine/DSpark and the adaptive draft policy already exist. Full int8 decode is not added: it is lossy and decode is weight-bandwidth-bound; only the integer head is gated. No duplicate rows were added.
 
@@ -945,7 +971,7 @@ cap, local memory) without launching a kernel; each row below still needs its ow
 live run already corrects two premises: `cl_khr_fp16` and the Intel subgroup extensions are
 advertised, so fp16 arithmetic and subgroup operations are back on the table — but advertisement
 is not arithmetic. An fp16-computing kernel and a sub-group shuffle/reduce kernel must each match
-a host reference before rows I1/I5/I7 may rely on them.
+a host reference before rows I1/I5/I7 may rely on them. `intel-caps` itself is landed (2026-11-26): CPU-only tests plus a live A770 run recorded as a benchmark page. Device identity rides with it - the probe records the UUID/PCI fields strictly (both unusable on this driver: stub UUID, empty bus id), so the card is identified by its (name, memory, driver) triple and probes select by name instead of device order. `kindi plan --device intel` sizes the dense placement against the probed Arc memory (a capacity estimate, not a backend), with CPU-only tests and a live 27B estimate on the A770.
 
 | # | item | why it might pay | first gate | status |
 |---|---|---|---|---|
@@ -956,7 +982,7 @@ a host reference before rows I1/I5/I7 may rely on them.
 | I5 | fp16/bf16 vector path for norms, RoPE, attention | The probe covered ternary matmuls while a real token also pays attention, GDN state and norms | Implement one layer's non-ternary ops in SYCL, compare against the CPU engine's intermediate values on the 2B before any 27B work | partially superseded 2026-11-27: GDN gates/conv/norms/delta run as OpenCL f32 kernels (K5-K8, `kindi intel-step`, 27B 586.7 ms/step); attention, RoPE and softmax run as OpenCL f32 kernels since 2026-11-27 (ARC-1 K9/K10, exact but no win: 27B 587.7 -> 591.2/595.5, default off), with fp16 *storage* via `vstore_half`/`vload_half`; no half-*arithmetic* kernel has passed the fp16 gate, so the SYCL half of this row stays proposed. `intel-caps` finds `cl_khr_fp16` advertised on the A770, but that only admits the kernel test: a half-arithmetic kernel matching a host reference has to pass before this row uses fp16 anywhere |
 | I6 | Split-K / multi-queue over Xe-cores | One queue may not saturate 560 GB/s at 5,120-wide rows; independent phase ranges on two queues are the cheap experiment | 17,408 x 5,120: two queues versus one, **>=1.1x** GB/s with identical ids | proposed; driver-level queue behaviour on this driver is unmeasured |
 | I7 | Bit-plane popcount versus DP4A versus DPAS | A 1.58-bit format invites popcount tricks, but the Intel vector engine's popcount rate and the extra masking may lose to integer dots | Same shape, three kernels, bit-exact, rank by effective GB/s; keep the best and record the others as no-go | proposed; often slower than expected, which is why it is gated |
-| I8 | 27B MTP head drafting on Arc | The `-mtp` file's head is recorded but unused anywhere; on Arc a 65th-block drafter would need its own kernel and accept/reject loop | Only after a working 27B decode path: token-exact at k=1 and **>=1.15x** tokens/s at 4K context, else no-go | proposed; blocked on I1-I5 and on a 27B backend |
+| I8 | 27B MTP head drafting on Arc | The `-mtp` file's head is recorded but unused anywhere; on Arc a 65th-block drafter would need its own kernel and accept/reject loop | Only after a working 27B decode path: token-exact at k=1 and **>=1.15x** tokens/s at 4K context, else no-go | proposed; blocked on I1-I5 and on a 27B backend. Since 2026-11-25 the head drafts on the **CPU** engine instead (`kindi/mtp_cpu.py`; acceptance in an
 
 The OpenCL probe's numbers are a projection, not a model run: they exclude attention, norms, the GDN
 state update and the f32 output-head work, so a real backend will be slower than the projection. A
@@ -989,8 +1015,65 @@ not record thinking length |
 vendor's own stack | the same gate as E1, and it must beat the card's "behaves close to `xhigh`"
 statement on this pack | proposed; the card argues against it |
 
-The sampling harness gap behind both rows: `tools/bonsai_sampling_bench.py` records ids and
-fingerprints, not thinking length, so the measurement they need does not exist yet.
+The sampling harness gap behind both rows is closed in the tool (`tools/bonsai_sampling_bench.py` now
+records `thinking_tokens` per row - tokens before the `</think>` token, with `thinking_closed` false
+when the marker is not reached in `--tokens`), but the tracked 2026-11-25 run predates that field, so
+E1/E2 still need a fresh run on this pack before either gate can be scored.
+
+## MTP drafting on the CPU (2026-11-25)
+
+The Bonsai 2.5 27B `-mtp` head now runs on the CPU engine (`kindi/mtp_cpu.py`): it loads blk.64 from
+the `-mtp` GGUF, drafts k tokens with the main model's own output head, and
+`kindi.mtp_cpu.score_drafts` scores those drafts against exactly the model's greedy tokens. What it
+cannot do yet is make the CPU faster: `kindi/cpu.py` decodes one row per forward pass, so confirming a
+draft costs the pass plain decoding would have run, and a speculative loop has nothing to skip. The
+rows below are **gate only** - the head and its acceptance are measured, neither row is.
+
+| # | item | why it might pay | first gate | status |
+|---|---|---|---|---|
+| CP1 | batched T-row verify in `kcpu.c` | verification is one pass per token today, so k drafts cost k passes and the head's work is pure overhead; one weight pass over T rows (pair-code GEMV with T accumulators, per-row attention and GDN scan, a T-row head) turns the same 6.75 GB of traffic into up to T tokens, which is where the head's acceptance finally pays | 2.5 27B pack, ctx 2048, greedy, k=4: 4/4 prompts token-exact against plain CPU decode **and >=1.25x** tokens/s on the same host, with the acceptance rate recorded; a miss is a no-go | **measured 2026-11-26: exact, and the gate is missed.** `kc_step_batch` + `mtp_cpu.speculative_decode` are in the tree and the pass is plain decode row for row (4/4 prompts token-exact, every row's logits equal, rollback exact; `tests/test_cpu_batch.py`, `tools/cpu_batch_check.py`, and since 2026-11-26 `tests/test_cpu_batch_synth.py` asserts the same row exactness on its CI-runnable synthetic pack now that its `attn_gate` shape matches what `gdn()` indexes), but a 5-row pass costs about 3 plain rows in the loop (4.4 in isolation, 1.14-1.9x rows/s): the pair-code GEMV is permute-bound (T rows need 2T `vpermps` per weight word, only the load is shared), so at the drafter's 28.1% acceptance (36/128) spec decode runs **0.41-0.69x, mean 0.51x** and break-even needs m >= 2.0 (gate: 2.7). **No-go on this host**; a reopen needs a verify kernel at ~0.2 plain rows per row (a byte-lane formulation, or AVX-512's 32-lane permute) or a bandwidth-saturated host. Reopen needs AVX-512 VBMI or transposed codes; AVX2 is a measured no-go on this host (C2 sweep). Evidence [benchmarks/2026-11-26-i7-8086k-27b-cpu-batch-verify](benchmarks/2026-11-26-i7-8086k-27b-cpu-batch-verify/RESULTS.md), claim `mtp-cpu-batch-20261126`. The drafter and its acceptance measurement exist (2026-11-25: the head accepts 8.3%, 13.9% once its hidden is output-normed and its window is seeded with the verified rows, past the 2B drafter's 30.6% (33/108 vs the head's 7/108); `tools/mtp_cpu_probe.py` tries head variants in one load, `docs/MTP.md`, evidence [benchmarks/2026-11-25-i7-8086k-27b-cpu-mtp](benchmarks/2026-11-25-i7-8086k-27b-cpu-mtp/RESULTS.md) and the variant ladder [benchmarks/2026-11-25-i7-8086k-27b-cpu-mtp-variants](benchmarks/2026-11-25-i7-8086k-27b-cpu-mtp-variants/RESULTS.md) (claims `mtp-cpu-20261125`, `mtp-cpu-variants-20261125`)) |
+| CP2 | the 2B pack as the CPU drafter (mode B0's `KINDI_SPEC=draft2b` pack) | mode B0 already drafts with the 2B for the 27B on the card; on the CPU it needs no Q4_0 head and no new kernel, only the same batched verify, and one 2B draft costs a thirteenth of a 27B pass | the CP1 gate, with the 2B pack as the drafter and its acceptance rate recorded against the 27B's own tokens | **blocked**: CP1 is a measured miss (0.51x mean at k=4, 28.1% acceptance, 2026-11-26) because the pass costs ~3 plain rows per round, so the 2B drafter stays a measurement tool - it needs CP1's kernel bar first, not a better drafter; the 2B is still the better draft source (30.6% vs the head's 8.3-13.9%) (30.6% vs the head's 8.3-13.9%, 2026-11-25; [benchmarks/2026-11-25-i7-8086k-27b-cpu-mtp](benchmarks/2026-11-25-i7-8086k-27b-cpu-mtp/RESULTS.md), ladder [benchmarks/2026-11-25-i7-8086k-27b-cpu-mtp-variants](benchmarks/2026-11-25-i7-8086k-27b-cpu-mtp-variants/RESULTS.md)) |
+| CP3 | byte-lane verify GEMV for `kc_step_batch` (the CP1 reopen) | the pair-code GEMV is permute-bound: T rows need 2T `vpermps` per weight word, so a 5-row pass costs ~3 plain rows and spec decode ran 0.51x; a byte-lane formulation (or AVX-512 VBMI's 64-lane permute) shares the nibble expansion instead of repeating it per row | 2.5 27B pack, ctx 2048, greedy, k=4: 4/4 prompts token-exact against plain CPU decode **and** a 5-row pass costs <=1.5 plain rows on the same host (~0.3 per row; the clear-win target is ~0.2), with acceptance recorded; the batch arena must be owner-keyed and released on teardown, and a CI-runnable synthetic-pack test must pin rows/logits/rollback before the kernel lands | **measured 2026-11-26: built, bit-identical, and the gate is missed; no kernel lands.** Four prototype arms (shared sign extraction, T-row lanes, group-outer loop order, both) replay `rows8_multi`'s arithmetic exactly - 0 differing floats on every shape - but none approaches the ~3x the gate needs: shared expansion trades permutes for equally expensive broadcasts, the T-lane arm pays scalar extraction and spills, and group-outer manages only 1.01-1.11x on the smaller shapes while losing on the head shape and conflicting with the engine's split-by-row-block threading. The engine's 5-row pass on the bonsai-9b pack (the 27B pack is not on this host and needs ~32 GiB RAM) costs 5.02 plain rows against the <=1.5 gate, tokens equal and logits bit-identical, rollback exact. What remains named: an AVX-512 VBMI host or a transposed code store the converter would have to write; AVX2 is a measured no-go on this host. Evidence [benchmarks/2026-11-26-i7-8086k-cpu-batch-byte-lane](benchmarks/2026-11-26-i7-8086k-cpu-batch-byte-lane/README.md), claim `cpu-batch-byte-lane-20261126` | the 2026-11-26 audit also found the arena was keyed on `D`+`ctx` alone (`kindi/kcpu.c` `batch_prepare`), so a second same-width Model in one process could reuse a SNAP table sized for the first - fixed by keying on the `Model*` plus `NL`, adding `kc_batch_release` and a length-checked `kc_state_load_len`. Evidence [benchmarks/2026-11-26-i7-8086k-27b-cpu-batch-verify](benchmarks/2026-11-26-i7-8086k-27b-cpu-batch-verify/RESULTS.md), claim `mtp-cpu-batch-20261126`. 2026-11-26 (C2): a T=2..8 batch-vs-sequential sweep on the 2B (solo re-run, two reps) and the 27B shows kc_step_batch costs more than sequential feed at every width (2B 3.0-10.3 plain-row equivalents, 27B 2.4-7.5), so chunked prefill on this path loses and the >=3x gate needs the VBMI/transposed-codes kernel, not a chunking driver; TTFT baseline 815.9 s for a 2048-token 27B prompt at 6 threads (2.51 tok/s). Evidence [benchmarks/2026-11-26-i7-8086k-cpu-prefill](benchmarks/2026-11-26-i7-8086k-cpu-prefill/README.md), claim `cpu-prefill-20261126`. |
+
+Open follow-ups (2026-11-26; 2.5 path first): the trunk-identity question is closed by size and tensor accounting and by a byte-hash test (F1: all 851 trunk tensor bytes base-vs-`-mtp` are byte-identical, `tests/test_convert.py`; the `-mtp` file differs by exactly `blk.64` plus 928 B of header). Exactness against another engine is closed for the CPU: the PrismML fork generated the greedy reference outside Kindi, `kindi/reference-2.5-27b.json` is tracked and `verify` routes 2.5 packs to it, so `KINDI_DEVICE=cpu kindi verify` is ALL PASS instead of exit 2 (F2). Server wiring, when drafting pays, needs head-KV in checkpoints (no GDN state by construction, only the 64-pos ring), an MTP flag in the cache key plus saved openings, a documented draft2b-vs-MTP precedence for the 27B, and per-slot draft state -- none exists, and neither does a LoRA-times-MTP acceptance note (adapters touch trunk projections, the head stays unadapted). The acceptance-vs-position sweep with a k-policy is parked row 5 above.
+
+## Vision projector as a host-RAM tier (2026-11-25)
+
+The multimodal families in this file (SenseNova-Loop, Qwen 3.6-35B, Bonsai 2.5 27B) all ship the
+vision tower as a separate `mmproj-*.gguf` of roughly 600-930 MB that only an image request touches.
+On a card the language model already fills, that is VRAM taken from the K/V cache for weights that
+are idle on every text request - llama.cpp's `--no-mmproj-offload` answers the same problem.
+
+**Tier landed 2026-11-25.** `kindi/mmproj.py` reads a projector's GGUF, prices every tensor against
+the ggml type table (fails closed on a type it cannot price), resolves a placement from
+`--place`/`KINDI_MMPROJ_PLACE`/the `mmproj_place` key (default `ram`; `auto` resolves to `ram`), and
+for `ram` reads the weights into one host arena and reports resident bytes, load time and the RSS
+delta. `vram` allocates nothing in the probe and only accounts the bytes against the card.
+
+The policy decides something outside that command: `kindi mmproj FILE --record PACK` writes the
+projector's size, hash and policy into the pack manifest (`mmproj`), and `kindi plan` and `/health`
+both read one function (`mmproj.policy`) over it. The plan prints a `projector:` line — with `ram`, the
+MiB kept in host RAM and the MiB of card memory that stays with the language model and its K/V cache;
+with `vram`, the same MiB counted against the card and added to the planner's reserve, so the layer
+split sees the smaller card. A pack that records no projector says so instead of inventing a number.
+`/health`'s `projector` block is that same dict (`declared`, `bytes`, `place`, `host_bytes`,
+`card_bytes`, `card_saved_bytes`, `detail`). Thirteen tests across `tests/test_mmproj.py` and
+`tests/test_plan.py` pin the inventory, the policy precedence, the arena, the manifest record, the
+plan-versus-health agreement and the fail-closed cases. **No encoder exists**: the server still
+refuses image parts with a 400, so this is the placement decision and its accounting, not vision.
+
+**Gate ladder for vision itself** (nothing here is started):
+
+| step | work | gate |
+|---|---|---|
+| V0 | pin a real `mmproj-*.gguf` for the 2.5 27B (SHA-256, size) and record its inventory with `kindi mmproj --json` | the file's tensors all price; the recorded `clip.*` metadata names the projector type and image size |
+| V1 | image preprocessing (resize, normalize, patch split) and the patch embedding | a fixed image produces the same patch tensor as the reference implementation, element for element |
+| V2 | the vision transformer blocks (attention, 2D RoPE, MLP, merger) on the CPU engine first | a fixed image produces the same merged embedding as the reference within fp16 tolerance |
+| V3 | splice the merged tokens into the prompt and refuse mismatched counts | one image request answers; a text request is unchanged and token-exact |
+| V4 | placement parity: the projector resident in host RAM (the default) and on the card | identical tokens in both placements; `/health` reports the same residency numbers |
+
+Steps V1 and V2 need a reference (llama.cpp's own `mmproj` path, pinned by commit) — that is the
+manual-help item, not a Kindi measurement.
 
 ## Standing rules
 

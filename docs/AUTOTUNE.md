@@ -40,9 +40,9 @@ there is no AVX-512 kernel, and that is a named roadmap gate rather than a hidde
 The detection half of the interrupted 2026-11-09 CPUID draft
 (`wip/main-interrupted-snapshot-20261109-045352:kindi/kcpu_cpuid.c`) was taken over here — that is
 where the AVX-512/AMX reporting started. Its AVX-512 kernels (`fwht_block_avx512`, `rows16_avx512`)
-stay archived on purpose: no machine here has AVX-512, so they could not be compiled, verified or
-measured, and an unverifiable kernel would be a claim, not a feature. Reopening them needs an
-AVX-512 host and the roadmap gate that already names it.
+were settled 2026-11-26 (C7) under Intel SDE 10.13.1 on this AVX2-only host and stay out on
+evidence: both compile but compute wrong results (rows16 lanes 8-15 0/8 exact, fwht 0/N on all
+five sizes plus up to 15 floats of overrun; the VNNI variant is an unfinished stub). Reopening needs corrected kernels verified by this same SDE harness, and an AVX-512 host or SDE-in-CI, plus the roadmap gate that already names it.
 
 The CPU half reuses the engine's own probe (`kindi/cpu.py`), so the report cannot disagree with the
 engine about AVX/AVX2/FMA3/F16C or about which build tier would be selected. On top of that it adds

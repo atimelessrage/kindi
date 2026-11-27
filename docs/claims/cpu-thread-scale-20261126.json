@@ -1,0 +1,485 @@
+{
+  "gate": "cpu-thread-scale-20261126",
+  "title": "C3 CPU thread-scaling curve: 1-12 threads on 2B and 27B, peak at 8, 12 a measured no-go",
+  "measured": "2026-11-26",
+  "commit": "unreleased",
+  "command": "OMP_NUM_THREADS=N KINDI_DEVICE=cpu python -m kindi --pack <2b> bench --split-at none --json t<NN>-2b.json (7 settings); bench-logs/thread_scale_27b.py (untracked) N <27b-pack> t<NN>-27b.json (7 settings, ctx 2048, 256-token feed + 10 decode steps)",
+  "notes": "One fresh process per thread setting (OMP threads fix at runtime init). 2B numbers are the bench prompt-read rate and the generation-curve rate at position 100 (ctx 24576); 27B numbers are the harness 256-token feed rate at position 108 and 10-step decode rate at position 364 (ctx 2048). The 2B 6/8-thread settings were run twice; the table and claim carry the first run. Peak decode at 8 threads on both models; 12 threads regresses below 6 on both.",
+  "evidence": [
+    "docs/benchmarks/2026-11-26-i7-8086k-cpu-thread-scale/README.md",
+    "docs/benchmarks/2026-11-26-i7-8086k-cpu-thread-scale/t01-27b.json",
+    "docs/benchmarks/2026-11-26-i7-8086k-cpu-thread-scale/t01-2b.json",
+    "docs/benchmarks/2026-11-26-i7-8086k-cpu-thread-scale/t02-27b.json",
+    "docs/benchmarks/2026-11-26-i7-8086k-cpu-thread-scale/t02-2b.json",
+    "docs/benchmarks/2026-11-26-i7-8086k-cpu-thread-scale/t03-27b.json",
+    "docs/benchmarks/2026-11-26-i7-8086k-cpu-thread-scale/t03-2b.json",
+    "docs/benchmarks/2026-11-26-i7-8086k-cpu-thread-scale/t04-27b.json",
+    "docs/benchmarks/2026-11-26-i7-8086k-cpu-thread-scale/t04-2b.json",
+    "docs/benchmarks/2026-11-26-i7-8086k-cpu-thread-scale/t06-27b.json",
+    "docs/benchmarks/2026-11-26-i7-8086k-cpu-thread-scale/t06-2b.json",
+    "docs/benchmarks/2026-11-26-i7-8086k-cpu-thread-scale/t08-27b.json",
+    "docs/benchmarks/2026-11-26-i7-8086k-cpu-thread-scale/t08-2b.json",
+    "docs/benchmarks/2026-11-26-i7-8086k-cpu-thread-scale/t12-27b.json",
+    "docs/benchmarks/2026-11-26-i7-8086k-cpu-thread-scale/t12-2b.json"
+  ],
+  "numbers": [
+    {
+      "id": "2b-t01-read",
+      "display": "14.5",
+      "quoted_in": [
+        "docs/benchmarks/2026-11-26-i7-8086k-cpu-thread-scale/README.md"
+      ],
+      "check": {
+        "kind": "json",
+        "file": "docs/benchmarks/2026-11-26-i7-8086k-cpu-thread-scale/t01-2b.json",
+        "pointer": "/read_tok_s",
+        "expect": 14.5
+      }
+    },
+    {
+      "id": "2b-t01-gen100",
+      "display": "10.6",
+      "quoted_in": [
+        "docs/benchmarks/2026-11-26-i7-8086k-cpu-thread-scale/README.md",
+        "docs/CPU-SUPPORT.md"
+      ],
+      "check": {
+        "kind": "json",
+        "file": "docs/benchmarks/2026-11-26-i7-8086k-cpu-thread-scale/t01-2b.json",
+        "pointer": "/gen_tok_s/exact:100",
+        "expect": 10.6
+      }
+    },
+    {
+      "id": "27b-t01-read",
+      "display": "0.77",
+      "quoted_in": [
+        "docs/benchmarks/2026-11-26-i7-8086k-cpu-thread-scale/README.md"
+      ],
+      "check": {
+        "kind": "json",
+        "file": "docs/benchmarks/2026-11-26-i7-8086k-cpu-thread-scale/t01-27b.json",
+        "pointer": "/read_tok_s",
+        "expect": 0.77
+      }
+    },
+    {
+      "id": "27b-t01-gen",
+      "display": "0.73",
+      "quoted_in": [
+        "docs/benchmarks/2026-11-26-i7-8086k-cpu-thread-scale/README.md",
+        "docs/CPU-SUPPORT.md"
+      ],
+      "check": {
+        "kind": "json",
+        "file": "docs/benchmarks/2026-11-26-i7-8086k-cpu-thread-scale/t01-27b.json",
+        "pointer": "/gen_tok_s",
+        "expect": 0.73
+      }
+    },
+    {
+      "id": "2b-t02-read",
+      "display": "26.1",
+      "quoted_in": [
+        "docs/benchmarks/2026-11-26-i7-8086k-cpu-thread-scale/README.md"
+      ],
+      "check": {
+        "kind": "json",
+        "file": "docs/benchmarks/2026-11-26-i7-8086k-cpu-thread-scale/t02-2b.json",
+        "pointer": "/read_tok_s",
+        "expect": 26.1
+      }
+    },
+    {
+      "id": "2b-t02-gen100",
+      "display": "19.3",
+      "quoted_in": [
+        "docs/benchmarks/2026-11-26-i7-8086k-cpu-thread-scale/README.md",
+        "docs/CPU-SUPPORT.md"
+      ],
+      "check": {
+        "kind": "json",
+        "file": "docs/benchmarks/2026-11-26-i7-8086k-cpu-thread-scale/t02-2b.json",
+        "pointer": "/gen_tok_s/exact:100",
+        "expect": 19.3
+      }
+    },
+    {
+      "id": "27b-t02-read",
+      "display": "1.6",
+      "quoted_in": [
+        "docs/benchmarks/2026-11-26-i7-8086k-cpu-thread-scale/README.md"
+      ],
+      "check": {
+        "kind": "json",
+        "file": "docs/benchmarks/2026-11-26-i7-8086k-cpu-thread-scale/t02-27b.json",
+        "pointer": "/read_tok_s",
+        "expect": 1.6
+      }
+    },
+    {
+      "id": "27b-t02-gen",
+      "display": "1.49",
+      "quoted_in": [
+        "docs/benchmarks/2026-11-26-i7-8086k-cpu-thread-scale/README.md",
+        "docs/CPU-SUPPORT.md"
+      ],
+      "check": {
+        "kind": "json",
+        "file": "docs/benchmarks/2026-11-26-i7-8086k-cpu-thread-scale/t02-27b.json",
+        "pointer": "/gen_tok_s",
+        "expect": 1.49
+      }
+    },
+    {
+      "id": "2b-t03-read",
+      "display": "35.7",
+      "quoted_in": [
+        "docs/benchmarks/2026-11-26-i7-8086k-cpu-thread-scale/README.md"
+      ],
+      "check": {
+        "kind": "json",
+        "file": "docs/benchmarks/2026-11-26-i7-8086k-cpu-thread-scale/t03-2b.json",
+        "pointer": "/read_tok_s",
+        "expect": 35.7
+      }
+    },
+    {
+      "id": "2b-t03-gen100",
+      "display": "23.9",
+      "quoted_in": [
+        "docs/benchmarks/2026-11-26-i7-8086k-cpu-thread-scale/README.md",
+        "docs/CPU-SUPPORT.md"
+      ],
+      "check": {
+        "kind": "json",
+        "file": "docs/benchmarks/2026-11-26-i7-8086k-cpu-thread-scale/t03-2b.json",
+        "pointer": "/gen_tok_s/exact:100",
+        "expect": 23.9
+      }
+    },
+    {
+      "id": "27b-t03-read",
+      "display": "2.1",
+      "quoted_in": [
+        "docs/benchmarks/2026-11-26-i7-8086k-cpu-thread-scale/README.md"
+      ],
+      "check": {
+        "kind": "json",
+        "file": "docs/benchmarks/2026-11-26-i7-8086k-cpu-thread-scale/t03-27b.json",
+        "pointer": "/read_tok_s",
+        "expect": 2.1
+      }
+    },
+    {
+      "id": "27b-t03-gen",
+      "display": "1.99",
+      "quoted_in": [
+        "docs/benchmarks/2026-11-26-i7-8086k-cpu-thread-scale/README.md",
+        "docs/CPU-SUPPORT.md"
+      ],
+      "check": {
+        "kind": "json",
+        "file": "docs/benchmarks/2026-11-26-i7-8086k-cpu-thread-scale/t03-27b.json",
+        "pointer": "/gen_tok_s",
+        "expect": 1.99
+      }
+    },
+    {
+      "id": "2b-t04-read",
+      "display": "44.6",
+      "quoted_in": [
+        "docs/benchmarks/2026-11-26-i7-8086k-cpu-thread-scale/README.md"
+      ],
+      "check": {
+        "kind": "json",
+        "file": "docs/benchmarks/2026-11-26-i7-8086k-cpu-thread-scale/t04-2b.json",
+        "pointer": "/read_tok_s",
+        "expect": 44.6
+      }
+    },
+    {
+      "id": "2b-t04-gen100",
+      "display": "29.9",
+      "quoted_in": [
+        "docs/benchmarks/2026-11-26-i7-8086k-cpu-thread-scale/README.md",
+        "docs/CPU-SUPPORT.md"
+      ],
+      "check": {
+        "kind": "json",
+        "file": "docs/benchmarks/2026-11-26-i7-8086k-cpu-thread-scale/t04-2b.json",
+        "pointer": "/gen_tok_s/exact:100",
+        "expect": 29.9
+      }
+    },
+    {
+      "id": "27b-t04-read",
+      "display": "2.16",
+      "quoted_in": [
+        "docs/benchmarks/2026-11-26-i7-8086k-cpu-thread-scale/README.md"
+      ],
+      "check": {
+        "kind": "json",
+        "file": "docs/benchmarks/2026-11-26-i7-8086k-cpu-thread-scale/t04-27b.json",
+        "pointer": "/read_tok_s",
+        "expect": 2.16
+      }
+    },
+    {
+      "id": "27b-t04-gen",
+      "display": "2.13",
+      "quoted_in": [
+        "docs/benchmarks/2026-11-26-i7-8086k-cpu-thread-scale/README.md",
+        "docs/CPU-SUPPORT.md"
+      ],
+      "check": {
+        "kind": "json",
+        "file": "docs/benchmarks/2026-11-26-i7-8086k-cpu-thread-scale/t04-27b.json",
+        "pointer": "/gen_tok_s",
+        "expect": 2.13
+      }
+    },
+    {
+      "id": "2b-t06-read",
+      "display": "44.0",
+      "quoted_in": [
+        "docs/benchmarks/2026-11-26-i7-8086k-cpu-thread-scale/README.md"
+      ],
+      "check": {
+        "kind": "json",
+        "file": "docs/benchmarks/2026-11-26-i7-8086k-cpu-thread-scale/t06-2b.json",
+        "pointer": "/read_tok_s",
+        "expect": 44.0
+      }
+    },
+    {
+      "id": "2b-t06-gen100",
+      "display": "32.5",
+      "quoted_in": [
+        "docs/benchmarks/2026-11-26-i7-8086k-cpu-thread-scale/README.md",
+        "docs/CPU-SUPPORT.md"
+      ],
+      "check": {
+        "kind": "json",
+        "file": "docs/benchmarks/2026-11-26-i7-8086k-cpu-thread-scale/t06-2b.json",
+        "pointer": "/gen_tok_s/exact:100",
+        "expect": 32.5
+      }
+    },
+    {
+      "id": "27b-t06-read",
+      "display": "2.6",
+      "quoted_in": [
+        "docs/benchmarks/2026-11-26-i7-8086k-cpu-thread-scale/README.md"
+      ],
+      "check": {
+        "kind": "json",
+        "file": "docs/benchmarks/2026-11-26-i7-8086k-cpu-thread-scale/t06-27b.json",
+        "pointer": "/read_tok_s",
+        "expect": 2.6
+      }
+    },
+    {
+      "id": "27b-t06-gen",
+      "display": "2.46",
+      "quoted_in": [
+        "docs/benchmarks/2026-11-26-i7-8086k-cpu-thread-scale/README.md",
+        "docs/CPU-SUPPORT.md"
+      ],
+      "check": {
+        "kind": "json",
+        "file": "docs/benchmarks/2026-11-26-i7-8086k-cpu-thread-scale/t06-27b.json",
+        "pointer": "/gen_tok_s",
+        "expect": 2.46
+      }
+    },
+    {
+      "id": "2b-t08-read",
+      "display": "54.5",
+      "quoted_in": [
+        "docs/benchmarks/2026-11-26-i7-8086k-cpu-thread-scale/README.md"
+      ],
+      "check": {
+        "kind": "json",
+        "file": "docs/benchmarks/2026-11-26-i7-8086k-cpu-thread-scale/t08-2b.json",
+        "pointer": "/read_tok_s",
+        "expect": 54.5
+      }
+    },
+    {
+      "id": "2b-t08-gen100",
+      "display": "39.8",
+      "quoted_in": [
+        "docs/benchmarks/2026-11-26-i7-8086k-cpu-thread-scale/README.md",
+        "docs/CPU-SUPPORT.md"
+      ],
+      "check": {
+        "kind": "json",
+        "file": "docs/benchmarks/2026-11-26-i7-8086k-cpu-thread-scale/t08-2b.json",
+        "pointer": "/gen_tok_s/exact:100",
+        "expect": 39.8
+      }
+    },
+    {
+      "id": "27b-t08-read",
+      "display": "3.12",
+      "quoted_in": [
+        "docs/benchmarks/2026-11-26-i7-8086k-cpu-thread-scale/README.md"
+      ],
+      "check": {
+        "kind": "json",
+        "file": "docs/benchmarks/2026-11-26-i7-8086k-cpu-thread-scale/t08-27b.json",
+        "pointer": "/read_tok_s",
+        "expect": 3.12
+      }
+    },
+    {
+      "id": "27b-t08-gen",
+      "display": "2.95",
+      "quoted_in": [
+        "docs/benchmarks/2026-11-26-i7-8086k-cpu-thread-scale/README.md",
+        "docs/CPU-SUPPORT.md"
+      ],
+      "check": {
+        "kind": "json",
+        "file": "docs/benchmarks/2026-11-26-i7-8086k-cpu-thread-scale/t08-27b.json",
+        "pointer": "/gen_tok_s",
+        "expect": 2.95
+      }
+    },
+    {
+      "id": "2b-t12-read",
+      "display": "39.4",
+      "quoted_in": [
+        "docs/benchmarks/2026-11-26-i7-8086k-cpu-thread-scale/README.md"
+      ],
+      "check": {
+        "kind": "json",
+        "file": "docs/benchmarks/2026-11-26-i7-8086k-cpu-thread-scale/t12-2b.json",
+        "pointer": "/read_tok_s",
+        "expect": 39.4
+      }
+    },
+    {
+      "id": "2b-t12-gen100",
+      "display": "29.7",
+      "quoted_in": [
+        "docs/benchmarks/2026-11-26-i7-8086k-cpu-thread-scale/README.md",
+        "docs/CPU-SUPPORT.md"
+      ],
+      "check": {
+        "kind": "json",
+        "file": "docs/benchmarks/2026-11-26-i7-8086k-cpu-thread-scale/t12-2b.json",
+        "pointer": "/gen_tok_s/exact:100",
+        "expect": 29.7
+      }
+    },
+    {
+      "id": "27b-t12-read",
+      "display": "2.39",
+      "quoted_in": [
+        "docs/benchmarks/2026-11-26-i7-8086k-cpu-thread-scale/README.md"
+      ],
+      "check": {
+        "kind": "json",
+        "file": "docs/benchmarks/2026-11-26-i7-8086k-cpu-thread-scale/t12-27b.json",
+        "pointer": "/read_tok_s",
+        "expect": 2.39
+      }
+    },
+    {
+      "id": "27b-t12-gen",
+      "display": "2.26",
+      "quoted_in": [
+        "docs/benchmarks/2026-11-26-i7-8086k-cpu-thread-scale/README.md",
+        "docs/CPU-SUPPORT.md"
+      ],
+      "check": {
+        "kind": "json",
+        "file": "docs/benchmarks/2026-11-26-i7-8086k-cpu-thread-scale/t12-27b.json",
+        "pointer": "/gen_tok_s",
+        "expect": 2.26
+      }
+    },
+    {
+      "id": "2b-8-vs-6",
+      "display": "1.22x",
+      "quoted_in": [
+        "docs/benchmarks/2026-11-26-i7-8086k-cpu-thread-scale/README.md",
+        "docs/CPU-SUPPORT.md"
+      ],
+      "check": {
+        "kind": "ratio",
+        "a": {
+          "file": "docs/benchmarks/2026-11-26-i7-8086k-cpu-thread-scale/t08-2b.json",
+          "pointer": "/gen_tok_s/exact:100"
+        },
+        "b": {
+          "file": "docs/benchmarks/2026-11-26-i7-8086k-cpu-thread-scale/t06-2b.json",
+          "pointer": "/gen_tok_s/exact:100"
+        },
+        "expect": 1.2246153846153844
+      }
+    },
+    {
+      "id": "2b-12-vs-8",
+      "display": "0.75x",
+      "quoted_in": [
+        "docs/benchmarks/2026-11-26-i7-8086k-cpu-thread-scale/README.md",
+        "docs/CPU-SUPPORT.md"
+      ],
+      "check": {
+        "kind": "ratio",
+        "a": {
+          "file": "docs/benchmarks/2026-11-26-i7-8086k-cpu-thread-scale/t12-2b.json",
+          "pointer": "/gen_tok_s/exact:100"
+        },
+        "b": {
+          "file": "docs/benchmarks/2026-11-26-i7-8086k-cpu-thread-scale/t08-2b.json",
+          "pointer": "/gen_tok_s/exact:100"
+        },
+        "expect": 0.7462311557788945
+      }
+    },
+    {
+      "id": "27b-8-vs-6",
+      "display": "1.20x",
+      "quoted_in": [
+        "docs/benchmarks/2026-11-26-i7-8086k-cpu-thread-scale/README.md",
+        "docs/CPU-SUPPORT.md"
+      ],
+      "check": {
+        "kind": "ratio",
+        "a": {
+          "file": "docs/benchmarks/2026-11-26-i7-8086k-cpu-thread-scale/t08-27b.json",
+          "pointer": "/gen_tok_s"
+        },
+        "b": {
+          "file": "docs/benchmarks/2026-11-26-i7-8086k-cpu-thread-scale/t06-27b.json",
+          "pointer": "/gen_tok_s"
+        },
+        "expect": 1.1991869918699187
+      }
+    },
+    {
+      "id": "27b-12-vs-8",
+      "display": "0.77x",
+      "quoted_in": [
+        "docs/benchmarks/2026-11-26-i7-8086k-cpu-thread-scale/README.md",
+        "docs/CPU-SUPPORT.md"
+      ],
+      "check": {
+        "kind": "ratio",
+        "a": {
+          "file": "docs/benchmarks/2026-11-26-i7-8086k-cpu-thread-scale/t12-27b.json",
+          "pointer": "/gen_tok_s"
+        },
+        "b": {
+          "file": "docs/benchmarks/2026-11-26-i7-8086k-cpu-thread-scale/t08-27b.json",
+          "pointer": "/gen_tok_s"
+        },
+        "expect": 0.7661016949152541
+      }
+    }
+  ]
+}

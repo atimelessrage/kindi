@@ -1,7 +1,10 @@
 # Intel Arc A770 support: goal and implementation plan
 
-Status: **planning and architecture audit, 2026-11-10; updated 2026-11-24.** There is no Intel backend
-in Kindi yet, and no Intel support claim. The A770 16 GB is now **installed in the Windows test rig**,
+Status: **M2 probe measured on the Windows test rig; M3 blocked on a SYCL backend** (planning and
+architecture audit 2026-11-10, updated 2026-11-25). There is no Intel backend in Kindi yet, and no
+Intel support claim: M3 - one card serving the 2B through the Kindi engine, `kindi verify` included -
+cannot start until a SYCL backend and engine device selection exist, and that missing SYCL-on-Linux
+half is also what keeps M2 short of its full gate. The A770 16 GB is **installed in the Windows test rig**,
 and M1 hardware qualification has been measured there: the card is visible at 16 GiB, its display
 driver registers a Level Zero driver, and the loader enumerates one driver and one device
 ([run](benchmarks/2026-11-22-i7-8086k-arc-a770/README.md)). Both M2 halves now run on the same host
@@ -13,10 +16,53 @@ shape at layer-sized matrices, [run](benchmarks/2026-11-24-i7-8086k-arc-a770-par
 and now also four rows per work-item with 4-byte vector loads (1.357x that kernel at 4096x8192,
 [run](benchmarks/2026-11-25-i7-8086k-arc-a770-gemv-rows4/README.md)),
 and `kindi intel-gemm` runs the engine's q8 arithmetic (`k_q8x_T2` port feeding a `k_mm_g5q`-shaped
-GEMM) bit-exact at 4.2-36.9 GFLOP/s ([run](benchmarks/2026-11-24-i7-8086k-arc-a770-ternary-gemm/README.md)).
+GEMM) bit-exact at 4.2-36.9 GFLOP/s ([run](benchmarks/2026-11-24-i7-8086k-arc-a770-ternary-gemm/README.md)),
+and `kindi intel-pack` streams a converted 27B pack's own ternary bytes through the persistent work
+list at about 1.5x its per-shape path
+([run](benchmarks/2026-11-25-i7-8086k-arc-a770-pack/README.md)),
+and `kindi intel-step` runs a full 2B decode step with norm/fold and every ternary GEMV on the
+device (host: conv, delta rule, attention, FFN elementwise), matching the CPU engine 8/8 tokens
+at max |Δlogit| 2.63e-04 ([run](benchmarks/2026-11-26-i7-8086k-arc-a770-step/README.md)).
+(The pack kernels those pages timed truncated the folded input to int32 before the dot product;
+they and the host model now accumulate in float32 - same page.)
 There is still no SYCL backend, Kindi engine path or model run. The plan's first support
 target remains Linux; the Windows run qualifies the hardware, the memory path and the device kernel
 path, not Kindi support (tracked as [REQ-0020](development/requirements/REQ-0020.md)).
+
+The kernel inventory - every op one 27B decode step needs, what the Arc code has of it, and the
+cheapest-first build order - is kept separately in [INTEL-ARC-KERNELS.md](INTEL-ARC-KERNELS.md).
+It is a planning review: its estimates are labelled, and the measured figures it quotes come from
+the pages below.
+
+## M2 next kernel: norm+fold and the embedding row (2026-11-26)
+
+The kernel plan (`INTEL-ARC-KERNELS.md`) put K1 `norm_fold` first - 193 calls a token, a dependency of
+every matvec - and K2 `embed_row` at half a day. Both are now OpenCL C in `kindi/intel_layer.py`,
+transcribed from `kcpu.c`'s `rmsfold()`/`fold()` and checked against a numpy transcription of it; the
+run is [the norm+fold page](benchmarks/2026-11-26-i7-8086k-arc-a770-norm-fold/README.md) (claim
+`arc-a770-norm-fold-20261126`).
+
+**One call costs 43.09 us at the 2B's width, and 45.99 / 45.50 / 54.33 us at the 27B's 5,120 / 6,144
+/ 17,408**, two enqueues each. Priced at the plan's 193 passes that is **9.38 ms/token in 386
+enqueues**. Most of it is the launch: a no-op kernel costs **10.99 us per enqueue** here and one
+launch from idle costs **317.30 us**, so the floor alone is ~4.2 ms. K1 as two kernels per call is
+not the shipped shape - the fold belongs inside the layer's own launch, beside the matvec that reads
+`xp`.
+
+**There is no fp64 on this driver.** `kcpu.c` sums the squares in double; the same sum carried as a
+two-float pair reproduces the CPU's float in **8 of 12** random vectors at width 2,048 and **10 of
+12** at 6,144, and when its last bit differs the folded vector moves by one ulp - `xp` differs by at
+most **2.86e-06** and **7.15e-07** on those vectors. That is inside the plan's ~1e-5 bar for this
+chain, so the Arc path's gate is `kindi verify`, not bit-equality; say it that way in the report.
+
+**K2 needs no kernel.** One `token_embd.weight` row is **544 B** (16 phases x 32 bytes of base-3
+trits and one fp16 scale per phase), a host read; its fold is K1's second kernel with unit weight and
+unit scale, **27.99 us** and **0 differing** elements against `kcpu.c`'s embed. Half a day of the plan
+is therefore zero, and the row decode stays on the host beside the token id.
+
+A butterfly detail worth keeping: walking each stage in blocks leaves the last stage's pairs on one
+lane, and those dependent local-memory reads dominate the call; walking the stage flat, one pair per
+lane, keeps the CPU's arithmetic and costs less than half. Barriers were never the problem.
 
 ## Goal
 
@@ -203,7 +249,7 @@ arithmetic path: no `KINDI_TC`, `KINDI_SPEC`, `KINDI_FD`, fast head or `k8v4` in
 |---|---|---|
 | **M0** Architecture audit | this page; 22-kernel inventory; backend boundary and scope | this page names every affected path and the unsupported options |
 | **M1** Hardware qualification | one A770 16 GB on Linux; oneAPI/SYCL/Level Zero; `sycl-ls`; ReBAR and PCIe state | device is visible with 16 GB; ReBAR state recorded; CPU and llama.cpp SYCL baselines run |
-| **M2** Backend smoke test | memory path, runtime-compiled OpenCL vector-add/GEMM and the phase-parallel pack-layout ternary GEMV (partial); still needs `libksycl.so` and Kindi device selection | the smoke binary runs on the A770 with no CPU fallback |
+| **M2** Backend smoke test | memory path, runtime-compiled OpenCL vector-add/GEMM and the phase-parallel pack-layout ternary GEMV: measured on the Windows rig through OpenCL; still needs `libksycl.so` and Kindi device selection | the smoke binary runs on the A770 with no CPU fallback |
 | **M3** Single-card 2B exact | plain engine, exact head, `kindi verify` | 4/4 Bonsai prompts token-exact; no fast/spec/TC |
 | **M4** Server and cache | `kindi serve`, non-stream/stream, prompt cache, health/metrics | same outputs as M3; cache save/restore works |
 | **M5** 4B/9B/27B | model matrix and context fit | exact verify for each advertised model; 8K/24K stability measured |
@@ -357,6 +403,43 @@ roughly 2 MiB of packed weights a GEMV is dispatch-bound, and that - not the dec
 what a backend would have to remove next (a single-launch design has to give up either the coalesced
 row-major reads or the exact float sum order). No backend, model or support claim; M2 stays partial.
 
+### M2 GEMV: where a decode token's time goes (2026-11-25)
+
+The pack probe above left one question: 143 GB/s against a 560 GB/s spec is either a slow kernel or a
+launch-bound one. A sweep over the 27B's own 401 ternary matrices (6.800 GB of codes and scales per
+token) answered it on this card
+([page](benchmarks/2026-11-25-i7-8086k-arc-a770-gemv-overhead/README.md); every arm is bit-exact
+against the host reference at a small shape):
+
+| component of the shipped per-matrix pattern | ms/token | share |
+|---|---|---|
+| CPU-side enqueue, 802 launches at 8.78 us | 7.04 | 15% |
+| reading 6.800 GB at the card's measured 384.8 GB/s | 17.67 | 37% |
+| GPU ramp, drain and idle around 401 small launches | 22.67 | 48% |
+
+What the card actually does, so the next round does not measure it again:
+
+- **Practical read bandwidth is 385 GB/s, 69% of the spec**, from a plain `uint4` streaming read over
+  318 MB; the same read reaches only 288 GB/s at 8K threads and 375-385 GB/s at 64K-1M threads, so
+  the grid has to be large before the memory system saturates. No GEMV arm beat the streaming read.
+- **A launch costs 8.78 us** when 802 are enqueued in a batch (9.47 us for a lone one), and a
+  `clFinish` after every matrix costs 65 us each: the token goes from 47.4 ms queued to 99.1 ms with
+  a finish per matrix.
+- **One persistent launch over the work list is 1.76x the per-matrix pattern** (26.87 ms against
+  47.38 ms, 253 GB/s), at `parts=1`, which also removes the reduce kernel and the partial scratch. A
+  larger grid would lose it: the same single launch at 16K threads takes 91.5 ms because the card
+  starves.
+- **Work per thread flattens at eight rows**: with the card full, 1/2/4/8/16 rows per work-item take
+  46.81 / 36.67 / 31.66 / 29.93 / 29.84 ms. More `vload` width past eight buys nothing.
+- **The 401 matrices are small**: 400 of them are at most 23.7 MB, and only the 338 MB output
+  projection streams on its own (263 GB/s). That, not the arithmetic, is why the token total is low.
+- **Zero-filled weights read up to 2.4x faster than random bytes** at the same configuration
+  (memory compression). Every number here uses random weights; a probe on zeros flatters the card.
+- A whole-token `parts>1` work list needs a 664 MB partial scratch (4,147,712 rows x 40 parts),
+  which is the other reason `parts=1` is the shape to build.
+
+No backend, model or support claim; M2 stays partial.
+
 ### M2 pack-reading GEMV probe: a real model's shapes (2026-11-25)
 
 `kindi intel-pack --pack DIR` answers the question before a backend: how fast can the card read a
@@ -388,14 +471,14 @@ the OpenCL C profile exposes no DPAS/XMX path (that work needs SYCL/ESIMD, roadm
 and whether one 27B code buffer fits decides if the step must chunk codes on tensor boundaries.
 The live run corrects one premise in each direction: `cl_khr_fp16` and the Intel subgroup
 extensions (`cl_intel_subgroups` and friends) **are** advertised, so fp16 arithmetic and
-subgroup operations are candidates again — but an advertised extension is not working
+subgroup operations are candidates again â€” but an advertised extension is not working
 arithmetic. Before any norm, RoPE, or attention work claims fp16, an OpenCL kernel that
 computes in half (with the extension pragma enabled) must match a host reference element for
 element; before any design leans on subgroups, a kernel using sub-group shuffle or reduce must
 prove the reported sub-group size and the result against the same host check. Until those two kernel tests pass, fp16 and subgroups stay premises with the same status as the DPAS row.
 The probe also answers which hardware identity a run can claim: neither KHR identity extension
-delivers on this driver — the UUID query succeeds but writes only a stub, and the PCI bus id comes
-back empty — so the report records both as null and identifies the card by its (name, memory, driver)
+delivers on this driver â€” the UUID query succeeds but writes only a stub, and the PCI bus id comes
+back empty â€” so the report records both as null and identifies the card by its (name, memory, driver)
 triple instead of guessing. No backend, model, engine or support claim; M2 stays partial.
 
 ### M2 cold-tier gate probe (A3, 2026-11-26)
@@ -423,6 +506,48 @@ This also fixed a shadowing bug that predates the flag: the plan subparser decla
 `--ctx`, which overwrote a global `--ctx N` with None, so every plan silently ran at the
 configured default. The plan-level flag now leaves the global value alone, so the global and
 plan-level positions both reach the planner.
+
+### The work list on a real pack (2026-11-25)
+
+`kindi intel-pack` now runs both paths on the same bytes: the per-shape four-row GEMV with its reduce
+launch per matrix, and the persistent kernel from the sweep above - eight rows per work-item, one work
+list over every ternary tensor, `parts=1` so no reduce pass is needed.
+
+Two things the synthetic harness hid. The pack cannot be uploaded in one allocation: the A770 reports
+4095 MiB (`CL_DEVICE_MAX_MEM_ALLOC_SIZE`) and the 27B's codes are 6.7 GB, so the pass takes two chunks
+sized from that limit, and the chunk count matters (the same pack measured 154 GB/s at seven 1 GiB
+chunks against 235 GB/s at two). And the sweep pointed every matrix at buffer offset zero, so
+same-shape matrices re-read the same bytes; a pack cannot.
+
+On the pack's own bytes at their real offsets, six runs across the 2.5 `-mtp` and Bonsai 2 27B packs
+read 219-228 GB/s persistently against 138-149 GB/s for the per-shape path (221.3 GB/s and 1.489x on
+the first `-mtp` run), with the best chunk alone at 238.1 GB/s. So the sweep's 253 GB/s is a
+per-launch figure that this pack does not reach, and the honest pack number is ~1.5x, not 1.76x.
+Both validation paths report 0 mismatches: the work-list kernel reproduces the host model's rows bit
+for bit at `parts=1`. Full table: `docs/benchmarks/2026-11-25-i7-8086k-arc-a770-pack/README.md`.
+
+### M2 blocked layout: the read pattern was already saturated (2026-11-26)
+
+The overhead sweep's verdict named the access pattern - "how many independent byte streams a
+work-item walks" - as the next lever. A 256-row-blocked layout tests that directly
+([page](benchmarks/2026-11-26-i7-8086k-arc-a770-layout/README.md)): repacking each matrix from
+`[phase][slot][row]` to `[tile][phase][slot][row]` turns a wave's 32 slot loads per phase into one
+contiguous 8 KB run instead of 32 loads a `rows`-byte stride apart.
+
+- It helps, but only 4%: 27.44 ms/token (247.8 GB/s) on the pack's own layout against
+  26.31 ms/token (258.5 GB/s) blocked, faster in 13 of 14 paired samples, for a one-time ~75 ms
+  repack pass.
+- **The pattern was not the limiter.** With the decode deleted and the same addresses, the shipped
+  layout reads at 405.0 GB/s and the blocked one at 376.7 GB/s - both at or near the 384.8 GB/s
+  `uint4` anchor, and the blocked layout is the slower of the two. The 4% comes from cheaper
+  address arithmetic (a shift instead of a `rows` multiply in a 64-bit address chain), not from
+  more bytes per second.
+- So the remaining ~8 ms of the 26 ms token is `TRI_DOT` - four multiply-shifts, four subtracts
+  and four multiply-accumulates per weight, eight rows deep - not the byte pattern. The measured
+  ceiling if the decode were free is 16.8 ms/token, so the next arm cuts the decode, not the
+  layout.
+
+No backend, model or support claim; M2 stays partial.
 
 ### M2 ternary GEMM in the engine's q8 shape (2026-11-24)
 
@@ -706,6 +831,28 @@ must pass; it is not a support claim.
 A checked cell needs the installer option, the model loaded, `kindi verify` exact, the server/cache
 check and a measured benchmark row. Do not claim two cards from a one-card run, 27B from a 2B run,
 or tandem from two independent servers.
+
+### The 27B cell, 2026-11-26: it runs, exactly, and slowly
+
+The 27B column is no longer "2B only, never run". `kindi intel-step` and the new `kindi intel-run`
+now load the real `bonsai-2.5-27b` pack (6.72 GB of codes, 64 layers, D 5120) on one A770 and
+produce **the CPU engine's tokens** (4/4 teacher-forced, max |Δlogit| 2.18e-04; 779.14 ms/step,
+1366 enqueues/step). Three things blocked it before, all fixed: the driver's **4095 MiB
+per-allocation cap** (codes are now chunked on tensor boundaries), the 27B's **untied
+`output.weight` head** (read from the pack manifest — with the tied name the model decoded to
+non-Latin tokens), and a **7.1 GB codes blob read into RAM** (now memory-mapped).
+
+That is a correctness result, not the cell: the P5 performance gate is **5 tokens/s at 2K** and this
+is **1.3 tokens/s**, because the step still pays one blocking read per GEMV group and runs the delta
+rule, conv, attention and softmax on the host for all 64 layers. The cell stays open.
+`docs/benchmarks/2026-11-26-i7-8086k-arc-a770-bonsai25-27b/` has the runs.
+
+The **`-mtp` release file runs too**, and means what it means elsewhere: `blk.64` is the draft head
+and stays out of the pack (`mtp_head` in the manifest), so what loads on the card is the 64-layer
+language model. Its teacher-forced step is 4/4 tokens exact at 869.65 ms/step and its greedy tokens
+are the plain file's, with the same CPU reference tokens at the compared positions. The Arc does not
+draft — nothing does with the 27B head yet (`docs/MTP.md`). Evidence:
+`docs/benchmarks/2026-11-26-i7-8086k-arc-a770-bonsai25-27b-mtp/`.
 
 ## Performance gates
 

@@ -1,0 +1,330 @@
+{
+ "gate": "cpu-avx512-sde-20261126",
+ "title": "C7: archived AVX-512 kernels under Intel SDE, both wrong as archived",
+ "measured": "2026-11-26",
+ "commit": "unreleased",
+ "command": "bench-logs/avx512_sde_probe.c (untracked) built with clang 18.1.8 (-O3 -mfma -mf16c -ffp-contract=off -fno-vectorize -fno-slp-vectorize; avx512 adds -mavx512f -mavx512vl -DWITH_AVX512); ref runs native, avx512 under sde-external-10.13.1 -skx",
+ "notes": "Reference validation native: rows8-vs-scalar-oracle 16/16 exact maxabs 0 on all five shapes. Archived rows16 first 8 lanes 8/8 bit-exact (arithmetic port sound) but lanes 8-15 0/8 (shift counts wrap mod 32 so lanes duplicate, and the 16-wide scale load eats the next group scales). Archived fwht 0/N on all five sizes (h=1,2,4,8 stages compute overlapping 16-wide sums, plus up to 15 floats of overrun per hb; harness pads buffers). VNNI variant is an unfinished stub by inspection. Decision: neither ships; reopen needs corrected kernels plus SDE-or-host verification in CI.",
+ "evidence": [
+  "docs/benchmarks/2026-11-26-i7-8086k-avx512-sde/README.md",
+  "docs/benchmarks/2026-11-26-i7-8086k-avx512-sde/results.json",
+  "docs/benchmarks/2026-11-26-i7-8086k-avx512-sde/sde-run.log"
+ ],
+ "numbers": [
+  {
+   "id": "gemv-256-first8",
+   "display": "8/8",
+   "quoted_in": [
+    "docs/benchmarks/2026-11-26-i7-8086k-avx512-sde/README.md"
+   ],
+   "check": {
+    "kind": "json",
+    "file": "docs/benchmarks/2026-11-26-i7-8086k-avx512-sde/results.json",
+    "pointer": "/gemv/0/first8_exact",
+    "expect": 8
+   }
+  },
+  {
+   "id": "gemv-256-hi",
+   "display": "0/8",
+   "quoted_in": [
+    "docs/benchmarks/2026-11-26-i7-8086k-avx512-sde/README.md"
+   ],
+   "check": {
+    "kind": "json",
+    "file": "docs/benchmarks/2026-11-26-i7-8086k-avx512-sde/results.json",
+    "pointer": "/gemv/0/hi_exact",
+    "expect": 0
+   }
+  },
+  {
+   "id": "gemv-256-himaxabs",
+   "display": "32",
+   "quoted_in": [
+    "docs/benchmarks/2026-11-26-i7-8086k-avx512-sde/README.md"
+   ],
+   "check": {
+    "kind": "text",
+    "file": "docs/benchmarks/2026-11-26-i7-8086k-avx512-sde/sde-run.log",
+    "needle": "lanes8-15 0/8 (32)"
+   }
+  },
+  {
+   "id": "gemv-2048-first8",
+   "display": "8/8",
+   "quoted_in": [
+    "docs/benchmarks/2026-11-26-i7-8086k-avx512-sde/README.md"
+   ],
+   "check": {
+    "kind": "json",
+    "file": "docs/benchmarks/2026-11-26-i7-8086k-avx512-sde/results.json",
+    "pointer": "/gemv/1/first8_exact",
+    "expect": 8
+   }
+  },
+  {
+   "id": "gemv-2048-hi",
+   "display": "0/8",
+   "quoted_in": [
+    "docs/benchmarks/2026-11-26-i7-8086k-avx512-sde/README.md"
+   ],
+   "check": {
+    "kind": "json",
+    "file": "docs/benchmarks/2026-11-26-i7-8086k-avx512-sde/results.json",
+    "pointer": "/gemv/1/hi_exact",
+    "expect": 0
+   }
+  },
+  {
+   "id": "gemv-2048-himaxabs",
+   "display": "116",
+   "quoted_in": [
+    "docs/benchmarks/2026-11-26-i7-8086k-avx512-sde/README.md"
+   ],
+   "check": {
+    "kind": "text",
+    "file": "docs/benchmarks/2026-11-26-i7-8086k-avx512-sde/sde-run.log",
+    "needle": "lanes8-15 0/8 (116)"
+   }
+  },
+  {
+   "id": "gemv-5120-first8",
+   "display": "8/8",
+   "quoted_in": [
+    "docs/benchmarks/2026-11-26-i7-8086k-avx512-sde/README.md"
+   ],
+   "check": {
+    "kind": "json",
+    "file": "docs/benchmarks/2026-11-26-i7-8086k-avx512-sde/results.json",
+    "pointer": "/gemv/2/first8_exact",
+    "expect": 8
+   }
+  },
+  {
+   "id": "gemv-5120-hi",
+   "display": "0/8",
+   "quoted_in": [
+    "docs/benchmarks/2026-11-26-i7-8086k-avx512-sde/README.md"
+   ],
+   "check": {
+    "kind": "json",
+    "file": "docs/benchmarks/2026-11-26-i7-8086k-avx512-sde/results.json",
+    "pointer": "/gemv/2/hi_exact",
+    "expect": 0
+   }
+  },
+  {
+   "id": "gemv-5120-himaxabs",
+   "display": "167",
+   "quoted_in": [
+    "docs/benchmarks/2026-11-26-i7-8086k-avx512-sde/README.md"
+   ],
+   "check": {
+    "kind": "text",
+    "file": "docs/benchmarks/2026-11-26-i7-8086k-avx512-sde/sde-run.log",
+    "needle": "lanes8-15 0/8 (167)"
+   }
+  },
+  {
+   "id": "gemv-6144-first8",
+   "display": "8/8",
+   "quoted_in": [
+    "docs/benchmarks/2026-11-26-i7-8086k-avx512-sde/README.md"
+   ],
+   "check": {
+    "kind": "json",
+    "file": "docs/benchmarks/2026-11-26-i7-8086k-avx512-sde/results.json",
+    "pointer": "/gemv/3/first8_exact",
+    "expect": 8
+   }
+  },
+  {
+   "id": "gemv-6144-hi",
+   "display": "0/8",
+   "quoted_in": [
+    "docs/benchmarks/2026-11-26-i7-8086k-avx512-sde/README.md"
+   ],
+   "check": {
+    "kind": "json",
+    "file": "docs/benchmarks/2026-11-26-i7-8086k-avx512-sde/results.json",
+    "pointer": "/gemv/3/hi_exact",
+    "expect": 0
+   }
+  },
+  {
+   "id": "gemv-6144-himaxabs",
+   "display": "175",
+   "quoted_in": [
+    "docs/benchmarks/2026-11-26-i7-8086k-avx512-sde/README.md"
+   ],
+   "check": {
+    "kind": "text",
+    "file": "docs/benchmarks/2026-11-26-i7-8086k-avx512-sde/sde-run.log",
+    "needle": "lanes8-15 0/8 (175)"
+   }
+  },
+  {
+   "id": "gemv-17408-first8",
+   "display": "8/8",
+   "quoted_in": [
+    "docs/benchmarks/2026-11-26-i7-8086k-avx512-sde/README.md"
+   ],
+   "check": {
+    "kind": "json",
+    "file": "docs/benchmarks/2026-11-26-i7-8086k-avx512-sde/results.json",
+    "pointer": "/gemv/4/first8_exact",
+    "expect": 8
+   }
+  },
+  {
+   "id": "gemv-17408-hi",
+   "display": "0/8",
+   "quoted_in": [
+    "docs/benchmarks/2026-11-26-i7-8086k-avx512-sde/README.md"
+   ],
+   "check": {
+    "kind": "json",
+    "file": "docs/benchmarks/2026-11-26-i7-8086k-avx512-sde/results.json",
+    "pointer": "/gemv/4/hi_exact",
+    "expect": 0
+   }
+  },
+  {
+   "id": "gemv-17408-himaxabs",
+   "display": "355",
+   "quoted_in": [
+    "docs/benchmarks/2026-11-26-i7-8086k-avx512-sde/README.md"
+   ],
+   "check": {
+    "kind": "text",
+    "file": "docs/benchmarks/2026-11-26-i7-8086k-avx512-sde/sde-run.log",
+    "needle": "lanes8-15 0/8 (355)"
+   }
+  },
+  {
+   "id": "fwht-128-exact",
+   "display": "0/128",
+   "quoted_in": [
+    "docs/benchmarks/2026-11-26-i7-8086k-avx512-sde/README.md"
+   ],
+   "check": {
+    "kind": "json",
+    "file": "docs/benchmarks/2026-11-26-i7-8086k-avx512-sde/results.json",
+    "pointer": "/fwht/0/exact",
+    "expect": 0
+   }
+  },
+  {
+   "id": "fwht-128-maxabs",
+   "display": "3.25e+04",
+   "quoted_in": [
+    "docs/benchmarks/2026-11-26-i7-8086k-avx512-sde/README.md"
+   ],
+   "check": {
+    "kind": "text",
+    "file": "docs/benchmarks/2026-11-26-i7-8086k-avx512-sde/sde-run.log",
+    "needle": "avx512-vs-scalar 0/128 exact maxabs=3.25e+04"
+   }
+  },
+  {
+   "id": "fwht-256-exact",
+   "display": "0/256",
+   "quoted_in": [
+    "docs/benchmarks/2026-11-26-i7-8086k-avx512-sde/README.md"
+   ],
+   "check": {
+    "kind": "json",
+    "file": "docs/benchmarks/2026-11-26-i7-8086k-avx512-sde/results.json",
+    "pointer": "/fwht/1/exact",
+    "expect": 0
+   }
+  },
+  {
+   "id": "fwht-256-maxabs",
+   "display": "7.39e+04",
+   "quoted_in": [
+    "docs/benchmarks/2026-11-26-i7-8086k-avx512-sde/README.md"
+   ],
+   "check": {
+    "kind": "text",
+    "file": "docs/benchmarks/2026-11-26-i7-8086k-avx512-sde/sde-run.log",
+    "needle": "avx512-vs-scalar 0/256 exact maxabs=7.39e+04"
+   }
+  },
+  {
+   "id": "fwht-512-exact",
+   "display": "0/512",
+   "quoted_in": [
+    "docs/benchmarks/2026-11-26-i7-8086k-avx512-sde/README.md"
+   ],
+   "check": {
+    "kind": "json",
+    "file": "docs/benchmarks/2026-11-26-i7-8086k-avx512-sde/results.json",
+    "pointer": "/fwht/2/exact",
+    "expect": 0
+   }
+  },
+  {
+   "id": "fwht-512-maxabs",
+   "display": "9.81e+04",
+   "quoted_in": [
+    "docs/benchmarks/2026-11-26-i7-8086k-avx512-sde/README.md"
+   ],
+   "check": {
+    "kind": "text",
+    "file": "docs/benchmarks/2026-11-26-i7-8086k-avx512-sde/sde-run.log",
+    "needle": "avx512-vs-scalar 0/512 exact maxabs=9.81e+04"
+   }
+  },
+  {
+   "id": "fwht-1024-exact",
+   "display": "0/1024",
+   "quoted_in": [
+    "docs/benchmarks/2026-11-26-i7-8086k-avx512-sde/README.md"
+   ],
+   "check": {
+    "kind": "json",
+    "file": "docs/benchmarks/2026-11-26-i7-8086k-avx512-sde/results.json",
+    "pointer": "/fwht/3/exact",
+    "expect": 0
+   }
+  },
+  {
+   "id": "fwht-1024-maxabs",
+   "display": "8.09e+04",
+   "quoted_in": [
+    "docs/benchmarks/2026-11-26-i7-8086k-avx512-sde/README.md"
+   ],
+   "check": {
+    "kind": "text",
+    "file": "docs/benchmarks/2026-11-26-i7-8086k-avx512-sde/sde-run.log",
+    "needle": "avx512-vs-scalar 0/1024 exact maxabs=8.09e+04"
+   }
+  },
+  {
+   "id": "fwht-2048-exact",
+   "display": "0/2048",
+   "quoted_in": [
+    "docs/benchmarks/2026-11-26-i7-8086k-avx512-sde/README.md"
+   ],
+   "check": {
+    "kind": "json",
+    "file": "docs/benchmarks/2026-11-26-i7-8086k-avx512-sde/results.json",
+    "pointer": "/fwht/4/exact",
+    "expect": 0
+   }
+  },
+  {
+   "id": "fwht-2048-maxabs",
+   "display": "1.22e+05",
+   "quoted_in": [
+    "docs/benchmarks/2026-11-26-i7-8086k-avx512-sde/README.md"
+   ],
+   "check": {
+    "kind": "text",
+    "file": "docs/benchmarks/2026-11-26-i7-8086k-avx512-sde/sde-run.log",
+    "needle": "avx512-vs-scalar 0/2048 exact maxabs=1.22e+05"
+   }
+  }
+ ]
+}

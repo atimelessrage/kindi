@@ -11,14 +11,213 @@ The output is exactly the same as without MTP. MTP changes only the speed.
 Kindi has one head: `kindi-mtp-2b-v1.npz` (61 MB), for Ternary-Bonsai-2-2B. It is our own work.
 
 The Bonsai 2.5 27B `-mtp` GGUF carries its own draft head as a 65th block. `kindi convert` accepts
-that file and builds the 64-layer base model's pack, recording the head block in `kindi_pack.json`,
-but Kindi does not draft with that head: `MTPDraft` is written for the registered 2B head's geometry
-on the tensor-core plan engine, and a 27B head has not been converted, wired or measured here.
+that file and builds the 64-layer base model's pack, recording the head block in `kindi_pack.json`.
+
+### The 2.5 27B head on the CPU engine (2026-11-25)
+
+`kindi/mtp_cpu.py` runs that head on the CPU engine. The block is one Qwen3.5 decoder layer plus the
+four `nextn` tensors (`enorm`, `hnorm`, `eh_proj`, `shared_head_norm`), stored Q4_0 in the `-mtp`
+file; the head predicts with the main model's own `output.weight`, so it needs no second vocabulary
+and no second head. Its row for position `q` reads the main model's residual at `q` and the token at
+`q + 1` and predicts the token at `q + 2`, the same convention as `kindi/mtp.py`. The eight Q4_0
+matrices run through `kc_q4gemv` in `kindi/kcpu.c`; the norms, RoPE and the gated attention over the
+head's own 64-position window are NumPy at 5,120/24 heads, and the argmax is the pack's folded
+output head through `Engine.gemv_rows` (the input is folded with the pack's own signs and Hadamard
+block, which is what makes the pack's folded matrix and the head's float32 output agree).
+
+**On the CPU this drafts and scores, it does not yet accelerate.** `kindi/cpu.py` decodes one row per
+forward pass, so confirming a draft costs exactly the pass plain decoding would have run; there is
+nothing for a speculative loop to skip. `kindi.mtp_cpu.score_drafts` therefore decodes exactly
+`Engine.generate` and compares the head's drafts with the model's own tokens: that is the
+acceptance measurement, and the tokens are asserted identical to plain greedy decoding. The road map
+carries the missing piece (a batched T-row verify in `kcpu.c`: one weight pass for T rows, per-row
+attention and GDN scan, T-row head) with the gate it has to clear. Until then, use the head for
+acceptance studies; `tools/mtp_cpu_bench.py --pack PACK --gguf <the -mtp file>` is the tool. Every
+2.5 27B CPU number on this page is at `--ctx 2048` (and the 27B load alone takes 340-500 s on the
+measured host, `docs/CPU-SUPPORT.md`); a long-context number is not implied by any of them. The
+2026-11-25 run is a tracked evidence page ([docs/benchmarks/2026-11-25-i7-8086k-27b-cpu-mtp](benchmarks/2026-11-25-i7-8086k-27b-cpu-mtp/RESULTS.md),
+claim `mtp-cpu-20261125`): it records the head's cost and its acceptance, and the acceptance is not
+yet good enough to wire the head as a win (road map CP1).
 
 - Download: https://huggingface.co/ahtx/kindi-mtp-heads (the installer downloads it and checks its sha256).
 - Base model: Ternary-Bonsai-2-2B by Prism ML (Apache-2.0).
 - The head contains weights derived from Qwen3.5-2B by the Qwen team at Alibaba Cloud (Apache-2.0).
 - The manifest is `kindi/mtp_heads.json`.
+
+### Verified facts about the 2.5 head (2026-11-25)
+
+Read from the two files themselves - `Ternary-Bonsai-2.5-27B-PTQ1_0-mtp.gguf`, 6,232,818,944 B, and
+its base `Ternary-Bonsai-2.5-27B-PTQ1_0.gguf`, 5,993,834,848 B, both GGUF v3 - by parsing their
+headers with `kindi.gguf.GGUF` and pricing every tensor with `kindi.mmproj.tensor_bytes`; no weight was
+run for this. The base file has 851 tensors and the `-mtp` file 866, and the difference is exactly
+`blk.64`; the `-mtp` file also carries `qwen35.nextn_predict_layers = 1`, which the base file does not
+have.
+
+- **`blk.64` is exactly 15 tensors**: `attn_q.weight` (5120x12288), `attn_k.weight` and
+  `attn_v.weight` (5120x1024), `attn_output.weight` (6144x5120), `attn_q_norm.weight` and
+  `attn_k_norm.weight` (256), `attn_norm.weight`, `post_attention_norm.weight`, `ffn_gate.weight`
+  and `ffn_up.weight` (5120x17408), `ffn_down.weight` (17408x5120), and `nextn.eh_proj.weight`
+  (10240x5120), `nextn.enorm.weight`, `nextn.hnorm.weight`, `nextn.shared_head_norm.weight` (5120).
+  There is no `nextn.shared_head_head.weight`, and neither file carries a second `token_embd.weight`
+  or `output.weight`: both files' three non-block tensors are `token_embd.weight`, `output.weight`
+  and `output_norm.weight`, so the head borrows the main model's embedding table and its output
+  projection.
+- **Eight Q4_0 matrices and seven f32 vectors, 238,983,168 B in total (239.0 MB)**: 238,878,720 B of
+  Q4_0 (type 2, 18 bytes per 32 weights) plus 104,448 B of f32 (`attn_q_norm` and `attn_k_norm` at
+  1,024 B each, the five 5120-wide norms at 20,480 B each). The `-mtp` file is 238,984,096 B larger
+  than the base - that table plus 928 B of header and alignment - which is why a build that reads
+  only PTQ1_0 has to read `blk.64` as Q4_0 (the CPU path does, through `kc_q4gemv`).
+- **It is a full gated-attention block, not a GDN block.** `blk.64` has `attn_q/k/v`, the q/k norms
+  and no `ssm_*` tensor at all; `blk.62`, a GDN layer, has 14 tensors, including `ssm_a` (no suffix)
+  and `ssm_alpha.weight`, `ssm_beta.weight`, `ssm_conv1d.weight`, `ssm_dt.bias` (a bias, not a
+  weight), `ssm_norm.weight`, `ssm_out.weight`, plus `attn_qkv.weight` and `attn_gate.weight`. The
+  head therefore needs a 64-position K/V ring and **no recurrent state**, so a prompt-cache
+  checkpoint never has to carry GDN state for it.
+- **The output projection is the pack's folded `output.weight`.** Feeding it the head's float32
+  vector needs the pack's fold first: on a real residual, `fold(x)` + `gemv_rows` reproduces the
+  engine's own head argmax (both 0), while the unfolded input returns 141747. HB is 1024
+  (`prism.hadamard.block_size`) and RD 64 (`qwen35.rope.dimension_count`), both in the header.
+- **The embedding lookup is raw.** The language blocks are folded at conversion, so the engine folds
+  their activations; `blk.64`'s Q4_0 matrices are stored unfolded, so the head reads the raw PTQ1_0
+  embedding row. The 128-trits-per-block layout in that row is the converter's (`kindi/convert.py`),
+  not something the header states: the first version of `mtp_cpu.trits()` decoded only 80 of the 128
+  trits per block, and that alone produced nonsense.
+
+**A figure that is not ours.** A "1.12-1.17x on CPU with 83-88% drafted-token acceptance" number for
+this head appears in notes written about Kindi. It is **not in this tree and not measured here**. The
+1.12x in this file is the **2B** `draft2b` result on the 4060 Ti at 512 tokens, with 69% acceptance
+(the tables above); what the 2.5 head measured on this host so far is worse: **9 accepted of 108
+drafted (8.3%), up to 15/108 (13.9%) once the hidden is output-normed and the window seeded**, from
+`tools/mtp_cpu_probe.py` on the real 27B, tracked at the [variant-ladder evidence page](benchmarks/2026-11-25-i7-8086k-27b-cpu-mtp-variants/RESULTS.md) (claim `mtp-cpu-variants-20261125`).
+Do not repeat a CPU acceptance or speedup figure for this head without a tracked page behind it.
+
+### The 2.5 `-mtp` file on an Arc A770 (2026-11-26)
+
+The `-mtp` file converts and decodes on the A770 with the head recorded and unused: `kindi convert`
+keeps `blk.64` out of the pack (`mtp_head` in the manifest), the teacher-forced step is 4/4 tokens
+exact against `cpu.Engine` (869.65 ms/step) and the greedy tokens match the plain file's pack, as do
+the reference tokens `[9624, 271, 2, 561]`. That is the base model running on the device — there is
+no drafting on the Arc because there is no 27B drafting anywhere yet.
+`docs/benchmarks/2026-11-26-i7-8086k-arc-a770-bonsai25-27b-mtp/`.
+
+### Which drafter, on the 27B CPU (2026-11-25)
+
+`kindi.mtp_cpu.score_drafts` takes either drafter through one interface (`reset()` and
+`draft(prefix, hin, k)`): `Head` for the `-mtp` file's own `blk.64`, `PackDrafter` for a second,
+smaller converted pack. `tools/mtp_cpu_bench.py` picks between them with `--gguf` or
+`--drafter-pack` (giving both is an error). Both runs below used the same 27B pack, the same two
+prompts, `k=4`, 16 tokens and 6 threads on this host:
+
+| drafter | accepted | rate | depth [1..4] | plain tok/s | drafted tok/s |
+|---|---|---|---|---|---|
+| integrated `blk.64` head | 7/108 | 6.5% | [3, 1, 2] | 1.69 / 1.51 | 1.11 / 1.02 |
+| 2B pack (`~/.kindi/packs/bonsai-2b`) | 33/108 | 30.6% | [15, 8, 7, 3] | 2.03 / 2.12 | 1.01 / 1.16 |
+
+The external 2B drafter is the better draft source by about five times the acceptance, and **still
+slower than plain decode**: every round replays the known prefix through the 2B engine (O(n) forwards)
+and the 27B verifies one row per pass, so no draft removes work. Neither route is a speedup until
+CP1's batched T-row verify exists; what the measurement settles is which drafter CP1 should be built
+against - the 2B pack, not the head. Per prompt the 2B accepted 23/54 (43%) on the first and 10/54
+(19%) on the second. Both numbers come from the tracked [2026-11-25 evidence page](benchmarks/2026-11-25-i7-8086k-27b-cpu-mtp/RESULTS.md)
+(claim `mtp-cpu-20261125`, sanitized from the two `bench-logs/` runs), and both asserted their tokens
+equal to plain greedy decode, so acceptance is measured against the real model and nothing else.
+
+#### The head's acceptance ladder (2026-11-25, one load per batch)
+
+Loading the 27B costs six minutes, so the head-side question was turned into a probe that loads once
+and runs several variants in that process: `tools/mtp_cpu_probe.py --pack PACK --gguf <the -mtp file>
+--commands cmds.jsonl --out out.jsonl`, one JSON attempt per line
+(`{"variant": ..., "k": 4, "tokens": 16, "prompts": [...]}`). It records the acceptance, the depth
+histogram and the actual draft token ids next to the model's own, so a variant is judged by data, not
+by a compile. A variant ending in `-full` also seeds the prompt's last row, `"window": "prompt"`
+grows the head's K/V ring from the prompt (or an integer sets it), and `--trace out.npz` writes every
+head row's `u` and `out` with its position, prediction, attempt and phase. Every attempt below
+asserted its tokens equal to plain greedy decode. The five loads behind the table and the whole-prompt
+section are tracked at the [variant-ladder evidence page](benchmarks/2026-11-25-i7-8086k-27b-cpu-mtp-variants/RESULTS.md)
+(claim `mtp-cpu-variants-20261125`, sanitized from the `bench-logs/` probe JSONL and the seedfull trace).
+
+| variant | accepted | rate | what it changes |
+|---|---|---|---|
+| `eh` (as committed) | 9/108 | 8.3% | raw residual into `eh_proj` |
+| `he` | 0/108 | 0.0% | concat order swapped, `[hidden, emb]` |
+| `eh-normed` | 11/108 | 10.2% | `rms(residual) * output_norm` - what the GPU head is fed |
+| `eh-normed-folded` | 11/108 | 10.2% | embedding row folded with the pack's signs (BTQ1/PTQ1_0 layout) |
+| `eh-normed-rope1` | 11/108 | 10.2% | RoPE at `p + 1` (the reference's MTP position for row `p`) |
+| `eh-normed-seeded` | 15/108 | 13.9% | window seeded with every **verified** row, not just the head's own |
+| `eh-normed-seeded-full` | 15/108 | 13.9% | also seeds the prompt's last row - the row the first draft recomputes, bit for bit |
+
+The two switches that matter are in the table's last rows: the hidden is the output-normed one (what
+`kindi/mtp.py`'s `XN` and llama.cpp's `graph_mtp` both read, and what this head now uses), and
+seeding the window with the verified rows - what the reference's MTP cache holds - lifts 10.2% ->
+13.9% overall, 16.7% -> 22.2% on the second prompt, with depth `[2, 3, 4, 3]`. The remaining gap is
+not one of these switches.
+
+#### The whole prompt, and what the rows say (one more load)
+
+The two remaining candidates ran in one load, on the same two prompts and settings: seeding the
+prompt's last row as well (`-full`) changed nothing - 15/108 again (3/54 + 12/54) - and the trace
+shows why it cannot. With that row seeded, its `u` and `out` are bit-for-bit the first draft row's
+(`max|du| = 0`, same prediction): the draft recomputes the same position from the same token and
+hidden immediately after the seed, so the seed is overwritten before anything attends to it. A window
+grown from 64 to the whole prompt changed nothing either - on a 128-token prompt, 4/54 (7.4%) with
+the ring at 64 and 4/54 with it at 132 - so the 64-row horizon is not the limit.
+
+The per-row dump (`--trace`, 748 rows: 388 seed, 360 draft) says where the gap is. Comparing the
+head's own first, self-chained row at a position with the verified row at that position: cos(`u`)
+median 0.12 on the two short prompts and 0.20-0.22 on the long one (minimum 0.04), cos(`out`) median
+0.16 and 0.33, and the chained row predicts the model's token at 0, 1, 1 and 1 of the 17, 17, 15 and
+15 positions that carry both rows. The head's recurrence does not reproduce the model's hidden state
+at all - the rows are nearly orthogonal - so no seeding or window choice can lift the acceptance:
+what `blk.64` computes is not this model's next-token hidden. **The 2B pack is the better drafter
+(30.6% vs 8.3-13.9%), and neither is a speedup before CP1** (tracked at the [variant-ladder evidence page](benchmarks/2026-11-25-i7-8086k-27b-cpu-mtp-variants/RESULTS.md), claim `mtp-cpu-variants-20261125`).
+
+#### Which file drafts best on the CPU (2026-11-26)
+
+Three routes on the same 2.5 27B weights, converted once from the base GGUF (no `blk.64`) and once
+from the `-mtp` GGUF (7,242 MB each), same two prompts and `k=4`:
+
+| route | accepted | rate | depth [1..4] | drafted tok/s | plain tok/s |
+|---|---|---|---|---|---|
+| 2B pack drafter, base pack | 33/108 | 30.6% | [15, 8, 7, 3] | 1.19 / 1.14 | 1.98 / 1.98 |
+| `blk.64` head as loaded, `-mtp` pack | 9/108 | 8.3% | [1, 1, 4, 3] | 0.10 / 0.10 | 2.14 / 2.06 |
+| 2B pack drafter, `-mtp` pack | 33/108 | 30.6% | [15, 8, 7, 3] | 1.21 / 1.12 | 2.14 / 2.06 |
+
+The 2B drafter accepts 23/54 and 10/54 on **both** packs: drafts are scored against the model's own
+tokens and the 2B's drafts come from the 2B engine, so `blk.64`'s presence changes neither. The
+`-mtp` file buys a `draft2b` deployment nothing and costs 239 MB, so the base file is the one to
+ship until CP1. The head measured here is the one `Head()` loads, not the ladder's best row: it still
+defaults to the raw residual, so a deployment gets 9/108 (8.3%) - 2/54 and 7/54 per prompt - depth [1, 1, 4, 3], at 0.10 tok/s
+with its 120 head rows costing 159 s and 156 s against 13-14 s for a 2B-drafted prompt. Neither
+route beats plain decode, because the CPU engine verifies one row per pass. Tracked at the
+[route comparison page](benchmarks/2026-11-26-i7-8086k-bonsai25-27b-cpu-drafter-routes/RESULTS.md),
+claim `mtp-cpu-routes-20261126`.
+
+#### The batched verify pass, and why it does not pay on this host (2026-11-26)
+
+Roadmap CP1's pass exists: `kindi/kcpu.c`'s `kc_step_batch` runs T rows through **one** weight stream
+(per-row pair tables over the same words, per-row attention under the batch's causal mask, the GDN
+scan in row order, a T-row head), and `kindi.mtp_cpu.speculative_decode` drafts k tokens with a
+smaller pack, confirms them in one pass and rewinds the GDN state with `kc_batch_rollback` - a replay
+from the per-row vectors the pass stored, with no weights read. It is plain decode, row for row:
+tokens equal, every row's logits equal, and the state after a rollback lands where plain decode would
+have it (`tools/cpu_batch_check.py`, `tests/test_cpu_batch.py`).
+
+**It does not reach the CP1 gate.** 27B, 4 prompts, 16 tokens each, k=4, 2B pack drafting:
+**4/4 token-exact**, acceptance **36/128 (28.1%)** - the rate `score_drafts` measured, so the loop
+agrees with the drafter study - and mean **0.51x** (0.41-0.69x) against plain decode. The reason is
+arithmetic, not the drafter: a 5-row pass costs about **3 plain rows** in the loop (1.5-1.9x rows/s;
+4.4 rows and 1.14x in the isolated check), while a round yields 1 + m = 2.3 tokens at 28.1%. The
+pair-code GEMV is *permute-bound*, not bandwidth-bound: T rows need 2T `vpermps` per weight word
+instead of 2, and only the load and the shift are shared, so a pass scales with T on the arithmetic
+rather than with the traffic it saves. Break-even at 1x needs m >= 2.0 and the gate at 1.25x needs
+m >= 2.7 - 60-70% of k=4 drafts - against 28.1%. No speedup is claimed and CP2 stays blocked. What
+would reopen it: a verify kernel at ~0.2 plain rows per row (a byte-lane formulation or AVX-512's
+32-lane permute) or a host where a single row already saturates memory bandwidth. CP3 (2026-11-26)
+prototyped the byte-lane formulations - shared sign extraction, T-row lanes, group-outer order, both -
+and all four are bit-identical to the shipped kernel but slower or no better on every shape, so the gate
+(<=1.5 plain rows per 5-row pass; the 9B engine pass costs 5.02) is missed and no kernel lands. Evidence [benchmarks/2026-11-26-i7-8086k-cpu-batch-byte-lane](benchmarks/2026-11-26-i7-8086k-cpu-batch-byte-lane/README.md), claim `cpu-batch-byte-lane-20261126`. Tracked at the
+[batch-verify evidence page](benchmarks/2026-11-26-i7-8086k-27b-cpu-batch-verify/RESULTS.md), claim
+`mtp-cpu-batch-20261126`.
 
 ## The modes
 
