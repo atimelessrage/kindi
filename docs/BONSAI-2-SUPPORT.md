@@ -156,9 +156,13 @@ What is **not** verified and must not be claimed:
   token-for-token comparison with another engine. The support matrix row `bonsai-2.5-27b` reads
   `load+generate, no reference` for CPU, engine-`not run` for GPU, and `not converted` for PQ2_0/Q2_0.
   The engine cells stay `not run` (there is no backend), but the Arc probe path runs this pack:
-  `kindi intel-run` greedy-decodes it on the A770 at 586.7 ms/step over 16 tokens (K7 page),
-  with token identity across the host/device-delta A/B and the 2B pack 2/2 token-exact against
-  the CPU engine -- greedy identity, not a 27B oracle check.
+  `kindi intel-run` greedy-decodes it on the A770 over 16 prime-prompt tokens -- K7 (host
+  attention) 580.275 ms/step, split device attention 584.330, fused single pass with online
+  softmax 580.434 (all identical token sequences; page
+  `docs/benchmarks/2026-11-27-i7-8086k-arc-a770-bonsai25-27b-attn-online/`). The fused pass
+  is opt-in: the op count is down but the time is even with K7, so nothing flips. On 2B the
+  fused/split/host paths agree on all 16 tokens with fused-vs-host dlogits in the split band
+  (3.45e-04 vs 2.64e-04) -- greedy identity, not a 27B oracle check.
 - No CUDA run of any kind: this host has no CUDA device. Sampling beyond greedy, tool calling, long
   context (>2048 tokens) and a 2-vs-2.5 quality comparison are all unmeasured.
 - The `-mtp` files are converted, but their head is not used to draft. Prism ships the head as a
@@ -169,7 +173,10 @@ What is **not** verified and must not be claimed:
   `KINDI_SPEC=mtp` still drafts only with the 2B's registered `.npz` head: Kindi's `MTPDraft` is
   written for that head's geometry on the tensor-core plan engine, and the 27B's embedded head is not
   wired to it. The catalog therefore lists the file (so `kindi use`/`kindi models` handle it) without
-  implying a speedup.
+  implying a speedup. On the Arc the without-MTP baseline is 588.681 ms/step at HEAD (16 prime
+  tokens, identical sequence); the with-MTP path is scoped but not built: the 15 `blk.64` tensors
+  need converting into an Arc-usable form, plus Arc head-block kernels, a T-token verify loop
+  (the Arc has no multi-row GEMV yet), and an acceptance + ms/step A/B against that baseline.
 - The `mmproj` vision artifacts are unsupported as before (section 4.1): the 2.5 ships the same separate
   BF16/Q8_0 mmproj files, and an image request against a text pack is answered with 400.
 - The 2.5 `PQ2_0` and `Q2_0` files use the same container types the converter handles, but none was
