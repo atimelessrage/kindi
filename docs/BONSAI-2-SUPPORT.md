@@ -4,7 +4,8 @@ Where this sits: [CARDS.md](CARDS.md) and [SUPPORT-MATRIX.md](SUPPORT-MATRIX.md)
 for what a card can run today; this page is research and projection for the family, and
 [README.md](README.md) is the index.
 
-Status: research, planning and the shipped Bonsai 2.5 facts, 2026-11-09; updated 2026-11-25 (section 1a
+Status: research, planning and the shipped Bonsai 2.5 facts, 2026-11-09; updated 2026-11-27 (Arc A/B
+numbers and the 588.681 baseline marked as separate dated runs with a variance note) and 2026-11-25 (section 1a
 carries the file-level facts, the code that now accepts it, the template parity check, the CPU-engine
 run and the `kindi verify --reference` route; section 4.2 the publisher sampling sets and
 `reasoning_effort`). Sections 1a and 4.2 describe what
@@ -204,12 +205,14 @@ What is **not** verified and must not be claimed:
   The `--reference` route exists and was exercised on the pack with a reference the pack itself
   produced; no llama.cpp build for this GGUF is on this host, so the flag is checked and the
   exactness comparison is not. The engine cells stay `not run` (there is no backend), but the
-  Arc probe path runs this pack:
-  `kindi intel-run` greedy-decodes it on the A770 over 16 prime-prompt tokens -- K7 (host
-  attention) 580.275 ms/step, split device attention 584.330, fused single pass with online
-  softmax 580.434 (all identical token sequences; page
-  `docs/benchmarks/2026-11-27-i7-8086k-arc-a770-bonsai25-27b-attn-online/`). The fused pass
-  is opt-in: the op count is down but the time is even with K7, so nothing flips. On 2B the
+  Arc probe path runs this pack, in two separate dated runs over the same 16 prime-prompt tokens
+  (all identical token sequences both times):
+  on 2026-11-27, K7 (host attention) 580.275 ms/step, split device attention 584.330,
+  fused single pass with online softmax 580.434 (page
+  `docs/benchmarks/2026-11-27-i7-8086k-arc-a770-bonsai25-27b-attn-online/`).
+  Variance note: the per-step ranges overlap heavily (host 573.5-584.1, split 574.9-593.2,
+  fused 571.8-589.5 ms/step), so the three means are indistinguishable run-to-run -- the fused
+  pass is opt-in: the op count is down but the time is even with K7, so nothing flips. On 2B the
   fused/split/host paths agree on all 16 tokens with fused-vs-host dlogits in the split band
   (3.45e-04 vs 2.64e-04) -- greedy identity, not a 27B oracle check.
 - No CUDA run of any kind: this host has no CUDA device. Sampling beyond greedy, tool calling, long
@@ -224,8 +227,11 @@ What is **not** verified and must not be claimed:
   wired to it. The catalog therefore lists the file (so `kindi use`/`kindi models` handle it) without
   implying a speedup. The 27B head itself runs on the CPU engine for acceptance studies
   (`docs/MTP.md`, 8.3-13.9% accepted so far), but nothing drafts with it on any backend.
-  On the Arc the without-MTP baseline is 588.681 ms/step at HEAD (16 prime tokens, identical
-  sequence); the with-MTP path is scoped but not built: the 15 `blk.64` tensors need converting
+  On the Arc the without-MTP baseline is a second dated run, 2026-11-27 commit `2fb7675`:
+  588.681 ms/step at HEAD (16 prime tokens, identical sequence, exit 0; no tracked JSON --
+  it was a HEAD check, not a saved page). Variance note: 588.681 sits ~8 ms above the next-day
+  A/B's 580.275 mean, inside the observed per-step spread (571.8-593.2 ms/step), so it is the
+  same performance, not a regression. The with-MTP path is scoped but not built: the 15 `blk.64` tensors need converting
   into an Arc-usable form, plus Arc head-block kernels, a T-token verify loop (the Arc has no
   multi-row GEMV yet), and an acceptance + ms/step A/B against that baseline.
 - The `mmproj` vision artifacts are unsupported as before (section 4.1): the 2.5 ships the same separate
