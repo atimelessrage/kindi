@@ -12,7 +12,7 @@ line of evidence (command + result). A task must be resumable from this file alo
 
 ### Handoff
 
-- **HEAD:** `6ca099a` on `main` (2026-11-27: **fourth sync, session line merged into `main`, so `main` is the best of both.**
+- **HEAD:** `0b6d26c` on `main` (2026-11-27: **support report refreshed for the MTP head + long-context A/B, merged into `main`, so `main` is the best of both.**
   Keeps main's K3 wired step, 27B-on-A770 runs, CPU batch arena + pair-LUT, mmproj tier, Inkling engine, F3 gated plan
   and CPU-MTP work, and adds the session line's Bonsai 2.5 + Arc A770 report refresh (attn-online numbers, MTP baseline + scope).
   Table and HEAD line name the merge's first parent per rule 5a.)
@@ -32,6 +32,11 @@ line of evidence (command + result). A task must be resumable from this file alo
   Arc drafts bit-identical to `mtp_cpu.Head` on 45/45 rounds, acceptance 13/162 (8.0%) at k=4,
   reproducing the ladder's `eh` 9/108 on the shared prompts
   (`docs/benchmarks/2026-11-27-i7-8086k-arc-a770-mtp-accept/`).
+  **2026-11-27: the fused attention pass loses at long context.** Same 16 prime tokens, prompt x70
+  (1050 tokens), 16 decode steps: K7 1056.374 vs fused 1753.291 ms/step (+66.0%; +2.2% at n~=15),
+  slopes +0.48 vs +0.95 ms/pos -- 24 scalar lanes cannot hide the global-load latency, so the fusion
+  stays opt-in and K7 stays the default
+  (`docs/benchmarks/2026-11-27-i7-8086k-arc-a770-bonsai25-27b-attn-longctx/`).
   **2026-11-25 (round-5 audits, MiniMax round 5 + GLM-5.3-Flash):** `intel-pack` fails cleanly on a
   pack without `bcodes.bin` and reports `mean_ms` (both findings real); the 2.5 template accepts `high`
   as the `xhigh` alias and the 400 names `param: reasoning_effort` (DEC-0013 amended); the matrix says
@@ -222,8 +227,8 @@ Git object database, not the index or the files on disk:
 
 | worktree | branch | HEAD | role |
 |---|---|---|---|
-| `T:/kindi` | `main` | `6ca099a` | main checkout at this merge; CPU-MTP WIP still uncommitted here; hash names the merge's first parent per rule 5a |
-| `<worktree>` | `merge/upstream-0.7.0` | `6ca099a` | session branch, contained in `main` after this merge; Arc lease stays open there; hash names the merge's first parent per rule 5a |
+| `T:/kindi` | `main` | `0b6d26c` | main checkout at this merge; CPU-MTP WIP still uncommitted here; hash names the merge's first parent per rule 5a |
+| `<worktree>` | `merge/upstream-0.7.0` | `0b6d26c` | session branch, contained in `main` after this merge; Arc lease stays open there; hash names the merge's first parent per rule 5a |
 
 Read its copy only while that worktree has uncommitted changes; otherwise this file is the source of truth.
 
