@@ -6,6 +6,22 @@ the resume protocol and the local audit follow-up. It is kept verbatim (only thi
 it is the reasoning behind the current rules; the live handoff is `AGENTS.md` and the durable record
 starts at `docs/development/README.md`.
 
+## 2026-11-27 -- ARC branch updated to the 2026-11-27 probe state (edbc51a, PR text refreshed)
+
+Ported the device decode path onto `arc-a770-0.7.2` (still based exactly on official v0.7.2,
+`22af8d4`): K5/K6 + K7 + K11 default on, ARC-1 K9/K10 exact but default off, flags table,
+superseded layer tests deleted, `__main__` one help line, ARC-A770-OPENCL.md kernels table +
+steady-state convention, evidence pages k7/k9k10/argmax (2B+27B)/gpugate/steady-state (machine
+names redacted from the counter CSV, `.log` files stay gitignored, pack dirs `~/`). Verified:
+CPU gate 55 passed + 3 skipped on the ARC tree; fresh live runs of the ported code (2B 114.6
+ms/step, 27B 579.2 ms/step, token-identical to the CPU engine); staged-diff leak scan clean
+(no local paths, machine names, IPs or keys); scope check vs official is Intel-only plus the
+two disclosed existing-file touches (`__main__` wiring, `convert.py` phase_bytes). Committed
+as edbc51a; branch tracks myfork (ahead 1, push is the owner's action); temp worktree removed.
+The updated PR description text was handed over in chat.
+
+---
+
 ## 2026-11-27 -- External comparison review: parity table checked, almost nothing new
 
 Reconciled COMPARISON_KINDI_VS_OLLAMA_STRATA_LLAMACPP_20261126.md against the tree: proxy-GGUF,
