@@ -6,6 +6,14 @@ the resume protocol and the local audit follow-up. It is kept verbatim (only thi
 it is the reasoning behind the current rules; the live handoff is `AGENTS.md` and the durable record
 starts at `docs/development/README.md`.
 
+## 2026-11-27 -- ARC-1: K9 qk_norm_rope + K10 attn_decode on the A770 (exact, no win, default off)
+
+Wired the last host reads on the 2.5 path: K9 does per-row RMS with the q/k norm weight, the partial RoPE rotation and the f16 K/V append at [pos] (`vstore_half`, round-to-nearest-even like kcpu.c's `f2h`); K10 runs one GQA head per work-item exactly like kcpu.c (scores from the f16 K cache via `vload_half`, x1/16, max-shift softmax, gated weighted V, plain sequential accumulation, scores recomputed 3x because n is dynamic, private acc with a host-side HD <= 256 guard). The KV cache for every attention layer lives on the device (`[nA, ctx, NKV, HD]` half bits, written before read within a run, no zeroing). `KINDI_INTEL_ATTN=1` opts in; the default stays 0.
+
+Measured: 2B teacher-forced oracle 16/16 token-exact both ways (attn 120.205 vs noattn 118.317 ms/step, -6 queue ops = -1/attn layer); 27B greedy identical 16-token sequence all three runs, noattn 587.683 (reproduces K7's 586.733) vs attn 591.202 / repeat 595.461 ms/step -- nominally +0.6%/+1.3%, inside the per-step noise. The speed gate (strictly faster than K7) missed: saved queue drains ~= added kernel time, so ARC-1 lands as an exact read-free refactor, default off, and attention optimization (fuse K9+K10, online softmax) stays open. Against the K5/K6 baseline the tree still stands at -29% (833.134 -> 587.683). Two spec twins plus `test_attn_live_matches_fallback`: 13 CPU tests pass. Pages `docs/benchmarks/2026-11-27-i7-8086k-arc-a770-bonsai25-{2b,27b}-k9k10/`; kernel doc K9/K10 -> have, Phase C rescoped to optimization; design-doc K8-K10 -> landed, I5 fp16 storage noted. Incidents: 27B `intel-step` (CPU+device co-resident) was never run in this tree and fails in `_allocate` (`clCreateBufferCodes0 0xfffffffa`); 27B exactness rests on identical greedy sequences. Two 400 MB `MemoryError`s hit back-to-back 27B `intel-run`s from transient host pressure; the rerun after cleanup passed.
+
+---
+
 ## Audit fixes (2026-11-24, after the grammar-mask round)
 
 A fresh read-only audit of code, design, docs and harness produced nine findings; four were real and

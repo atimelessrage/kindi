@@ -331,7 +331,7 @@ is what makes it trip.
 
 | task | worktree | branch | shared files | state |
 |---|---|---|---|---|
-| _(none open)_ | — | — | — | — |
+| _(none open)_ | — | — | — |
 
 ## Layout
 

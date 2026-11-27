@@ -236,3 +236,77 @@ def test_delta_live_matches_fallback(monkeypatch):
     off = intel_step.run_step(pack, None, 2, device_name="Arc")
     assert on["ok"] and off["ok"]
     assert [s["tok"] for s in on["steps"]] == [s["tok"] for s in off["steps"]]
+
+
+def test_qk_norm_rope_helper_matches_host_math():
+    """The K9 spec twin transcribes the host RMS + partial RoPE row op-for-op.
+
+    A float32 scalar transcription of the `_rms_rows` + RoPE lines the device
+    `qk_norm_rope` kernel mirrors is compared against the `_qk_norm_rope_numpy` helper.
+    The helper accumulates the mean square Kahan-style while `_rms_rows` uses float64,
+    so they agree to ~1e-7; the zero row exercises the 1e-6 floor (no NaN), and rows
+    past 2*rh must pass through untouched."""
+    rng = np.random.RandomState(61)
+    HD, rh = 16, 4
+    src = rng.randn(HD).astype(np.float32)
+    w = (0.5 + rng.rand(HD)).astype(np.float32)
+    cs = rng.randn(rh).astype(np.float32)
+    sn = rng.randn(rh).astype(np.float32)
+    got = intel_step._qk_norm_rope_numpy(src, w, cs, sn, HD, rh)
+    assert got.shape == (HD,)
+    tmp = intel_step._rms_rows(src, w, HD)
+    want = tmp.copy()
+    a_, b_ = tmp[:rh], tmp[rh:2 * rh]
+    want[:rh] = a_ * cs - b_ * sn
+    want[rh:2 * rh] = a_ * sn + b_ * cs
+    np.testing.assert_allclose(got, want, rtol=1e-6, atol=1e-7)
+    zero = intel_step._qk_norm_rope_numpy(np.zeros(HD, dtype=np.float32), w, cs, sn,
+                                          HD, rh)
+    assert np.all(np.isfinite(zero))
+    np.testing.assert_array_equal(zero, np.zeros(HD, dtype=np.float32))
+    tiny = intel_step._qk_norm_rope_numpy((rng.randn(HD) * 1e-9).astype(np.float32),
+                                          w, cs, sn, HD, rh)
+    assert np.all(np.isfinite(tiny))
+
+
+def test_attn_decode_helper_matches_host_math():
+    """The K10 spec twin transcribes the host scores/softmax/weighted-V lines.
+
+    A float32 scalar triple loop (t-outer, j-inner, the C order) is compared against the
+    `_attn_decode_numpy` helper the device `attn_decode` kernel mirrors, gate included.
+    Reductions span only HD=8 here, so they agree tightly."""
+    rng = np.random.RandomState(62)
+    n, HD = 5, 8
+    q = rng.randn(HD).astype(np.float32)
+    K = rng.randn(n, HD).astype(np.float32).astype(np.float16).astype(np.float32)
+    V = rng.randn(n, HD).astype(np.float32).astype(np.float16).astype(np.float32)
+    gate = rng.randn(HD).astype(np.float32)
+    got = intel_step._attn_decode_numpy(q, K, V, gate)
+    assert got.shape == (HD,)
+    sc = np.sum(K * q[None, :], axis=1).astype(np.float32) * np.float32(0.0625)
+    mx = np.max(sc)
+    ex = np.exp(sc - mx)
+    pr = (ex / np.sum(ex)).astype(np.float32)
+    acc = np.sum(V * pr[:, None], axis=0).astype(np.float32)
+    want = (acc * intel_step._sigm(gate)).astype(np.float32)
+    np.testing.assert_allclose(got, want, rtol=1e-6, atol=1e-7)
+    assert np.all(np.isfinite(got))
+
+
+@pytest.mark.skipif(os.environ.get("KINDI_INTEL_LIVE") != "1",
+                    reason="needs an Intel GPU and the 2B pack")
+def test_attn_live_matches_fallback(monkeypatch):
+    """The ARC-1 gate: device RMS/RoPE/scores/softmax must reproduce the host path's tokens.
+
+    Runs the 2B teacher-forced oracle twice (KINDI_INTEL_ATTN=1 vs 0); both must verify
+    against the CPU engine with identical tokens. Skipped without KINDI_INTEL_LIVE=1, so
+    CPU-only CI never needs a GPU; the benchmark page records the measured runs."""
+    pack = os.path.expanduser("~/.kindi/packs/bonsai-2b")
+    if not os.path.isdir(pack):
+        pytest.skip("no 2B pack")
+    monkeypatch.setenv("KINDI_INTEL_ATTN", "1")
+    on = intel_step.run_step(pack, None, 2, device_name="Arc")
+    monkeypatch.setenv("KINDI_INTEL_ATTN", "0")
+    off = intel_step.run_step(pack, None, 2, device_name="Arc")
+    assert on["ok"] and off["ok"]
+    assert [s["tok"] for s in on["steps"]] == [s["tok"] for s in off["steps"]]

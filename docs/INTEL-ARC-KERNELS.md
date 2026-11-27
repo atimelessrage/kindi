@@ -83,8 +83,8 @@ Status: **have** = works and is bit-exact today; **missing** = nothing on device
 | K6 | `conv1d_silu` | 4-tap depthwise + state rotate | 10240 | 48 | **have** (landed 2026-11-26 as `conv1d_silu`; depthwise 4-tap conv plus silu, state in a device buffer rotated in place) | done |
 | K7 | `l2norm_heads` | 2 NK rows x HK | 32x128 | 48 | **have** (landed 2026-11-27 as `l2norm_heads` in `kindi/intel_step.py`: in-place L2 of the q/k rows, Kahan-compensated float sum matching kcpu.c's double accumulation; 27B A/B 802.8 -> 586.7 ms/step with K8, same tokens, +96 enqueues/layer-pair; page `benchmarks/2026-11-27-i7-8086k-arc-a770-bonsai25-27b-k7/`) | done |
 | K8 | `gdn_delta` | decay, `M^T k`, rank-1 update, `Mq`, per-head RMS + gamma | 48x128x128 (3.1 MB/layer) | 48 | **have** (landed 2026-11-27 as `gdn_delta`: one work-group per v head, M persists in a device buffer, per-head RMS with ssm_norm; 2B oracle 2/2 token-exact, max |dlogit| 7.63e-05; `KINDI_INTEL_DELTA=0` keeps the host path) | done |
-| K9 | `qk_norm_rope` | per-head RMS(256), partial RoPE(32), KV append f16 | 28 heads | 16 | missing | 1 d |
-| K10 | `attn_decode` | GQA scores, softmax, weighted V, sigmoid gate | ctx<=2048 first | 16 | missing | 2 d |
+| K9 | `qk_norm_rope` | per-head RMS(256), partial RoPE(32), KV append f16 | 28 heads | 16 | **have** (landed 2026-11-27: Kahan RMS + partial RoPE + f16 KV append via `vstore_half`; 2B oracle 16/16 token-exact; opt-in, default off) | done |
+| K10 | `attn_decode` | GQA scores, softmax, weighted V, sigmoid gate | ctx<=2048 first | 16 | **have** (landed 2026-11-27: one WG per head, plain-order loops like kcpu.c, scores recomputed 3x, private acc with HD <= 256 guard; 27B 587.7 -> 591.2/595.5 ms/step -- no win, default off; page `benchmarks/2026-11-27-i7-8086k-arc-a770-bonsai25-27b-k9k10/`) | done |
 | K11 | `argmax` | reduce 248,320 logits on device | 338 MB read | 1 | missing | 0.3 d |
 | K12 | sampling | top-k / temperature / greedy | 993 KB logits | 1 | **not a kernel** | 0 |
 
@@ -139,8 +139,19 @@ With K7/K8 (L2 + delta rule) on the device, the 27B greedy token falls from 802.
 586.7 ms/step (-26.9%, same 16 tokens, +96 enqueues to 1,558), and the 2B oracle stays
 2/2 token-exact (max |dlogit| 7.63e-05, below the old floor). The ~370 small numpy calls
 per GDN layer cost more than the two extra launches that replace them. Remaining host
-loops of this shape: the 16 attention layers (K8-K10 next) and the gate+permute (K4
+loops of this shape: the 16 attention layers (K9-K10 next) and the gate+permute (K4
 remainder). ([K7 page](benchmarks/2026-11-27-i7-8086k-arc-a770-bonsai25-27b-k7/README.md)).
+
+**Measured update, 2026-11-27 - attention on the device buys no token time.**
+With K9/K10 (`qk_norm_rope` + `attn_decode`, `KINDI_INTEL_ATTN=1`) the 27B greedy token
+goes from 587.7 to 591.2/595.5 ms/step (same 16 tokens, -16 queue ops to 1,542): inside
+the per-step noise, nominally +1%. The last per-token host reads are gone and the KV
+cache is device-resident, but the naive per-head kernels cost what the host numpy path
+cost -- saved queue drains ≈ added kernel time. The K7 delta rule was the bottleneck.
+`KINDI_INTEL_ATTN` defaults to 0; attention needs real kernel work (fewer/smarter
+launches, not a 1:1 transcription) to buy time.
+([ARC-1 page](benchmarks/2026-11-27-i7-8086k-arc-a770-bonsai25-27b-k9k10/README.md),
+2B exactness page `../2026-11-27-i7-8086k-arc-a770-bonsai25-2b-k9k10/`).
 
 ## 6. Build order (cheapest first, by dependency depth and reuse)
 
@@ -171,17 +182,19 @@ remainder). ([K7 page](benchmarks/2026-11-27-i7-8086k-arc-a770-bonsai25-27b-k7/R
 
    *Milestone: a real 27B decode, measured. Around 50 ms/token expected.*
 
-### Phase B - take the 48 GDN layers off the host (done 2026-11-27: K5+K6 landed 2026-11-26, K7+K8 landed 2026-11-27)
+### Phase B - take the 48 GDN layers off the host (done 2026-11-27: K5+K6 landed 2026-11-26, K7+K8 landed 2026-11-27; K9+K10 landed 2026-11-27, exact, no win, default off)
 4. **K4 `ewise`** (silu_mul done; remainder inside this phase), 5. ~~**K5 `ssm_gates`**~~ - **done 2026-11-26**, 6. ~~**K6 `conv1d_silu`**~~ - **done 2026-11-26**, 7. ~~**K7 `l2norm_heads`**~~ - **done 2026-11-27** (in-place L2, rides the K8 launch sequence),
-   8. ~~**K8 `gdn_delta`**~~ - **done 2026-11-27** (one work-group per head after all: 2.5 KB of LDS per group, no tiling needed; M in a global device buffer, 151 MB at 27B).
+   8. ~~**K8 `gdn_delta`**~~ - **done 2026-11-27** (one work-group per head after all: 2.5 KB of LDS per group, no tiling needed; M in a global device buffer, 151 MB at 27B), 9. ~~**K9 `qk_norm_rope`**~~ + 10. ~~**K10 `attn_decode`**~~ - **done 2026-11-27** (exact, 2B 16/16; 27B no win, default off).
 
    *Milestone: no host math for 48 of 64 layers; around 40 ms expected.*
 
-### Phase C - attention (3 d)
-9. **K9 `qk_norm_rope`** (+ KV append), 10. **K10 `attn_decode`** (start at ctx 2,048; two-pass softmax in
-   LDS is fine at that width), then widen to 32k with online softmax.
+### Phase C - attention optimization (open)
+K9/K10 transcribe the host loop 1:1 and buy nothing (see measured update above). What
+remains is kernel work, not coverage: fewer/smarter launches (fuse K9+K10, online
+softmax, widen to 32k) until `KINDI_INTEL_ATTN=1` measures strictly faster than the K7
+path -- only then does the default flip.
 
-   *Milestone: all 64 layers on device; host sees only the token id.*
+   *Milestone: attention faster on device than on host; host sees only the token id.*
 
 ### Phase D - head and fusion (2-3 d)
 11. **K11 `argmax`**, then fuse: one launch per layer (norm -> 4-7 matvecs -> ewise), keep `h`, `xn`, `xp`
