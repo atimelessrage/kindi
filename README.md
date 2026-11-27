@@ -94,6 +94,7 @@ DeepSeek-V4.1-Flash has its own installer ([docs/DEEPSEEK.md](docs/DEEPSEEK.md))
 
 - [CHANGELOG.md](CHANGELOG.md): what changed in each version
 - [docs/BENCHMARKS.md](docs/BENCHMARKS.md) and [docs/CARDS.md](docs/CARDS.md): the measurements and the settings
+- [docs/TROUBLESHOOTING.md](docs/TROUBLESHOOTING.md): the failures new users hit first, with the knob that fixes each
 - [WHY.md](WHY.md): the one-page summary
 - The manual: [How to get work done with Kindi](https://amirhusain.com/software/kindi/How-To-Get-Work-Done-with-Kindi-0.7.0.pdf)
 - Project page: [amirhusain.com/kindi](https://amirhusain.com/kindi/)

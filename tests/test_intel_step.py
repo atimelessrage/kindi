@@ -7,7 +7,10 @@ model is float (with non-integer inputs it must NOT agree with the old int-trunc
 is the bug that made `pack_gemv4` return garbage on real activations), the split model is
 consistent with the whole, and `_rms_rows` mirrors kcpu.c's rms_rows (mean square, not sum).
 """
+import os
+
 import numpy as np
+import pytest
 
 from kindi import intel_step, intel_ternary
 
@@ -136,3 +139,214 @@ def test_gates_transcription_matches_vectorized_host_math():
         o_t[i] = y
     np.testing.assert_array_equal(o_t, o_v)
     np.testing.assert_array_equal(intel_step._silu(o_t), intel_step._silu(o_v))
+
+
+def test_l2norm_helper_matches_scalar_kcpu_transcription():
+    """The K7 L2 block is an L2 norm, not an RMS: no division by n, no weight, fmax floor.
+
+    A float32 scalar transcription of kcpu.c's loop (sequential accumulation) is compared
+    against the vectorized `_l2norm_rows` helper the device `l2norm_heads` kernel mirrors.
+    The helper accumulates in float64 while the scalar loop is float32, so they agree to
+    ~1e-7; the zero row exercises the 1e-6 floor (no NaN), and every nonzero row must come
+    back at unit norm."""
+    rng = np.random.RandomState(27)
+    NK, HK = 3, 8
+    cs = rng.randn(2 * NK * HK + 5 * HK).astype(np.float32)
+    cs[HK:2 * HK] = np.float32(0.0)
+    cs[2 * HK:3 * HK] *= np.float32(1e-9)
+    got = intel_step._l2norm_rows(cs, NK, HK)
+    assert got.shape == (2 * NK * HK,)
+    want = np.empty(2 * NK * HK, dtype=np.float32)
+    for r in range(2 * NK):
+        xr = cs[r * HK:(r + 1) * HK]
+        acc = np.float32(0.0)
+        for e in range(HK):
+            acc = np.float32(acc + np.float32(xr[e] * xr[e]))
+        sc = np.float32(1.0) / max(np.float32(np.sqrt(acc)), np.float32(1e-6))
+        want[r * HK:(r + 1) * HK] = (xr * sc).astype(np.float32)
+    np.testing.assert_allclose(got, want, rtol=1e-6, atol=1e-7)
+    assert np.all(np.isfinite(got))
+    norms = np.sqrt(np.sum(got.reshape(2 * NK, HK).astype(np.float64) ** 2, axis=1))
+    np.testing.assert_allclose(norms[0], 1.0, rtol=1e-6, atol=1e-7)
+    np.testing.assert_array_equal(got[HK:2 * HK], np.zeros(HK, dtype=np.float32))
+
+
+def test_delta_helper_matches_scalar_kcpu_transcription():
+    """The K7 delta helper transcribes kcpu.c's per-head loop op-for-op.
+
+    A float32 scalar triple loop (i-outer, j-inner, the C order) is compared against the
+    vectorized `_delta_rule_numpy` helper the device `gdn_delta` kernel mirrors, state
+    update included. Reductions span only HK=4 here, so they agree tightly."""
+    rng = np.random.RandomState(48)
+    NV, NK, HK = 3, 2, 4
+    qk = rng.randn(2 * NK, HK).astype(np.float32)
+    v = rng.randn(NV, HK).astype(np.float32)
+    gb = (0.5 + rng.rand(NV)).astype(np.float32)
+    gg = rng.randn(NV).astype(np.float32)
+    M0 = rng.randn(NV, HK, HK).astype(np.float32)
+    norm_w = (0.5 + rng.rand(HK)).astype(np.float32)
+    got_out, got_M = intel_step._delta_rule_numpy(qk, v, gb, gg, M0.copy(), norm_w)
+    M, out = M0.copy(), np.empty((NV, HK), dtype=np.float32)
+    scale = np.float32(1.0 / np.sqrt(HK))
+    for hh in range(NV):
+        kh = hh % NK
+        ks, qs = qk[NK + kh], qk[kh]
+        e = np.exp(gg[hh]).astype(np.float32)
+        sk = np.zeros(HK, dtype=np.float32)
+        for i in range(HK):
+            ki = np.float32(ks[i])
+            for j in range(HK):
+                sk[j] = np.float32(sk[j] + np.float32(np.float32(M[hh, i, j] * e) * ki))
+        dd = np.empty(HK, dtype=np.float32)
+        for j in range(HK):
+            dd[j] = np.float32(np.float32(v[hh, j] - sk[j]) * gb[hh])
+        o = np.zeros(HK, dtype=np.float32)
+        for i in range(HK):
+            ki = np.float32(ks[i])
+            qi = np.float32(qs[i])
+            for j in range(HK):
+                mm = np.float32(np.float32(M[hh, i, j] * e) + np.float32(ki * dd[j]))
+                M[hh, i, j] = mm
+                o[j] = np.float32(o[j] + np.float32(mm * qi))
+        o = np.float32(o * scale)
+        acc = np.float64(0.0)
+        for j in range(HK):
+            acc += np.float64(o[j]) * np.float64(o[j])
+        sc = np.float32(1.0) / np.float32(np.sqrt(np.float32(acc / np.float64(HK))
+                                                  + np.float32(1e-6)))
+        out[hh] = ((o * sc) * norm_w).astype(np.float32)
+    np.testing.assert_allclose(got_out, out, rtol=1e-6, atol=1e-7)
+    np.testing.assert_allclose(got_M, M, rtol=1e-6, atol=1e-7)
+
+
+@pytest.mark.skipif(os.environ.get("KINDI_INTEL_LIVE") != "1",
+                    reason="needs an Intel GPU and the 2B pack")
+def test_delta_live_matches_fallback(monkeypatch):
+    """The K7 gate: device L2 + delta must reproduce the host path's tokens, live on the Arc.
+
+    Runs the 2B teacher-forced oracle twice (KINDI_INTEL_DELTA=1 vs 0); both must verify
+    against the CPU engine with identical tokens. Skipped without KINDI_INTEL_LIVE=1, so
+    CPU-only CI never needs a GPU; the benchmark page records the measured runs."""
+    pack = os.path.expanduser("~/.kindi/packs/bonsai-2b")
+    if not os.path.isdir(pack):
+        pytest.skip("no 2B pack")
+    monkeypatch.setenv("KINDI_INTEL_DELTA", "1")
+    on = intel_step.run_step(pack, None, 2, device_name="Arc")
+    monkeypatch.setenv("KINDI_INTEL_DELTA", "0")
+    off = intel_step.run_step(pack, None, 2, device_name="Arc")
+    assert on["ok"] and off["ok"]
+    assert [s["tok"] for s in on["steps"]] == [s["tok"] for s in off["steps"]]
+
+
+def test_argmax_helper_matches_numpy_with_ties():
+    """The K11 spec twin transcribes the first-max-wins rule.
+
+    `_argmax_numpy` (strict `>`, like the device `argmax_row` kernel and kcpu.c's head
+    loop) is compared against `np.argmax` on random rows and on rows with tied maxima
+    at several positions: ties must resolve to the first index, and the single-element
+    row exercises the loop boundary."""
+    rng = np.random.RandomState(63)
+    for trial in range(25):
+        row = rng.randn(int(rng.randint(1, 300))).astype(np.float32)
+        if trial % 3 == 0 and len(row) > 2:
+            row[rng.randint(0, len(row))] = row.max()
+        assert intel_step._argmax_numpy(row) == int(np.argmax(row))
+    tied = np.array([1.0, 5.0, 3.0, 5.0, 5.0], dtype=np.float32)
+    assert intel_step._argmax_numpy(tied) == 1
+
+
+@pytest.mark.skipif(os.environ.get("KINDI_INTEL_LIVE") != "1",
+                    reason="needs an Intel GPU and the 2B pack")
+def test_argmax_live_matches_fallback(monkeypatch):
+    """The K11 gate: device argmax must reproduce the host path's tokens, live on the Arc.
+
+    Runs the 2B teacher-forced oracle twice (KINDI_INTEL_ARGMAX=1 vs 0); both must verify
+    against the CPU engine with identical tokens. The device path returns no logits, so
+    the oracle records null dlogits there and token identity is the gate. Skipped without
+    KINDI_INTEL_LIVE=1, so CPU-only CI never needs a GPU."""
+    pack = os.path.expanduser("~/.kindi/packs/bonsai-2b")
+    if not os.path.isdir(pack):
+        pytest.skip("no 2B pack")
+    monkeypatch.setenv("KINDI_INTEL_ARGMAX", "1")
+    on = intel_step.run_step(pack, None, 2, device_name="Arc")
+    monkeypatch.setenv("KINDI_INTEL_ARGMAX", "0")
+    off = intel_step.run_step(pack, None, 2, device_name="Arc")
+    assert on["ok"] and off["ok"]
+    assert [s["tok"] for s in on["steps"]] == [s["tok"] for s in off["steps"]]
+    assert all(s["got_tok"] == s["ref_tok"] for s in on["steps"])
+    assert all(s["max_abs_diff"] is None for s in on["steps"])
+    assert all(s["max_abs_diff"] is not None for s in off["steps"])
+
+
+def test_qk_norm_rope_helper_matches_host_math():
+    """The K9 spec twin transcribes the host RMS + partial RoPE row op-for-op.
+
+    A float32 scalar transcription of the `_rms_rows` + RoPE lines the device
+    `qk_norm_rope` kernel mirrors is compared against the `_qk_norm_rope_numpy` helper.
+    The helper accumulates the mean square Kahan-style while `_rms_rows` uses float64,
+    so they agree to ~1e-7; the zero row exercises the 1e-6 floor (no NaN), and rows
+    past 2*rh must pass through untouched."""
+    rng = np.random.RandomState(61)
+    HD, rh = 16, 4
+    src = rng.randn(HD).astype(np.float32)
+    w = (0.5 + rng.rand(HD)).astype(np.float32)
+    cs = rng.randn(rh).astype(np.float32)
+    sn = rng.randn(rh).astype(np.float32)
+    got = intel_step._qk_norm_rope_numpy(src, w, cs, sn, HD, rh)
+    assert got.shape == (HD,)
+    tmp = intel_step._rms_rows(src, w, HD)
+    want = tmp.copy()
+    a_, b_ = tmp[:rh], tmp[rh:2 * rh]
+    want[:rh] = a_ * cs - b_ * sn
+    want[rh:2 * rh] = a_ * sn + b_ * cs
+    np.testing.assert_allclose(got, want, rtol=1e-6, atol=1e-7)
+    zero = intel_step._qk_norm_rope_numpy(np.zeros(HD, dtype=np.float32), w, cs, sn,
+                                          HD, rh)
+    assert np.all(np.isfinite(zero))
+    np.testing.assert_array_equal(zero, np.zeros(HD, dtype=np.float32))
+    tiny = intel_step._qk_norm_rope_numpy((rng.randn(HD) * 1e-9).astype(np.float32),
+                                          w, cs, sn, HD, rh)
+    assert np.all(np.isfinite(tiny))
+
+
+def test_attn_decode_helper_matches_host_math():
+    """The K10 spec twin transcribes the host scores/softmax/weighted-V lines.
+
+    A float32 scalar triple loop (t-outer, j-inner, the C order) is compared against the
+    `_attn_decode_numpy` helper the device `attn_decode` kernel mirrors, gate included.
+    Reductions span only HD=8 here, so they agree tightly."""
+    rng = np.random.RandomState(62)
+    n, HD = 5, 8
+    q = rng.randn(HD).astype(np.float32)
+    K = rng.randn(n, HD).astype(np.float32).astype(np.float16).astype(np.float32)
+    V = rng.randn(n, HD).astype(np.float32).astype(np.float16).astype(np.float32)
+    gate = rng.randn(HD).astype(np.float32)
+    got = intel_step._attn_decode_numpy(q, K, V, gate)
+    assert got.shape == (HD,)
+    sc = np.sum(K * q[None, :], axis=1).astype(np.float32) * np.float32(0.0625)
+    mx = np.max(sc)
+    ex = np.exp(sc - mx)
+    pr = (ex / np.sum(ex)).astype(np.float32)
+    acc = np.sum(V * pr[:, None], axis=0).astype(np.float32)
+    want = (acc * intel_step._sigm(gate)).astype(np.float32)
+    np.testing.assert_allclose(got, want, rtol=1e-6, atol=1e-7)
+    assert np.all(np.isfinite(got))
+
+
+@pytest.mark.skipif(os.environ.get("KINDI_INTEL_LIVE") != "1",
+                    reason="needs an Intel GPU and the 2B pack")
+def test_attn_live_matches_fallback(monkeypatch):
+    """The ARC-1 gate: device RMS/RoPE/scores/softmax must reproduce the host path's tokens.
+
+    Runs the 2B teacher-forced oracle twice (KINDI_INTEL_ATTN=1 vs 0); both must verify
+    against the CPU engine with identical tokens. Skipped without KINDI_INTEL_LIVE=1, so
+    CPU-only CI never needs a GPU; the benchmark page records the measured runs."""
+    pack = os.path.expanduser("~/.kindi/packs/bonsai-2b")
+    if not os.path.isdir(pack):
+        pytest.skip("no 2B pack")
+    monkeypatch.setenv("KINDI_INTEL_ATTN", "1")
+    on = intel_step.run_step(pack, None, 2, device_name="Arc")
+    monkeypatch.setenv("KINDI_INTEL_ATTN", "0")
+    off = intel_step.run_step(pack, None, 2, device_name="Arc")
+    assert on["ok"] and off["ok"]
+    assert [s["tok"] for s in on["steps"]] == [s["tok"] for s in off["steps"]]

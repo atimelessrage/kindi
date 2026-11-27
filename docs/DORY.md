@@ -259,9 +259,7 @@ The same command at `--loops 1` (72 applications) reports 9.11 GiB for both cach
 `--loops 4` (192 applications) 24.28 / 12.11 GiB, so the envelope table above is re-derived from the
 file's own metadata rather than quoted.
 
-Still open for D1: the K-quant dequantized reference forward (Q5_K and Q6_K weights, BF16 scales),
-the nGPT sublayer arithmetic in the table above, greedy decode against the four pinned prompts at
-k=1, and the peak-RSS measurement. Nothing in this paragraph is a speed or support claim.
+**Reference forward started (2026-11-27):** `tools/dory_reference.py` transcribes the fetched `dory.cpp` graph (loop boundary/end norms, L2 justnorm, suv-gated MLP, sqk/gate-gated attention, per-channel residual blend, scaled untied head) with exact Q5_K/Q6_K/BF16 dequantization and the virtual order from `kindi/dory.py`; `tests/test_dory_reference.py` pins the dequant wiring and the nGPT math on synthetic weights (14 tests). Provisional until the released file lands: L2 eps placement, RoPE mode, GGUF tensor-name map (fails loudly), no KV cache (re-prefill decode). Still open for D1: the four pinned prompts at k=1 against the released Q5_K_M plus the pinned binary for 4/4 exactness, and the peak-RSS measurement. Nothing in this paragraph is a speed or support claim.
 
 ### D2 — GPU nGPT core
 
@@ -348,6 +346,37 @@ All cells are pending. A checked cell requires a measured result and a link to i
 | 16 GB, Q5_K_M, last-loop | 2 | pending | pending | pending | pending | pending | pending |
 | 24 GB, Q5_K_M, per-loop | 2 | pending | pending | pending | pending | pending | pending |
 | 32 GB, BF16, per-loop | 4 | pending | pending | pending | pending | pending | pending |
+
+## Operating envelope and eval guidance (external reports, not gates)
+
+The items below were agreed from the Dory community report and
+`LOOPING_MODELS_PLAN_20261126.md` (both untracked scratch, 2026-11-27). They are
+**vendor and community reports, not Kindi measurements, and they gate nothing**:
+no acceptance cell in this document changes because of them.
+
+- **Operating envelope:** k=2 default (k=1 fast routing, k=4 complex edits),
+  `last_loop` KV on local GPUs, temp 1.0 / top-p 0.95, reasoning on, ctx 16-64K.
+- **Tool calls:** `--jinja` (llama.cpp) or `qwen3_coder` + `nemotron_v3` parsers
+  (vLLM PR #60149, pinned in D0 alongside llama.cpp #30306).
+- **Eval/speed guidance:** judge scoped in-context tasks (SWE-bench/IFBench-style),
+  not terminal exploration or factual recall (looping buys reasoning depth, not
+  parametric knowledge); English-only while reasoning is on. L6 records wall-clock
+  task completion with output-token counts beside tok/s (community report: 1.3-2.5x
+  fewer output tokens offsets the k=2->k=4 tok/s drop). No speculative drafting on
+  the loop graph, so MTP-for-Dory stays parked.
+- **Plan alignment:** phased engine approach (K-quant reference forward -> k=1 exact
+  -> k>1 -> backend/CPU, per-k claims); multi-GPU/tandem and speculation stay parked
+  until k=1 exactness lands; the plan sketch's metadata key names are superseded by
+  `kindi/dory.py`'s reference-mirrored checks.
+- **Adaptive looping (parked extension, agreed shape):** request-level routing (fast
+  1x/2x tier + deep 4x tier, orchestrator picks per sub-task) and
+  try-fast-escalate-on-failure (2x first, retry the turn at 4x when tests/lint/patch
+  fail) need no engine changes and come first once the base engine exists.
+  Engine-level early-exit stays parked behind k>1 exactness, per-pass state/logit
+  exposure and a calibration gate, with guardrails min floor / patience / hard
+  ceiling -- the ceiling is the trained maximum k=4, not the plan file's
+  `max_passes: 8`. Adaptive-with-thresholds-zero must equal fixed-K exactly; any
+  delta/entropy constants stay uncalibrated proposals until measured here.
 
 ## Risks and stop conditions
 

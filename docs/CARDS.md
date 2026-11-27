@@ -692,20 +692,32 @@ image for it.
   wait).
 - The AH-Nanbeige4.3-33B backend of Kindi needs CUDA. It does not run on AMD graphics.
 
-## Intel Arc A770 16 GB (Alchemist, DG2): purchased, in transit, not supported
+## Intel Arc A770 16 GB (Alchemist, DG2): measured as an OpenCL probe, no backend
 
-One A770 16 GB was purchased 2026-11-15 and is on its way to us; it is not installed yet. Kindi has
-no Intel backend, so nothing is measured and the installer does not offer this card. The plan is a
-SYCL/oneAPI backend (Linux-first; milestones, gates and the M1 arrival checklist are in
-[INTEL-ARC.md](INTEL-ARC.md), tracked as [REQ-0020](development/requirements/REQ-0020.md)). The card
-is registered in the support matrix as `not measured` under the `arc-a770` slug, ready for a rig run
-to fold into when it lands.
+The card arrived and a 2.5 27B decode program runs on it through the OpenCL probe path
+(`kindi intel-step` / `intel-run`); there is still no served backend and the installer does
+not offer it. Milestones and gates are in [INTEL-ARC.md](INTEL-ARC.md), tracked as
+[REQ-0020](development/requirements/REQ-0020.md). Current standing (2026-11-27): 2.5 27B
+greedy 583.310 ms/step (step-10+ median, drift-checked) at 1,558 queue ops/token; P5
+(>= 5 tok/s) is ~2.9x away.
 
 | item | value |
 |---|---|
 | memory | 16 GB GDDR6, 256-bit |
-| models | not yet measured |
-| variables | none (no backend) |
+| models | bonsai-2.5-27b (greedy probe), bonsai-2b (teacher-forced oracle) |
+| variables | `KINDI_INTEL_GATES=1 DELTA=1 ATTN=0 ARGMAX=1` (defaults); `ATTN=1` opts into device attention |
+
+### Steady-state convention (Arc numbers, set 2026-11-27)
+
+Quote the **median of steps 10+** (full-run median under 32 steps) plus min/max; keep
+prompt, token count, flags and driver fixed; report the **drift slope** on runs over 32
+steps (above +5% over the run, stop and check cooling/boost); no warmup cut (step 1 is
+not slow here). Power and clocks are **not measured** on Windows Arc (no CLI: no
+`xpu-smi`/`intel-smi`/`clinfo`, OpenCL has no current-frequency query, Arc Control is
+GUI-only) -- steady state is judged by per-step drift, and ReBAR comes from Arc
+Control by hand. Per-engine `typeperf` sampling is dropped: it reads 0.0 on the decode
+path. Evidence and method:
+[benchmarks/2026-11-27-i7-8086k-arc-a770-steady-state/](benchmarks/2026-11-27-i7-8086k-arc-a770-steady-state/).
 
 ## CPU (x86-64 with AVX; AVX2/FMA/F16C fast path)
 

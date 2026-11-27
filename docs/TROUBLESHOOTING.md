@@ -69,3 +69,43 @@ CPU may not run. Kindi logs the exact compiler command it runs. Recovery knobs:
 
 `KINDI_CC` and `KINDI_LLVM` are operator-controlled local settings, not a security boundary: if the server process
 inherits untrusted environment variables, they can choose which compiler runs at first CPU-library build.
+
+## Bring-up on a new host (added 2026-11-27)
+
+**No GPU is detected.** `kindi info` and `kindi caps` report what the host actually
+has. With no CUDA card the CPU engine is the path, not an error: force it with
+`KINDI_DEVICE=cpu`. The Docker path needs the NVIDIA runtime; without it the
+container never sees the card ([DOCKER.md](DOCKER.md), [CARDS.md](CARDS.md)).
+
+**`kindi convert` refuses the GGUF.** Kindi converts `qwen35` (ternary Bonsai),
+`gemma4`, `llama` K/I-quant (Nanbeige profile), `nemotron_h_moe`, and
+Cascade-2 small-MoE files; anything else is refused with the reason. Dory files
+are recognized but not built: `kindi loop-info` prints the run order while
+`convert` refuses with the missing-engine reason ([DORY.md](DORY.md)).
+
+**`kindi verify` exits 2 with "no reference".** Exit 2 with `no llama.cpp
+reference for this model in this version of Kindi` is the expected answer where
+no reference ships -- currently Bonsai 2.5 27B, whose references are keyed by
+release as well as size. 2B/4B/9B verify 4/4 against their bundled references;
+the 27B 2.5 pack has load+generate checks instead
+([BONSAI-2-SUPPORT.md](BONSAI-2-SUPPORT.md), section 1a).
+
+**Out of memory on the planner, or a reduced context.** `kindi plan` sizes the
+placement before `convert`/`serve` commits to it; pass the context you actually
+want (`--ctx`) because the default may plan for more than fits. On one card
+that is too small, `--assume-vram-gib` and the tandem `gdn:N` split are the
+documented fallbacks, with the measured costs in [CARDS.md](CARDS.md). A
+65,536/131,072-token request that auto-reduces is the planner protecting the
+run, not a bug.
+
+**The Arc run picks the wrong device.** The driver's OpenCL device order is not
+stable (the iGPU has come back first), so every `kindi intel-*` probe takes
+`--device-name Arc` to select by name instead of `--device` index. If the
+loader itself is wrong, `--loader` names the OpenCL ICD explicitly.
+`kindi intel-sycl` additionally needs oneAPI (`KINDI_ONEAPI_ROOT`) plus MSVC
+vcvars; without them it reports the missing piece rather than falling back.
+
+**Install one-liners 404.** The `v0.7.x-fork` release is unpublished, so the
+README one-liners 404 until the owner runs
+[RELEASE-CHECKLIST.md](RELEASE-CHECKLIST.md). That page is also the checklist
+for stamping a release once it exists.

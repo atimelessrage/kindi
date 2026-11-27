@@ -6,6 +6,139 @@ the resume protocol and the local audit follow-up. It is kept verbatim (only thi
 it is the reasoning behind the current rules; the live handoff is `AGENTS.md` and the durable record
 starts at `docs/development/README.md`.
 
+## 2026-11-27 -- ARC branch updated to the 2026-11-27 probe state (edbc51a, PR text refreshed)
+
+Ported the device decode path onto `arc-a770-0.7.2` (still based exactly on official v0.7.2,
+`22af8d4`): K5/K6 + K7 + K11 default on, ARC-1 K9/K10 exact but default off, flags table,
+superseded layer tests deleted, `__main__` one help line, ARC-A770-OPENCL.md kernels table +
+steady-state convention, evidence pages k7/k9k10/argmax (2B+27B)/gpugate/steady-state (machine
+names redacted from the counter CSV, `.log` files stay gitignored, pack dirs `~/`). Verified:
+CPU gate 55 passed + 3 skipped on the ARC tree; fresh live runs of the ported code (2B 114.6
+ms/step, 27B 579.2 ms/step, token-identical to the CPU engine); staged-diff leak scan clean
+(no local paths, machine names, IPs or keys); scope check vs official is Intel-only plus the
+two disclosed existing-file touches (`__main__` wiring, `convert.py` phase_bytes). Committed
+as edbc51a; branch tracks myfork (ahead 1, push is the owner's action); temp worktree removed.
+The updated PR description text was handed over in chat.
+
+---
+
+## 2026-11-27 -- External comparison review: parity table checked, almost nothing new
+
+Reconciled COMPARISON_KINDI_VS_OLLAMA_STRATA_LLAMACPP_20261126.md against the tree: proxy-GGUF,
+SYCL M2, adaptive looping, fork publication and GPU CI were already tracked; its "MTP missing"
+and "manual memory" premises were corrected (MTP exists gated; plan/autotune already measure);
+concurrency stays a measured NO-GO; general-loader, quant API, Metal/ROCm, embeddings/rerank,
+distributed and vision-encoder goals declined (ternary-specialized engine, parity not the goal).
+One dated paragraph in ROADMAP, no new gates. The comparison file stays untracked scratch.
+
+---
+
+## 2026-11-27 -- Legacy-card gates re-scoped: no K420/K1200/GTX 1080 on any rig
+
+Owner inventory (Arc A770; 5060 Ti; 4060 Ti; RTX 4000; P4000; 2x P106-100; M4000; 940M;
+GT 1030 + GT 430 spares) has no Kepler, no GTX 1080/1070, no P100, no RTX 3080. CARD-SUPPORT.md
+gains the rig list and its consequence; P3 item 13's regression set is now the runnable cards
+(4060 Ti, 5060 Ti, RTX 4000, P4000, P106-100, M4000, GT 1030); ROADMAP row 2b is hardware-blocked
+(no Kepler hardware for the 2-bit vs 5-trit comparison); the Pascal tandem pass names P106-100/
+P4000 instead of the GTX 1080. Historical results (GTX 1080 27B proof, K420 2B proof point,
+CARDS.md card sections) stay as history. Note: the request said "update F7"; no card-related F7
+exists in this tree (F7 is decode slots, an unrelated live feature), so the legacy-card gate spots
+above were updated instead -- flag if a different F7 was meant.
+
+---
+
+## 2026-11-27 -- Dory adaptive looping: agreed shape into the ROADMAP Dory row
+
+Compared ADAPTIVE_LOOPING_PLAN_20261126.md against the second agent's analysis and took the
+intersection: routing (fast 1x/2x tier + deep 4x tier) and try-fast-escalate-on-failure come
+first (no engine changes, work once the base engine exists); engine-level early-exit stays
+parked behind k>1 exactness + per-pass exposure + a calibration gate, with min/patience/max
+guardrails. One correction: the ceiling is the trained k=4, not the plan's max_passes 8.
+Learned halter, task threshold tables and delta/entropy constants stay unmeasured proposals.
+Both plan files stay untracked scratch.
+
+---
+
+## 2026-11-27 -- Dory roadmap: community operating envelope + plan alignment (agreed items only)
+
+Folded the Dory community report and LOOPING_MODELS_PLAN_20261126.md into the ROADMAP Dory
+row, agreed items only, external numbers attributed (not gates, not Kindi measurements): k=2
+default (k=1 routing, k=4 edits), last_loop KV, temp 1.0/top-p 0.95, ctx 16-64K; tool-call
+parsers (jinja / qwen3_coder + nemotron_v3); vLLM PR #60149 pinned in D0 next to llama.cpp
+#30306; eval on scoped in-context tasks not terminal/factual recall, English-only for
+reasoning; L6 wall-clock + output-token counts beside tok/s; no speculative drafting on the
+loop graph (MTP-for-Dory parked). Plan: phased engine approach agreed, multi-GPU/tandem +
+speculation parked until k=1 exactness, plan metadata sketch superseded by dory.py checks.
+The plan file itself stays untracked scratch.
+
+---
+
+## 2026-11-27 -- A2: sustained 27B decode + steady-state convention (power/clocks: not queryable, drift is the signal)
+
+Ran the brainstorm's A2: one 96-token greedy 27B run with per-step times plus 1 Hz
+`typeperf` over every GPU-engine counter. Steps: mean 591.66, median 591.7/592.9,
+range 575.4-609.0, slope +0.169 ms/step (+2.7% over the run); first 5 fastest, so no
+warmup cut. The drift is partly structural (`n` grows 17 -> 112, host attention does
+more work per step), so same-`n` medians are the comparable unit. The counters read
+0.0 on the decode path -- unusable; and clocks/power watts have no CLI on Windows Arc
+at all (no xpu-smi/intel-smi/clinfo, OpenCL has no frequency query, Arc Control is
+GUI-only), so the convention judges steady state by step drift: median of steps 10+,
+fixed prompt/tokens/flags/driver, drift slope on runs over 32 steps, stop above +5%.
+Standing number unchanged (583.310, consistent with this run's band). Page
+`docs/benchmarks/2026-11-27-i7-8086k-arc-a770-steady-state/` (96-step JSON + raw
+counters CSV); CARDS.md A770 section rewritten (was stale: "not installed yet") with
+the convention. `kindi intel-info` gap for ReBAR/clocks stands as documented.
+
+---
+
+## 2026-11-27 -- A770 GPU gate (15/15 green, 27B default path re-confirmed)
+
+Ran the gate the goal needs: `KINDI_INTEL_LIVE=1 pytest tests/test_intel_step.py` is
+15 passed (12 CPU + delta/attn/argmax live oracles, each 2B token-exact both ways
+against the CPU engine), and a fresh 27B greedy default-path run is ok with the
+identical 16-token sequence at 591.240 ms/step (range 587.1-600.4), ~1.3% above the
+K11 page mean with the whole band shifted up uniformly -- host-side machine-state
+noise, not a code change (same flags, same tokens, overlapping bands). Standing
+number stays 583.310; P5 still ~2.9x away and now almost entirely GEMV-bound.
+Page `docs/benchmarks/2026-11-27-i7-8086k-arc-a770-bonsai25-27b-gpugate/`. Decision
+from the result: correctness is solid on every path, so the next move is fusion
+work, not more kernels -- attention K9+K10 first (one launch per layer, online
+softmax) until `ATTN=1` measures faster than K7, then Phase D layer fusion.
+
+---
+
+## 2026-11-27 -- K11 argmax_row on the A770 (exact, nominal win, default on)
+
+Removed the final host download: `argmax_row` reduces the resident head row with one
+256-lane work-group (each lane strides the 248,320 logits keeping its local best with
+strict `>`, lane 0 reduces the locals in order -- first max wins like np.argmax and
+kcpu.c's head loop). 8 bytes come back instead of 993 KiB. `KINDI_INTEL_ARGMAX=1` is
+the default (win-or-wash confirmed); `=0` keeps the host argmax with dlogit comparison.
+The device path returns `(token, None)`, and `run_step` records null dlogits there with
+token identity as the gate.
+
+Measured: 2B oracle 16/16 token-exact both ways (argmax 116.136 vs noargmax 117.802
+ms/step, 588 queue ops both after a counter fix -- the first runs showed 587 because
+`_argmax_device` read via `_read_back` directly without the `enqueues += 1` that
+`Device.read` applies; every queue op is counted, so the fix re-ran all five runs);
+27B greedy identical 16-token sequence all three runs, noargmax 586.314 vs argmax
+583.914 / repeat 583.310 ms/step (-0.4%/-0.5%, nominal but directionally consistent
+with the 2B pair). Against K5/K6: -30% (833.134 -> 583.310); P5 (>= 5 tok/s) still
+~2.9x away. Spec twin `_argmax_numpy` (+ tie tests) and `test_argmax_live_matches_fallback`:
+14 CPU tests pass, live gate green. Pages
+`docs/benchmarks/2026-11-27-i7-8086k-arc-a770-bonsai25-{2b,27b}-argmax/`; kernel doc K11
+-> have, sampling note updated; design-doc K11 -> landed, timeline week 4 closed.
+
+---
+
+## 2026-11-27 -- ARC-1: K9 qk_norm_rope + K10 attn_decode on the A770 (exact, no win, default off)
+
+Wired the last host reads on the 2.5 path: K9 does per-row RMS with the q/k norm weight, the partial RoPE rotation and the f16 K/V append at [pos] (`vstore_half`, round-to-nearest-even like kcpu.c's `f2h`); K10 runs one GQA head per work-item exactly like kcpu.c (scores from the f16 K cache via `vload_half`, x1/16, max-shift softmax, gated weighted V, plain sequential accumulation, scores recomputed 3x because n is dynamic, private acc with a host-side HD <= 256 guard). The KV cache for every attention layer lives on the device (`[nA, ctx, NKV, HD]` half bits, written before read within a run, no zeroing). `KINDI_INTEL_ATTN=1` opts in; the default stays 0.
+
+Measured: 2B teacher-forced oracle 16/16 token-exact both ways (attn 120.205 vs noattn 118.317 ms/step, -6 queue ops = -1/attn layer); 27B greedy identical 16-token sequence all three runs, noattn 587.683 (reproduces K7's 586.733) vs attn 591.202 / repeat 595.461 ms/step -- nominally +0.6%/+1.3%, inside the per-step noise. The speed gate (strictly faster than K7) missed: saved queue drains ~= added kernel time, so ARC-1 lands as an exact read-free refactor, default off, and attention optimization (fuse K9+K10, online softmax) stays open. Against the K5/K6 baseline the tree still stands at -29% (833.134 -> 587.683). Two spec twins plus `test_attn_live_matches_fallback`: 13 CPU tests pass. Pages `docs/benchmarks/2026-11-27-i7-8086k-arc-a770-bonsai25-{2b,27b}-k9k10/`; kernel doc K9/K10 -> have, Phase C rescoped to optimization; design-doc K8-K10 -> landed, I5 fp16 storage noted. Incidents: 27B `intel-step` (CPU+device co-resident) was never run in this tree and fails in `_allocate` (`clCreateBufferCodes0 0xfffffffa`); 27B exactness rests on identical greedy sequences. Two 400 MB `MemoryError`s hit back-to-back 27B `intel-run`s from transient host pressure; the rerun after cleanup passed.
+
+---
+
 ## Audit fixes (2026-11-24, after the grammar-mask round)
 
 A fresh read-only audit of code, design, docs and harness produced nine findings; four were real and
@@ -1141,6 +1274,15 @@ go.
 | Qwen3.6 16 GB llama.cpp GGUF route (2026-11-18) | this worktree | `freebuff/tandem-cpu-recovery` | `docs/ROADMAP.md`, `AGENTS.md`, `docs/development/AGENTS-HISTORY.md` | done at `680dcdf`. Extended the Qwen3.6 roadmap note with the standard llama.cpp route: Unsloth publishes ordinary `qwen35moe` GGUFs and upstream llama.cpp implements that architecture; the UD-IQ2 files are 10.8-12.3 GB and the UD-IQ3 files 13.2-15.4 GB, with a 16 GiB card budget table after context/KV/overhead; UD-Q3_K_M/XL (16.6/16.8 GB) need partial CPU offload. The note keeps Kindi's missing `qwen35moe` backend gate explicit (Q0 reference plus GDN/full-attention/MoE milestones), names `UD-IQ2_M` as the 16 GB byte-pinned target, and leaves Q4_K_M as an optional quality reference. Published sizes came from the Hugging Face model card/API and llama.cpp's `qwen35moe` implementation; no file was downloaded or run. Checks: docs links **3 passed**, `check_claims.py` 17 gates / 95 numbers, `git diff --check`. |
 | Ternary-MoE census for the Qwen3.6 Apple-only builds (2026-11-18) | this worktree | `freebuff/tandem-cpu-recovery` | `docs/ROADMAP.md`, `AGENTS.md`, `docs/development/AGENTS-HISTORY.md` | done at `9531f9a`. Added a `### Ternary-MoE census (2026-11-18)` table under the small-MoE section with both builds linked, their contents (russellwmy 9.1 GB experts + 2.3 GB rest; manjunathshiva 12.6 GB mixed 3-bit/ternary/4-bit plus its separate 9.4 GB pure-ternary sibling) and why neither counts as a llama.cpp-compatible candidate: custom safetensors/ironbark or TurboQuant-MLX formats rather than a `qwen35moe` GGUF, no tensor inventory, no bit-level dequant/export test here, no upstream llama.cpp loader or NVIDIA path, and no pinned llama.cpp reference/token-exact `kindi verify`. The Qwen3.6 note now links both names to the census; the 9.4 GB sibling is attributed to manjunathshiva, not both cards. Checks: docs links **3 passed**, `check_claims.py` 17 gates / 95 numbers, `git diff --check`. |
 | Audit follow-up: HTTP close, Bridge smoke, path/handoff guards (2026-11-18) | this worktree | `freebuff/tandem-cpu-recovery` | `AGENTS.md`, `kindi/dsv41_server.py`, `tests/test_dsv41_server.py`, `tests/test_no_secrets.py`, `tests/test_ci_config.py`, `.github/workflows/ci.yml`, `bridge/**`, `docs/**`, `tools/**` | done at `0dbff91`. (1) DSV4.1 `_json()` sends `Connection: close` when a body-error path set `close_connection`, and every 413/400 body-error catch sets it; the refused bytes must not be parsed as a reused socket's next request. (2) The forward-slash drive-root gap is closed in 16 current-facing docs/tools and 11 tracked 27B benchmark logs; `tests/test_no_secrets.py` now scans non-test tracked files for `D:/`/`L:/`-style roots, accepts the repository's `T:/kindi` form, and proves the rule is not vacuous. (3) The optional Bridge has a standard-library smoke suite (`bridge/tests`, 8 tests), `Store.add_agent` turns a missing directory into `ValueError` instead of `FileNotFoundError`, the README no longer claims the absent UI/PTY/RPC suite is bundled, and `ci.yml` runs the suite. (4) The CI action-pin guard covers all `.github/workflows/*.yml`; every action was already SHA-pinned. (5) AGENTS.md labels 1204/28 the last recorded full gate, not a run at this HEAD, and keeps the table out of a stale number. Checks: focused pytest **26 passed**, Bridge **8 passed**, `check_claims.py` **17 gates / 95 numbers**, `project_memory --check`, `compileall` and `git diff --check` green. No full-suite rerun, GPU run, larger-than-RAM pack, or main fast-forward while another lease is active. |
+| Arc backend design reconciled + moved to development/ (2026-11-27) | this worktree | `merge/upstream-0.7.0` | `docs/development/ARC-BACKEND-DESIGN-20261126.md` (new), `docs/development/README.md`, `docs/development/AGENTS-HISTORY.md`, `AGENTS.md` | done. Moved the untracked root proposal into `docs/development/` with the canonical K1–K11 numbering (the draft mislabeled the delta rule as K5 and attention as K8 and omitted the K5/K6 gate specs, now added), every file reference tagged `[TRACKED]`/`[UNTRACKED-SCRATCH]`/`[PROPOSED]` (no `intel-step`/`intel-run`/`--device`/arc backend exists; K4b/K5/K6 kernel source is untracked), the K5/K6 claim row corrected to the measured 876.271 → 833.134 ms/step evidence, Linux re-scoped to the M2-integration target only (kernel bring-up runs on this Windows host), and the 2026-11-27 XPU DPAS pilot recorded (device selftest 5/5 at ~1e-7, bench 78.1 GB/s at M=1 vs the 336 GB/s gate). Checks:
+| ROADMAP I1 carries the measured pilot (2026-11-27) | this worktree | `merge/upstream-0.7.0` | `docs/ROADMAP.md`, `docs/development/AGENTS-HISTORY.md`, `AGENTS.md` | done. The I1 status cell now records the 2026-11-27 XPU DPAS pilot with its record pointer (`docs/development/ARC-BACKEND-DESIGN-20261126.md` §0.2): device selftest 5/5 at ~1e-7 (bit order + src1 confirmed, DPAS verified as a mechanism), bench 78.1 GB/s at M=1 N=K=5120 (~14% of peak) vs the >=1.5x-effective gate — G4 follow-ups stay open, vector path stays default. The section intro no longer says no row has been measured. The figures live in the development record, not a benchmark citation, so no new claim was needed. Checks: docs-links + project-memory + handoff **12 passed**; `project_memory --check`, `git diff --check`. |
+
+| K4b/K5/K6 Arc kernels staged: intel-step/intel-run/intel-norm wired (2026-11-27) | this worktree | `merge/upstream-0.7.0` | `kindi/intel_step.py` (new), `kindi/intel_layer.py` (new), `kindi/__main__.py`, `kindi/intel_pack.py`, `kindi/intel_ternary.py`, `tests/test_intel_step.py` (new), `tests/test_intel_pack.py`, `tests/test_intel_ternary.py`, `docs/INTEL-ARC-KERNELS.md` (new), `docs/benchmarks/2026-11-26-i7-8086k-arc-a770-bonsai25-27b-k5k6/` (new), `AGENTS.md`, `docs/development/AGENTS-HISTORY.md` | done. Ported main's staged Arc work verbatim (byte-identical): K1 norm/fold + K2 embed (`intel_layer.py`), the full-decode-step runner with K4b concat, K5 `ssm_gates` and K6 `conv1d_silu` device kernels (`intel_step.py`, `KINDI_INTEL_GATES=0` keeps the host path), the K3 float-GEMV fix (`intel_pack.py`/`intel_ternary.py`: float32 accumulation, non-integer test activations), `intel-step`/`intel-run`/`intel-norm` commands + dispatch, and 7 CPU-oracle tests. Two deviations from main: `eng.close()` guarded by `hasattr` (this branch's `Engine` predates `close()`; cleanup path only) and the benchmark README commands corrected to `--json > file` (`--json` is a flag). Re-measured from the staged code on the A770: 2B teacher-forced oracle 2/2 token-exact both configs (gates dlogit 9.42e-05/6.41e-05, 552 enqueues; fallback 8.56e-05/8.22e-05, 516 enqueues); 27B greedy 867.4 -> 822.0 ms/step (-5.2%, identical 16-token sequence, 1366 -> 1462 enqueues), repeat 846.4 stable. Checks: intel/plan tests **108 passed**, `tests/test_agents_handoff.py` green, `check_claims.py` **49/429**, `git diff --check`. |
+| K7 GDN delta rule on the A770 (device L2 + delta, oracle + A/B) (2026-11-27) | this worktree | `merge/upstream-0.7.0` | `kindi/intel_step.py`, `tests/test_intel_step.py`, `docs/INTEL-ARC-KERNELS.md`, `docs/development/ARC-BACKEND-DESIGN-20261126.md`, `docs/ROADMAP.md`, `docs/benchmarks/2026-11-27-i7-8086k-arc-a770-bonsai25-27b-k7/` (new), `AGENTS.md`, `docs/development/AGENTS-HISTORY.md` | done. `l2norm_heads` (in-place L2, Kahan-compensated float sum) + `gdn_delta` (one work-group per v head, M in a device buffer, `KINDI_INTEL_DELTA=0` keeps the host path) in `GATES_SOURCE`, `Mdev`/`outn` buffers, host path refactored into `_l2norm_rows` + `_delta_rule_numpy` helpers (bit-identical: nodelta 2B dlogit matches the K5/K6 page exactly). Gate passed: 2B oracle 2/2 token-exact (delta dlogit 7.63e-05/6.82e-05 ≤ 2e-4), 27B greedy 802.804 → 586.733 ms/step (−26.9%, identical tokens, 1462 → 1558 enqueues), repeat 588.707 stable. Fixes vs the sketch: HK guard placed after dims, dead concat4 arg-sets removed from `_gdn_device`. Docs: INTEL-ARC-KERNELS K7/K8 → have + §5 measured update, design-doc K7 → landed and K4b–K6 → [TRACKED], ROADMAP I5 premise corrected. Checks: intel/plan tests **110 passed, 1 skipped** (live test needs `KINDI_INTEL_LIVE=1`; 10/10 with it), handoff 4/4, `check_claims.py` **49/429**, `git diff --check`. |
+| Review-audit triage (nemotron 2026-11-27 08:05 report) (2026-11-27) | this worktree | `merge/upstream-0.7.0` | `docs/BONSAI-2-SUPPORT.md`, `docs/ROADMAP.md`, `docs/INTEL-ARC-KERNELS.md` (links repaired via staged pages), `docs/development/ARC-BACKEND-DESIGN-20261126.md`, `docs/TROUBLESHOOTING.md` (new), `README.md`, `docs/benchmarks/2026-11-25-i7-8086k-arc-a770-gemv-overhead/` + 3 sibling pages (staged from main), `AGENTS.md`, `docs/development/AGENTS-HISTORY.md` | done. The audit scoped `a5b0b20` and is stale where it matters: K4b-K7 are staged here (`ddbfa0c`, `5827542`), AGENTS is current, and K7/K8 run on OpenCL (not "after SYCL"); its 61/612 claim counts are main's scope (here 49/429 green). Fixed what's real: (1) K7 JSONs leaked the operator home path in `pack.dir` (main's runs use `~`) -- sanitized all 5 and amended `5827542` before any push, secret gates re-verified; (2) design-doc `S:/`/`T:/`/`C:/` toolchain paths tripped `test_no_secrets` (pre-existing at `ddbfa0c`) -- reworded to env-var form, 9 passed; (3) `test_docs_links` was red since `ddbfa0c` (4 main-side benchmark pages cited but never staged) -- staged the 10 files (79 KB) from main, 3 passed; (4) BONSAI-2-SUPPORT 2.5 GPU cells updated to the K7 runs (greedy identity, still no llama.cpp reference); (5) new `docs/TROUBLESHOOTING.md` (first-failure knobs, all sourced from tree) + README link. Deferred/blocked with evidence: history-baseline t12 row is main-only `5286fef` (cross-branch noise, sync task owns it); `.secrets.baseline` drift is pre-existing 2026-11-22–25 benchmark JSONs, none of this task's files (blanket re-record needs full review); coverage floors list 46 modules with no `intel_*` rows (gate ignores unlisted modules; full re-measure needs the ~250 s suite, explicitly deferred); `v0.7.2-fork` still unpublished (`git ls-remote`: no fork tag, README 404s stay an owner action); PR closes need `gh` (not installed); `bonsai-2.5-support` branch delete is destructive (needs an ask); worktree→main sync, F3/MTP/CP1/Dory stay main-line work. Checks: `test_no_secrets` **9 passed**, docs-links **3 passed**, `check_claims.py` **49/429**, handoff 4/4, `git diff --check`. |
+
+| Dory K-quant reference forward (D1, synthetic) | `<worktree>` | `merge/upstream-0.7.0` | `tools/dory_reference.py`, `tests/test_dory_reference.py`, `docs/DORY.md` | done at `e0bfbdf`. Pure-NumPy transcription of the pinned dory.cpp (loop norms, L2 justnorm, suv-gated MLP, sqk/gate-gated attention, per-channel residual blend, scaled untied head) with exact Q5_K/Q6_K/BF16 dequantization; 14 synthetic tests. Provisional: L2 eps placement, RoPE mode, GGUF name map, no KV cache. Real-file 4/4 k=1 gate pending, tracked in docs/DORY.md (no open file work). |
+| Dory roadmap trim: envelope detail to DORY.md | `<worktree>` | `merge/upstream-0.7.0` | `docs/ROADMAP.md`, `docs/DORY.md`, `docs/development/AGENTS-HISTORY.md`, `AGENTS.md` | done at `93d7253`. ROADMAP Dory status cell (~3KB paragraph) trimmed to three bullets; the operating-envelope, eval/speed, plan-alignment and adaptive-looping detail moved to a new DORY.md section, stated as vendor/community reports: attributed, not gates. Checks: docs-links + project-memory + handoff 12 passed; project_memory --check; git diff --check. |
 
 ## Current-state bullets moved from AGENTS.md (2026-11-18)
 

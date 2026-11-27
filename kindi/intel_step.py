@@ -8,15 +8,30 @@ loop sequences them into a layer.  This probe is that loop.
 What runs where, per layer (2B geometry: 24 layers, every 4th attention, the rest GDN):
 
 - **Device:** K1's `rms_sum` + `fold_sign` (residual add, RMS, signed FWHT), `pack_gemv4` for every
-  ternary matrix (qkv+gate, ssm_out, ffn gate/up/down, q/k/v/o, head), and (K5/K6) the GDN gates
+  ternary matrix (qkv+gate, ssm_out, ffn gate/up/down, q/k/v/o, head), (K5/K6) the GDN gates
   (`ssm_gates`: beta/alpha f32 matvecs plus sigmoid/softplus on the resident folded input) and the
-  depthwise conv + silu (`conv1d_silu`, state on the device).  One enqueue per kernel, one blocking
-  read per GEMV group; the residual stream itself stays on the host (uploads are 2 KB, the `h += y`
-  adds are host numpy), so every enqueue is counted and timed.
-- **Host (numpy, fp32, mirroring `kcpu.c`):** the per-head L2 norms and the delta rule, the
-  gate+permute, FFN `silu(g)*u`, attention norms/RoPE/KV/softmax/gated V, and the argmax.  The GDN
-  `M` state and the K/V cache are host arrays, reset per run; the conv state lives on the device.
-  `KINDI_INTEL_GATES=0` keeps the old host gates/conv path for A/B measurement.
+  depthwise conv + silu (`conv1d_silu`, state on the device), (K7) the per-head L2 norms
+  (`l2norm_heads`, in place on cs) plus the delta rule (`gdn_delta`, M state on the device),
+  and (ARC-1, opt-in via `KINDI_INTEL_ATTN=1`) the attention head prep (`qk_norm_rope`:
+  per-row RMS with the q/k norm weight, partial RoPE, f16 K/V append, KV cache on the
+  device) plus the decode (`attn_decode`: GQA scores from the f16 K cache, max-shift
+  softmax, gated weighted V). The ARC-1 gate (strictly faster than K7 at 27B) missed,
+  so the default stays the K7 path. Finally (K11) the head argmax (`argmax_row`: one
+  256-lane work-group, strict `>` so ties resolve to the first index like np.argmax) --
+  the 993 KiB logits row never comes back, only the token.
+  One enqueue per kernel, one blocking read per GEMV group; the residual stream itself stays on
+  the host (uploads are 2 KB, the `h += y` adds are host numpy), so every enqueue is counted
+  and timed.
+- **Host (numpy, fp32, mirroring `kcpu.c`):** the gate+permute and FFN `silu(g)*u`.
+  The host K/V cache is reset per run but stays unread on the device path; the argmax
+  is host-side only with `KINDI_INTEL_ARGMAX=0` (oracle dlogit comparison needs the row);
+  the conv and M state live on the device.  `KINDI_INTEL_GATES=0` keeps the old host gates/conv
+  path for A/B measurement; `KINDI_INTEL_DELTA=0` keeps the host L2 norms and delta rule (with
+  the host M dict) on top of the device gates path, isolating K7; `KINDI_INTEL_ATTN=1`
+  takes the device attention path (K9/K10, with the device K/V cache) instead of the
+  default host RMS/RoPE/scores/softmax, isolating ARC-1; `KINDI_INTEL_ARGMAX=0` keeps
+  the host argmax over the downloaded logits row (with dlogit comparison) on top of
+  the device path, isolating K11.
 
 The oracle is `kindi.cpu.Engine` decode on the same pack: the Arc token's argmax and logits are compared
 against the CPU's at each of a few positions, with teacher forcing (both sides see the CPU's token), so a
@@ -82,6 +97,129 @@ def _rms_rows(x, w, n):
     ms = np.float32(acc / np.float64(n))
     sc = np.float32(1.0) / np.float32(np.sqrt(ms + np.float32(1e-6)))
     return (((x * sc) * w[:n].astype(np.float32))).astype(np.float32)
+
+
+def _l2norm_rows(cs, NK, HK):
+    """The GDN q/k L2 block: rows [0, 2*NK) of cs scaled to unit L2 norm, v rows untouched.
+
+    Matches kcpu.c: the accumulation is double, cast to float32, then
+    1/max(sqrt, 1e-6f) in float32, with no weight and no division by n. This is not RMS."""
+    cs = np.ascontiguousarray(cs, dtype=np.float32)
+    qk = cs[: 2 * NK * HK].reshape(2 * NK, HK).astype(np.float32)
+    out = np.empty_like(qk)
+    for r in range(2 * NK):
+        xr = qk[r].astype(np.float32)
+        acc = np.sum(xr.astype(np.float64) * xr.astype(np.float64))
+        sc = np.float32(1.0) / np.maximum(np.float32(np.sqrt(np.float32(acc))),
+                                          np.float32(1e-6))
+        out[r] = (xr * sc).astype(np.float32)
+    return out.reshape(-1)
+
+
+def _delta_rule_numpy(qk, v, gb, gg, M, norm_w):
+    """The GDN delta rule per v head, mirroring kcpu.c's loop order in numpy.
+
+    qk holds the L2-normalized [q | k] rows (2*NK, HK), v the raw v rows (NV, HK), M the
+    (NV, HK, HK) state (updated in place, like the C loop). Returns (outn, M): per-head
+    RMS-normalized gout, and the updated state. The device `gdn_delta` kernel mirrors this."""
+    NK = qk.shape[0] // 2
+    NV, HK = v.shape
+    scale = np.float32(1.0 / np.sqrt(HK))
+    gout = np.empty((NV, HK), dtype=np.float32)
+    outn = np.empty((NV, HK), dtype=np.float32)
+    for hh in range(NV):
+        kh = hh % NK
+        ks, qs = qk[NK + kh], qk[kh]
+        e = np.exp(gg[hh]).astype(np.float32)
+        sk = np.sum(M[hh] * e * ks[:, None], axis=0).astype(np.float32)
+        dd = ((v[hh] - sk) * gb[hh]).astype(np.float32)
+        M[hh] = (M[hh] * e + ks[:, None] * dd[None, :]).astype(np.float32)
+        o_h = np.sum(M[hh] * qs[:, None], axis=0).astype(np.float32) * scale
+        gout[hh] = o_h
+        outn[hh] = _rms_rows(o_h, norm_w, HK)
+    return outn, M
+
+
+def _qk_norm_rope_numpy(src, w, cs, sn, HD, rh):
+    """One qk_norm_rope row: RMS with weight, then the partial RoPE rotation.
+
+    The spec twin of the device K9 kernel: Kahan-compensated float mean square (the
+    driver has no fp64), 1/sqrt(mean + 1e-6f) in float32, the row scaled as (x * rcp)
+    * w, and the first 2*rh lanes rotated. `src` is one contiguous GEMV row (the
+    caller slices the q row at its 2*HD stride); the f16 K/V append needs no twin -
+    numpy's float16 cast is the reference. Test-only: the live decode path stays
+    vectorized, because a Python triple loop at 27B scale is unmeasurable."""
+    s = c = np.float32(0.0)
+    for j in range(HD):
+        y = np.float32(src[j] * src[j] - c)
+        t = np.float32(s + y)
+        c = np.float32((t - s) - y)
+        s = t
+    rcp = np.float32(1.0) / np.float32(np.sqrt(np.float32(s / np.float32(HD))
+                                             + np.float32(1e-6)))
+    out = np.empty(HD, dtype=np.float32)
+    for j in range(HD):
+        t = np.float32(np.float32(src[j] * rcp) * w[j])
+        if j < 2 * rh:
+            j0, j1 = j % rh, j % rh + rh
+            a = np.float32(np.float32(src[j0] * rcp) * w[j0])
+            b = np.float32(np.float32(src[j1] * rcp) * w[j1])
+            t = (np.float32(a * cs[j0] - b * sn[j0]) if j < rh
+                 else np.float32(a * sn[j0] + b * cs[j0]))
+        out[j] = t
+    return out
+
+
+def _attn_decode_numpy(q, K, V, gate):
+    """One attn_decode head: scores, max-shift softmax, gated weighted V.
+
+    The spec twin of the device K10 kernel: plain sequential accumulation exactly like
+    kcpu.c (fmax from -1e30, x1/16, expf twice, t-outer V loop), sigmoid gate from the
+    GEMV q output. K and V arrive already as float32 (the h2f step); the f16 storage
+    needs no twin. Test-only, like `_qk_norm_rope_numpy`."""
+    HD = q.shape[0]
+    n = K.shape[0]
+    sc = np.empty(n, dtype=np.float32)
+    for t in range(n):
+        a = np.float32(0.0)
+        for j in range(HD):
+            a = np.float32(a + np.float32(np.float32(K[t, j]) * np.float32(q[j])))
+        sc[t] = np.float32(a * np.float32(0.0625))
+    mx = np.float32(-1e30)
+    for t in range(n):
+        mx = np.maximum(mx, sc[t])
+    ex = np.exp(sc - mx)
+    pr = (ex / np.sum(ex)).astype(np.float32)
+    acc = np.zeros(HD, dtype=np.float32)
+    for t in range(n):
+        pt = pr[t]
+        for j in range(HD):
+            acc[j] = np.float32(acc[j] + np.float32(pt * np.float32(V[t, j])))
+    return (acc * _sigm(gate)).astype(np.float32)
+
+
+def _argmax_numpy(row):
+    """One argmax_row row: strict-> first max wins, like np.argmax and kcpu.c's head loop.
+
+    The spec twin of the device K11 kernel: each lane strides the row keeping its local
+    best with `>`, then lane 0 reduces the locals in lane order -- also with `>`, so a
+    tied maximum resolves to the first index. Assumes finite inputs (logits are)."""
+    best, bi = row[0], 0
+    for i in range(1, len(row)):
+        if row[i] > best:
+            best, bi = row[i], i
+    return int(bi)
+
+
+def _launch_2d_local(lib, queue, kernel, dim0, dim1, loc0, loc1, report, key):
+    """Enqueue a 2-D NDRange with an explicit local size (one work-group per dim0 row)."""
+    global_size = (ctypes.c_size_t * 2)(dim0, dim1)
+    local_size = (ctypes.c_size_t * 2)(loc0, loc1)
+    code = int(lib.clEnqueueNDRangeKernel(queue, kernel, 2, None, global_size, local_size,
+                                          0, None, None))
+    report["returncodes"][key] = _hex(code)
+    if code != CL_SUCCESS:
+        raise ValueError("%s returned %s" % (key, _hex(code)))
 
 
 CONCAT_SOURCE = """
@@ -165,6 +303,202 @@ __kernel void concat4(__global const float *a, __global const float *b,
     if (i < nc) { o[na + nb + i] = c[i]; }
     if (i < nd) { o[na + nb + nc + i] = d[i]; }
 }
+
+/* K7: the GDN delta rule on the device, one work-group per v head.
+///
+/// `l2norm_heads` normalizes the q/k rows of cs in place, exactly like kcpu.c's L2 block:
+/// double accumulation cast to float, 1/max(sqrt, 1e-6), no weight, no division by n. The
+/// driver has no fp64, so the sum is Kahan-compensated float, matching the double sum to
+/// ~1e-12 relative at HK=128. `gdn_delta` then runs the delta rule per head exactly like
+/// kcpu.c: sk = (M*e)^T ks, dd = (v-sk)*gb, M = M*e + ks*dd^T, o = M*qs, gout = o/sqrt(HK),
+/// then the per-head RMS norm with ssm_norm (sequential Kahan accumulation of the 128
+/// squares in lane 0, the only serialization in the token). M persists in the device buffer
+/// across tokens and is re-zeroed by reset(). FP_CONTRACT is off so the mult/add order is
+/// fixed: the per-lane i-loop matches kcpu.c's i-outer order, and the mults associate left. */
+__kernel void l2norm_heads(__global float *cs, uint NK, uint HK) {
+    uint r = get_global_id(0);
+    if (r >= 2u * NK) return;
+    __global float *row = cs + (size_t)r * HK;
+    float sum = 0.0f, c = 0.0f;
+    for (uint e = 0; e < HK; e++) {
+        float y = row[e] * row[e] - c;
+        float t = sum + y;
+        c = (t - sum) - y;
+        sum = t;
+    }
+    float sc = 1.0f / fmax(sqrt(sum), 1e-6f);
+    for (uint e = 0; e < HK; e++) row[e] *= sc;
+}
+
+__kernel void gdn_delta(__global const float *qk, uint qoff,
+                        __global const float *cs, uint voff,
+                        __global const float *gb, __global const float *gg,
+                        __global float *M, uint moff,
+                        __global const float *nw,
+                        __global float *outn,
+                        uint NK, uint NV, uint HK) {
+    uint h = get_group_id(0);
+    uint j = get_local_id(1);
+    uint n = get_local_size(1);
+    __local float ks[128], qs[128], vv[128], dd[128], go[128], red[128];
+    uint kh = h % NK;
+    float e = exp(gg[h]);
+    float gbh = gb[h];
+    ks[j] = qk[qoff + (size_t)(NK + kh) * HK + j];
+    qs[j] = qk[qoff + (size_t)kh * HK + j];
+    vv[j] = cs[voff + (size_t)h * HK + j];
+    barrier(CLK_LOCAL_MEM_FENCE);
+    float sk = 0.0f;
+    for (uint i = 0; i < HK; i++)
+        sk += M[moff + ((size_t)h * HK + i) * HK + j] * e * ks[i];
+    dd[j] = (vv[j] - sk) * gbh;
+    barrier(CLK_LOCAL_MEM_FENCE);
+    float o = 0.0f;
+    for (uint i = 0; i < HK; i++) {
+        float mm = M[moff + ((size_t)h * HK + i) * HK + j] * e + ks[i] * dd[j];
+        M[moff + ((size_t)h * HK + i) * HK + j] = mm;
+        o += mm * qs[i];
+    }
+    go[j] = o * (1.0f / sqrt((float)HK));
+    red[j] = go[j] * go[j];
+    barrier(CLK_LOCAL_MEM_FENCE);
+    if (j == 0) {
+        float acc = 0.0f, cc = 0.0f;
+        for (uint k = 0; k < n; k++) {
+            float y = red[k] - cc;
+            float tt = acc + y;
+            cc = (tt - acc) - y;
+            acc = tt;
+        }
+        red[0] = acc;
+    }
+    barrier(CLK_LOCAL_MEM_FENCE);
+    float sc = 1.0f / sqrt(red[0] / (float)n + 1e-6f);
+    outn[(size_t)h * HK + j] = go[j] * sc * nw[j];
+}
+
+/// `qk_norm_rope` (ARC-1/K9) runs the attention head prep exactly like kcpu.c's attn head
+/// loop: per-row RMS norm with the q/k norm weight, then the partial RoPE rotation of the
+/// first 2*rh lanes, then the f16 K/V append at [pos]. One work-item per q/k row; q rows
+/// read the GEMV output at row*2*HD stride (the normalized-over first half), k rows read
+/// kr. vstore_half stores round-to-nearest-even, matching kcpu.c's f2h and the float16 cast.
+__kernel void qk_norm_rope(__global const float *qn, __global const float *kr,
+                           __global const float *vv,
+                           __global const float *qnw, __global const float *knw,
+                           __global float *qr, __global float *kro,
+                           __global ushort *Kdev, __global ushort *Vdev,
+                           __global const float *cosall, __global const float *sinall,
+                           uint moff, uint pos, uint NH, uint NKV, uint HD, uint rh) {
+    uint r = get_global_id(0);
+    uint is_q = (r < NH) ? 1u : 0u;
+    uint row = is_q ? r : r - NH;
+    if (!is_q && row >= NKV) return;
+    __global const float *src = is_q ? qn + (size_t)row * 2u * HD : kr + (size_t)row * HD;
+    __global const float *w = is_q ? qnw : knw;
+    __global float *dst = is_q ? qr + (size_t)row * HD : kro + (size_t)row * HD;
+    float sum = 0.0f, c = 0.0f;
+    for (uint j = 0; j < HD; j++) {
+        float y = src[j] * src[j] - c;
+        float t = sum + y;
+        c = (t - sum) - y;
+        sum = t;
+    }
+    float rcp = 1.0f / sqrt(sum / (float)HD + 1e-6f);
+    __global const float *cs = cosall + (size_t)pos * rh;
+    __global const float *sn = sinall + (size_t)pos * rh;
+    size_t kvo = moff + ((size_t)pos * NKV + row) * HD;
+    uint r2 = 2u * rh;
+    for (uint j = 0; j < HD; j++) {
+        float v;
+        if (j < r2) {
+            uint j0 = j % rh, j1 = j0 + rh;
+            float a = src[j0] * rcp * w[j0];
+            float b = src[j1] * rcp * w[j1];
+            v = (j < rh) ? (a * cs[j0] - b * sn[j0]) : (a * sn[j0] + b * cs[j0]);
+        } else {
+            v = src[j] * rcp * w[j];
+        }
+        dst[j] = v;
+        if (!is_q) {
+            vstore_half(v, kvo + j, Kdev);
+            vstore_half(vv[(size_t)row * HD + j], kvo + j, Vdev);
+        }
+    }
+}
+
+/// `attn_decode` (ARC-1/K10) runs one GQA head per work-item exactly like kcpu.c's score,
+/// softmax and weighted-V loops: scores from the f16 K cache (vload_half), x1/16, max-shift
+/// softmax, then the V accumulation with the sigmoid gate from the GEMV q output. The head
+/// accumulator is private (HD <= 256, guarded host-side); the score row is recomputed three
+/// times instead of being spilled because n is dynamic. Output lands in h for the fold.
+#define ATTN_HD_MAX 256
+__kernel void attn_decode(__global const float *qr,
+                          __global const ushort *Kdev, __global const ushort *Vdev,
+                          uint moff,
+                          __global const float *qn, __global float *hout,
+                          uint NH, uint G, uint NKV, uint HD, uint n) {
+    uint hh = get_global_id(0);
+    if (hh >= NH) return;
+    uint kv = hh / G;
+    __global const float *q = qr + (size_t)hh * HD;
+    float mx = -1e30f;
+    for (uint t = 0; t < n; t++) {
+        size_t base = moff + ((size_t)t * NKV + kv) * HD;
+        float a = 0.0f;
+        for (uint j = 0; j < HD; j++) a += vload_half(base + j, Kdev) * q[j];
+        float s = a * 0.0625f;
+        mx = fmax(mx, s);
+    }
+    float tot = 0.0f;
+    for (uint t = 0; t < n; t++) {
+        size_t base = moff + ((size_t)t * NKV + kv) * HD;
+        float a = 0.0f;
+        for (uint j = 0; j < HD; j++) a += vload_half(base + j, Kdev) * q[j];
+        tot += exp(a * 0.0625f - mx);
+    }
+    float acc[ATTN_HD_MAX];
+    for (uint j = 0; j < HD; j++) acc[j] = 0.0f;
+    for (uint t = 0; t < n; t++) {
+        size_t kb = moff + ((size_t)t * NKV + kv) * HD;
+        float a = 0.0f;
+        for (uint j = 0; j < HD; j++) a += vload_half(kb + j, Kdev) * q[j];
+        float pt = exp(a * 0.0625f - mx) / tot;
+        size_t vb = moff + ((size_t)t * NKV + kv) * HD;
+        for (uint j = 0; j < HD; j++) acc[j] += pt * vload_half(vb + j, Vdev);
+    }
+    __global const float *gate = qn + (size_t)hh * 2u * HD + HD;
+    for (uint j = 0; j < HD; j++)
+        hout[(size_t)hh * HD + j] = acc[j] / (1.0f + exp(-gate[j]));
+}
+
+/// `argmax_row` (K11) reduces one logits row to its argmax on the device: one work-group
+/// of 256 lanes, each striding the row and keeping its local best with strict `>` (first
+/// max wins, like np.argmax and kcpu.c's head loop), then lane 0 reduces the 256 locals
+/// in lane order. The index lands in out[0]; out[1] carries the value bits for debugging.
+__kernel void argmax_row(__global const float *row, uint n, __global uint *out) {
+    uint lid = get_local_id(0);
+    uint nloc = get_local_size(0);
+    __local float bestv[256];
+    __local uint besti[256];
+    float bv = -3.402823e38f;
+    uint bi = 0u;
+    for (uint i = lid; i < n; i += nloc) {
+        float v = row[i];
+        if (v > bv) { bv = v; bi = i; }
+    }
+    bestv[lid] = bv;
+    besti[lid] = bi;
+    barrier(CLK_LOCAL_MEM_FENCE);
+    if (lid == 0u) {
+        float gv = bestv[0];
+        uint gi = besti[0];
+        for (uint w = 1u; w < nloc; w++) {
+            if (bestv[w] > gv) { gv = bestv[w]; gi = besti[w]; }
+        }
+        out[0] = gi;
+        out[1] = as_uint(gv);
+    }
+}
 """
 
 
@@ -222,6 +556,11 @@ class _Device(object):
         self.gates = self._kernel(gates_program, b"ssm_gates")
         self.conv1d = self._kernel(gates_program, b"conv1d_silu")
         self.concat4 = self._kernel(gates_program, b"concat4")
+        self.l2norm = self._kernel(gates_program, b"l2norm_heads")
+        self.delta = self._kernel(gates_program, b"gdn_delta")
+        self.qkrope = self._kernel(gates_program, b"qk_norm_rope")
+        self.attndec = self._kernel(gates_program, b"attn_decode")
+        self.argmax = self._kernel(gates_program, b"argmax_row")
         self.buffers = []
 
     def _build(self, source, kernel_name):
@@ -286,6 +625,14 @@ class ArcStep(object):
                        "loader": {"available": True}, "ok": False}
         self.pack_dir = pack_dir
         self.use_gates = os.environ.get("KINDI_INTEL_GATES", "1") != "0"
+        self.use_delta = self.use_gates and os.environ.get("KINDI_INTEL_DELTA", "1") != "0"
+        # ARC-1 lands exact but with no measured win (27B 587.7 -> 591.2/595.5 ms/step,
+        # page benchmarks/2026-11-27-i7-8086k-arc-a770-bonsai25-27b-k9k10/), so the K7
+        # path stays the default until an attention kernel measures faster.
+        self.use_attn = os.environ.get("KINDI_INTEL_ATTN", "0") != "0"
+        # K11 removes the final host download (993 KiB of logits at 27B vocab); the physics
+        # says win-or-wash, and the 27B page below either confirms it or flips this to 0.
+        self.use_argmax = os.environ.get("KINDI_INTEL_ARGMAX", "1") != "0"
         manifest = json.load(open(os.path.join(pack_dir, "kindi_pack.json"), encoding="utf-8"))
         self.manifest = manifest
         d = manifest["dimensions"]
@@ -299,15 +646,19 @@ class ArcStep(object):
         self.rope_dim = int(d["rope_dim"])
         self.rope_base = float(d["rope_base"])
         self.CC = 2 * self.NK * self.HK + self.NV * self.HK
+        if self.HK > 128:
+            raise ValueError("K7 gdn_delta stages at most 128 head channels, not %d" % self.HK)
+        if self.HD > 256:
+            raise ValueError("K10 attn_decode stages at most 256 head channels, not %d" % self.HD)
         self.vocab = int(manifest["vocab"])
         self.ctx = ctx
         self.dev = _Device(loader or DEFAULT_LOADER, opener, device, device_name, self.report)
         self._load_pack()
-        self._allocate()
-        self.reset()
         inv = np.float64(self.rope_base) ** (-2.0 * np.arange(self.rh) / self.rope_dim)
         th = np.arange(self.ctx, dtype=np.float64)[:, None] * inv[None, :]
         self.cos, self.sin = np.cos(th).astype(np.float32), np.sin(th).astype(np.float32)
+        self._allocate()
+        self.reset()
 
     # -- pack and device setup --
     def _load_pack(self):
@@ -441,6 +792,8 @@ class ArcStep(object):
                 "cw": dev.buffer(np.ascontiguousarray(
                     self._f32(gp + "ssm_conv1d.weight").reshape(self.CC, 4)), flags,
                     "clCreateBufferConvW%d" % il),
+                "nw": dev.buffer(np.ascontiguousarray(self._f32(gp + "ssm_norm.weight")), flags,
+                                 "clCreateBufferDeltaNw%d" % il),
             }
         assert len(gate_rows) == 1, gate_rows
         self.gate_rows = gate_rows.pop()
@@ -457,6 +810,44 @@ class ArcStep(object):
         self.ggroup = dev.buffer(np.zeros(self.CC + 2 * self.NV + self.gate_rows,
                                           dtype=np.float32),
                                  CL_MEM_WRITE_ONLY, "clCreateBufferGGroup")
+        # K7 state, one slot per layer (attn layers waste theirs): M persists on the device
+        # across tokens, outn carries one layer's delta output to the group read.
+        self._M_zeros = np.zeros(self.NL * self.NV * self.HK * self.HK, dtype=np.float32)
+        self.Mdev = dev.buffer(self._M_zeros, rwcopy, "clCreateBufferMState")
+        self.outn = dev.buffer(np.zeros(self.NV * self.HK, dtype=np.float32),
+                               CL_MEM_WRITE_ONLY, "clCreateBufferOutn")
+        # ARC-1 attention state: qr/kro carry one layer's normed q/k to the scores; Kdev/Vdev
+        # hold the f16 KV cache for every attention layer ([nA, ctx, NKV, HD] half bits),
+        # written by qk_norm_rope at [pos] and read by attn_decode over [0..pos]. The buffers
+        # start unwritten, but every slot is written before it is read within a run (runs
+        # start at pos 0), so no zeroing is needed. cosall/sinall and the per-layer q/k norm
+        # weights are pack constants, uploaded once.
+        self.qr = dev.buffer(np.zeros(self.NH * self.HD, dtype=np.float32),
+                             CL_MEM_WRITE_ONLY, "clCreateBufferQr")
+        self.kro = dev.buffer(np.zeros(self.NKV * self.HD, dtype=np.float32),
+                              CL_MEM_WRITE_ONLY, "clCreateBufferKro")
+        self.kv_cells = len(self.attn_layers) * self.ctx * self.NKV * self.HD
+        self.Kdev = dev.buffer(np.zeros(self.kv_cells, dtype=np.uint16),
+                               CL_MEM_WRITE_ONLY, "clCreateBufferKAttn")
+        self.Vdev = dev.buffer(np.zeros(self.kv_cells, dtype=np.uint16),
+                               CL_MEM_WRITE_ONLY, "clCreateBufferVAttn")
+        roflags = CL_MEM_READ_ONLY | CL_MEM_COPY_HOST_PTR
+        self.cosall = dev.buffer(np.ascontiguousarray(self.cos), roflags,
+                                 "clCreateBufferCosAll")
+        self.sinall = dev.buffer(np.ascontiguousarray(self.sin), roflags,
+                                 "clCreateBufferSinAll")
+        self.qnwk = {}
+        for ail in self.attn_layers:
+            agp = "blk.%d." % ail
+            self.qnwk[ail] = (
+                dev.buffer(np.ascontiguousarray(self._f32(agp + "attn_q_norm.weight")), roflags,
+                           "clCreateBufferQnw%d" % ail),
+                dev.buffer(np.ascontiguousarray(self._f32(agp + "attn_k_norm.weight")), roflags,
+                           "clCreateBufferKnw%d" % ail))
+        # K11 token slot: [index, value bits]. The index comes back as 4 bytes instead of
+        # the 993 KiB logits row at 27B vocab.
+        self.tokbuf = dev.buffer(np.zeros(2, dtype=np.uint32),
+                                 CL_MEM_WRITE_ONLY, "clCreateBufferTok")
 
     def reset(self):
         self.M = {il: np.zeros((self.NV, self.HK, self.HK), dtype=np.float32) for il in range(self.NL)}
@@ -467,6 +858,8 @@ class ArcStep(object):
         # The device conv state persists across tokens like the host dict; reset() re-zeroes it.
         # _conv_zeros is kept alive because the write is non-blocking.
         self.dev.write(self.conv_state, self._conv_zeros, "clEnqueueWriteConvState")
+        # The device M state persists the same way; the host M dict below is the fallback path.
+        self.dev.write(self.Mdev, self._M_zeros, "clEnqueueWriteMState")
 
     # -- device calls --
     def _norm_fold(self, h, w_name):
@@ -636,7 +1029,10 @@ class ArcStep(object):
         D, NV, NK, HK, CC = self.D, self.NV, self.NK, self.HK, self.CC
         p = "blk.%d." % il
         self._norm_fold(h, p + "attn_norm.weight")
-        if self.use_gates:
+        if self.use_gates and self.use_delta:
+            outn_d, zv = self._gdn_delta(il, p, CC, NV, NK, HK)
+            outn = outn_d.reshape(NV, HK)
+        elif self.use_gates:
             cs, gb, gg, zv = self._gdn_gates(il, p, CC, NV)
         else:
             qkv, zv = self._gemv_multi_xn([p + "attn_qkv.weight", p + "attn_gate.weight"])
@@ -656,28 +1052,11 @@ class ArcStep(object):
             cv[CC:2 * CC] = cv[2 * CC:].copy()
             cv[2 * CC:] = nwent
             cs = _silu(o.astype(np.float32))
-        qk = np.empty((2 * NK, HK), dtype=np.float32)
-        for r in range(2 * NK):
-            xr = cs[r * HK:(r + 1) * HK].astype(np.float32)
-            acc = np.sum(xr.astype(np.float64) * xr.astype(np.float64))
-            sc = np.float32(1.0) / np.maximum(np.float32(np.sqrt(np.float32(acc))), np.float32(1e-6))
-            qk[r] = (xr * sc).astype(np.float32)
-        scale = np.float32(1.0 / np.sqrt(HK))
-        gout = np.empty((NV, HK), dtype=np.float32)
-        outn = np.empty((NV, HK), dtype=np.float32)
-        M = self.M[il]
-        for hh in range(NV):
-            kh = hh % NK
-            ks = qk[NK + kh]
-            qs = qk[kh]
-            v = cs[2 * NK * HK + hh * HK: 2 * NK * HK + (hh + 1) * HK]
-            e = np.exp(gg[hh]).astype(np.float32)
-            sk = np.sum(M[hh] * e * ks[:, None], axis=0).astype(np.float32)
-            dd = ((v - sk) * gb[hh]).astype(np.float32)
-            M[hh] = (M[hh] * e + ks[:, None] * dd[None, :]).astype(np.float32)
-            o_h = np.sum(M[hh] * qs[:, None], axis=0).astype(np.float32) * scale
-            gout[hh] = o_h
-            outn[hh] = _rms_rows(o_h, self._f32(p + "ssm_norm.weight"), HK)
+        if not (self.use_gates and self.use_delta):
+            qk = _l2norm_rows(cs, NK, HK).reshape(2 * NK, HK)
+            v = cs[2 * NK * HK:].reshape(NV, HK)
+            outn, _ = _delta_rule_numpy(qk, v, gb, gg, self.M[il],
+                                        self._f32(p + "ssm_norm.weight"))
         rep = NV // NK
         if rep > 1:
             grp = np.arange(NV * HK) // HK
@@ -690,12 +1069,11 @@ class ArcStep(object):
         y = self._gemv(p + "ssm_out.weight")
         return h, y
 
-    def _gdn_gates(self, il, p, CC, NV):
-        # K5 + K6 on the device: gates and conv from the resident GEMV outputs, one group read.
-        # ssm_gates reads the folded input xn (resident since _norm_fold) and the uploaded gate
-        # weights; conv1d_silu reads the qkv GEMV output and the per-layer device conv state,
-        # which it rotates in place. Both outputs ride one concat4 read as [cs|gb|gg|zv]: the
-        # same read count as the old [xn|qkv|gate] read, fewer bytes.
+    def _gdn_device(self, il, p, CC, NV):
+        # K5 + K6 launches, no reads: ssm_gates reads the folded input xn (resident since
+        # _norm_fold) and the uploaded gate weights; conv1d_silu reads the qkv GEMV output
+        # and the per-layer device conv state, which it rotates in place. Returns the GEMV
+        # buffers and the gate row count; the caller adds its own group read.
         dev, lib = self.dev, self.dev.lib
         bufs, rows_list = self._gemv_launch([p + "attn_qkv.weight", p + "attn_gate.weight"])
         gate_rows = rows_list[1]
@@ -718,6 +1096,14 @@ class ArcStep(object):
         _set_arg(lib, dev.conv1d, 5, ctypes.c_uint32(il * 3 * CC))
         _launch(lib, dev.queue, dev.conv1d, CC, 1, self.report, "clEnqueueConv1dSilu")
         dev.enqueues += 1
+        return bufs, rows_list[1]
+
+    def _gdn_gates(self, il, p, CC, NV):
+        # K5 + K6 on the device, one group read as [cs|gb|gg|zv]: the same read count as
+        # the old [xn|qkv|gate] read, fewer bytes.
+        dev, lib = self.dev, self.dev.lib
+        bufs, gate_rows = self._gdn_device(il, p, CC, NV)
+        total = CC + 2 * NV + gate_rows
         _set_arg(lib, dev.concat4, 0, ctypes.c_void_p(int(self.cs)))
         _set_arg(lib, dev.concat4, 1, ctypes.c_void_p(int(self.gb)))
         _set_arg(lib, dev.concat4, 2, ctypes.c_void_p(int(self.gg)))
@@ -727,18 +1113,110 @@ class ArcStep(object):
         _set_arg(lib, dev.concat4, 6, ctypes.c_uint32(NV))
         _set_arg(lib, dev.concat4, 7, ctypes.c_uint32(NV))
         _set_arg(lib, dev.concat4, 8, ctypes.c_uint32(gate_rows))
-        total = CC + 2 * NV + gate_rows
         _launch(lib, dev.queue, dev.concat4, total, 1, self.report, "clEnqueueConcatGates")
         dev.enqueues += 1
         raw = dev.read(self.ggroup, total, "clEnqueueReadGates")
         return (raw[:CC].copy(), raw[CC:CC + NV].copy(),
                 raw[CC + NV:CC + 2 * NV].copy(), raw[CC + 2 * NV:].copy())
 
+    def _gdn_delta(self, il, p, CC, NV, NK, HK):
+        # K7 on the device: l2norm_heads normalizes the q/k rows of cs in place, gdn_delta
+        # runs the delta rule per head into outn, and one concat4 read returns [outn|zv] -
+        # fewer bytes than the [cs|gb|gg|zv] read it replaces (gb/gg stay on the device).
+        dev, lib = self.dev, self.dev.lib
+        bufs, gate_rows = self._gdn_device(il, p, CC, NV)
+        _set_arg(lib, dev.l2norm, 0, ctypes.c_void_p(int(self.cs)))
+        _set_arg(lib, dev.l2norm, 1, ctypes.c_uint32(NK))
+        _set_arg(lib, dev.l2norm, 2, ctypes.c_uint32(HK))
+        _launch(lib, dev.queue, dev.l2norm, 2 * NK, 1, self.report, "clEnqueueL2Norm")
+        dev.enqueues += 1
+        _set_arg(lib, dev.delta, 0, ctypes.c_void_p(int(self.cs)))
+        _set_arg(lib, dev.delta, 1, ctypes.c_uint32(0))
+        _set_arg(lib, dev.delta, 2, ctypes.c_void_p(int(self.cs)))
+        _set_arg(lib, dev.delta, 3, ctypes.c_uint32(2 * NK * HK))
+        _set_arg(lib, dev.delta, 4, ctypes.c_void_p(int(self.gb)))
+        _set_arg(lib, dev.delta, 5, ctypes.c_void_p(int(self.gg)))
+        _set_arg(lib, dev.delta, 6, ctypes.c_void_p(int(self.Mdev)))
+        _set_arg(lib, dev.delta, 7, ctypes.c_uint32(il * NV * HK * HK))
+        _set_arg(lib, dev.delta, 8, ctypes.c_void_p(int(self.gate[il]["nw"])))
+        _set_arg(lib, dev.delta, 9, ctypes.c_void_p(int(self.outn)))
+        _set_arg(lib, dev.delta, 10, ctypes.c_uint32(NK))
+        _set_arg(lib, dev.delta, 11, ctypes.c_uint32(NV))
+        _set_arg(lib, dev.delta, 12, ctypes.c_uint32(HK))
+        _launch_2d_local(lib, dev.queue, dev.delta, NV, HK, 1, HK, self.report,
+                           "clEnqueueGdnDelta")
+        dev.enqueues += 1
+        on, zn = NV * HK, gate_rows
+        _set_arg(lib, dev.concat4, 0, ctypes.c_void_p(int(self.outn)))
+        _set_arg(lib, dev.concat4, 1, ctypes.c_void_p(int(bufs[1])))
+        _set_arg(lib, dev.concat4, 2, ctypes.c_void_p(int(self.sig)))
+        _set_arg(lib, dev.concat4, 3, ctypes.c_void_p(int(self.sig)))
+        _set_arg(lib, dev.concat4, 4, ctypes.c_void_p(int(self.ggroup)))
+        _set_arg(lib, dev.concat4, 5, ctypes.c_uint32(on))
+        _set_arg(lib, dev.concat4, 6, ctypes.c_uint32(zn))
+        _set_arg(lib, dev.concat4, 7, ctypes.c_uint32(0))
+        _set_arg(lib, dev.concat4, 8, ctypes.c_uint32(0))
+        _launch(lib, dev.queue, dev.concat4, on + zn, 1, self.report, "clEnqueueConcatDelta")
+        dev.enqueues += 1
+        raw = dev.read(self.ggroup, on + zn, "clEnqueueReadDelta")
+        return raw[:on].copy(), raw[on:].copy()
+
+    def _attn_device(self, il, p, pos, NH, NKV, HD, rh, G, bufs, h):
+        """ARC-1 on the device: head prep (K9) then decode (K10), no host read until o.
+
+        The GEMV outputs stay resident in ybuf/ybuf2/ybuf3; qk_norm_rope norms them, rotates
+        them and appends f16 K/V at [pos], attn_decode writes the gated head outputs straight
+        into the device h, and the fold + o GEMV run as usual. Returns (h, y) like `_attn`:
+        the residual stream is untouched by attention, so the host h passes through."""
+        dev, lib = self.dev, self.dev.lib
+        ai = self.attn_layers.index(il)
+        moff = ai * self.ctx * self.NKV * self.HD
+        qnw, knw = self.qnwk[il]
+        _set_arg(lib, dev.qkrope, 0, ctypes.c_void_p(int(bufs[0])))
+        _set_arg(lib, dev.qkrope, 1, ctypes.c_void_p(int(bufs[1])))
+        _set_arg(lib, dev.qkrope, 2, ctypes.c_void_p(int(bufs[2])))
+        _set_arg(lib, dev.qkrope, 3, ctypes.c_void_p(int(qnw)))
+        _set_arg(lib, dev.qkrope, 4, ctypes.c_void_p(int(knw)))
+        _set_arg(lib, dev.qkrope, 5, ctypes.c_void_p(int(self.qr)))
+        _set_arg(lib, dev.qkrope, 6, ctypes.c_void_p(int(self.kro)))
+        _set_arg(lib, dev.qkrope, 7, ctypes.c_void_p(int(self.Kdev)))
+        _set_arg(lib, dev.qkrope, 8, ctypes.c_void_p(int(self.Vdev)))
+        _set_arg(lib, dev.qkrope, 9, ctypes.c_void_p(int(self.cosall)))
+        _set_arg(lib, dev.qkrope, 10, ctypes.c_void_p(int(self.sinall)))
+        _set_arg(lib, dev.qkrope, 11, ctypes.c_uint32(moff))
+        _set_arg(lib, dev.qkrope, 12, ctypes.c_uint32(pos))
+        _set_arg(lib, dev.qkrope, 13, ctypes.c_uint32(NH))
+        _set_arg(lib, dev.qkrope, 14, ctypes.c_uint32(NKV))
+        _set_arg(lib, dev.qkrope, 15, ctypes.c_uint32(HD))
+        _set_arg(lib, dev.qkrope, 16, ctypes.c_uint32(rh))
+        _launch(lib, dev.queue, dev.qkrope, NH + NKV, 1, self.report, "clEnqueueQkNormRope")
+        dev.enqueues += 1
+        _set_arg(lib, dev.attndec, 0, ctypes.c_void_p(int(self.qr)))
+        _set_arg(lib, dev.attndec, 1, ctypes.c_void_p(int(self.Kdev)))
+        _set_arg(lib, dev.attndec, 2, ctypes.c_void_p(int(self.Vdev)))
+        _set_arg(lib, dev.attndec, 3, ctypes.c_uint32(moff))
+        _set_arg(lib, dev.attndec, 4, ctypes.c_void_p(int(bufs[0])))
+        _set_arg(lib, dev.attndec, 5, ctypes.c_void_p(int(self.h)))
+        _set_arg(lib, dev.attndec, 6, ctypes.c_uint32(NH))
+        _set_arg(lib, dev.attndec, 7, ctypes.c_uint32(G))
+        _set_arg(lib, dev.attndec, 8, ctypes.c_uint32(NKV))
+        _set_arg(lib, dev.attndec, 9, ctypes.c_uint32(HD))
+        _set_arg(lib, dev.attndec, 10, ctypes.c_uint32(pos + 1))
+        _launch(lib, dev.queue, dev.attndec, NH, 1, self.report, "clEnqueueAttnDecode")
+        dev.enqueues += 1
+        self._fold_in_place(NH * HD)
+        y = self._gemv(p + "attn_output.weight")
+        return h, y
+
     def _attn(self, il, h, pos):
         NH, NKV, HD, rh = self.NH, self.NKV, self.HD, self.rh
         G = NH // NKV
         p = "blk.%d." % il
         self._norm_fold(h, p + "attn_norm.weight")
+        if self.use_attn:
+            bufs, _ = self._gemv_launch([p + "attn_q.weight", p + "attn_k.weight",
+                                         p + "attn_v.weight"])
+            return self._attn_device(il, p, pos, NH, NKV, HD, rh, G, bufs, h)
         qn, kr, vv = self._gemv_multi([p + "attn_q.weight", p + "attn_k.weight",
                                       p + "attn_v.weight"])
         cs_, sn_ = self.cos[pos], self.sin[pos]
@@ -842,8 +1320,29 @@ class ArcStep(object):
         if not head:
             return h
         self._norm_fold(h, "output_norm.weight")
+        if self.use_argmax:
+            bufs, _ = self._gemv_launch([self.head])
+            return self._argmax_device(bufs[0], self.vocab)
         logits = self._gemv(self.head)
         return int(np.argmax(logits)), logits
+
+    def _argmax_device(self, logits_buf, n):
+        """K11 on the device: reduce the resident head row to its argmax, read back 8 bytes.
+
+        Returns (token, None): the full logits row never comes back, so oracle dlogit
+        comparison is skipped on this path and token identity is the gate."""
+        dev, lib = self.dev, self.dev.lib
+        _set_arg(lib, dev.argmax, 0, ctypes.c_void_p(int(logits_buf)))
+        _set_arg(lib, dev.argmax, 1, ctypes.c_uint32(n))
+        _set_arg(lib, dev.argmax, 2, ctypes.c_void_p(int(self.tokbuf)))
+        _launch(lib, dev.queue, dev.argmax, 256, 256, self.report, "clEnqueueArgmax")
+        dev.enqueues += 1
+        raw = _read_back(lib, dev.queue, int(self.tokbuf), 2, self.report,
+                         "clEnqueueReadTok")
+        # Counted like every other queue op (cf. `Device.read`): the 8-byte token read is
+        # still a blocking drain.
+        dev.enqueues += 1
+        return int(np.frombuffer(raw, dtype=np.uint32)[0]), None
 
     def finish(self):
         _finish(self.dev.lib, self.dev.queue, self.report, "clFinish")
@@ -883,16 +1382,23 @@ def run_step(pack_dir, prefix_ids, nsteps, loader=None, opener=None, device=0, d
             got_tok, got_logits = runner.step(tok, pos)
             dt = (time.perf_counter() - t0) * 1e3
             toks.append(ref_tok)
-            diff = np.abs(got_logits - ref_logits)
-            rel = diff / (np.abs(ref_logits) + 1e-6)
+            # The K11 device-argmax path returns no logits (the row never comes back),
+            # so dlogit comparison is skipped there and token identity is the gate.
+            if got_logits is None:
+                max_abs, max_rel = None, None
+            else:
+                diff = np.abs(got_logits - ref_logits)
+                rel = diff / (np.abs(ref_logits) + 1e-6)
+                max_abs, max_rel = float(diff.max()), float(rel.max())
             report["steps"].append({"pos": pos, "tok": tok, "ref_tok": ref_tok, "got_tok": got_tok,
                                      "match": bool(ref_tok == got_tok),
-                                     "max_abs_diff": float(diff.max()),
-                                     "max_rel_diff": float(rel.max()),
+                                     "max_abs_diff": max_abs,
+                                     "max_rel_diff": max_rel,
                                      "ms": round(dt, 3), "enqueues": dev.enqueues})
             dev.enqueues = 0
             pos += 1
-        eng.close()
+        if hasattr(eng, "close"):  # main-line Engine releases its workers; this branch predates close()
+            eng.close()
         report["ok"] = all(s["match"] for s in report["steps"])
         report["ms_per_step"] = round(sum(s["ms"] for s in report["steps"]) / len(report["steps"]), 3)
         report["enqueues_per_step"] = round(sum(s["enqueues"] for s in report["steps"]) / len(report["steps"]), 1)

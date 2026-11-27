@@ -45,9 +45,9 @@ time to the device without moving the logits.
 
 ## Commands
 
-    python -m kindi intel-run --pack ~/.kindi/packs/bonsai-2.5-27b --device-name Arc --prompt "The first sixteen prime numbers are 2, 3, 5," --tokens 16 --json run-gates.json
-    KINDI_INTEL_GATES=0 python -m kindi intel-run --pack ~/.kindi/packs/bonsai-2.5-27b --device-name Arc --prompt "The first sixteen prime numbers are 2, 3, 5," --tokens 16 --json run-fallback.json
-    python -m kindi intel-step --pack ~/.kindi/packs/bonsai-2b --device-name Arc --steps 2 --json step-2b-gates.json
+    python -m kindi intel-run --pack ~/.kindi/packs/bonsai-2.5-27b --device-name Arc --prompt "The first sixteen prime numbers are 2, 3, 5," --tokens 16 --json > run-gates.json
+    KINDI_INTEL_GATES=0 python -m kindi intel-run --pack ~/.kindi/packs/bonsai-2.5-27b --device-name Arc --prompt "The first sixteen prime numbers are 2, 3, 5," --tokens 16 --json > run-fallback.json
+    python -m kindi intel-step --pack ~/.kindi/packs/bonsai-2b --device-name Arc --steps 2 --json > step-2b-gates.json
 
 ## What this is not
 
