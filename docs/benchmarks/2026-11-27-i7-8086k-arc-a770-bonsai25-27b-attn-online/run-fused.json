@@ -20,7 +20,7 @@
   "ntokens": 16,
   "ok": true,
   "pack": {
-    "dir": "C:/Users/ICH/.kindi/packs/bonsai-2.5-27b"
+    "dir": "~/.kindi/packs/bonsai-2.5-27b"
   },
   "platform": "Intel(R) OpenCL Graphics (discrete)",
   "platforms": [

@@ -12,7 +12,7 @@ line of evidence (command + result). A task must be resumable from this file alo
 
 ### Handoff
 
-- **HEAD:** `aa651b0` on `main` (2026-11-27: **third sync, session line merged into `main`, so `main` is the best of both.**
+- **HEAD:** `9992a58` on `main` (2026-11-27: **third sync, session line merged into `main`, so `main` is the best of both.**
   Keeps main's K3 wired step, 27B-on-A770 runs, CPU batch arena + pair-LUT, mmproj tier, Inkling engine, F3 gated plan
   and CPU-MTP work, and adds the session line's Bonsai 2.5 + Arc A770 report refresh (attn-online numbers, MTP baseline + scope).
   Table and HEAD line name the merge's first parent per rule 5a.)
@@ -22,6 +22,8 @@ line of evidence (command + result). A task must be resumable from this file alo
   **2026-11-24:** the llama.cpp proxy backend landed (wildcard; 12 CPU tests, live gate open, no
   arbitrary-GGUF claim) with REQ-0030's native-CPU 2B profile, and `Backend.capabilities` was declared
   instead of `None` (six adapters' mypy `assignment` finding gone, 59 -> 53). Suite: 1,633 / 47 / 0.
+  **2026-11-27: the 3 secret-guard failures are fixed, not caused by the sync merge**
+  (`0f48c87` committed unsanitized `pack.dir` lines; sanitized, history rows re-recorded, 15 passed).
   **2026-11-27: the 27B MTP head's forward runs on the Arc, token-identical.** blk.64 extracts to
   `mtp_blk64.npz` (239.0 MB) and `intel_mtp.Head` runs it over the trunk's own device fold + ternary
   head GEMV; the live gate picks the CPU head's token on a real row. No verify loop: T-token verify
@@ -230,7 +232,7 @@ Git object database, not the index or the files on disk:
 | worktree | branch | HEAD | role |
 |---|---|---|---|
 | `T:/kindi` | `main` | `5922911` | main checkout at this merge; CPU-MTP WIP still uncommitted here; hash names the merge's first parent per rule 5a |
-| `<worktree>` | `merge/upstream-0.7.0` | `aa651b0` | session branch, contained in `main` after this merge; Arc lease stays open there; hash names the merge's first parent per rule 5a |
+| `<worktree>` | `merge/upstream-0.7.0` | `9992a58` | session branch, contained in `main` after this merge; Arc lease stays open there; hash names the merge's first parent per rule 5a |
 
 Read its copy only while that worktree has uncommitted changes; otherwise this file is the source of truth.
 
