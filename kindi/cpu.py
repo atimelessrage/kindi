@@ -39,6 +39,7 @@ DEFAULT_DIMS = {"layers": 24, "width": 2048, "ffn": 6144, "heads": 8, "kv_heads"
                 "rope_base": 1e7, "full_attention_interval": 4}
 HERE = os.path.dirname(os.path.abspath(__file__))
 F32 = np.float32
+_LIB: dict[str, Any] = {}                    # built library path -> loaded DLL; the path carries a source stamp, so a rebuild is a new path and can never return a stale handle
 PF = ctypes.POINTER(ctypes.c_float)
 PU8 = ctypes.POINTER(ctypes.c_uint8)
 PU16 = ctypes.POINTER(ctypes.c_uint16)
@@ -248,12 +249,27 @@ def _cache_key(isa=None):
     return hashlib.sha256("\n".join(parts).encode("utf-8")).hexdigest()[:16]
 
 
+def _src_stamp(src=None):
+    """A stamp of kcpu.c's bytes, so an edited kernel gets a new library name.
+
+    The stamp has to be in the *name*, not just in the cache key: once a DLL is loaded,
+    dlopen/LoadLibrary on the same path returns the already-mapped module, so rebuilding over
+    the same filename and dropping the Python-side entry would still run the old code.
+    """
+    src = src or os.path.join(HERE, "kcpu.c")
+    try:
+        with open(src, "rb") as f:
+            return hashlib.sha256(f.read()).hexdigest()[:12]
+    except OSError:
+        return "0" * 12
+
+
 def _so_path(cache=None, isa=None):
-    """The cache path for one ISA tier; the key covers the tier, compiler and OS."""
+    """The cache path for one ISA tier; the key covers the tier, compiler, OS and the source."""
     cache = cache or os.environ.get("KINDI_CPU_CACHE") or os.path.join(
         os.path.expanduser("~"), ".cache", "kindi")
     ext = "dll" if os.name == "nt" else "so"
-    return os.path.join(cache, "libkcpu-%s.%s" % (_cache_key(isa), ext))
+    return os.path.join(cache, "libkcpu-%s-%s.%s" % (_cache_key(isa), _src_stamp(), ext))
 
 
 def _lib():
@@ -263,8 +279,13 @@ def _lib():
     isa = select_isa()
     so = _so_path(cache, isa)
     if not os.path.exists(so) or os.path.getmtime(so) < os.path.getmtime(src):
+        # A rebuild lands on the stamped path for the current source, so it never overwrites a
+        # loaded DLL. Any content change already renamed the path, so reaching here with an
+        # existing file means the bytes are unchanged and the cached handle below is correct.
         check_features()
         _build(src, so, isa)
+    if _LIB.get(so) is not None:
+        return _LIB[so]
     if os.name == "nt":
         root = _llvm_root(_find_cc())
         if root and os.path.isdir(os.path.join(root, "bin")):
@@ -287,9 +308,42 @@ def _lib():
     lib.kc_layer_ffn_input.restype = ctypes.c_int
     lib.kc_gemv.argtypes = [ctypes.POINTER(Model), ctypes.POINTER(Mat), PF, PF]
     lib.kc_gemv.restype = ctypes.c_int
+    lib.kc_q4gemv.argtypes = [PU8, PF, PF, ctypes.c_int, ctypes.c_int]
+    lib.kc_q4gemv.restype = ctypes.c_int
     lib.kc_head.argtypes = [ctypes.POINTER(Model)]
     lib.kc_head.restype = ctypes.c_int
+    # the batched T-row pass (roadmap CP1) and the GDN state block a drafter rewinds with
+    if hasattr(lib, "kc_step_batch"):
+        lib.kc_step_batch.argtypes = [ctypes.POINTER(Model), ctypes.POINTER(ctypes.c_int), ctypes.c_int,
+                                      ctypes.c_int, ctypes.POINTER(ctypes.c_int)]
+        lib.kc_step_batch.restype = ctypes.c_int
+        lib.kc_batch_rollback.argtypes = [ctypes.POINTER(Model), ctypes.c_int]
+        lib.kc_batch_rollback.restype = ctypes.c_int
+        lib.kc_batch_logits.argtypes = [ctypes.POINTER(Model), ctypes.c_int]
+        lib.kc_batch_logits.restype = ctypes.POINTER(ctypes.c_float)
+        lib.kc_batch_hidden.argtypes = [ctypes.POINTER(Model), ctypes.c_int]
+        lib.kc_batch_hidden.restype = PF
+        lib.kc_batch_vocab.argtypes = [ctypes.POINTER(Model)]
+        lib.kc_batch_vocab.restype = ctypes.c_int
+        lib.kc_state_len.argtypes = [ctypes.POINTER(Model)]
+        lib.kc_state_len.restype = ctypes.c_int
+        lib.kc_state_save.argtypes = [ctypes.POINTER(Model), PF]
+        lib.kc_state_save.restype = ctypes.c_int
+        lib.kc_state_load.argtypes = [ctypes.POINTER(Model), PF]
+        lib.kc_state_load.restype = ctypes.c_int
+        if hasattr(lib, "kc_state_load_len"):      # length-checked restore (newer library)
+            lib.kc_state_load_len.argtypes = [ctypes.POINTER(Model), PF, ctypes.c_int]
+            lib.kc_state_load_len.restype = ctypes.c_int
+        if hasattr(lib, "kc_batch_release"):
+            lib.kc_batch_release.argtypes = []
+            lib.kc_batch_release.restype = ctypes.c_int
+        if hasattr(lib, "kc_batch_reuse_ok"):      # the arena contract, for tests without a pack
+            lib.kc_batch_reuse_ok.argtypes = [ctypes.POINTER(Model), ctypes.c_int]
+            lib.kc_batch_reuse_ok.restype = ctypes.c_int
+            lib.kc_batch_prepare.argtypes = [ctypes.POINTER(Model), ctypes.c_int]
+            lib.kc_batch_prepare.restype = ctypes.c_int
     assert lib.kc_sizeof_model() == ctypes.sizeof(Model) and lib.kc_sizeof_layer() == ctypes.sizeof(Layer)
+    _LIB[so] = lib
     return lib
 
 
@@ -551,23 +605,59 @@ def _configure_threads(threads=None):
 _CODE = np.array([0, 1, 2, 3, 8, 4, 5, 6, 7], dtype=np.uint32)     # t0 + 3 t1 -> pair code (4 = both zero -> 8)
 
 
+def _pair_lut():
+    """One byte (four base-3 trits) -> its two column-pair codes, low byte then high byte.
+
+    Column pairs 2i/2i+1 come from trits 0/1 and 2/3, each mapped through `_CODE`.  This is the same
+    arithmetic the per-trit path did with `% 3` / `// 3` and a uint32 gather - which was 96% of a
+    pack's load time, 340 s on the 2.5 27B - as one 256-entry uint16 lookup per byte.
+    """
+    v = np.arange(256, dtype=np.uint32)
+    t = np.stack([v % 3, v // 3 % 3, v // 9 % 3, v // 27 % 3], axis=1)
+    lo, hi = _CODE[t[:, 0] + 3 * t[:, 1]], _CODE[t[:, 2] + 3 * t[:, 3]]
+    return (lo | (hi << np.uint32(8))).astype(np.uint16)
+
+
+_PAIR_LUT = _pair_lut()
+
+
 def paircodes(codes, R, C, chunk=4096):
     """Pack bytes [C/4][R] (base-3, 4 trits each) -> uint32 [R/8][C/128][64]: word p = the 8 rows' 4-bit codes of
-    columns 2p, 2p+1 (row-block major: one thread's rows are one contiguous stream)."""
+    columns 2p, 2p+1 (row-block major: one thread's rows are one contiguous stream).
+
+    The eight nibbles of a word are assembled as four bytes, so the word is little-endian by
+    construction; that is the only byte order the x86-only C side runs on.
+    """
     G = C // 128
     out = np.empty((R // 8, G, 64), dtype=np.uint32)
     codes = codes.reshape(C // 4, R)
     for r0 in range(0, R, chunk):
         r1 = min(R, r0 + chunk)
-        b = np.asarray(codes[:, r0:r1]).T.astype(np.uint8)                  # [rows][C/4]
-        t = np.stack([b % 3, b // 3 % 3, b // 9 % 3, b // 27 % 3], axis=2).reshape(r1 - r0, G, 64, 2)
-        pc = _CODE[t[..., 0].astype(np.uint32) + 3 * t[..., 1].astype(np.uint32)]      # [rows][G][64]
-        pc = pc.reshape((r1 - r0) // 8, 8, G, 64)
-        word = np.zeros(((r1 - r0) // 8, G, 64), dtype=np.uint32)
-        for l in range(8):
-            word |= pc[:, l] << np.uint32(4 * l)
-        out[r0 // 8:r1 // 8] = word
+        b = np.ascontiguousarray(codes[:, r0:r1].T, dtype=np.uint8)         # [rows][C/4]
+        pairs = _PAIR_LUT[b].view(np.uint8).reshape(r1 - r0, C // 2)        # [rows][C/2] pair codes
+        rows8 = pairs.reshape((r1 - r0) // 8, 8, C // 2)
+        by = rows8[:, 0::2] | (rows8[:, 1::2] << np.uint8(4))               # [rb][4][C/2]: rows 2l, 2l+1
+        out[r0 // 8:r1 // 8] = by.transpose(0, 2, 1).copy().view(np.uint32).reshape(-1, G, 64)
     return out
+
+
+def q4_gemv(W, x, R, C):
+    """y = W x for a Q4_0 matrix outside a Model (R rows of C values, 18 bytes per 32 values).
+
+    The 2.5 -mtp draft head is stored Q4_0 and is not part of the pack, so it cannot use the pack's
+    pair-code Mat: this is the same memory-bound row loop in C instead of a per-token dequantise in Python.
+    """
+    W = np.ascontiguousarray(W, dtype=np.uint8)
+    x = np.ascontiguousarray(x, dtype=F32)
+    R, C = int(R), int(C)
+    if W.size != R * (C // 32) * 18 or C % 32:
+        raise ValueError("kindi: Q4_0 matrix is %d bytes, expected %d for %dx%d" % (W.size, R * (C // 32) * 18, R, C))
+    if x.shape != (C,):
+        raise ValueError("kindi: Q4_0 input has shape %r, expected (%d,)" % (x.shape, C))
+    y = np.empty(R, dtype=F32)
+    if _lib().kc_q4gemv(_p(W, PU8), _p(x), _p(y), R, C):
+        raise ValueError("kindi: the CPU Q4_0 GEMV rejected a %dx%d matrix" % (R, C))
+    return y
 
 
 def _p(a, t: Any = PF) -> Any:
@@ -578,6 +668,7 @@ class Engine(object):
     def __init__(self, pack, ctx=4096, clusters=None, log=print, threads=None, layers=None, embed=True, head=True,
                  head_rows=None):
         t0 = time.time()
+        self.pack = pack
         self.threads = _configure_threads(threads)
         self.lib = _lib()
         self.isa = getattr(self.lib, "kindi_isa", "native")
@@ -740,6 +831,21 @@ class Engine(object):
         for a in self.M + self.conv + self.Kc + self.Vc:
             a.fill(0)
 
+    def close(self):
+        """Free the process-wide batch arena (the ~157 MB SNAP on the 27B); idempotent.
+
+        The arena is shared by every Engine in the process, but freeing it is safe: the next
+        step_batch re-prepares it for whichever model calls it.
+        """
+        if hasattr(self.lib, "kc_batch_release"):
+            self.lib.kc_batch_release()
+
+    def __del__(self):
+        try:
+            self.close()
+        except Exception:
+            pass
+
     def begin(self, tok):
         """Embed one token into self.hidden; the next layer() call starts layer 0."""
         self.lib.kc_embed(ctypes.byref(self.m), int(tok))
@@ -812,6 +918,89 @@ class Engine(object):
             raise OverflowError("position %d is past the context (%d)" % (pos, self.ctx))
         best = int(self.lib.kc_step(ctypes.byref(self.m), int(tok), int(pos), 1))
         return best + self.head_off if self.head_rows is not None else best
+
+    def step_batch(self, toks, pos):
+        """``len(toks)`` rows at consecutive positions in one pass over the weights (roadmap CP1).
+
+        ``toks[t]`` is the token at position ``pos + t``; the result is the greedy token each row
+        predicts, i.e. the token plain decode would produce at ``pos + t + 1``.  The model's state
+        advances through every row, so a verifier that keeps only the first ``keep`` rows calls
+        :meth:`batch_rollback` afterwards.  The rows are token-exact with plain decode: same
+        arithmetic in the same order, only the weight stream is shared.
+        """
+        toks = [int(t) for t in toks]
+        n = len(toks)
+        if n < 2:
+            return [self.step(toks[0], pos)]
+        if not hasattr(self.lib, "kc_step_batch"):
+            raise RuntimeError("kindi: this CPU library has no batched step; rebuild it (roadmap CP1)")
+        if pos < 0 or pos + n > self.ctx:
+            raise OverflowError("positions %d..%d are outside the context (%d)" % (pos, pos + n - 1, self.ctx))
+        buf = (ctypes.c_int * n)(*toks)
+        out = (ctypes.c_int * n)()
+        rc = int(self.lib.kc_step_batch(ctypes.byref(self.m), buf, n, int(pos), out))
+        if rc != n:
+            raise RuntimeError("kindi: batched step refused %d rows at %d (code %d)" % (n, pos, rc))
+        off = self.head_off if self.head_rows is not None else 0
+        return [int(v) + off for v in out]
+
+    def batch_rollback(self, keep):
+        """Undo the batch rows past ``keep`` (GDN state replayed from the stored vectors)."""
+        rc = int(self.lib.kc_batch_rollback(ctypes.byref(self.m), int(keep)))
+        if rc < 0:
+            raise RuntimeError("kindi: batch rollback to %d rows failed (code %d)" % (keep, rc))
+        return rc
+
+    def batch_logits(self, row=0):
+        """A view of row ``row``'s logits from the last batch (for exactness checks)."""
+        n = int(self.lib.kc_batch_vocab(ctypes.byref(self.m)))
+        if n <= 0:
+            raise RuntimeError("kindi: no batch logits; run step_batch first")
+        return np.ctypeslib.as_array(self.lib.kc_batch_logits(ctypes.byref(self.m), int(row)), shape=(n,))
+
+    def batch_hidden(self, row=0):
+        """A view of row ``row``'s residual from the last batch (what get_hidden() would return)."""
+        return np.ctypeslib.as_array(self.lib.kc_batch_hidden(ctypes.byref(self.m), int(row)), shape=(self.D,))
+
+    def state_len(self):
+        """Floats in the GDN state block (what :meth:`save_state` copies)."""
+        n = int(self.lib.kc_state_len(ctypes.byref(self.m)))
+        if n < 0:
+            raise RuntimeError("kindi: the CPU library cannot report its state size")
+        return n
+
+    def save_state(self, into=None):
+        """A copy of the GDN state (conv taps and every SSM matrix), for :meth:`load_state`.
+
+        ``into`` reuses a caller-owned float buffer of exactly :meth:`state_len` floats - a drafter
+        that snapshots every round would otherwise allocate and zero 157 MB per round on the 27B.
+        """
+        if into is None:
+            buf = np.zeros(self.state_len(), dtype=F32)
+        else:
+            buf = into
+            if buf.dtype != F32 or buf.size != self.state_len():
+                raise ValueError("state buffer has %d %s floats, expected %d float32"
+                                 % (buf.size, buf.dtype, self.state_len()))
+            if not buf.flags.c_contiguous:
+                raise ValueError("state buffer must be contiguous")
+        if self.lib.kc_state_save(ctypes.byref(self.m), _p(buf)) != buf.size:
+            raise RuntimeError("kindi: the GDN state copy was short")
+        return buf
+
+    def load_state(self, buf):
+        """Restore a :meth:`save_state` copy.  The K/V cache is not part of it: a pass rewrites every
+        position it reads, so stale K/V past the restored prefix is never read."""
+        x = np.ascontiguousarray(buf, dtype=F32)
+        if x.size != self.state_len():
+            raise ValueError("state has %d floats, expected %d" % (x.size, self.state_len()))
+        if hasattr(self.lib, "kc_state_load_len"):
+            rc = int(self.lib.kc_state_load_len(ctypes.byref(self.m), _p(x), int(x.size)))
+        else:                                   # an older library: Python already checked the size
+            rc = int(self.lib.kc_state_load(ctypes.byref(self.m), _p(x)))
+        if rc != x.size:
+            raise RuntimeError("kindi: the GDN state restore was short")
+        return x.size
 
     def step_layers(self, tok, pos):
         """The per-layer equivalent of step(): embed, every block, then the exact head."""

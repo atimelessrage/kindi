@@ -174,7 +174,7 @@ def describe(pack, ctx, spec, mode="cpu-first", gpu_kind=None,
              assume_vram_gib=None, assume_ram_gib=None, assume_cores=None, reserve_mib=512,
              usage_path=None, moe_cache_mib=None, dcache=None,
              chunk_tokens=None, chunk_lane="copy", rates=None, vram_budget_mib=None,
-             device=None):
+             mmproj_place=None, cpu_follow_up=True, device=None):
     """The placement report as a dict; no weight tensor is read, only indexes and the manifest."""
     normalized = str(device or "auto").strip().lower()
     if normalized not in ("auto", "intel"):
@@ -255,14 +255,51 @@ def describe(pack, ctx, spec, mode="cpu-first", gpu_kind=None,
                   % owner))
     out["owner"] = owner
 
+    # The projector policy decides where the declared vision weights are counted.  `ram` (the
+    # default) keeps them out of the card budget; `vram` adds them to the reserve, so the layer
+    # split below sees the card the projector actually leaves. `kindi mmproj` and `/health` report
+    # the same block, so the placement decision has one implementation.
+    from . import mmproj as _mmproj
+    proj = _mmproj.policy(pack, {"mmproj_place": mmproj_place} if mmproj_place else None)
+    out["projector"] = proj
+    if proj["error"]:
+        lines.append(("projector", "policy refused, so no placement is decided: %s" % proj["error"]))
+    elif not proj["declared"]:
+        lines.append(("projector", "none declared in the pack manifest, so mmproj_place (%s) "
+                      "decides nothing here; `kindi mmproj FILE --record PACK` records one"
+                      % (proj["place"] or "?")))
+    elif proj["place"] == "vram":
+        added = proj["card_bytes"] // 2 ** 20
+        reserve_mib = int(reserve_mib) + added
+        out["projector_reserve_mib"] = added
+        lines.append(("projector", "%.1f MiB counted against the card (%s), so the planner adds it "
+                      "to the reserve: the budget below is %d MiB smaller than with place=ram"
+                      % (proj["card_bytes"] / 1048576.0, proj["place_source"], added)))
+    else:
+        lines.append(("projector", "%.1f MiB in host RAM (%s): %d MiB of card memory stays with the "
+                      "language model and its K/V cache, and the budget below does not count it"
+                      % (proj["bytes"] / 1048576.0, proj["place_source"],
+                         proj["card_saved_bytes"] // 2 ** 20)))
+
     if free_gib is None:
         out["cpu_layers"] = None
         out["fit"] = None
+        out["cpu_only"] = True
         lines.append(("placement", "not decided without a free-VRAM number; the full model needs "
                       "~%.1f GiB of weights + K/V at %d tokens"
                       % (pack_gib, int(ctx))))
-        out["command"] = _command(pack, mode, spec, vram_budget_mib=vram_budget_mib,
-                                  reserve_mib=reserve_mib, intel=intel)
+        if intel:
+            out["command"] = _command(pack, mode, spec, vram_budget_mib=vram_budget_mib,
+                                      reserve_mib=reserve_mib, intel=intel)
+        elif cpu_follow_up:
+            # `bench --tandem ...` exits 1 without a CUDA/ROCm device, so on the host this report
+            # was made on the only runnable follow-up is the CPU engine.
+            lines.append(("cpu engine", "no card here, so the follow-up asks for the CPU engine "
+                          "(`KINDI_DEVICE=cpu`); the dense split needs a CUDA/ROCm device"))
+            out["command"] = _cpu_bench_command(pack, ctx)
+        else:
+            out["command"] = _command(pack, mode, spec, vram_budget_mib=vram_budget_mib,
+                                      reserve_mib=reserve_mib)
         return out
 
     free_bytes = int(free_gib * 2 ** 30)
@@ -373,10 +410,33 @@ def _command(pack, mode, spec, ctx=None, vram_budget_mib=None, reserve_mib=None,
     return _pasteable(argv)
 
 
-def _plain_command(pack, ctx):
+def _plain_command(pack, ctx, cpu_only=False):
     """The no-split follow-up: the ordinary bench command at the planned context."""
-    return _pasteable([sys.executable, "-m", "kindi", "--pack", pack, "--ctx", int(ctx),
+    argv = _pasteable([sys.executable, "-m", "kindi", "--pack", pack, "--ctx", int(ctx),
                        "bench"])
+    return (_cpu_env_prefix() + argv) if cpu_only else argv
+
+
+def _cpu_env_prefix():
+    """`KINDI_DEVICE=cpu` in the host shell's own syntax, for a command printed for this host.
+
+    On a machine with no CUDA/ROCm device the GPU follow-up cannot run (`bench --tandem` exits 1),
+    while the CPU engine is the one that has run the 27B: the printed line has to say so, in the
+    syntax the host actually parses.
+    """
+    return 'set "KINDI_DEVICE=cpu" && ' if _WINDOWS else "KINDI_DEVICE=cpu "
+
+
+def _cpu_bench_command(pack, ctx):
+    """The no-card follow-up: the CPU engine's bench at the planned context."""
+    return _cpu_env_prefix() + _pasteable([sys.executable, "-m", "kindi", "--pack", pack,
+                                           "--ctx", int(ctx), "bench"])
+
+
+def _cpu_verify_command(pack):
+    """The no-card exactness follow-up: the CPU engine's verify on the same pack."""
+    return _cpu_env_prefix() + _pasteable([sys.executable, "-m", "kindi", "--pack", pack,
+                                           "verify"])
 
 
 def portfolio(pack, ctx, spec="auto", gpu_kind=None,
@@ -411,7 +471,7 @@ def portfolio(pack, ctx, spec="auto", gpu_kind=None,
         rep = describe(pack, ctx, row_spec, mode=row_mode, gpu_kind=gpu_kind,
                        assume_vram_gib=assume_vram_gib, assume_ram_gib=assume_ram_gib,
                        assume_cores=assume_cores, reserve_mib=reserve_mib,
-                       vram_budget_mib=vram_budget_mib)
+                       vram_budget_mib=vram_budget_mib, cpu_follow_up=False)
         if row_spec is None:
             command = _plain_command(pack, ctx)
             estimate = rep.get("estimate_full_mib")
@@ -439,9 +499,13 @@ def portfolio(pack, ctx, spec="auto", gpu_kind=None,
         fit = {True: "yes", False: "no", None: "unknown"}.get(row.get("fit"), "unknown")
         lines.append("  %-10s %-10s %-24s %10s  %s" %
                      (row["placement"], row["mode"], layer_text, est, fit))
+    cpu_only = assume_vram_gib is None and _free_vram_gib() is None
     if best is None and any(row.get("fit") is None for row in rows):
         lines.append("recommendation: cannot decide without a free-VRAM number; pass "
                      "--assume-vram-gib or run this on the target card")
+        if cpu_only:
+            lines.append("no card here: the only runnable follow-up is the CPU engine "
+                         "(`KINDI_DEVICE=cpu`); the full-GPU row and both splits need one")
     elif best is None:
         lines.append("recommendation: none of these placements fit the supplied VRAM; reduce "
                      "--ctx or add free memory")
@@ -449,10 +513,12 @@ def portfolio(pack, ctx, spec="auto", gpu_kind=None,
         lines.append("recommendation: full GPU (it fits; a dense split would only add CPU work)")
     else:
         lines.append("recommendation: %s (capacity-first; full GPU does not fit)" % best["placement"])
-    lines.append("measured follow-up: %s" % (best["command"] if best else _plain_command(pack, ctx)))
+    follow = (best["command"] if best
+              else _plain_command(pack, ctx, cpu_only=cpu_only))
+    lines.append("measured follow-up: %s" % follow)
     return {"pack": pack, "model": man.get("model"), "ctx": int(ctx), "rows": rows,
-            "best": best["placement"] if best else None, "lines": lines,
-            "command": best["command"] if best else _plain_command(pack, ctx)}
+            "best": best["placement"] if best else None, "lines": lines, "cpu_only": cpu_only,
+            "command": follow}
 
 
 def _verify_command(pack, mode=None, spec=None, vram_budget_mib=None, reserve_mib=None):
@@ -878,18 +944,20 @@ def run(cfg, a, log=print):
                    chunk_tokens=getattr(a, "moe_chunk", None),
                    chunk_lane=getattr(a, "moe_lane", None) or "copy",
                    reserve_mib=reserve, vram_budget_mib=budget,
-                   rates=rates)
+                   mmproj_place=cfg.get("mmproj_place"), rates=rates)
     for choice, reason in rep["lines"]:
         log("%-11s %s" % (choice + ":", reason))
     log("follow up: %s" % rep["command"])
     if str(device or "auto").strip().lower() == "intel":
         log("verify:    n/a on Arc (no backend: `kindi intel-step` compares device "
             "math against the CPU engine)")
+    elif rep.get("cpu_only"):
+        log("verify:    %s" % _cpu_verify_command(pack))
+    elif rep.get("strategy") == "moe-expert-tiers":
+        log("verify:    %s" % _verify_command(pack))
     else:
-        verify = (_verify_command(pack) if rep.get("strategy") == "moe-expert-tiers"
-                  else _verify_command(pack, med, spec, vram_budget_mib=budget,
-                                       reserve_mib=reserve))
-        log("verify:    %s" % verify)
+        log("verify:    %s" % _verify_command(pack, med, spec, vram_budget_mib=budget,
+                                              reserve_mib=reserve))
     if getattr(a, "json", None):
         from .bench import bench_json
         bench_json(rep, a.json)

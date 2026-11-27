@@ -5,8 +5,9 @@ for what a card can run today; this page is research and projection for the fami
 [README.md](README.md) is the index.
 
 Status: research, planning and the shipped Bonsai 2.5 facts, 2026-11-09; updated 2026-11-25 (section 1a
-carries the file-level facts, the code that now accepts it, the template parity check and the CPU-engine
-run; section 4.2 the publisher sampling sets and `reasoning_effort`). Sections 1a and 4.2 describe what
+carries the file-level facts, the code that now accepts it, the template parity check, the CPU-engine
+run and the `kindi verify --reference` route; section 4.2 the publisher sampling sets and
+`reasoning_effort`). Sections 1a and 4.2 describe what
 the tree does today; the rest is projection. This document does not change engine code and is not a
 support claim for anything marked **No** or **Untested** below.
 
@@ -101,6 +102,31 @@ request over the 6 GB file; evidence and parser in
 | vocabulary / context | 248320 / 262144 | the 27B tokenizer and context, unchanged |
 | chat template | 8952 characters, contains `reasoning_effort` with `xhigh` and `medium` | `chat.template_variant()` selects `bonsai27`, and the `reasoning_effort` plumbing already exists |
 
+The geometry that decides the per-layer work is in the same header. The 2026-11-24 range read
+recorded `full_attention_interval`, `rope.dimension_count`, `rope.freq_base`, the head counts and
+`key_length`; the rest of this table, and the per-layer tensor lists below, were read on 2026-11-25
+from both GGUF files themselves (header parse: 851 tensors in the base file, 866 in the `-mtp` file).
+
+| header field | value | consequence |
+|---|---|---|
+| `qwen35.full_attention_interval` | 4 | 16 full-attention blocks (3, 7, 11, ... 63) and 48 Gated-DeltaNet blocks, counted by tensor presence: 16 blocks carry the 11-tensor attention set, 48 carry `ssm_*` and 14 tensors |
+| `qwen35.rope.dimension_sections` | `[11, 11, 10, 0]` | mRoPE sections; for text the three streams coincide, so the engine's partial RoPE over the first 64 dims is the same rotation |
+| `qwen35.rope.freq_base` / `qwen35.attention.layer_norm_rms_epsilon` | `1e7` / `1e-6` | the engine defaults; no per-model override needed |
+| `qwen35.attention.key_length` / `qwen35.rope.dimension_count` | 256 / 64 | `HD = 256`, `RD = 64`; 24 Q heads and 4 KV heads (16 groups) |
+
+The per-layer tensor list is what a loader keys on, and it was read rather than assumed: a
+full-attention block has 11 tensors (`attn_q.weight`, `attn_k.weight`, `attn_v.weight`,
+`attn_q_norm.weight`, `attn_k_norm.weight`, `attn_output.weight`, `attn_norm.weight`,
+`post_attention_norm.weight`, `ffn_gate.weight`, `ffn_up.weight`, `ffn_down.weight`) and a
+Gated-DeltaNet block has 14 (`attn_qkv.weight`, `attn_gate.weight`, `ssm_a`, `ssm_alpha.weight`,
+`ssm_beta.weight`, `ssm_conv1d.weight`, `ssm_dt.bias`, `ssm_norm.weight`, `ssm_out.weight`,
+`attn_norm.weight`, `post_attention_norm.weight`, `ffn_gate.weight`, `ffn_up.weight`,
+`ffn_down.weight`). The `-mtp` file adds one more block, `blk.64`, with 15 tensors: a full-attention
+block plus the four `nextn` tensors. It is **not** a second copy of the model: it borrows
+`token_embd.weight` and `output.weight`, and its eight matrices are Q4_0 (about 239 MB), not PTQ1_0.
+`docs/MTP.md` carries the head's table; the `-mtp` file is 6,232,818,944 B against the base file's
+5,993,834,848 B.
+
 What Kindi now does with it:
 
 - `kindi use bonsai-2.5-27b` downloads `Ternary-Bonsai-2.5-27B-PTQ1_0.gguf` (5993834848 bytes, SHA-256
@@ -112,6 +138,10 @@ What Kindi now does with it:
 - The registry id is `bonsai2.5-27b`. A 2.5 pack resolves through the Bonsai adapter's
   `model_id_for_manifest` (from `general.name`, or from `source_file` for a file that names itself
   `Hf`), and the release is part of the id so the two releases cannot share a sampling profile.
+- On a host with no card the CLI now points at the engine that actually runs here: `kindi models`
+  lists `bonsai-2.5-27b` and `bonsai-2.5-27b-mtp` as `CPU engine` instead of `GPU only` (the CPU
+  engine is what loaded both files), and `kindi plan` prints `KINDI_DEVICE=cpu` follow-up commands
+  instead of a `--tandem` split, which exits 1 without a CUDA/ROCm device (2026-11-26).
 - `sampling_profile = publisher` now has a 2.5 entry: thinking temperature 1.0 / top-p 0.95 / top-k 20 /
   presence 0.0 (Bonsai 2's card says 1.0 there), non-thinking 0.7 / 0.80 / 20 / 1.5. Everything else in
   the profile is unchanged, and a request's own values still win.
@@ -134,19 +164,35 @@ What was run (2026-11-25, i7-8086K, CPU engine; evidence in
 - The 6 GB GGUF was downloaded and its SHA-256 matched the catalog, then converted to a **7,242 MB in 370 s**
   pack: `packcheck` full passed on 10 files, and the manifest reports `851 tensors`, vocabulary
   `248320`, context `262144`, hadamard block 1024 and the same 8952-character template the header run saw.
-- `KINDI_DEVICE=cpu` loads that pack in **339.9 s** (avx2-fma-f16c, 6 threads, ctx 2048) and generates
+- `KINDI_DEVICE=cpu` loads that pack in **339.9 s** (avx2-fma-f16c, 6 threads, ctx 2048; the pack
+  decoder was 96% of that and got 5.5x faster on 2026-11-26 - measured on the 2B/4B/9B packs, a
+  projection for this one, `docs/benchmarks/2026-11-26-i7-8086k-cpu-pack-load/`) and generates
   greedily at **4.02 tok/s** (best request) and **3.08 tok/s** (worst), over **2 prompts** of
   **16 tokens**; the first reply is on topic, which is what shows the pack is loaded coherently. The
   two processes produced the same ids, and a repeated generation in one process is identical too, so
   CPU decode is reproducible.
 - `kindi verify` on the pack prints `no llama.cpp reference for this model in this version of Kindi`
-  and exits 2.
+  and exits 2, because references are keyed by release and there is none for 2.5 here. The refusal now
+  names the way in: `kindi verify --reference FILE` runs the same matrix against a reference made with
+  llama.cpp for this exact GGUF. The file is what the bundled ones are - a JSON `{"prompts": [{"ids":
+  [...], "expected": [...]}, ...]}` with optional `source` and `prompt` text - and Kindi checks that
+  shape before it loads the engine, sizes the context from the longest row, and prints `reference FILE:
+  user-supplied` so a PASS cannot be mistaken for the bundled matrix's. It cannot invent the numbers:
+  the expected tokens still have to come from llama.cpp's greedy run on the same file.
 - The `-mtp` file was run the same way, from its own conversion: the pack manifest names the same
   64-layer model with the head's block and tensor names under `mtp_head`, and the CPU engine loaded
   and generated from it with the same kinds of replies as the base file (the first answer on topic,
   the arithmetic prompt answering the number) and identical ids on an in-process repeat. This is a
   load-and-generate check, not a second process run and not a drafting result: nothing drafted.
- That is the new, deliberate behaviour: `verify.reference_for` keys the reference file by
+- `kindi verify --reference` was run on the 2.5 pack with a two-prompt reference the pack itself
+  produced (11 and 1,057 prompt tokens, 8 expected each; `bench-logs/make_self_reference.py`). The file
+  was accepted, the engine came up with `ctx 1073` from the 1,057-token row rather than the hard-coded
+  1024, both prompts matched 8 of 8 and the run passed (pack load 340 s, 3.3 tok/s over the run). The
+  expectations are the pack's own greedy output, so this checks the route and the matrix on the real
+  model, not exactness: only a llama.cpp run on this GGUF can settle that, and `--reference` is how its
+  tokens would be scored.
+
+That is the new, deliberate behaviour: `verify.reference_for` keys the reference file by
   release as well as by size, so a 2.5 pack is no longer scored against Bonsai 2's tokens
   (`reference-27b.json`) and reported as a port failure.
 
@@ -155,7 +201,10 @@ What is **not** verified and must not be claimed:
 - No exactness result: there is no llama.cpp reference row for this release here, so nothing above is a
   token-for-token comparison with another engine. The support matrix row `bonsai-2.5-27b` reads
   `load+generate, no reference` for CPU, engine-`not run` for GPU, and `not converted` for PQ2_0/Q2_0.
-  The engine cells stay `not run` (there is no backend), but the Arc probe path runs this pack:
+  The `--reference` route exists and was exercised on the pack with a reference the pack itself
+  produced; no llama.cpp build for this GGUF is on this host, so the flag is checked and the
+  exactness comparison is not. The engine cells stay `not run` (there is no backend), but the
+  Arc probe path runs this pack:
   `kindi intel-run` greedy-decodes it on the A770 over 16 prime-prompt tokens -- K7 (host
   attention) 580.275 ms/step, split device attention 584.330, fused single pass with online
   softmax 580.434 (all identical token sequences; page
@@ -173,14 +222,21 @@ What is **not** verified and must not be claimed:
   `KINDI_SPEC=mtp` still drafts only with the 2B's registered `.npz` head: Kindi's `MTPDraft` is
   written for that head's geometry on the tensor-core plan engine, and the 27B's embedded head is not
   wired to it. The catalog therefore lists the file (so `kindi use`/`kindi models` handle it) without
-  implying a speedup. On the Arc the without-MTP baseline is 588.681 ms/step at HEAD (16 prime
-  tokens, identical sequence); the with-MTP path is scoped but not built: the 15 `blk.64` tensors
-  need converting into an Arc-usable form, plus Arc head-block kernels, a T-token verify loop
-  (the Arc has no multi-row GEMV yet), and an acceptance + ms/step A/B against that baseline.
+  implying a speedup. The 27B head itself runs on the CPU engine for acceptance studies
+  (`docs/MTP.md`, 8.3-13.9% accepted so far), but nothing drafts with it on any backend.
+  On the Arc the without-MTP baseline is 588.681 ms/step at HEAD (16 prime tokens, identical
+  sequence); the with-MTP path is scoped but not built: the 15 `blk.64` tensors need converting
+  into an Arc-usable form, plus Arc head-block kernels, a T-token verify loop (the Arc has no
+  multi-row GEMV yet), and an acceptance + ms/step A/B against that baseline.
 - The `mmproj` vision artifacts are unsupported as before (section 4.1): the 2.5 ships the same separate
   BF16/Q8_0 mmproj files, and an image request against a text pack is answered with 400.
 - The 2.5 `PQ2_0` and `Q2_0` files use the same container types the converter handles, but none was
   downloaded here, so the byte-identical-pack claim stays a 2B result (section 2).
+- **The 2.5 27B now runs on an Arc A770** (2026-11-26). `kindi use bonsai-2.5-27b` built the pack
+  (7242 MB, 851 tensors) and `kindi intel-step`/`kindi intel-run` produce the CPU engine's tokens on
+  one card: 4/4 teacher-forced, max |Δlogit| 2.18e-04, 779.14 ms/step. It is a correctness result,
+  not a speed one, and not support: see `docs/INTEL-ARC.md`'s acceptance matrix and
+  `docs/benchmarks/2026-11-26-i7-8086k-arc-a770-bonsai25-27b/`. The `-mtp` file runs the same way as a base model (4/4 exact, 869.65 ms/step; head recorded, unused): `docs/benchmarks/2026-11-26-i7-8086k-arc-a770-bonsai25-27b-mtp/`.
 
 ## 2. Formats: what to support and in what order
 

@@ -28,8 +28,33 @@ A CPU is supported when all of these hold:
 The current CPU engine covers the **2B, 4B and 9B**, and since 2026-11-24 it also runs the **27B**:
 `KINDI_DEVICE=cpu` loads the 27B pack and `kindi verify` is **4/4 token-exact** on the i7-8086K
 (3.7 tok/s over the run, 340 s load, 31.9 GiB host RAM). That is an exactness row, not a recommendation: the 27B
-is a GPU model and this path is the fallback of a machine without one. Nemotron and Nanbeige are
-separate backends and are not part of this CPU goal.
+is a GPU model and this path is the fallback of a machine without one.
+
+The **Bonsai 2.5 27B** runs on the same path (2026-11-25) and is the one row here without a llama.cpp
+reference: the released `PTQ1_0` file converts and packchecks, the CPU engine loads it in 339.9 s
+and generates greedily at 4.02 tok/s (best of two prompts, 3.08 tok/s worst) at ctx 2,048. `kindi
+verify` refuses it by name instead of scoring it against Bonsai 2's tokens and says how a reference
+is supplied (`--reference FILE`, `docs/BONSAI-2-SUPPORT.md` section 1a). So the row is load and
+generate, not exactness: nothing here is a token-for-token comparison with another engine. On a host
+without a card, `kindi models` lists both 27B releases as `CPU engine (~32 GiB RAM)` and `kindi plan`
+prints CPU follow-up commands rather than the GPU split this engine cannot build (2026-11-26).
+
+**What to expect on a first run:** the 27B pack is 6.75 GB of packed weights, so the load spends
+340-500 s before the first token on the measured host (2026-11-25 figures; the pack decoder got
+5.5x faster on 2026-11-26, see below), host RAM has to hold the pack plus the per-token scratch
+(~32 GiB), and a long-context run is slower per token than the ctx-2,048 numbers above - no 27B CPU
+figure on this page is a long-context figure.
+
+**The load no longer dominates the 27B's first run.** `kindi.cpu.paircodes` decoded each weight byte
+with a per-trit `% 3` / `// 3` path and a uint32 gather, and cProfile put it at 96% of a pack's load.
+It now decodes through one 256-entry table and assembles each word from four bytes: measured on the
+packs that fit here, the same load drops 21.13 -> 3.84 s (2B), 47.15 -> 8.16 s (4B) and 109.97 ->
+19.91 s (9B), 5.5-5.8x, with identical bytes (`tests/test_cpu_paircodes.py`) and the CPU `verify`
+matrix still token-exact on both packs it runs. The 27B's 339.9 s predates this and is a projection
+now, not a measurement - evidence and method in
+[benchmarks/2026-11-26-i7-8086k-cpu-pack-load](benchmarks/2026-11-26-i7-8086k-cpu-pack-load/README.md).
+
+Nemotron and Nanbeige are separate backends and are not part of this CPU goal.
 
 ## Current backend reality
 
@@ -392,6 +417,33 @@ read and generation disagree for 4B, the choice is model-dependent, and calibrat
 startup cost and another source of variance; 10/12 must remain bounded. A user with a measured WSL2
 workload can set `OMP_NUM_THREADS=8`. Raw probe logs are in `bench-logs/thread-sweep-20261110/`
 (untracked).
+
+### Thread-count sweep: 1–12 threads on 2B and 27B (2026-11-26)
+
+Brainstorm C3 closed the low end the 2026-11-10 sweep never measured (it stopped at 6) and
+adds the 27B: one fresh process per setting, `OMP_NUM_THREADS` 1/2/3/4/6/8/12, 2B by full
+`kindi bench --split-at none` (ctx 24576, decode at position 100) and 27B by a lean harness
+(ctx 2048, 256-token feed plus 10 decode steps; a full bench per setting would take hours).
+
+| threads | 2B decode@100 | 27B decode |
+|---|---:|---:|
+| 1 | 10.6 | 0.73 |
+| 2 | 19.3 | 1.49 |
+| 3 | 23.9 | 1.99 |
+| 4 | 29.9 | 2.13 |
+| 6 | 32.5 | 2.46 |
+| 8 | 39.8 | 2.95 |
+| 12 | 29.7 | 2.26 |
+
+Peak at 8 threads on both models: 39.8 tok/s is 1.22x the 6-thread 32.5 tok/s on 2B, and
+2.95 tok/s is 1.20x the 6-thread 2.46 tok/s on 27B. Twelve threads regresses below 6 on
+both (29.7 and 2.26 tok/s: 0.75x and 0.77x of the 8-thread rates). So two SMT pairs help
+on this build while full doubling hurts — the opposite of the 2026-11-10 native finding,
+where 8 lost; the engine has changed since, and this sweep is one run per setting (two for
+2B at 6/8), so 8 stays an explicit `OMP_NUM_THREADS=8` opt-in, not the default, pending a
+median-of-runs re-check. Full tables, prompt-read rates, method and the backlog re-aim:
+[benchmark page](benchmarks/2026-11-26-i7-8086k-cpu-thread-scale/), claim
+`cpu-thread-scale-20261126`.
 
 ## Work packages
 

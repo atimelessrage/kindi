@@ -1,0 +1,99 @@
+{
+ "task": "C7: settle the archived AVX-512 kernels under Intel SDE (no AVX-512 host)",
+ "host": "i7-8086K (AVX2, no AVX-512), native Windows",
+ "sde": {
+  "version": "sde-external-10.13.1-2026-07-28-win",
+  "url": "https://downloadmirror.intel.com/924984/sde-external-10.13.1-2026-07-28-win.tar.xz",
+  "sha256": "74e626ede09b0baa5011fc9e51b58627ea92c3fc0bae5fd7db34b490f335f651",
+  "chip": "-skx (Skylake-Server: AVX512F/CD/BW/DQ/VL + VNNI)"
+ },
+ "source": "archived kernels verbatim from wip snapshot 81cf295:kindi/kcpu.c (renamed only); reference rows8 == current kindi/kcpu.c rows8 with FMA; scalar oracle replays rows8 order with fmaf",
+ "build": "clang 18.1.8, -O3 -mfma -mf16c -ffp-contract=off -fno-vectorize -fno-slp-vectorize; ref -mavx2 (native), avx512 -mavx512f -mavx512vl -DWITH_AVX512 (under SDE)",
+ "harness": "bench-logs/avx512_sde_probe.c (untracked scratch, reproducible procedure in README)",
+ "rng_seed": "0xC7, codes uniform 0..8 (code 8 exercises the both-zero mask), scales/inputs uniform +-2 with exact zeros",
+ "gemv": [
+  {
+   "C": 256,
+   "R": 16,
+   "ref_vs_scalar": "16/16",
+   "first8_exact": 8,
+   "first8_total": 8,
+   "hi_exact": 0,
+   "hi_total": 8,
+   "hi_maxabs": 32.0
+  },
+  {
+   "C": 2048,
+   "R": 16,
+   "ref_vs_scalar": "16/16",
+   "first8_exact": 8,
+   "first8_total": 8,
+   "hi_exact": 0,
+   "hi_total": 8,
+   "hi_maxabs": 116.0
+  },
+  {
+   "C": 5120,
+   "R": 16,
+   "ref_vs_scalar": "16/16",
+   "first8_exact": 8,
+   "first8_total": 8,
+   "hi_exact": 0,
+   "hi_total": 8,
+   "hi_maxabs": 167.0
+  },
+  {
+   "C": 6144,
+   "R": 16,
+   "ref_vs_scalar": "16/16",
+   "first8_exact": 8,
+   "first8_total": 8,
+   "hi_exact": 0,
+   "hi_total": 8,
+   "hi_maxabs": 175.0
+  },
+  {
+   "C": 17408,
+   "R": 16,
+   "ref_vs_scalar": "16/16",
+   "first8_exact": 8,
+   "first8_total": 8,
+   "hi_exact": 0,
+   "hi_total": 8,
+   "hi_maxabs": 355.0
+  }
+ ],
+ "fwht": [
+  {
+   "hb": 128,
+   "exact": 0,
+   "total": 128,
+   "maxabs": 32500.0
+  },
+  {
+   "hb": 256,
+   "exact": 0,
+   "total": 256,
+   "maxabs": 73900.0
+  },
+  {
+   "hb": 512,
+   "exact": 0,
+   "total": 512,
+   "maxabs": 98100.0
+  },
+  {
+   "hb": 1024,
+   "exact": 0,
+   "total": 1024,
+   "maxabs": 80900.0
+  },
+  {
+   "hb": 2048,
+   "exact": 0,
+   "total": 2048,
+   "maxabs": 122000.0
+  }
+ ],
+ "verdict": "both archived kernels are wrong as archived and stay out of the tree; first-8-lane exactness shows the rows16 arithmetic port is sound, only its blocking is broken"
+}

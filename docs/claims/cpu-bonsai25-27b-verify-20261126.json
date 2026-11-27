@@ -1,0 +1,86 @@
+{
+ "gate": "cpu-bonsai25-27b-verify-20261126",
+ "title": "Bonsai 2.5 27B verify on the CPU engine against the fork reference: ALL PASS",
+ "measured": "2026-11-26",
+ "commit": "e97e360",
+ "command": "KINDI_DEVICE=cpu python -m kindi verify on the bonsai-2.5-27b pack, with kindi/reference-2.5-27b.json (PrismML fork prism-b12178-03ec600, temperature 0)",
+ "notes": "The run that closed F2: the 2026-11-25 CPU page recorded exit 2 for lack of a reference. Per-prompt denominators (40/3/40/40) are the reference expected lengths; the needles pin the reference content behind each ratio (the full 3-id array, 4-id prefixes elsewhere), and the page pins the run outcome.",
+ "evidence": [
+  "docs/benchmarks/2026-11-26-i7-8086k-cpu-bonsai25-27b-verify/README.md",
+  "kindi/reference-2.5-27b.json"
+ ],
+ "numbers": [
+  {
+   "id": "verify-all-pass",
+   "display": "ALL PASS",
+   "quoted_in": [
+    "docs/benchmarks/2026-11-26-i7-8086k-cpu-bonsai25-27b-verify/README.md"
+   ],
+   "check": {
+    "kind": "text",
+    "file": "docs/benchmarks/2026-11-26-i7-8086k-cpu-bonsai25-27b-verify/README.md",
+    "needle": "ALL PASS 4/4"
+   }
+  },
+  {
+   "id": "prompt1-40-40",
+   "display": "40/40",
+   "quoted_in": [
+    "docs/benchmarks/2026-11-26-i7-8086k-cpu-bonsai25-27b-verify/README.md"
+   ],
+   "check": {
+    "kind": "text",
+    "file": "kindi/reference-2.5-27b.json",
+    "needle": "\"expected\": [ 314, 12870, 60845, 69377"
+   }
+  },
+  {
+   "id": "prompt2-3-3",
+   "display": "3/3",
+   "quoted_in": [
+    "docs/benchmarks/2026-11-26-i7-8086k-cpu-bonsai25-27b-verify/README.md"
+   ],
+   "check": {
+    "kind": "text",
+    "file": "kindi/reference-2.5-27b.json",
+    "needle": "\"expected\": [ 11751, 13, 248046 ]"
+   }
+  },
+  {
+   "id": "prompt3-40-40",
+   "display": "40/40",
+   "quoted_in": [
+    "docs/benchmarks/2026-11-26-i7-8086k-cpu-bonsai25-27b-verify/README.md"
+   ],
+   "check": {
+    "kind": "text",
+    "file": "kindi/reference-2.5-27b.json",
+    "needle": "\"expected\": [ 279, 42900, 7035, 369"
+   }
+  },
+  {
+   "id": "prompt4-40-40",
+   "display": "40/40",
+   "quoted_in": [
+    "docs/benchmarks/2026-11-26-i7-8086k-cpu-bonsai25-27b-verify/README.md"
+   ],
+   "check": {
+    "kind": "text",
+    "file": "kindi/reference-2.5-27b.json",
+    "needle": "\"expected\": [ 198, 262, 264, 25"
+   }
+  },
+  {
+   "id": "reference-source",
+   "display": "prism-b12178-03ec600",
+   "quoted_in": [
+    "docs/benchmarks/2026-11-26-i7-8086k-cpu-bonsai25-27b-verify/README.md"
+   ],
+   "check": {
+    "kind": "text",
+    "file": "kindi/reference-2.5-27b.json",
+    "needle": "prism-b12178-03ec600"
+   }
+  }
+ ]
+}

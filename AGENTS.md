@@ -12,7 +12,10 @@ line of evidence (command + result). A task must be resumable from this file alo
 
 ### Handoff
 
-- **HEAD:** `d9cda90` on `merge/upstream-0.7.0` (2026-11-26: **the fork-vs-upstream report is now `UPSTREAM-COMPARISON.md`**, renamed from `CURRENT-VS-KINDI-0.7.md` so it sits beside the README, and re-pinned at `067be84` against official `v0.7.2` (`22af8d4`): 3 commits behind by history and 0 by content, 813 ahead, 1,097 files (+159,595/-2,327), 1,227 tracked files against 235, one upstream path absent by name (`kindi/apierr.py`, folded into `kindi/api/errors.py`) and one renamed (`test_inkling2_engine.py` -> `tools/verify_inkling2.py`); the headline counts are `git` claims (`v072b-*`, `v071b-*` in `docs/claims/upstream-delta.json`) and the README is the official 0.7.2 text with a fork section on top that links to the report. Before that: **Dory1.0-4B intake landed.** `kindi/dory.py` recognizes `general.architecture = dory`, checks every recurrence key against the rules the pinned reference enforces (llama.cpp PR 30306, `src/models/dory.cpp` at `1c3cdd2`), and plans the virtual order - physical block, phase, loop pass, sublayer kind and RoPE base - for k=1..4 (`plan`), with the KV envelope per cache mode and context (`kv_envelope`). `kindi loop-info FILE.gguf --loops K` prints that plan and `kindi convert` now refuses a Dory file with the family and the reason instead of "expected a qwen35". `tests/test_dory.py` is 36 passed / 1 skipped, or 37 with `KINDI_DORY_GGUF` set to the released Q5_K_M file, which it validates. The file's own metadata re-derives the DORY.md envelope (k=2 per-loop 14.16 GiB at 256K, last-loop 9.11 GiB). Docs: `docs/DORY.md` (pinned reference semantics answering open questions 1-3, plus D1 progress), ROADMAP's three-family looped paragraph and the Dory row, REQ-0031's third family. **Still open: the K-quant reference forward and 4/4 k=1 exactness - there is no Dory engine.** Before that: 2026-11-25: `main` re-checked as the branch of record - `CURRENT-VS-KINDI-0.7.md` measures the fork against the newest release, v0.7.2 (`22af8d4`): 3 commits behind by history and 0 by content, 807 ahead, 1,094 files (+158,609/-2,325), 1,224 tracked files against 235; the two upstream paths with no counterpart are named (`kindi/apierr.py`, superseded by `kindi/api/errors.py`, and the root `test_inkling2_engine.py` harness, which needs an Inkling pack this host does not have). A branch-state section records the audit: `main` = `merge/upstream-0.7.0` = this worktree at one clean commit, `myfork/main` fully contained, and every `pr/*`/`wip/*` branch either an open PR's own delta or work already here by content (backend adapters, dense tandem, plan placements) - so nothing on a local branch is missing from `main` except the open PRs' diffs. Before that: the round-4 audit triage - a forward-slash drive root with a space is caught now, the three tandem-cache scripts take `--clang`/`--llvm` or `KINDI_CC`/`KINDI_LLVM`, `kindi backends` prints a `limits=` column, three Intel help strings say "no backend", and the Bonsai 2.5 download advice is explicit; the cold reader's close was already wired (finding stale), Ruff debt 207 -> 189; before that the Arc pack probe (`kindi intel-pack`): 7.14 GB -> 49.9 ms -> 20.0 tok/s at 143 GB/s on the A770, the same for the plain and `-mtp` pack, no Intel converter needed, eight gate-only rows; before that the sampling page as a settings-and-engine check, the 2.5 publisher sampling sets, and the `-mtp` intake (head recorded, not drafted); 0.7.2 port (LoRA adapters, one OpenAI error body); 0.7.0 merge `35e4697`; Arc GEMV rows4 (1.357x); the constrained mask's accepted-character skip (+41.37x); llama.cpp proxy stays engine-gateway only; the 2.5 27B CPU run (4/4 token-exact) and `chat._tojson` parity 26 of 26; GPU cells still `not run`, no exactness claimed; guarded by `tests/test_agents_handoff.py`).
+- **HEAD:** `46cfd07` on `merge/upstream-0.7.0` (2026-11-27: **third sync, `main` (`15bf780`) merged into the session line so it holds the best of both.**
+  Keeps main's K3 wired step, 27B-on-A770 runs, CPU batch arena + pair-LUT, mmproj tier, Inkling engine, F3 gated plan
+  and CPU-MTP work, and adds the session line's Bonsai 2.5 + Arc A770 report refresh (attn-online numbers, MTP baseline + scope).
+  Table names the merge parents per rule 5a; the displaced handoff paragraphs moved verbatim to AGENTS-HISTORY.md.)
   **2026-11-24:** the llama.cpp proxy backend landed (wildcard; 12 CPU tests, live gate open, no
   arbitrary-GGUF claim) with REQ-0030's native-CPU 2B profile, and `Backend.capabilities` was declared
   instead of `None` (six adapters' mypy `assignment` finding gone, 59 -> 53). Suite: 1,633 / 47 / 0.
@@ -35,21 +38,6 @@ line of evidence (command + result). A task must be resumable from this file alo
   check, hook-on/off mask parity, and a warm-table sweep guard that fails on the memo commit. Run page
   `docs/benchmarks/2026-11-25-i7-8086k-cpu-key-chars/`, claim `req0030-key-chars-20261125.json`; the
   memo page stays retracted. (2026-11-24's mask/pick -8.4% stands; no GPU run; suite below.)
-  **2026-11-24:** the 27B verifies on the CPU engine, and the "missing" compiler was installed.**
-  `KINDI_DEVICE=cpu kindi verify` on the 27B pack is **4/4 token-exact** (40/40 per prompt) at 3.7 tok/s after a 340 s load;
-  packcheck full (10 files, 18.4 s) and a structural audit (851 tensors, byte ranges tiling every file, reference ids in range)
-  passed first, and `kindi plan` ran on it (8 GiB assumed: no split, 7,266 MiB at ctx 8192; the default max context plans 2 GDN CPU layers). Because
-  the blocker was detection, not hardware: clang+LLVM 18.1.8 sits under Program Files while `clang` is not on PATH, so `_find_cc` resolves `KINDI_CC`, then
-  PATH, then a standard LLVM install (newest first); the cache key names the compiler that will run, and `kindi caps` asks the same
-  resolver. That unblocked REQ-0028 A4's live half (`kindi selftest`, 2B CPU: `dialects agree`, exit 0) and the
-  `test_cpu_build.py` compile-and-load checks; `kindi plan` names the resolved pack and `kindi models` drops "too large" for
-  the 2B/4B/9B without a card. GPU rows still need a card; `MANUAL-HELP-NEEDED.md` is the only manual-help tracker and §3c holds the open repo gate.
-  **2026-11-24:** `POST /v1/messages` answers Anthropic's dialect on the same `run_generate` path, `kindi selftest`
-  drives it in process and with `--url`, and the mask cache is a bounded 64 MiB LRU; the `v0.7.1-fork` release is
-  **still unpublished**, so README's one-liners 404 until the owner runs `docs/RELEASE-CHECKLIST.md`. The rest of that
-  note and the v0.7.1/v0.7.0 merge detail are in
-  [docs/development/AGENTS-HISTORY.md](docs/development/AGENTS-HISTORY.md).
-
 ### Python quality ratchet
 
 Audit F9's Python quality ratchet is `tools/check_python_quality.py`: Ruff 0.16.0 (`F`, `E9`, `B`, `I`)
@@ -234,8 +222,8 @@ Git object database, not the index or the files on disk:
 
 | worktree | branch | HEAD | role |
 |---|---|---|---|
-| `T:/kindi` | `main` | `15bf780` | main checkout; clean; it holds the fork-PR line (the branch cleanup) and has diverged from this branch since v0.7.1 - 862 commits it lacks, 124 it has; a sync between the two lines is its own task |
-| `<worktree>` | `merge/upstream-0.7.0` | `d9cda90` | this session; 2026-11-26 the upstream report renamed to `UPSTREAM-COMPARISON.md`, re-pinned at `067be84` against v0.7.2 (3 behind by history, 813 ahead, 1,097 files, 1,227 tracked vs 235, counts registered as claims) and the README rebuilt as official 0.7.2 plus a fork section that links to it; before that 2026-11-25 the branch-of-record check (v0.7.2 comparison, branch audit) and before that the round-4 audit triage (secret-rule width, toolchain flags, backend limits column) and before that the Arc pack probe (real 2.5 27B shapes, no converter needed) and its gate-only roadmap rows; before that the 2.5 publisher sampling sets and low->xhigh, checked on both 2.5 27B packs (settings only: the host was busy, so no rate is quoted); before that the -mtp intake, the official 0.7.2 port (LoRA, one error body) and 0.7.2-fork, before that Arc A770 GEMV rows4 +1.357x (dispatch floor 0.0410 ms), exact accepted-character skip +41.37x median miss (class memo withdrawn), before that proxy serving boundary decided, before that Bonsai 2.5 27B CPU run + template parity, the v0.7.1 merge, grammar-mask edges, Anthropic endpoint + A4 dialects, Arc SYCL smoke + Arc GEMM, llama.cpp proxy backend, constrained mask/pick -8.4% structured token, REQ-0030 CPU profile, bench --spec, 27B CPU verify + compiler detection; 2026-11-26 A1 intel-caps (capability probe, 6 CPU-only tests, live A770 pass); A3 intel-tier (cold-tier gate probe, 5 CPU-only tests, first live run NO-GO vs warm page cache); A4 device identity (UUID+PCI recorded strictly, both KHR extensions stubs on this driver, identity is name-memory triple, caps evidence page re-run); ROADMAP hypotheses + I5 carry the fp16/subgroup kernel-test prerequisite, row 5 records the A3 re-check NO-GO; A6 plan --device intel (Arc capacity estimate against caps-probed memory, plan --ctx shadowing fix, 9 CPU-only tests, live 27B run) |
+| `T:/kindi` | `main` | `46cfd07` | main checkout (fast-forwarded to this merge); CPU-MTP WIP still uncommitted in that worktree; hash names the merge's first parent per rule 5a |
+| `<worktree>` | `merge/upstream-0.7.0` | `46cfd07` | this session; third sync merges `main` here (report refresh + main's latest); table names the merge's first parent per rule 5a |
 
 Read its copy only while that worktree has uncommitted changes; otherwise this file is the source of truth.
 
@@ -301,7 +289,9 @@ merging either would import superseded or corrupt code:
   extracted and no new test was added.
 
 There is no TODO/FIXME or unfinished code path in `kindi/` or `tools/`; the open work is the
-owner/hardware-bound gate list above.
+owner/hardware-bound gate list above. **2026-11-26 recheck:** `bonsai-2.5-support` (`72538e3`) is not
+contained in `main` (4 ahead by merge-base, still carrying `kindi/lora.py`/`kindi.cu`/server work on a
+0.7.2 fork point) - delete as superseded or move to `pr/*`; it is not a merge source.
 
 #### Verified again and finished where possible (2026-11-17, second pass)
 
@@ -331,7 +321,8 @@ is what makes it trip.
 
 | task | worktree | branch | shared files | state |
 |---|---|---|---|---|
-| Bonsai 2.5 27B on Arc with/without MTP | `<worktree>` | `merge/upstream-0.7.0` | `kindi/intel_step.py`, `docs/MTP.md`, `docs/benchmarks/` | open: without-MTP baseline at HEAD 588.681 ms/step (16/16 prime tokens, exit 0); with-MTP scoped: blk.64 (15 tensors, nextn-style) left out of pack, source -mtp GGUF present, CUDA MTPDraft is 2B-geometry/cup y-only, Arc has no T-row GEMV -- needs head conversion + Arc head kernels + T-verify loop + acceptance/speed gate |
+| 2.5 MTP head acceptance (2026-11-25) | `T:/kindi` | `main` (`1009bfd`) | `docs/MTP.md`, `docs/ROADMAP.md`, `CHANGELOG.md` | **merged into `main`, unproven.** `kindi/mtp_cpu.py` normed hidden + `seed()`, `tools/mtp_cpu_probe.py`, one plumbing test; acceptance 8.3% -> 13.9% vs the 2B drafter's 30.6%, so no speedup claim, and CP1 builds against the 2B. Next measurement: seed the whole prompt and dump `u`/`out` per row, then re-run the probe. Evidence: tracked at `docs/benchmarks/2026-11-25-i7-8086k-27b-cpu-mtp-variants/` (claim `mtp-cpu-variants-20261125`), sanitized from `bench-logs/probe*.log`/`probe-out*.jsonl`; `docs/MTP.md` has the ladder. |
+| Bonsai 2.5 27B on Arc with/without MTP | `<worktree>` | `merge/upstream-0.7.0` | `kindi/intel_step.py`, `docs/MTP.md`, `docs/benchmarks/` | open: without-MTP baseline at HEAD 588.681 ms/step (16/16 prime tokens, exit 0); with-MTP scoped: blk.64 (15 tensors, nextn-style) left out of pack, source -mtp GGUF present, CUDA MTPDraft is 2B-geometry/cupy-only, Arc has no T-row GEMV -- needs head conversion + Arc head kernels + T-verify loop + acceptance/speed gate |
 
 ## Layout
 

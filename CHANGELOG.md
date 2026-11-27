@@ -1,5 +1,173 @@
 # Changelog
 
+## Bonsai 2.5's CPU load is 5.5x faster (2026-11-26)
+
+- **The pack decoder was the whole load.** The 2.5 27B's only working path here is the CPU engine, and
+  its first cost was 339.9 s before the first token. `cProfile` put 96% of that in one function:
+  `kindi.cpu.paircodes`, which turned each pack's base-3 weight byte into the uint32 words the C engine
+  reads by deriving four trits with `% 3` / `// 3` and gathering a uint32 code per column pair. It now
+  decodes the whole byte through one 256-entry `uint16` table (`_PAIR_LUT`) and assembles each word
+  from four bytes - a gather, one shift-or and one byte transpose per matrix.
+- **Measured, and the bytes did not move.** Same host, same files, same process, each pack loaded once
+  with the frozen per-trit decoder and once with the shipping one: 21.13 -> 3.84 s (2B, 5.50x),
+  47.15 -> 8.16 s (4B, 5.78x), 109.97 -> 19.91 s (9B, 5.52x), 296-366 MB/s of pack. The 27B's 339.9 s
+  is a projection from those three (its pack is not on this host) and is not claimed as a measurement.
+- **Proof the weights are identical.** `tests/test_cpu_paircodes.py` compares the new decoder with a
+  frozen copy of the old one over the real code range and all 256 byte values, six matrix shapes, both
+  chunk paths and a memmap slice; `KINDI_DEVICE=cpu python -m kindi verify` is still ALL PASS,
+  token-exact with llama.cpp, on both the 2B and the 9B pack.
+- Evidence `docs/benchmarks/2026-11-26-i7-8086k-cpu-pack-load/` (`loads.json` + method), tool
+  `tools/cpu_pack_load_check.py`, and `docs/CPU-SUPPORT.md` / `docs/BONSAI-2-SUPPORT.md` now say which
+  load figures are measured and which is projected.
+
+## The 2.5 27B's CPU path stops pointing at a card (2026-11-26)
+
+- **`kindi plan` prints follow-ups that run on the host that printed them.** On a machine with no
+  CUDA/ROCm device, `kindi plan` ended with `bench --tandem cpu-first ...` and the same `verify`
+  line, both of which exit 1 there ("tandem needs a CUDA/ROCm GPU") - the exact path a 2.5 27B user
+  without a card takes. The report now says the split needs a device and prints the CPU engine's own
+  `bench`/`verify` commands with `KINDI_DEVICE=cpu` in the host shell's syntax (`set "KINDI_DEVICE=cpu" &&` on
+  cmd.exe, the bare prefix elsewhere); `--portfolio` gets the same recommendation line while its
+  hypothetical placement rows stay as written.
+- **`kindi models` stops calling a CPU-run model `GPU only`.** `bonsai-27b`, `bonsai-2.5-27b` and
+  `bonsai-2.5-27b-mtp` now carry the catalog's `cpu` flag, so a cardless host lists them as `CPU
+  engine` - the engine that ran them (`docs/CPU-SUPPORT.md`, `docs/BONSAI-2-SUPPORT.md` section 1a)
+  - instead of the one it does not have.
+- `docs/CPU-SUPPORT.md` names the 2.5 27B row (load 339.9 s, 4.02 tok/s best of two prompts,
+  `verify` refusing for lack of a reference) and `docs/CONFIGURATION.md`'s `KINDI_DEVICE` row no
+  longer implies the CPU engine stops at the 9B. Tests: `tests/test_plan.py` (three CPU follow-up
+  cases, including the real parser), `tests/test_catalog_scheduling.py`.
+
+## The CPU batched verify pass: exact, and a measured no-go (2026-11-26)
+
+- **The pass is plain decode, row for row.** `kindi/kcpu.c`'s `kc_step_batch` runs T rows through one
+  weight stream (per-row pair tables over the same words, per-row attention under the batch's causal
+  mask, the GDN scan in row order, a T-row head) and `kc_batch_rollback` replays the GDN scan from the
+  per-row vectors it stored. Every row's tokens and logits equal one-at-a-time decode, and the state
+  after a rollback lands where plain decode would have it (`tests/test_cpu_batch.py`,
+  `tools/cpu_batch_check.py`; `Engine.step_batch`/`batch_logits`/`batch_rollback`/`save_state`/
+  `load_state` in `kindi/cpu.py`, a generic `kc_state_len/save/load` for the GDN state).
+- **CP1's gate is missed, for a kernel reason.** 27B, 4 prompts, k=4, 2B pack drafting: 4/4
+  token-exact, acceptance 36/128 (28.1%), mean **0.51x** (0.41-0.69x) against plain decode. The
+  pair-code GEMV is permute-bound, not bandwidth-bound - T rows need 2T `vpermps` per weight word
+  instead of 2 - so a 5-row pass costs about 3 plain rows in the loop (4.4 in isolation, 1.14-1.9x
+  rows/s) and break-even needs m >= 2.0 of k=4 drafts. No speedup claimed; CP2 stays blocked.
+- **Two bugs found on the way.** The speculative loop fed the drafter the prefix without the pending
+  row it was about to verify, so every draft was compared one position out (2.6% acceptance); with the
+  pending token included it reproduces the drafter study (28.1% vs 30.6%). The incremental drafter
+  (state snapshot instead of a full prefix replay) is exact against the replaying one and halves its
+  cost.
+- Tracked at `docs/benchmarks/2026-11-26-i7-8086k-27b-cpu-batch-verify/` with claim
+  `mtp-cpu-batch-20261126` (25 numbers), and `docs/MTP.md` plus the CP1/CP2 `docs/ROADMAP.md` rows
+  carry the result.
+
+## Three CPU drafter routes measured against each other (2026-11-26)
+
+- **The 2B drafter does not need the `-mtp` file.** The same 2.5 27B weights were converted from
+  both GGUFs (7,242 MB each) and the 2B pack drafted for each: 33/108 accepted (30.6%) on the base
+  pack and 33/108 on the `-mtp` pack, identical because the drafts are scored against the model's
+  tokens and the 2B's drafts do not depend on the target file. The `-mtp` download buys a `draft2b`
+  deployment nothing and costs 239 MB.
+- **The head `Head()` loads is the raw-hidden one.** The integrated head with its library defaults
+  accepts 9/108 (8.3%, depth [1, 1, 4, 3]) at 0.10 tok/s, not the ladder's 11/108 `eh-normed` row:
+  the output-normed hidden, the verified-row seed and the prompt's last row are probe switches, not
+  shipped behaviour.
+- Tracked at `docs/benchmarks/2026-11-26-i7-8086k-bonsai25-27b-cpu-drafter-routes/` with claim
+  `mtp-cpu-routes-20261126` (17 numbers), and `docs/MTP.md` carries the table.
+
+## The MTP variant ladder is now tracked evidence (2026-11-25)
+
+- **The ladder's numbers have a page and a claim.** The `eh`/`he`/`eh-normed`/`eh-normed-seeded`
+  figures `docs/MTP.md` quoted (8.3% -> 10.2% -> 13.9%, `he` at 0.0%) existed only in untracked
+  `bench-logs/probe-out*.jsonl`. They are now sanitized into
+  `docs/benchmarks/2026-11-25-i7-8086k-27b-cpu-mtp-variants/` (14 attempts over five one-load
+  probe batches, machine paths stripped, per-prompt draft/model tokens kept) with claim
+  `mtp-cpu-variants-20261125`, the same treatment the head-vs-drafter comparison got.
+- **The whole-prompt and trace numbers ride along.** Seeding the prompt's last row (15/108 again),
+  the long prompt at window 64 vs 132 (4/54 both), and the trace's 748 rows with cos(u) medians
+  0.116 / 0.204-0.220 are in the same `results.json` (`trace_summary`, derived from the seedfull
+  trace by the comparison in `bench-logs/check_seedfull.py`); `docs/MTP.md` and the CP1/CP2
+  `docs/ROADMAP.md` rows now cite the page instead of saying "untracked".
+
+## `kindi verify` takes a reference you supply (2026-11-25)
+
+- **A release with no bundled reference can be verified now.** `kindi verify --reference FILE` runs the
+  same token-for-token matrix against a reference made with llama.cpp for that exact GGUF. That was the
+  one thing Bonsai 2.5 27B could not do here: the refusal said `no llama.cpp reference for this model in
+  this version of Kindi` and stopped, and it now names the flag on the next line.
+- **The file is checked before the engine loads.** `verify.load_reference` wants a non-empty `prompts`
+  list whose rows carry `ids` and `expected` - the shape the bundled files use - so a wrong file names
+  itself and exits 2 instead of raising a KeyError inside prompt 3. The bundled references go through
+  the same reader, and `--reference` is refused with a message on the backends that resolve their own
+  references (Gemma 4, Nanbeige, Lightning, Cascade, DeepSeek V4.1).
+- **The context is sized from the reference.** It was hard-coded to 1024, which is fine for the bundled
+  45-49-token rows and would fail on a user's long one; the engine now gets the longest row plus the
+  prompt and its expected tokens, minimum 1024.
+- **The verdict names its source.** A user file prints `reference FILE: user-supplied, N prompts`
+  before the pack and speculation lines, so a PASS is never read as the bundled matrix's.
+
+## The Arc pack probe reads its weights the way a decoder would (2026-11-25)
+
+- **`kindi intel-pack` now runs the persistent work list on a real pack.** The kernel from the
+  synthetic sweep - eight rows per work-item, one work list over every ternary tensor, `parts=1` so
+  no reduce launch is needed - is ported into `kindi/intel_pack.py` alongside the per-shape GEMV, and
+  one run reports both on the same bytes. `--no-persist` skips it.
+- **The upload chunk is sized from the card, not from a guess.** A 27B pack's 6.7 GB of codes does not
+  fit the A770's 4 GiB `CL_DEVICE_MAX_MEM_ALLOC_SIZE`, so the pass uploads in chunks of 94% of that
+  limit (two chunks here, 1 GiB fallback when a device does not report one) and sums their times. The
+  chunk count is a real cost: seven 1 GiB chunks measured 154 GB/s, two chunks 235 GB/s.
+- **Real weights: 1.49-1.66x, not the synthetic 1.76x.** Six twenty-repeat runs on the 2.5 `-mtp` and
+  Bonsai 2 27B packs read 219-228 GB/s through the work list against 138-149 GB/s per shape (31.3-32.5
+  ms per pass against 47.8-51.8 ms). The first chunk alone reaches 238-240 GB/s, so the sweep's 253
+  GB/s is a per-launch figure the pack does not reach - the sweep also gave every matrix buffer offset
+  zero, which a pack cannot. Both paths still validate bit for bit: 0 mismatches. Evidence:
+  `docs/benchmarks/2026-11-25-i7-8086k-arc-a770-pack/`, claim `arc-a770-pack-persist-20261125`.
+
+## The 2.5 MTP head's acceptance, measured variant by variant (2026-11-25)
+
+- **A head-only probe that loads the 27B once.** `tools/mtp_cpu_probe.py` takes a JSONL list of
+  attempts (`variant`, `k`, `tokens`, `prompts`), loads the pack and the `-mtp` head once, and runs
+  every attempt in that process, appending the acceptance, the depth histogram and the drafted token
+  ids next to the model's own. A head-side change now costs an attempt instead of a six-minute
+  reload; the plain decode of each prompt is cached across variants, and every attempt asserts its
+  tokens equal to plain greedy decode.
+- **The head was handing its first row the wrong hidden.** The GPU head (`kindi/mtp.py`) is fed the
+  output-normed row (`XN` = `rms * output_norm`), which is also what llama.cpp's Qwen3.5 MTP graph
+  consumes; `kindi/mtp_cpu.py` passed the raw residual. The measurement, on the real 27B: 8.3% of
+  drafts accepted with the raw residual, 10.2% with the normed one (13.3% vs 3.3% at `k=1`), so the
+  normed vector is now what the head's engine rows use. The `eh_proj` concat order is confirmed the
+  other way: `[hidden, embedding]` accepted **0 of 108**.
+- **Verified rows seed the head's window.** The reference drafts against a cache that holds the MTP
+  row of every verified position; this head only saw its own synthetic rows. `Head.seed()` (and
+  `score_drafts`, which calls it through a duck-typed hook so `PackDrafter` is untouched) writes the
+  verified rows in: 10.2% -> 13.9%, and 16.7% -> 22.2% on one prompt with depth `[2, 3, 4, 3]`.
+  Folding the embedding row and moving RoPE to `p + 1` changed nothing measurable (11/108 each).
+- **Still not a speedup, and still behind the 2B drafter.** The head accepts 8.3-13.9% of its
+  drafts; the external 2B pack drafter accepts 30.6% on the same two prompts, and neither can beat
+  plain decode until the CPU verifies T rows in one pass (road map CP1). The head's remaining error
+  is not any of these switches - its drafts are shaped like the model's output but off by a token or
+  two - so CP1 is built against the 2B. The bench comparison is tracked at
+  `docs/benchmarks/2026-11-25-i7-8086k-27b-cpu-mtp/` (claim `mtp-cpu-20261125`); the variant-ladder
+  probe runs are still untracked `bench-logs/` measurements, documented in `docs/MTP.md`.
+- **Embedding rows are cached per token.** `Head._embed` used to open the 6 GB GGUF on every draft
+  row; it now reads each distinct token once (`_embed_read`), which is what made a four-draft round
+  six file reads instead of four.
+
+## The vision projector as a host-RAM tier (2026-11-25)
+
+- **`kindi mmproj PATH` prices a projector (`mmproj-*.gguf`) and places it off the card.**
+  `--place ram` (the default, also `KINDI_MMPROJ_PLACE=ram` / `mmproj_place = ram`) reads its tensors
+  into one host arena and reports the resident bytes, the load time and the RSS delta; `vram` only
+  accounts the bytes against the card; `auto` resolves to `ram`, because the projector is off the
+  decode path. The policy now decides outside that command: `kindi mmproj FILE --record PACK`
+  writes the projector's size, hash and policy into the pack manifest, and `kindi plan` prints a
+  `projector:` line — with `ram`, the MiB kept in host RAM and the MiB of card memory saved; with
+  `vram`, those bytes added to the planner's reserve, so the split sees the smaller card. `/health`'s
+  `projector` block is the same decision (`declared`, `bytes`, `place`, `host_bytes`, `card_bytes`,
+  `card_saved_bytes`), so the two cannot disagree. The encoder is not implemented in any build, so
+  image requests are still refused with a 400: the key decides where the weights would live, not that
+  vision runs.
+
 ## Round-5 audits: an honest fail report, an honest timing key, and one effort vocabulary (2026-11-25)
 
 - **`kindi intel-pack` answers a pack that has the metadata but not `bcodes.bin`/`dpm.bin` with its fail
@@ -20,6 +188,24 @@
   records that no 2.5 7B exists (F1) and its status line now separates the shipped 2.5 facts from
   research. Both round-5 reports are triaged in
   [docs/development/AUDIT-TRIAGE-2026-11-25-round5.md](docs/development/AUDIT-TRIAGE-2026-11-25-round5.md).
+
+## The Bonsai 2.5 27B MTP head runs on the CPU engine (2026-11-25)
+
+- **`kindi/mtp_cpu.py` loads the `-mtp` GGUF's 65th block and drafts with it.** The block is one
+  Qwen3.5 decoder layer (gated attention, q/k norms, a 17,408-wide FFN) plus `nextn.{enorm,hnorm,
+  eh_proj,shared_head_norm}`, stored Q4_0; the head predicts with the main model's own folded
+  `output.weight`, so there is no second vocabulary and no second head. `kindi/kcpu.c` gained
+  `kc_q4gemv` for the eight Q4_0 matrices (`cpu.q4_gemv`), and norms, RoPE and the head's own
+  64-position gated attention run in NumPy at 5,120 wide / 24 heads.
+- **`kindi.mtp_cpu.score_drafts` decodes exactly `Engine.generate` and scores the head's drafts
+  against those tokens**, which is the CPU acceptance measurement: `kindi/cpu.py` verifies one row
+  per forward pass, so a draft cannot skip work yet. `tools/mtp_cpu_bench.py` writes the run
+  (ids, per-depth match counts, head cost per row) to JSON; the 2026-11-25 run is still an untracked
+  bench log, with no evidence page and no speed claim.
+- **Road map:** the CPU rows CP1 (batched T-row verify in `kcpu.c`) and CP2 (the 2B pack as the CPU
+  drafter) carry the gate that would turn the head's acceptance into throughput; I8's Arc row now
+  records that the head drafts on the CPU instead. `docs/MTP.md` no longer says the 27B head is
+  unwired.
 
 ## Round-4 audit: a wider path rule, portable benchmark scripts, visible backend limits (2026-11-25)
 
