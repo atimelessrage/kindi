@@ -1946,3 +1946,11 @@ The walk's cost is the automaton, not the trie (8,303 `_step` calls per schema m
 |---|---|---|---|---|
 | Ruff gate remainder (2026-11-28) | `<worktree>` | `merge/upstream-0.7.0` | `tests/test_convert.py`, `tools/dory_reference.py` | **done at this commit.** B007 x3 (`_path`/`_end`/`_off`) + F401 (`KQUANT_BLOCK`); gate-config ruff 189 = baseline 189, zero new/increased; `test_convert` 16 + `test_dory_reference` 14 passed. |
 | Inkling 2 Mini: upstream 0.8.0 vs ours + roadmap update (2026-11-28) | `<worktree>` | `merge/upstream-0.7.0` | `docs/ROADMAP.md` (looped-model intake row, Inkling section, I1 row) | **done at this commit.** 0.8.0 delta is 5 files (cpu.c AArch64/SMMLA +647, py max-batch/i8mm, dspark SSSE3, gpu.cu host-copy skip, gen selftest) + root engine harness (pack-gated, absent here); ours-only kept (verify/bench dispatch, tie-gap, contract tests, looped map). Roadmap updated, I-phases unchanged. |
+
+## HEAD-line tail moved from AGENTS.md (2026-11-28)
+
+The v0.8.0 merge's HEAD parenthetical used to carry these two lines; the live file is kept under 450 lines,
+so the record lives here.
+
+Keeps main's K3 wired step, 27B-on-A770 runs, CPU batch arena + pair-LUT, mmproj tier, Inkling engine, F3 gated plan
+and CPU-MTP work, and adds the session line's Bonsai 2.5 + Arc A770 report refresh (attn-online numbers, MTP baseline + scope).
