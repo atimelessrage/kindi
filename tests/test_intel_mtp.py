@@ -104,6 +104,50 @@ def test_sidecar_row_matches_cpu_head_row_on_synthetic_dims(tmp_path):
     assert intel.stats["rows"] == cpu_head.stats["rows"]
 
 
+def test_check_sidecar_accepts_the_synthetic_file(tmp_path):
+    sidecar = str(tmp_path / "mtp_blk64.npz")
+    _synthetic_sidecar(sidecar)
+    intel_mtp.check_sidecar(sidecar)      # no .sha256 file: structural check only
+
+
+def test_check_sidecar_refuses_wrong_arrays_dtype_and_hash(tmp_path):
+    sidecar = str(tmp_path / "mtp_blk64.npz")
+    saved = _synthetic_sidecar(sidecar)
+    with np.load(sidecar) as z:
+        out = {k: np.array(z[k]) for k in z.files}
+    del out["q4_fc"]
+    np.savez(str(tmp_path / "short.npz"), **out)
+    with pytest.raises(ValueError):
+        intel_mtp.check_sidecar(str(tmp_path / "short.npz"))
+    out["q4_fc"] = np.array(saved["q4_fc"]).astype(np.float32)
+    np.savez(str(tmp_path / "baddtype.npz"), **out)
+    with pytest.raises(ValueError):
+        intel_mtp.check_sidecar(str(tmp_path / "baddtype.npz"))
+    import hashlib as _hashlib
+    with open(sidecar, "rb") as f:
+        digest = _hashlib.sha256(f.read()).hexdigest()
+    with open(sidecar + ".sha256", "w", encoding="ascii") as f:
+        f.write("0" * 64 + "  mtp_blk64.npz\n")
+    with pytest.raises(ValueError):
+        intel_mtp.check_sidecar(sidecar)
+    with open(sidecar + ".sha256", "w", encoding="ascii") as f:
+        f.write(digest + "  mtp_blk64.npz\n")
+    intel_mtp.check_sidecar(sidecar)      # matching hash passes
+
+
+def test_i8_from_sidecar_verifies_the_file(tmp_path):
+    sidecar = str(tmp_path / "mtp_blk64.npz")
+    _synthetic_sidecar(sidecar)
+    with np.load(sidecar) as z:
+        out = {k: np.array(z[k]) for k in z.files}
+    del out["meta_json"]
+    np.savez(str(tmp_path / "nometa.npz"), **out)
+    eng = _StubEng()
+    with pytest.raises(ValueError):
+        intel_mtp.I8Head.from_sidecar(str(tmp_path / "nometa.npz"), eng, lambda t: 0,
+                                      np.zeros(32, np.float32), 8, log=lambda *a: None)
+
+
 def test_extract_refuses_a_file_without_the_head(tmp_path):
     with pytest.raises((ValueError, OSError, SystemExit)):
         intel_mtp.extract_blk64(str(tmp_path / "nope.gguf"), str(tmp_path / "out.npz"),

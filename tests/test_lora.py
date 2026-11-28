@@ -163,3 +163,12 @@ def test_error_body_names_the_field_and_keeps_the_type_as_code():
     body = api_errors.error_body("messages cannot be a string", param="messages")
     assert body["error"]["param"] == "messages"
     assert body["error"]["code"] == "invalid_request_error"
+
+
+def test_load_lora_refuses_a_second_adapter_without_unload():
+    # the merge writes into the fp32 copy on the card, so a second load would merge
+    # twice; there is no unload path and the one caller loads once at init
+    eng = object.__new__(engine.Engine)
+    eng.lora = {"anything": True}
+    with pytest.raises(SystemExit):
+        eng.load_lora("second", {})

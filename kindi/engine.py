@@ -295,14 +295,20 @@ class Engine(object):
                   for n, (R, C) in dims.items()}
         if self._partial_head:
             self._load_partial_head(pack)
-        self.fl = file_to_card(os.path.join(pack, "f32.bin"), cp.float32)
-        # Hadamard sign vectors, one per folded input width: D (norm outputs), NV*HK (GDN output), NH*HD (attention
-        # output; 2048 = D on the 2B, 4096 != D on the 4B) and NFF (FFN down)
-        sg = lambda w: cp.asarray(np.fromfile(os.path.join(pack, "signs_%d.f32" % w), dtype=np.float32))  # noqa: E731
-        self.sD, self.sV, self.sA, self.sF = sg(self.D), sg(self.NV * self.HK), sg(self.NH * self.HD), sg(self.NFF)
-        self.lora_hash, self.lora, self.lora_by_name, self.lora_args = None, {}, {}, {}
-        if lora is not None and lora[0]:
-            self.load_lora(*lora)
+        try:
+            self.fl = file_to_card(os.path.join(pack, "f32.bin"), cp.float32)
+            # Hadamard sign vectors, one per folded input width: D (norm outputs), NV*HK (GDN output), NH*HD (attention
+            # output; 2048 = D on the 2B, 4096 != D on the 4B) and NFF (FFN down)
+            sg = lambda w: cp.asarray(np.fromfile(os.path.join(pack, "signs_%d.f32" % w), dtype=np.float32))  # noqa: E731
+            self.sD, self.sV, self.sA, self.sF = sg(self.D), sg(self.NV * self.HK), sg(self.NH * self.HD), sg(self.NFF)
+            self.lora_hash, self.lora, self.lora_by_name, self.lora_args = None, {}, {}, {}
+            if lora is not None and lora[0]:
+                self.load_lora(*lora)
+        except BaseException:
+            # an init failure between the first upload and the free below must not leave the weight-staging
+            # blocks in CuPy's pinned pool (the 9B leaves ~4 GB there); the pool is reusable, the OS is not
+            cp.get_default_pinned_memory_pool().free_all_blocks()
+            raise
         # cp.asarray stages each upload through pinned host memory and CuPy keeps those blocks: give them back (the
         # 9B weights left ~4 GB of host RAM pinned)
         cp.get_default_pinned_memory_pool().free_all_blocks()
@@ -347,7 +353,9 @@ class Engine(object):
         if fit < self.ctx:
             if fit < 1024:
                 raise SystemExit("kindi: not enough GPU memory for this model: %d MiB free after the weights"
-                                 % (free // 2 ** 20))
+                                 " and the %d MiB reserve"
+                                 % (max(0, budget) // 2 ** 20,
+                                    int(os.environ.get("KINDI_MEM_RESERVE_MB", "96"))))
             log("context reduced from %d to %d tokens to fit %d MiB of free GPU memory" % (self.ctx, fit, free // 2 ** 20))
             self.ctx = fit
         self.sbuf = z(self.NH * self.ctx)
@@ -415,6 +423,10 @@ class Engine(object):
         """A LoRA adapter (kindi.lora.resolve): per GEMV call of adapted tensors, their folded A' rows and their B'
         rows concatenated (ranks padded to a common multiple of 8), for one k_lora launch after the GEMV. The chunked
         prompt path (kindi.chunk1) reads the same arrays per tensor (lora_by_name)."""
+        if self.lora:
+            # the merge below writes into the fp32 copy on the card, so a second load would merge twice;
+            # there is no unload path, and the one caller loads once at init
+            raise SystemExit("kindi: a LoRA adapter is already loaded; restart the engine to load another")
         calls = []
         for il in range(self.NL):
             p = "blk.%d." % il

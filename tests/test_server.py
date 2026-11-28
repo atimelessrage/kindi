@@ -1010,6 +1010,37 @@ def test_queue_gate_bounds_the_wait():
     assert gate.admitted == 0          # release never underflows
 
 
+def test_gate_pre_reject_reports_saturation_without_admitting():
+    gate = server.Gate(1)
+    assert gate.pre_reject() is None
+    gate.enter()
+    assert gate.pre_reject() is None   # one running, one queued: still room
+    gate.enter()
+    msg = gate.pre_reject()
+    assert msg is not None and "KINDI_QUEUE_MAX=1" in msg
+    assert gate.admitted == 2          # the hint holds no slot
+    with pytest.raises(server.QueueFull) as exc:
+        gate.enter()                   # the atomic check fires with the same message
+    assert str(exc.value) == msg
+    gate.release()
+    gate.release()
+
+
+def test_saturated_gate_rejects_before_reading_the_body(monkeypatch):
+    K = _FakeKindi()
+    monkeypatch.setattr(server, "_make_engine", lambda cfg, log: K)
+    app = server.create_app({"model_name": "bonsai2-2b", "api_key": "", "queue_max": 0},
+                            log=lambda *a: None)
+    K.gate.enter()                     # saturate: the app and the test share K.gate
+    try:
+        with TestClient(app) as client:
+            bad = client.post("/v1/chat/completions", content=b"{not json",
+                              headers={"Content-Type": "application/json"})
+            assert bad.status_code == 429, bad.text     # not the body's 400
+    finally:
+        K.gate.release()
+
+
 def test_queue_gate_rejects_concurrent_admissions_without_overcommit():
     """Concurrent contenders cannot over-admit or lose the active slot."""
     gate = server.Gate(0)
@@ -1047,6 +1078,9 @@ def test_full_queue_is_429_with_retry_after(monkeypatch):
         max_queue = 8
         rejected = 0
         waiting = 0
+
+        def pre_reject(self):
+            return "the server is busy: 8 request(s) queued (KINDI_QUEUE_MAX=8)"
 
         def enter(self):
             raise server.QueueFull("the server is busy: 8 request(s) queued (KINDI_QUEUE_MAX=8)")

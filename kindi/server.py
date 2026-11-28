@@ -183,9 +183,26 @@ class Gate(object):
         with self._lock:
             if self.admitted >= self.max_queue + 1:
                 self.rejected += 1
-                raise QueueFull("the server is busy: %d request(s) queued (KINDI_QUEUE_MAX=%d)"
-                                % (self.admitted - 1, self.max_queue))
+                raise QueueFull(self._busy_message(self.admitted, self.max_queue))
             self.admitted += 1
+
+    @staticmethod
+    def _busy_message(admitted, max_queue):
+        return ("the server is busy: %d request(s) queued (KINDI_QUEUE_MAX=%d)"
+                % (admitted - 1, max_queue))
+
+    def pre_reject(self):
+        """Saturation hint before the body is read: the QueueFull message, or None.
+
+        Admission still happens in enter() - this check is racy by design, and a request that
+        slips through gets the same 429 after its body read as before. What it removes is the
+        common overload case: every rejected request buffering up to MAX_BODY_BYTES first.
+        It holds no slot, so it cannot leak one; enter()/release() pairing is untouched.
+        """
+        with self._lock:
+            if self.admitted >= self.max_queue + 1:
+                return self._busy_message(self.admitted, self.max_queue)
+        return None
 
     def release(self):
         with self._lock:
@@ -1691,6 +1708,9 @@ def create_app(cfg, log=print):
         limited = _rate_limited(request)
         if limited is not None:
             return limited
+        busy = gate.pre_reject()
+        if busy is not None:
+            return _busy(QueueFull(busy))
         try:
             body = await _read_json_body(request)
         except RequestTooLarge as e:
@@ -2138,6 +2158,9 @@ def create_app(cfg, log=print):
         limited = _rate_limited(request)
         if limited is not None:
             return limited
+        busy = gate.pre_reject()
+        if busy is not None:
+            return _busy(QueueFull(busy))
         try:
             req = await _read_json_body(request)
         except RequestTooLarge as e:
@@ -2368,6 +2391,9 @@ def create_app(cfg, log=print):
         limited = _rate_limited(request)
         if limited is not None:
             return limited
+        busy = gate.pre_reject()
+        if busy is not None:
+            return _anthropic_error(429, busy, "overloaded_error", {"Retry-After": "1"})
         try:
             body = await _read_json_body(request)
         except RequestTooLarge as e:

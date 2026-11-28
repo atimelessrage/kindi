@@ -27,6 +27,7 @@ at ~= T single steps, so a loop would not pay), no drafting on any serving path,
 speed claim.  The gate is greedy token identity against ``mtp_cpu.Head`` on the same inputs.
 """
 
+import hashlib
 import json
 import os
 
@@ -107,8 +108,52 @@ def extract_blk64(gguf_path, out_path, log=print):
     out["dims_json"] = np.array(json.dumps(dims))
     out["meta_json"] = np.array(json.dumps({"source": os.path.basename(gguf_path), "block": int(block)}))
     np.savez(out_path, **out)
+    with open(out_path, "rb") as f:
+        digest = hashlib.sha256(f.read()).hexdigest()
+    with open(out_path + ".sha256", "w", encoding="ascii") as f:
+        f.write("%s  %s\n" % (digest, os.path.basename(out_path)))
     (log or (lambda *a: None))("MTP head sidecar: blk.%d, %d arrays -> %s" % (block, len(out), out_path))
     return out_path
+
+
+def check_sidecar(path):
+    """Refuse a sidecar that is not an ``extract_blk64`` file: wrong array set, dtype,
+    shape, or a sha256 mismatch against its ``.sha256`` file when one exists.
+
+    A corrupt download or partial write used to surface as cryptic dequant failures;
+    the structural check always runs, the hash check runs when the sidecar was written
+    by the extractor above (older sidecars predate the hash file).
+    """
+    want_q4 = {"q4_" + key for key, _sfx in mtp_cpu.MATS}
+    want_n = {"n_" + key for key, _sfx in mtp_cpu.NORMS}
+    want = want_q4 | want_n | {"out_norm_w", "dims_json", "meta_json"}
+    with np.load(str(path)) as z:
+        names = set(z.files)
+        if names != want:
+            raise ValueError("kindi: %s holds %d arrays, expected the %d sidecar arrays"
+                             % (path, len(names), len(want)))
+        for key in want_q4 | want_n | {"out_norm_w"}:
+            a = z[key]
+            want_dtype = np.uint8 if key in want_q4 else F32
+            if a.dtype != want_dtype:
+                raise ValueError("kindi: %s array %s has dtype %s" % (path, key, a.dtype))
+            if a.ndim != (3 if key in want_q4 else 1) or a.size == 0:
+                raise ValueError("kindi: %s array %s has shape %s" % (path, key, a.shape))
+        for key in want_q4:
+            if z[key].shape[1] == 0 or z[key].shape[2] != 18:
+                raise ValueError("kindi: %s array %s is not Q4_0 blocks" % (path, key))
+        dims = json.loads(str(z["dims_json"]))
+        for k in ("D", "NFF", "NH", "NHKV", "HD", "RD", "base", "block"):
+            if k not in dims:
+                raise ValueError("kindi: %s dims have no %s" % (path, k))
+    side = str(path) + ".sha256"
+    if os.path.exists(side):
+        with open(side, encoding="ascii") as f:
+            recorded = f.read().split()[0]
+        with open(str(path), "rb") as f:
+            actual = hashlib.sha256(f.read()).hexdigest()
+        if recorded != actual:
+            raise ValueError("kindi: %s fails its sha256 check" % path)
 
 
 class Head(mtp_cpu.Head):
@@ -125,6 +170,7 @@ class Head(mtp_cpu.Head):
 
     def __init__(self, sidecar, eng, embed, signs, hb, k=4, window=64, log=print):
         self.path = str(sidecar)
+        check_sidecar(sidecar)
         with np.load(str(sidecar)) as z:
             dims = json.loads(str(z["dims_json"]))
             raw = {key: np.array(z["q4_" + key]) for key, _sfx in mtp_cpu.MATS}
@@ -301,6 +347,7 @@ class I8Head(Head):
     @classmethod
     def from_sidecar(cls, sidecar, eng, embed, signs, hb, k=4, window=64, log=print):
         """Build from our Q4_0 sidecar, requantizing once at load."""
+        check_sidecar(sidecar)
         with np.load(str(sidecar)) as z:
             dims = json.loads(str(z["dims_json"]))
             norms = {key: np.array(z["n_" + key], dtype=F32) for key, _s in mtp_cpu.NORMS}

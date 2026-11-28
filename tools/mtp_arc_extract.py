@@ -10,8 +10,9 @@ claim.
     python tools/mtp_arc_extract.py --gguf ~/.kindi/models/Ternary-Bonsai-2.5-27B-PTQ1_0-mtp.gguf \
         --pack ~/.kindi/packs/bonsai-2.5-27b-mtp
 
-Writes `<pack>/mtp_blk64.npz` (refuses to overwrite without `--force`). The pack itself
-is untouched, so `packcheck` keeps passing.
+Writes `<pack>/mtp_blk64.npz` plus `<pack>/mtp_blk64.npz.sha256` (refuses to overwrite
+without `--force`). The pack itself is untouched, so `packcheck` keeps passing;
+`kindi.intel_mtp.check_sidecar` verifies the hash and the array layout on load.
 """
 import argparse
 import os

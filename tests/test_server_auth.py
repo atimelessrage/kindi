@@ -31,6 +31,18 @@ def test_an_empty_key_disables_authentication():
     assert bearer_matches(None, "")
 
 
+def test_single_character_key_matches_exactly():
+    assert bearer_matches("Bearer x", "x")
+    assert not bearer_matches("Bearer y", "x")
+    assert not bearer_matches("Bearer xx", "x")
+
+
+def test_extreme_lengths_never_raise():
+    assert not bearer_matches("Bearer " + "k" * 10000, "secret-token")
+    assert not bearer_matches("", "k" * 10000)
+    assert bearer_matches("Bearer " + "k" * 10000, "k" * 10000)
+
+
 def test_every_server_uses_the_shared_check_and_not_a_plain_comparison():
     for name in SERVERS:
         text = (ROOT / "kindi" / name).read_text(encoding="utf-8")

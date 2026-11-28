@@ -144,6 +144,8 @@ def distribution(cand, z, temperature, top_p, kk, min_p=0.0):
     Top-k, then top-p, then min-p, then the temperature: the order of llama.cpp's default sampler chain, where top-p
     and min-p see the probabilities at temperature 1. KINDI_SAMPLER_ORDER=hf applies the temperature first for top-p
     (the Hugging Face and vLLM order); at temperature < 1 that keeps fewer tokens and samples more greedily."""
+    if not np.all(np.isfinite(np.asarray(z))):
+        raise ValueError("sampling distribution: logits contain NaN or Inf")
     k = max(1, min(kk or len(cand), len(cand)))
     sel = np.argpartition(-z, k - 1)[:k] if k < len(cand) else np.arange(len(cand))
     idx, zs = cand[sel], z[sel]
@@ -175,6 +177,8 @@ def pick_from_logits(z, temperature, top_p, top_k, rng, min_p=0.0, allowed=None,
     Returns None only when the mask empties the vocabulary, which leaves the caller's greedy token.
     """
     z = np.asarray(z, dtype=np.float64)
+    if not np.all(np.isfinite(z)):
+        raise ValueError("pick_from_logits: logits contain NaN or Inf")
     if allowed is not None:
         keep = np.zeros(z.size, dtype=bool)
         ids = np.fromiter((int(t) for t in allowed), dtype=np.int64, count=len(allowed))

@@ -53,6 +53,31 @@ def test_physical_cores_only_counts_the_cpus_it_may_run_on(no_omp, monkeypatch):
     assert cpu._physical_cores() == 3
 
 
+def test_prune_lib_drops_only_superseded_paths():
+    saved = dict(cpu._LIB)
+    try:
+        cpu._LIB["old-a"] = object()
+        cpu._LIB["keep"] = object()
+        cpu._LIB["old-b"] = object()
+        cpu._prune_lib("keep")
+        assert list(cpu._LIB) == ["keep"]
+    finally:
+        cpu._LIB.clear()
+        cpu._LIB.update(saved)
+
+
+def test_windows_affinity_restriction_scales_the_default(monkeypatch, no_omp):
+    monkeypatch.setattr(cpu.os, "name", "nt")
+    monkeypatch.setattr(cpu, "_windows_cores", lambda: 6)
+    monkeypatch.setattr(cpu.os, "cpu_count", lambda: 12)
+    # 4 logical CPUs of a 12-logical / 6-physical machine: 2 threads, not 6
+    monkeypatch.setattr(cpu, "_affinity", lambda: [0, 1, 2, 3])
+    assert cpu._physical_cores() == 2
+    # an unrestricted mask keeps the topology count
+    monkeypatch.setattr(cpu, "_affinity", lambda: list(range(12)))
+    assert cpu._physical_cores() == 6
+
+
 def test_physical_cores_falls_back_to_cpuinfo(no_omp, monkeypatch):
     info = (
         "processor\t: 0\nphysical id\t: 0\ncore id\t\t: 0\n\n"

@@ -2,6 +2,7 @@
 import math
 
 import numpy as np
+import pytest
 
 from kindi import sampling
 from kindi.sampling import Sampler, apply_presence, penalize
@@ -35,6 +36,19 @@ def test_top_k_keeps_the_k_best_candidates():
 def test_top_p_keeps_the_nucleus():
     _, rng = pick([math.log(0.6), math.log(0.3), math.log(0.1)], top_p=0.8)
     assert set(rng.idx) == {0, 1}
+
+
+def test_distribution_refuses_nan_and_inf():
+    for bad in (float("nan"), float("inf"), float("-inf")):
+        with pytest.raises(ValueError):
+            sampling.distribution([0, 1, 2], [1.0, bad, 0.5], 1.0, 1.0, 0)
+
+
+def test_pick_from_logits_refuses_nan_and_inf():
+    rng = RecordingRng()
+    for bad in (float("nan"), float("inf")):
+        with pytest.raises(ValueError):
+            sampling.pick_from_logits([1.0, bad], 0, 1.0, 0, rng)
 
 
 def test_hf_order_applies_temperature_before_top_p(monkeypatch):

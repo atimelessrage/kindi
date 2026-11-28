@@ -285,6 +285,7 @@ def _lib():
         check_features()
         _build(src, so, isa)
     if _LIB.get(so) is not None:
+        _prune_lib(so)
         return _LIB[so]
     if os.name == "nt":
         root = _llvm_root(_find_cc())
@@ -344,7 +345,19 @@ def _lib():
             lib.kc_batch_prepare.restype = ctypes.c_int
     assert lib.kc_sizeof_model() == ctypes.sizeof(Model) and lib.kc_sizeof_layer() == ctypes.sizeof(Layer)
     _LIB[so] = lib
+    _prune_lib(so)
     return lib
+
+
+def _prune_lib(keep):
+    """Drop cached handles for superseded builds.
+
+    A rebuild lands on a newly stamped path, so the old entry would pin its handle (and the
+    loaded DLL) forever. Engines hold their own ``lib`` reference, so a dropped entry only
+    lets the DLL unload once its last engine is gone.
+    """
+    for path in [p for p in _LIB if p != keep]:
+        del _LIB[path]
 
 
 def _cpu_list(s):
@@ -360,7 +373,22 @@ def _cpu_list(s):
 
 
 def _affinity():
-    """The CPUs this process may run on, or None where the OS does not say (Linux sched_getaffinity)."""
+    """The CPUs this process may run on, or None where the OS does not say.
+
+    Linux reports sched_getaffinity; Windows reports the process affinity mask, so a job
+    object or taskset-restricted process no longer counts the whole machine.
+    """
+    if os.name == "nt":
+        try:
+            k32 = ctypes.windll.kernel32
+            mask, system = ctypes.c_ulonglong(), ctypes.c_ulonglong()
+            if k32.GetProcessAffinityMask(k32.GetCurrentProcess(),
+                                           ctypes.byref(mask), ctypes.byref(system)):
+                return sorted(i for i in range(mask.value.bit_length())
+                              if (mask.value >> i) & 1)
+        except OSError:
+            pass
+        return None
     try:
         return sorted(os.sched_getaffinity(0))
     except (AttributeError, OSError):
@@ -560,6 +588,12 @@ def _physical_cores():
     """How many physical cores this process may run on; the logical CPU count when the topology is unknown."""
     if os.name == "nt":
         n = _windows_cores()
+        aff = _affinity()
+        if aff is not None and n and len(aff) < (os.cpu_count() or len(aff)):
+            # restricted affinity: scale the machine physical count down by the restricted
+            # share (SMT is assumed uniform); unrestricted masks keep the topology count above
+            smt = max(1, (os.cpu_count() or 1) // max(1, n))
+            return max(1, len(aff) // smt)
         if n:
             return n
     cpus = _affinity()
