@@ -1939,3 +1939,9 @@ Moved verbatim to keep the live handoff under its 450-line cap; replaced in AGEN
 ## 2026-11-25 -- Constrained mask walk and withdrawn memo (moved from AGENTS.md 2026-11-27)
 
 The walk's cost is the automaton, not the trie (8,303 `_step` calls per schema miss, 8,219 of them one per distinct token-start character, 91% rejected). An interim per-class edge memo measured 1.486x and was withdrawn the same day: cached transitions embed the schema stack, so warm tables returned masks the 248,320-entry sweep disagreed with. `JsonGrammar._accepted_chars` now returns a superset of the characters a state accepts (None for `str`/`akey`, already safe-set pruned) and `TokenClassTable` looks up only those per node: median miss 4.923 -> 0.119 ms (41.37x), steps 8,303 -> 38, the document's 23 first-visit masks 121.1 -> 24.9 ms, every mask equal to the sweep. Served 23.11 -> 20.82 ms/token (9.9%), constrained gap 3.83 -> 1.65 (56.9%), control flat. A6's mask and end-to-end bars are now met in Python, so no native variant was started. Tests: superset check, hook-on/off mask parity, and a warm-table sweep guard that fails on the memo commit. Run page `docs/benchmarks/2026-11-25-i7-8086k-cpu-key-chars/`, claim `req0030-key-chars-20261125.json`; the memo page stays retracted. (2026-11-24's mask/pick -8.4% stands; no GPU run.)
+
+### Finished lease moved out of the live table (2026-11-28)
+
+| task | worktree | branch | shared files | state |
+|---|---|---|---|---|
+| Ruff gate remainder (2026-11-28) | `<worktree>` | `merge/upstream-0.7.0` | `tests/test_convert.py`, `tools/dory_reference.py` | **done at this commit.** B007 x3 (`_path`/`_end`/`_off`) + F401 (`KQUANT_BLOCK`); gate-config ruff 189 = baseline 189, zero new/increased; `test_convert` 16 + `test_dory_reference` 14 passed. |

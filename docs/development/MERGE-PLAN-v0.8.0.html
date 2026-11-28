@@ -1,0 +1,132 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<title>Merge plan: upstream v0.8.0 into the Intel/MTP tree</title>
+<style>
+body{font-family:system-ui,-apple-system,"Segoe UI",sans-serif;max-width:1080px;margin:0 auto;padding:24px;color:#1a1a1a;line-height:1.55}
+h1{font-size:1.6em;border-bottom:3px solid #0b5cad;padding-bottom:8px}
+h2{font-size:1.25em;color:#0b5cad;margin-top:32px;border-bottom:1px solid #cfe3f5;padding-bottom:4px}
+h3{font-size:1.05em;margin-top:20px}
+table{border-collapse:collapse;width:100%;font-size:.86em;margin:12px 0}
+th,td{border:1px solid #c9d6e3;padding:6px 8px;text-align:left;vertical-align:top}
+th{background:#e8f1fa}
+tr:nth-child(even) td{background:#f7fafd}
+code{background:#eef2f6;padding:1px 5px;border-radius:4px;font-size:.92em}
+.badge{display:inline-block;background:#fff3cd;border:1px solid #d9a900;border-radius:6px;padding:6px 12px;margin:12px 0;font-weight:600}
+.verdict{background:#eaf6ea;border:1px solid #4c9a4c;border-radius:6px;padding:10px 14px;margin:12px 0}
+.warn{background:#fdecea;border:1px solid #c44;border-radius:6px;padding:10px 14px;margin:12px 0}
+.small{font-size:.82em;color:#555}
+.toc a{color:#0b5cad;text-decoration:none}.toc li{margin:2px 0}
+</style>
+</head>
+<body>
+<h1>Merge plan: upstream v0.8.0 into the Intel/MTP tree</h1>
+<div class="badge">PLAN ONLY &mdash; 2026-11-28. No code ported, no merge run, main untouched, Arc device idle.</div>
+<p class="small">Record: <code>docs/development/MERGE-PLAN-v0.8.0.md</code> (this page mirrors it).
+Trial merge computed read-only via <code>git merge-tree $(git merge-base HEAD v0.8.0) HEAD v0.8.0</code>;
+neither worktree was modified to produce it.</p>
+
+<h2>0. Endpoints and headline numbers</h2>
+<table>
+<tr><th>side</th><th>ref</th><th>date</th><th>ahead of base</th></tr>
+<tr><td>base</td><td><code>1cb59d2</code> (Kindi 0.7.1)</td><td>2026-11-23</td><td>&mdash;</td></tr>
+<tr><td>ours</td><td><code>merge/upstream-0.7.0</code> @ <code>7f7aa36</code></td><td>2026-11-28</td><td>1088 commits</td></tr>
+<tr><td>theirs</td><td><code>v0.8.0</code> (<code>23d266d</code>)</td><td>2026-11-27</td><td>9 commits</td></tr>
+</table>
+<ul>
+<li>Upstream-side paths: <b>82</b>. Our-side paths changed vs base: <b>1278</b>. Overlap: <b>47</b>.</li>
+<li><b>106 conflict-marker hunks in 36 files</b> (<code>engine.py</code> 13, <code>server.py</code> 11, <code>docs/DOCKER.md</code> 10, rest &le;5).</li>
+<li><b>12 more files changed on both sides but merge textually clean</b> (review-only &mdash; <code>mtp.py</code> is one: our <code>allow_pickle=False</code> and their <code>base_sha256</code> guard compose).</li>
+<li><b>4 genuine add/add collisions</b>: <code>jsonio.py</code>, <code>lora.py</code>, <code>tc_turing.py</code>, <code>vram.py</code>.</li>
+<li><b>34 upstream paths merge with no action.</b></li>
+<li><b>Zero overlap with our Intel/MTP files</b> &mdash; upstream 0.8.0 touches none of <code>intel_step.py</code>, <code>intel_mtp.py</code>, <code>mtp_cpu.py</code>, <code>mtp_arc_extract.py</code>, <code>mtp_same_rows.py</code>, the <code>attn_*</code> tools, or <code>docs/MTP.md</code>.</li>
+</ul>
+
+<h2>1. Verdict up front</h2>
+<div class="verdict">
+<ol>
+<li>The merge is <b>mid-size, not huge</b>: two files plus three decisions do the real work; everything else is mechanical.</li>
+<li>Upstream 0.8.0's speed is <b>almost entirely CUDA kernels and other-model paths</b> &mdash; nothing in it executes on the Arc or in our CPU 2.5 lane. "Best of" = take the portable plumbing and CUDA wins as-is, keep our Arc path untouched, unify only the MTP head format and shared core.</li>
+<li><b>Three decisions need an owner</b> (MTP head home, server model, Turing backend); everything else is mechanical.</li>
+<li><b>Do not merge during a lease window.</b> Phases 1&ndash;3 are CPU-only and device-safe; phase 5 needs the Arc.</li>
+</ol>
+</div>
+
+<h2>2. What upstream 0.8.0 actually is (all 9 commits)</h2>
+<table>
+<tr><th>commit</th><th>subject</th><th>relevance</th></tr>
+<tr><td><code>a2eebdd</code></td><td>Kindi 0.7.2 (LoRA 280 lines, engine +118, kindi.cu +156)</td><td>Already ported independently (<code>d58dbf0</code>) &rarr; verify, drop dupes</td></tr>
+<tr><td><code>22af8d4</code></td><td>PR #58 one OpenAI error body</td><td>Already ported &rarr; drop</td></tr>
+<tr><td><code>64976b7</code></td><td>PR #50 <code>load_json</code></td><td>We have our own <code>jsonio.py</code> &rarr; pick one helper</td></tr>
+<tr><td><code>d5f1fd1</code></td><td>PR #47 gpudrv in DeepSeek cal (3 lines)</td><td>Windows-CUDA only &rarr; take, confirm call site</td></tr>
+<tr><td><code>f81e803</code></td><td>PR #51 <code>bench --sample-vram</code></td><td>We have our own <code>vram.py</code> (219 diff-lines) &rarr; compare, keep tested</td></tr>
+<tr><td><code>f5aee57</code></td><td>PR #63 admission limits</td><td>We have our own queue bound &rarr; keep ours, port rate/body-size</td></tr>
+<tr><td><code>24d590b</code></td><td>PR #64 Anthropic Messages API</td><td>We have our own gated <code>/v1/messages</code> &rarr; keep ours, compare <code>count_tokens</code></td></tr>
+<tr><td><code>0f6aa5a</code></td><td>PR #75 Turing sm_75 TC</td><td>Direct collision with our <code>tc_turing.py</code> &rarr; architecture decision</td></tr>
+<tr><td><code>88d6b61</code></td><td>Kindi 0.8.0 (the speed release)</td><td>Take CUDA/model wins as-is; port MTP plumbing; note the 27B exclusion</td></tr>
+</table>
+
+<h3>2.1 Speed inventory &mdash; hardware gates and what transfers</h3>
+<p class="small">All numbers below are upstream's (<code>docs/SPEED.md</code>); none re-measured here.</p>
+<table>
+<tr><th>upstream win</th><th>gate</th><th>transfers to Arc?</th><th>action</th></tr>
+<tr><td>Bonsai 2/4/9B fused GDN + attention setup (<code>KINDI_DENSE_FUSE</code>)</td><td>CUDA; 27B plan engine explicitly excluded</td><td><b>No</b></td><td>Take as-is; NVIDIA-only, zero Intel cost/benefit</td></tr>
+<tr><td>2.5 27B MTP head in-pack, Ampere+ drafts 2 tokens (3090: 85&ndash;87 &rarr; 135&ndash;167 tok/s)</td><td>CUDA Ampere+</td><td>Plumbing yes, speedup no</td><td>Adopt format + reference json + verify wiring; keep sidecar + Arc gate</td></tr>
+<tr><td>Flash-Next prompt profile, DSV partial top-p, Lightning adaptive prefill, Qwen CPU path, Inkling no-copy, Turing TC</td><td>model- and CUDA-gated each</td><td><b>No</b> (QX CPU ideas filed as follow-up only)</td><td>Take as-is</td></tr>
+</table>
+<div class="warn">On the Arc, 0.8.0 contributes <b>no speedup</b> &mdash; its wins are CUDA-gated. Keep every merged <code>SPEED.md</code> number scoped to its measured hardware.</div>
+
+<h2>3. Conflict inventory</h2>
+<h3>3.1 The 4 add/add collisions</h3>
+<table>
+<tr><th>file</th><th>ours / theirs</th><th>resolution</th></tr>
+<tr><td><code>jsonio.py</code></td><td>14 / 12 lines, same docstring</td><td>Eyeball, keep one; single import fix</td></tr>
+<tr><td><code>lora.py</code></td><td>282 / 280 lines, 6 diff-lines</td><td>Union; our LoRA tests gate</td></tr>
+<tr><td><code>vram.py</code></td><td>138 / 107 lines, <b>219 diff-lines</b></td><td>Real read; keep the tested one; wiring follows winner</td></tr>
+<tr><td><code>tc_turing.py</code></td><td>69 / 65 lines, <b>110 diff-lines</b>, different architectures</td><td>Owner decision (&sect;4); <code>spec.py</code>/<code>cache.py</code> hunks follow it</td></tr>
+</table>
+<h3>3.2 Marker conflicts (32 files)</h3>
+<table>
+<tr><th>file</th><th>hunks</th><th>resolution</th></tr>
+<tr><td><code>engine.py</code></td><td>13</td><td>Take fusion; keep layer-select, partial head, <code>_upload</code>, LoRA kernel choice, extended <code>__init__</code>, unify <code>jsonio</code>. <b>Open:</b> their <code>f32.bin</code>/signs block vs our sign loading &mdash; side-by-side read, do not regress <code>run.signs</code>.</td></tr>
+<tr><td><code>server.py</code></td><td>11</td><td>Drop error-body dupes; keep our Gate/auth/bound and <code>/v1/messages</code>; port rate/body-size via their <code>admission.py</code>; compare <code>count_tokens</code>.</td></tr>
+<tr><td><code>spec.py</code> / <code>cache.py</code> / <code>config.py</code> / <code>cpu.py</code> / <code>tp.py</code></td><td>3 / 5 / 3 / 1 / 4</td><td>spec follows D3; cache takes fingerprint keys (update pinned values deliberately); config union + regen reference; cpu import-only; tp port hunks (27B lane &rarr; prefill smoke gate).</td></tr>
+<tr><td><code>kindi.cu</code></td><td>1</td><td>Take fusion kernels; re-apply our delta if adjacent.</td></tr>
+<tr><td><code>verify.py</code></td><td>2</td><td><b>Take</b> &mdash; 2.5 reference + <code>source_sha256</code> wiring is the CUDA-parity half of D1.</td></tr>
+<tr><td><code>mtp.py</code></td><td>0 markers (clean)</td><td>Keep both adjacent changes; unify guard wording with our sidecar check.</td></tr>
+<tr><td>docs / install / version (12 files, incl. <code>DOCKER.md</code> 10 hunks)</td><td>&le;10</td><td>Take both sides in file order; keep the <code>--device-name Arc</code> note; decide the merged version string explicitly; regenerate CONFIGURATION-REFERENCE.</td></tr>
+<tr><td>model-family files (<code>dsv41</code>, <code>qwen4exp</code> &times;5, <code>nanbeige_gen</code>, <code>convert</code>, <code>oai</code>, <code>route</code>, <code>__main__</code>, <code>bench</code>, <code>chunk1</code>, <code>catalog</code>, <code>monitor.c</code>)</td><td>&le;5</td><td>Port upstream hunks, keep ours. <code>oai</code>/<code>route</code> dupes already ported &rarr; drop. <code>__main__</code>/<code>bench</code> follow the vram winner. <code>nanbeige-mtp.npz</code> default: take (our MTP side is 2.5-only).</td></tr>
+</table>
+<h3>3.3 Clean auto-merges &mdash; review only (12 files)</h3>
+<p><code>dsv41_xcal.py</code> (confirm gpudrv call site), <code>inkling2.py</code>, <code>lightning.py</code>, <code>mtp.py</code>, <code>place.py</code>, <code>qwen4exp_{cli,gen,mtp,ref}.py</code>, <code>qx_cpu.py</code>, <code>tokenizer.py</code>, <code>monitor/kindi-monitor.c</code>. Textual cleanliness is not behavioral cleanliness &mdash; scan each merged hunk, promote surprises to &sect;3.2.</p>
+<h3>3.4 Upstream takes &mdash; no action (34 paths)</h3>
+<p>New: <code>docs/SPEED.md</code>, <code>docs/TURBO.md</code>, <code>admission.py</code>, <code>anthropic.py</code>, <code>apierr.py</code>, <code><b>bonsai25_mtp.py</b></code>, <code>fn_cpu.py</code>, <code>fncpu.c</code>, <code>fnmodel.c</code>, <code>qx_prefill_qsa.py</code>, <code><b>reference-bonsai25-27b.json</b></code>, <code>turbo.py</code>, <code>install_flashnext.sh</code>, <code>qwen4exp_mtp_{compact,fetch}.py</code>, launcher manifest/rc.<br>
+Upstream-only changes (base already had them; we never touched them): <code>kindi_release.py</code>, <code>DEEPSEEK.md</code>, <code>cores.py</code>, <code>dsv41_cpu.c</code>, <code>dsv41_gpu_fwd.cuh</code>, <code>inkling2_{cpu.c,dspark.c,gen.py,gpu.cu}</code>, <code>lookup.py</code>, <code>moe_cpu.{c,py}</code>, <code>qx_cpu.c</code>, <code>tc.cu</code>, <code>tca.cu</code>, monitor manifest/rc. (These look like collisions at first glance &mdash; they are not.)</p>
+
+<h2>4. The three owner decisions</h2>
+<p><b>D1 &mdash; MTP head home: in-pack vs sidecar. Recommendation: both.</b> Adopt <code>bonsai25_mtp.py</code> + reference json + verify wiring for CUDA parity; keep the sidecar + <code>intel_mtp.Head</code> + k=4 no-loop gate for the Arc; unify sha-guard wording (our <code>I8Head</code>/<code>load_upstream_head</code> seam already reads their format). Never imply upstream's 135&ndash;167 tok/s near our hardware.</p>
+<p><b>D2 &mdash; Server model: keep ours.</b> Port rate/body-size limits via their <code>admission.py</code> and check <code>count_tokens</code> route-by-route. Gate: our server tests + live <code>/v1/messages</code> selftest.</p>
+<p><b>D3 &mdash; Turing backend: keep ours.</b> Port their TU116/TU117-vs-TU10x device-name list and check our path for their HP-bug class. Revisit only with an RTX 20 card and a <code>verify</code> gate. <code>tca.cu</code> auto-takes upstream; <code>spec.py</code>/<code>cache.py</code> follow this call.</p>
+
+<h2>5. Merge procedure</h2>
+<ol>
+<li><b>Phase 0 &mdash; freeze and record.</b> <code>main</code> stays frozen. Pre-merge gates green on the session branch (full CPU suite 1904/53/0, ruff at baseline, reference/support-matrix/project-memory checks clean). No uncommitted work in either worktree (today: wait for or coordinate the <code>T:/kindi</code> CPU-MTP WIP).</li>
+<li><b>Phase 1 &mdash; branch and mechanical.</b> <code>git checkout -b merge/upstream-0.8.0 &amp;&amp; git merge v0.8.0 --no-commit</code>. Resolve &sect;3.4 (accept), &sect;3.3 (review), mechanical half of &sect;3.2. Gate: <code>diff --check</code>, <code>compileall</code>, docs-links + config-reference.</li>
+<li><b>Phase 2 &mdash; add/add.</b> <code>jsonio.py</code>, <code>lora.py</code>, then <code>vram.py</code>; <code>tc_turing.py</code> waits for D3. Gate: per-file tests + quality ratchet (no new/increased findings).</li>
+<li><b>Phase 3 &mdash; core.</b> <code>engine.py</code>, <code>server.py</code>, <code>spec.py</code>/<code>cache.py</code>/<code>config.py</code>/<code>tp.py</code>/<code>cpu.py</code>; regenerate the configuration reference. Gate: focused suites, then the full CPU gate.</li>
+<li><b>Phase 4 &mdash; MTP unification (D1).</b> Wire docs, keep sidecar, unify wording. Re-run Arc live gates (<code>I8Head</code> + same-rows replay) &mdash; <b>only phase needing the device; waits for a lease window.</b></li>
+<li><b>Phase 5 &mdash; close-out.</b> Full gate + secret guards + <code>check_claims</code> (SPEED/TURBO numbers stay hardware-scoped), handoff hashes per rule 5a, fast-forward <code>main</code>, owner sign-off on D1&ndash;D3.</li>
+</ol>
+<p><b>Rules:</b> never <code>--strategy=theirs</code> on shared core; every hunk explicit. Never rename Intel files to upstream names. Never touch <code>T:/kindi</code> files.</p>
+
+<h2>6. Risks</h2>
+<ol>
+<li>Silent semantic conflicts in the 12 clean auto-merges &mdash; mitigate with the &sect;3.3 review + full gate, not trust.</li>
+<li><code>engine.py</code> sign-loading divergence &mdash; the one hunk without a mechanical answer; side-by-side read + pack-load smoke before commit.</li>
+<li>Cache fingerprint keys invalidate saved states &mdash; update pinned test values deliberately.</li>
+<li>Version-string collision &mdash; choose the merged version explicitly.</li>
+<li>Device contention &mdash; phases 1&ndash;3 need no device but keep the heavy CPU gate off lease windows too (timing contamination runs both ways).</li>
+</ol>
+</body>
+</html>
