@@ -480,3 +480,45 @@ def test_a_device_whose_setup_failed_halfway_still_releases():
     dev.enqueues, dev._released = 0, False
     assert dev.release() == 1
     assert dev.lib.calls == ["clReleaseKernel"]
+
+
+def test_the_attn_build_option_follows_the_head_dim():
+    """HD % 8 == 0 is the only head_dim the half8 K/V loads can index exactly, so every other one
+    asks for the scalar path instead of being refused at pack load: a driver without fp16 has no
+    half8 code at all, and refusing there would reject a pack that runs correctly."""
+    assert intel_step._attn_build_options(128) is None
+    assert intel_step._attn_build_options(256) is None
+    assert intel_step._attn_build_options(100) == b"-DKINDI_NO_HALF8=1"
+    assert intel_step._attn_build_options(6) == b"-DKINDI_NO_HALF8=1"
+
+
+def test_the_kernel_can_force_the_scalar_kv_path():
+    src = intel_step.GATES_SOURCE
+    assert "#ifdef KINDI_NO_HALF8" in src
+    # the override comes after the cl_khr_fp16 probe, so a device that has fp16 can still be told
+    # to compile the scalar loads
+    assert src.index("#ifdef cl_khr_fp16") < src.index("#ifdef KINDI_NO_HALF8")
+
+
+class _BuildLib(object):
+    """Enough of the OpenCL program API to record the build options a caller passes."""
+
+    def __init__(self):
+        self.builds = []
+
+    def clCreateProgramWithSource(self, _ctx, _n, _strings, _lengths, _code):
+        return 5
+
+    def clBuildProgram(self, _program, _n, _handles, options, _cb, _user):
+        self.builds.append(options)
+        return 0
+
+
+def test_build_hands_the_attn_option_to_clbuildprogram():
+    dev = intel_step._Device.__new__(intel_step._Device)
+    dev.lib, dev.context, dev.handles = _BuildLib(), 1, (1,)
+    dev.report = {"returncodes": {}}
+    dev.programs = []
+    assert dev._build("source", "k", options=b"-DKINDI_NO_HALF8=1") == 5
+    dev._build("source", "k")                       # the default still passes no options
+    assert dev.lib.builds == [b"-DKINDI_NO_HALF8=1", None]

@@ -95,7 +95,7 @@ measured on the Arc.
 | S1 | `I8Head._gemv` widened the whole int8 matrix to float32 per call (~356 MB transient) | **fixed**: 4096-row chunks, so the transient is one slab and the resident int8 codes are unchanged. |
 | S2 | `mtp_draft()` rebuilt the head from the sidecar every call (~700 MB I/O + full dequant) | **fixed**: one head per draft length kept on the instance (`_mtp_heads`), safe because the sidecar is immutable. |
 | S3 | `check_sidecar` read the sidecar three times (hash last) | **fixed**: the sha256 runs first, and `check_sidecar(path, z)` takes the caller's open `np.load`, so `Head.__init__`/`from_sidecar` parse and hash once. |
-| S4 | no `HD % 8` guard beside the `HD > 256` check, so half8 read wrong K/V lanes for a non-multiple-of-8 head dim | **fixed**: such a pack is refused at init with the reason (the fp16 macro is a compile-time property of the device, so the guard cannot be conditional on it host-side). |
+| S4 | no `HD % 8` guard beside the `HD > 256` check, so half8 read wrong K/V lanes for a non-multiple-of-8 head dim | **fixed, then corrected**: the first fix refused such a pack at init, which was too broad (half8 only exists when the driver reports `cl_khr_fp16`, so a non-fp16 driver was losing a pack that reads correctly there). The attn program is now built with `-DKINDI_NO_HALF8` unless `HD % 8 == 0`, so the pack runs and pays the scalar K/V loop instead; see the follow-up below. |
 | S5 | the NaN logit guard raised `ValueError`, which every generating route maps to 400 invalid_request_error | **fixed**: `kindi.sampling.EngineFault` (deliberately not a `ValueError`) from both guards; the routes' existing generic handler turns it into 500 `server_error` and calls `_after_engine_error`. 3 tests updated, plus one pinning that the fault is not a request error. |
 | S6 | `from_upstream`'s base-checkpoint guard could never pass on the real Arc path (`_mtp_eng` stub had no `man`) | **fixed**: `_Eng.man = step.manifest`. |
 | S7 | `REGISTRY.json` left `docs/MTP.md`, `docs/BONSAI-2-SUPPORT.md` and `docs/INTEL-ARC-KERNELS.md` outside the claims gate | **fixed**: all three registered (nine docs now). Their 15 device-run page citations are recorded as `unclaimed` debt with a reason instead of being given claims this CPU-only pass cannot re-derive; `test_claims` pins the count so a new one has to be argued for. |
@@ -137,3 +137,26 @@ The three later MiniMax-M3.1-Flash reports re-state the 19:15 findings at the sa
 Checks: `tests/test_intel_sycl.py` -> 13 passed (2 new); `compileall` on `kindi`; the quality ratchet
 below. Nothing was run on a GPU, and `cmd.exe` behaviour is reasoned from batch semantics, not
 executed on a Windows shell from inside the test (the refusal happens before the shell is reached).
+
+### Follow-up: the `HD % 8` rule chooses a build option, not a refusal (2026-11-28)
+
+S4's first fix refused any pack whose head dim is not a multiple of 8. That was wrong for a driver
+without `cl_khr_fp16`: `HAVE_HALF8` is a compile-time macro, so such a driver compiles only the scalar
+`vload_half` tail, which is exact at every head dim - the pack was being rejected for a kernel it never
+runs. The half8 loads need `HD % 8 == 0` only because they index with `(base + j) >> 3` and
+`base = moff + (t * NKV + kv) * HD` stops being 8-aligned otherwise.
+
+- `intel_step._attn_build_options(hd)` returns `None` for a multiple of 8 and `-DKINDI_NO_HALF8=1`
+  otherwise; `ArcStep` passes it to `_Device`, which hands it to the one program that owns
+  `attn_decode`/`attn_fused` (the rest of that source never uses `HAVE_HALF8`).
+- `GATES_SOURCE` honours it after the `cl_khr_fp16` probe (`#undef HAVE_HALF8` -> `0`), so a device
+  that does have fp16 takes the same scalar path for that pack instead of reading the wrong lanes.
+- The run report records `fp16` and `attn_half8`, so a saved page says which K/V path produced it.
+- `HD > 256` stays a hard refusal: both paths write a private `acc[ATTN_HD_MAX]`.
+
+Verified on the CPU side: `tests/test_intel_step.py` -> 19 passed, 4 skipped, including the option
+per head dim (128/256 -> none, 100/6 -> the macro), the source's override order, and `_build` passing
+the option to `clBuildProgram` (and still passing `None` by default). Not verified on a device: that
+the scalar path is bit-identical to the half8 path for a non-multiple-of-8 head dim (no such pack
+exists here - 2B/4B/9B/27B all have `head_dim` 128 or 256), and that oneAPI's compiler keeps
+`vload_half` resolving for the scalar tail at that head dim.

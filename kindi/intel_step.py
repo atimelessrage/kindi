@@ -283,6 +283,14 @@ GATES_SOURCE = """
 #else
 #define HAVE_HALF8 0
 #endif
+/* The host adds -DKINDI_NO_HALF8 for a pack whose head_dim is not a multiple of 8: the
+   half8 K/V loads index with (base + j) >> 3, exact only when the row start is an 8-half
+   multiple, so such a pack takes the scalar tail for every lane instead (see
+   _attn_build_options). A driver without cl_khr_fp16 already lands here. */
+#ifdef KINDI_NO_HALF8
+#undef HAVE_HALF8
+#define HAVE_HALF8 0
+#endif
 /* K5 (ssm_gates) + K6 (conv1d_silu): the GDN gates and depthwise conv on the device.
 ///
 /// The folded input xn and the qkv GEMV output are already resident when these launch, and the
@@ -729,12 +737,24 @@ __kernel void argmax_row(__global const float *row, uint n, __global uint *out) 
 """
 
 
+def _attn_build_options(hd):
+    """The attn kernels' build option for a pack with this head_dim.
+
+    ``HAVE_HALF8`` is a compile-time macro (``cl_khr_fp16``): on a driver without fp16 the scalar
+    K/V tail is all there is and any head_dim reads correctly. On a driver with fp16 the half8
+    loads index with ``(base + j) >> 3``, which is exact only when ``base = moff + (t * NKV +
+    kv) * HD`` is an 8-half multiple -- i.e. when HD is. A pack whose head_dim is not is built
+    without half8 rather than refused, and pays the scalar K/V loop.
+    """
+    return None if int(hd) % 8 == 0 else b"-DKINDI_NO_HALF8=1"
+
+
 class _Device(object):
     """The OpenCL plumbing shared by the kernels: two programs, counted enqueues."""
 
-    def __init__(self, loader, opener, device, device_name, report):
+    def __init__(self, loader, opener, device, device_name, report, attn_options=None):
         self.report = report
-        self.enqueues = 0
+        self.attn_options = attn_options      # None: half8 loads where the device compiles them        self.enqueues = 0
         self.buffers, self.kernels, self.programs = [], [], []
         self._released = False
         try:
@@ -765,6 +785,8 @@ class _Device(object):
         report["platform"] = platform_entry["name"]
         report["device"] = info
         report["fp64"] = "cl_khr_fp64" in (info.get("extensions") or "")
+        report["fp16"] = "cl_khr_fp16" in (info.get("extensions") or "")
+        report["attn_half8"] = bool(report["fp16"]) and self.attn_options is None
         if "arc" not in (info.get("name") or "").lower():
             report["warnings"].append(
                 "the selected device is %r, not an Arc: pass --device-name Arc for a run whose "
@@ -791,7 +813,7 @@ class _Device(object):
         concat_program = self._build(CONCAT_SOURCE, "concat3")
         self.concat = self._kernel(concat_program, b"concat3")
         self.silu_mul = self._kernel(concat_program, b"silu_mul")
-        gates_program = self._build(GATES_SOURCE, "ssm_gates")
+        gates_program = self._build(GATES_SOURCE, "ssm_gates", options=self.attn_options)
         self.gates = self._kernel(gates_program, b"ssm_gates")
         self.conv1d = self._kernel(gates_program, b"conv1d_silu")
         self.concat4 = self._kernel(gates_program, b"concat4")
@@ -802,7 +824,7 @@ class _Device(object):
         self.attnfused = self._kernel(gates_program, b"attn_fused")
         self.argmax = self._kernel(gates_program, b"argmax_row")
 
-    def _build(self, source, kernel_name):
+    def _build(self, source, kernel_name, options=None):
         code = ctypes.c_int(0)
         src = source.encode("utf-8")
         lengths = ctypes.c_size_t(len(src))
@@ -812,7 +834,7 @@ class _Device(object):
         self.report["returncodes"]["clCreateProgramWithSource"] = _hex(code.value)
         if not program or code.value != CL_SUCCESS:
             raise ValueError("clCreateProgramWithSource returned %s" % _hex(code.value))
-        build = int(self.lib.clBuildProgram(program, 1, self.handles, None, None, None))
+        build = int(self.lib.clBuildProgram(program, 1, self.handles, options, None, None))
         self.report["returncodes"]["clBuildProgram"] = _hex(build)
         if build != CL_SUCCESS:
             raise ValueError("the kernel did not build: %s"
@@ -940,16 +962,15 @@ class ArcStep(object):
         self.CC = 2 * self.NK * self.HK + self.NV * self.HK
         if self.HK > 128:
             raise ValueError("K7 gdn_delta stages at most 128 head channels, not %d" % self.HK)
-        if self.HD % 8:
-            # attn_decode / attn_fused read their K/V with vload_half8 at offsets advanced in
-            # steps of 8 half positions; a head dim that is not a multiple of 8 shifts the
-            # vector index and silently reads the wrong lanes, so such a pack is refused here.
-            raise ValueError("kindi: half8 attention needs a head_dim that is a multiple of 8, not %d" % self.HD)
         if self.HD > 256:
             raise ValueError("K10 attn_decode / attn_fused stage at most 256 head channels, not %d" % self.HD)
         self.vocab = int(manifest["vocab"])
         self.ctx = ctx
-        self.dev = _Device(loader or DEFAULT_LOADER, opener, device, device_name, self.report)
+        # HD % 8 == 0 keeps the half8 K/V loads (the fast path on any fp16 driver); otherwise the attn program
+        # is built with KINDI_NO_HALF8 and reads K/V through the scalar tail, which is exact at every head
+        # dim. HD > 256 is still refused above: the private accumulator is ATTN_HD_MAX entries.
+        self.dev = _Device(loader or DEFAULT_LOADER, opener, device, device_name, self.report,
+                           attn_options=_attn_build_options(self.HD))
         self._load_pack()
         inv = np.float64(self.rope_base) ** (-2.0 * np.arange(self.rh) / self.rope_dim)
         th = np.arange(self.ctx, dtype=np.float64)[:, None] * inv[None, :]
