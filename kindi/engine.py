@@ -13,6 +13,7 @@ import time
 from typing import Any
 
 import numpy as np
+
 try:
     import cupy as cp
     _CP_ERR = None
@@ -46,6 +47,16 @@ if cp is not None:
 
 from . import layout
 from .jsonio import load_json
+
+
+def _kernel(kernels, name):
+    """One kernel of the namespace the .cu file registers at load time.
+
+    The names only exist after a build, so a static checker cannot see them; the calls that 0.8.0
+    adds (k_gdn_pro, k_gdn_epi, k_att_pro) go through here and the rest stay plain attribute reads.
+    """
+    return getattr(kernels, name)
+
 
 VOCAB = 248320
 DEFAULT_DIMS = {"layers": 24, "width": 2048, "ffn": 6144, "heads": 8, "kv_heads": 2,
@@ -687,7 +698,7 @@ class Engine(object):
         xn = self.rmsfold(h, p + "attn_norm.weight")
         self.gemv([p + "attn_qkv.weight", p + "attn_gate.weight"], self.xp, [self.qkv, self.zv])
         if self.fuse_gdn:
-            self.k.k_gdn_pro((self.NK + self.NV,), (256,),
+            _kernel(self.k, "k_gdn_pro")((self.NK + self.NV,), (256,),
                              (self.qkv, self.conv[il], self.f32(p + "ssm_conv1d.weight"), self.cs, np.int32(self.CONV_CH),
                               self.qkbuf, np.int32(self.NK), xn, self.f32(p + "ssm_beta.weight"),
                               self.f32(p + "ssm_alpha.weight"), self.f32(p + "ssm_dt.bias"), self.f32(p + "ssm_a"),
@@ -703,7 +714,7 @@ class Engine(object):
                                           self.gg, self.gb, self.gout, np.float32(1.0 / np.sqrt(self.HK)), np.int32(self.NK)))
         grid, hb = self.fold_args(self.NV * self.HK)
         if self.fuse_gdn:
-            self.k.k_gdn_epi(((self.NV * self.HK) // 512,), (512,),
+            _kernel(self.k, "k_gdn_epi")(((self.NV * self.HK) // 512,), (512,),
                              (self.gout, self.f32(p + "ssm_norm.weight"), self.zv, self.sV, self.xp,
                               np.int32(self.NK), np.int32(self.NV // self.NK), hb))
         else:
@@ -721,7 +732,7 @@ class Engine(object):
                   [self.qn, self.kro, self.qkvbuf])
         cs, sn = self.cos_t[pos], self.sin_t[pos]
         if self.fuse_attn:
-            self.k.k_att_pro((self.NH + self.NHKV,), (256,),
+            _kernel(self.k, "k_att_pro")((self.NH + self.NHKV,), (256,),
                              (self.qn, self.kro, self.qkvbuf, self.f32(p + "attn_q_norm.weight"),
                               self.f32(p + "attn_k_norm.weight"), cs, sn, self.qr, self.Kc[kvi][pos],
                               self.Vc[kvi][pos], np.int32(self.NH)))

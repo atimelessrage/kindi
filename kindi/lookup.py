@@ -47,6 +47,7 @@ class Lookup(object):
     def _context_match(self, latest):
         """Prefer the longest suffix among up to four earlier occurrences, newest on ties."""
         h, end = self.h, len(self.h) - 1
+        older = self.older or []     # None until the first add; the caller only asks afterwards
         best, count = latest, self.nmax - 1
         j = latest
         for _ in range(4):
@@ -57,7 +58,7 @@ class Lookup(object):
                 n += 1
             if n > count:
                 best, count = j, n
-            j = self.older[j]
+            j = older[j]
         return best
 
     def length(self, kmax):

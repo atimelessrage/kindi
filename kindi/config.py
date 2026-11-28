@@ -11,6 +11,8 @@ import re
 
 from .jsonio import load_json
 
+BONSAI25_HEAD = "bonsai25-mtp.npz"   # an MTP head copied into the pack (kindi/bonsai25_mtp.py)
+
 DEFAULTS = {
     # where things live
     "pack": "~/.kindi/pack",            # the converted model (kindi convert)

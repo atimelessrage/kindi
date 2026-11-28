@@ -344,6 +344,7 @@ class CPUDecode:
 
     def __init__(self, path, ctx, log):
         import torch
+
         from .cores import parse_list
         from .fn_cpu import Model
         selected = os.environ.get("KINDI_FN_CPUS")

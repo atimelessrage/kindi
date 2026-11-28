@@ -17,16 +17,16 @@ import urllib.request
 
 REPO = "https://huggingface.co/Qwen/Qwen3.8-Flash-Next/resolve/main"
 CHUNK = 64 << 20
-_final = {}
+_final: dict = {}
 
 
-def _get(url, a, b, tries=6):
+def _get(url, a, b, tries=6) -> bytes:
     """bytes [a, b] of url (inclusive), retried"""
     for i in range(tries):
         try:
             req = urllib.request.Request(url, headers={"Range": "bytes=%d-%d" % (a, b)})
             with urllib.request.urlopen(req, timeout=300) as r:
-                data = r.read()
+                data: bytes = r.read()
             if len(data) != b - a + 1:
                 raise IOError("short read %d of %d" % (len(data), b - a + 1))
             return data
@@ -35,6 +35,7 @@ def _get(url, a, b, tries=6):
                 raise
             time.sleep(2 + 4 * i)
             sys.stderr.write("retry %s: %s\n" % (url.rsplit("/", 1)[-1][:60], e))
+    raise IOError("%s: no bytes after %d tries" % (url, tries))
 
 
 def resolve(repo, name):

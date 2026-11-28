@@ -112,7 +112,7 @@ def to_chat(body):
             else:
                 raise BadRequest("%s: a %r block is not supported in a %s turn" % (bw, t, role))
         if text or calls:
-            mm = {"role": role, "content": "".join(text)}
+            mm: dict = {"role": role, "content": "".join(text)}
             if calls:
                 mm["tool_calls"] = calls
             out.append(mm)

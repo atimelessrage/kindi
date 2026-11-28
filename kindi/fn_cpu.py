@@ -29,7 +29,7 @@ def lib():
         so = os.path.join(cache, "fncpu_%s.so" % tag)
         if not os.path.exists(so):
             objs = []
-            for name, src in zip(SOURCES, srcs):
+            for name, src in zip(SOURCES, srcs, strict=True):
                 c = os.path.join(cache, "%s_%s.c" % (name[:-2], tag))
                 with open(c, "w", encoding="utf-8", newline="") as f:
                     f.write(src)
@@ -76,7 +76,7 @@ def pool(cpus=None):
     """start the pool once: one thread per physical core; on two NUMA nodes, node 0's cores first"""
     global _pool
     if _pool is None:
-        from .cores import physical_cpus, default_cpu_list, parse_list
+        from .cores import default_cpu_list, parse_list, physical_cpus
         if cpus is None:
             c0, c1 = physical_cpus(0), physical_cpus(1)
             if not c0:
@@ -235,8 +235,9 @@ class Model(object):
 
     def __init__(self, path, ctx=8192, cpus=None, log=print):
         import time
-        from .gguf import GGUF
+
         from . import qwen4exp_quant as Q
+        from .gguf import GGUF
         from .qwen4exp_ref import shards
         t0 = time.time()
         pool(cpus)
@@ -272,7 +273,6 @@ class Model(object):
 
         for name in sorted(t):
             ty, ne, mm, off = t[name]
-            mt = None
             if name.startswith("blk."):
                 parts = name.split(".")
                 l = int(parts[1])
@@ -320,12 +320,13 @@ class Model(object):
         L.fm_reset(self.m)
         self.bytes = nbytes
         log("Flash-Next CPU: %d layers repacked, %.1f GB, %d threads (%.0f s)" % (
-            self.nl, nbytes / 1e9, sum(_pool), time.time() - t0))
+            self.nl, nbytes / 1e9, sum(_pool or ()), time.time() - t0))
 
     def _load_mtp(self, mtp, t, Q, raw_main, log):
         """the MTP head (its decoder layer as layer L, its own projections) and the draft head: the rows of
         output.weight for the draft vocabulary (kindi/qwen4exp-draft-vocab.json, as the card engine)"""
         import json
+
         from .gguf import GGUF
         L, nl = self.L, self.nl
         g = GGUF(mtp)
@@ -413,12 +414,13 @@ class Model(object):
             arr = np.ascontiguousarray(np.array(c, dtype=np.int32))
             lg = np.empty((1, self.V), np.float32) if last else None
             if self.L.fm_forward(self.m, len(c), arr.ctypes.data, 0 if last else -1,
-                                 lg.ctypes.data if last else None) != 0:
+                                 lg.ctypes.data if lg is not None else None) != 0:
                 raise RuntimeError("fncpu: forward failed (context %d full?)" % self.ctx)
             H = self.streams(0, len(c))
             if len(c) > 1:
                 self.mtp(H[:-1], c[1:], i)
             pending = H[-1:].copy()
+        assert lg is not None                      # the last layer always asks for the logits row
         return lg[-1], pending
 
     def drafted(self, ids, n, k=2, sampler=None, stop=(), cancel=None, stats=None):
@@ -481,7 +483,7 @@ class Model(object):
         """seconds per phase since the last call"""
         a = np.zeros(8, np.float64)
         self.L.fm_prof(self.m, a.ctypes.data)
-        return dict(zip(self.PHASES, a.tolist()))
+        return dict(zip(self.PHASES, a.tolist(), strict=True))
 
     def barrier_stats(self):
         """since the last call: mean and max over threads of the TSC cycles waiting in barriers, barriers a thread"""
@@ -507,7 +509,7 @@ class Model(object):
             emit = not state_only and (all_rows or i + n == len(ids))
             lg = np.empty((n if all_rows else 1, self.V), np.float32) if emit else None
             output = int(all_rows) if emit else -1
-            if self.L.fm_forward(self.m, n, c.ctypes.data, output, lg.ctypes.data if emit else None) != 0:
+            if self.L.fm_forward(self.m, n, c.ctypes.data, output, lg.ctypes.data if lg is not None else None) != 0:
                 raise RuntimeError("fncpu: forward failed (context %d full?)" % self.ctx)
             if emit:
                 outs.append(lg)

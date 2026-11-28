@@ -38,7 +38,7 @@ def convert(source, destination):
             raise ValueError(f"unexpected {name} shape or type: {actual}, {storage}")
         return np.memmap(source, mode="r", offset=offset, dtype=dtype, shape=disk_shape)
 
-    out = {"meta": np.frombuffer(json.dumps(meta).encode(), dtype=np.uint8)}
+    out: dict = {"meta": np.frombuffer(json.dumps(meta).encode(), dtype=np.uint8)}
     for key, name in norms.items():
         size = 256 if key in ("q_norm", "k_norm") else 5120
         out[key] = array(name, [size], 0, "<f4", (size,))
@@ -56,7 +56,7 @@ def convert(source, destination):
             s = np.maximum(np.abs(w).max(axis=1), 1e-12) / 127
             scales[start:start + len(w)] = s
             codes[start:start + len(w)] = np.clip(np.rint(w / s[:, None]), -127, 127).astype(np.int8)
-        out[key + ".w"], out[key + ".s"] = codes, scales
+        out[key + ".w"], out[key + ".s"] = codes, scales   # type: ignore[assignment]  # int8 codes/scales, numpy stubs want uint8
     dest = Path(destination)
     with tempfile.NamedTemporaryFile(dir=dest.parent, suffix=".npz", delete=False) as tmp:
         path = tmp.name

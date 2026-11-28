@@ -4,6 +4,7 @@ language modelling.
 """
 import os
 import subprocess
+
 VERSION = "0.8.0-fork"
 
 

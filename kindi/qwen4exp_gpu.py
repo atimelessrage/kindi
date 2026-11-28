@@ -15,8 +15,8 @@ weights and a reserve."""
 import ctypes
 import json
 import math
-import time
 import os
+import time
 
 # the caching allocator in expandable segments (KINDI_QXG_EXPSEG, 1; before torch makes its first card allocation):
 # the layer-major prompt's large, short-lived buffers otherwise leave reserved but unusable blocks behind, and the
@@ -71,7 +71,7 @@ PROFILE_DRAFT = ({"KINDI_QXG_LM_TOK_DRAFT": "4096", "KINDI_QXG_PREFETCH_PREFIX":
                   "KINDI_QXG_PREFETCH_ORDER": "index", "KINDI_QXG_PREFETCH_SLICE": "4096",
                   "KINDI_QXG_PREFETCH_COMPUTE_GROUP": "128", "KINDI_QXG_TENSOR_QSA": "fp16"})
 PROFILE_LONG = 8192          # prompts above this many tokens use the long-prompt profile
-_PROFILE = {}                # the items in force now (empty: the profile is off)
+_PROFILE: dict = {}          # the items in force now (empty: the profile is off)
 
 
 def env(key, default=None):
@@ -102,7 +102,7 @@ def _submit_weight_copies(cu, stream, origins, destinations, sizes):
         if rc != 0:
             raise RuntimeError(f"cuMemcpyBatchAsync_v2 failed ({rc})")
         return
-    for d, s, size in zip(destinations.flat, origins.flat, sizes.flat):
+    for d, s, size in zip(destinations.flat, origins.flat, sizes.flat, strict=True):
         rc = cu.cuMemcpyHtoDAsync_v2(ctypes.c_uint64(int(d)), ctypes.c_void_p(int(s)), ctypes.c_size_t(int(size)), stream)
         if rc != 0:
             raise RuntimeError(f"cuMemcpyHtoDAsync_v2 failed ({rc})")
@@ -216,11 +216,11 @@ def _upload(dv, *arrays):
         n += (a.nbytes + 15) // 16 * 16
     host = torch.empty(max(n, 16), dtype=torch.uint8, pin_memory=True)
     hb = host.numpy()
-    for a, o in zip(arrays, offs):
+    for a, o in zip(arrays, offs, strict=True):
         hb[o:o + a.nbytes] = np.ascontiguousarray(a).view(np.uint8).reshape(-1)
     card = host.to(dv, non_blocking=True)
     tdt = {np.dtype(np.int64): torch.int64, np.dtype(np.int32): torch.int32}
-    return [card[o:o + a.nbytes].view(tdt[a.dtype]).view(*a.shape) for a, o in zip(arrays, offs)]
+    return [card[o:o + a.nbytes].view(tdt[a.dtype]).view(*a.shape) for a, o in zip(arrays, offs, strict=True)]
 
 
 def _st(t):
@@ -1335,7 +1335,7 @@ class Model(object):
             boundaries = []
             offset = 0
             for u0, u1 in groups:
-                p0, p1 = int(pstart[u0]), int(pstart[u1])
+                p0, _p1 = int(pstart[u0]), int(pstart[u1])
                 boundaries.append(pstart[u0:u1 + 1] - p0)
                 group_start[u0] = offset
                 offset += u1 - u0 + 1
@@ -1758,7 +1758,7 @@ class Model(object):
                         out, _ = self.experts(l, torch.cat([q[1] for q in work]), idx,
                                               torch.cat([q[3] for q in work]), **route_args)
                         a = 0
-                        for ci, x, idx, top, sh, sg, hin, wr in work:
+                        for ci, x, _idx, _top, sh, sg, hin, wr in work:
                             T = x.shape[0]
                             hs[ci] = self.write(hin, out[a:a + T] + sg[:, None] * sh, wr)
                             a += T
@@ -1924,7 +1924,7 @@ class GraphDecoder(object):
         nv, dk = m.ssm_heads, m.ssm_state
         for l in range(m.L):
             dv = gm.devices[gm.dev_of[l]]
-            z = lambda *s, dt=torch.float32: torch.zeros(s, dtype=dt, device=dv)   # noqa: E731
+            z = lambda *s, dt=torch.float32, dv=dv: torch.zeros(s, dtype=dt, device=dv)   # noqa: E731
             self.hin[l] = z(1, m.hc * H) if l == 0 or gm.dev_of[l] != gm.dev_of[l - 1] else None
             if (l + 1) % m.interval == 0:
                 self.kc[l], self.vc[l] = z(lmax, m.nkv, m.hd), z(lmax, m.nkv, m.hd)
@@ -2041,7 +2041,7 @@ class GraphDecoder(object):
         """the head's rows for the accepted places (upd_hc [j, 4H] on the card, upd_toks their tokens), from
         position start, then k drafts from streams hc0 and token tok0 -> (tokens, probabilities) as lists. The
         head's position ends at start + j + k (the drafting rows after start + j are written again later)."""
-        m, dv = self.m, self.g.devices[-1]
+        _m, dv = self.m, self.g.devices[-1]
         if getattr(self, "chain_k", None) != k:
             self._capture_chain(k)
         j = len(upd_toks)
@@ -2107,7 +2107,7 @@ class GraphDecoder(object):
     def head_step(self, hc, tok, logits=True):
         """one head step at the head's position hp: streams hc [1, 4H] (on the card), token tok -> (draft logits or
         None, the head's streams); the head's position moves one"""
-        m, dv = self.m, self.g.devices[-1]
+        _m, dv = self.m, self.g.devices[-1]
         self.hpos[dv].fill_(self.hp)
         if hc is not self.mtp_hc:
             self.mtp_hc.copy_(hc)
@@ -2174,7 +2174,7 @@ class GraphDecoder(object):
     def _attn(self, l, x):
         g, m = self.g, self.m
         p = "blk.%d." % l
-        nh, nkv, hd = m.nh, m.nkv, m.hd
+        _nh, _nkv, _hd = m.nh, m.nkv, m.hd
         pos = self.pos[x.device]
         if self.fused:
             qg, kx, vx, self._ik, self._iq = g.mv_multi(
@@ -2278,7 +2278,7 @@ class GraphDecoder(object):
         return sel, ok
 
     def _ple(self, l, h):
-        g, m = self.g, self.m
+        g, _m = self.g, self.m
         p = "blk.%d.ple_" % l
         emb = self.ple_emb
         return self._ple_rest(l, h, g.mv(p + "key.weight", emb), g.mv(p + "value.weight", emb))

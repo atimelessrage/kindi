@@ -26,6 +26,7 @@ import shutil
 import subprocess
 import sys
 import time
+from typing import Any, cast
 
 import numpy as np
 
@@ -577,7 +578,7 @@ def spec_accept(dists, draft, rng):
     (the residual max(p - q, 0), renormalised). dists: the target distributions after each prefix (len(draft) + 1 of
     them), indexed or supplied as a callable of the row index. Returns (number of kept drafts a, the next token: the replacement at a rejection, else a sample of
     dists[a])."""
-    row = dists if callable(dists) else dists.__getitem__
+    row: Any = dists if callable(dists) else cast(Any, dists).__getitem__   # a row accessor, or anything with __getitem__
     for i, d in enumerate(draft):
         pi = row(i)
         if rng.random() < pi[d]:
@@ -959,7 +960,7 @@ class Model(object):
             c = ring
         if cache_dir:                                   # a saved state with a longer common prefix
             n, path = self.checkpoint_lookup(ids, cache_dir)
-            if n > c:
+            if n > c and path is not None:
                 p = lib().dsv_state_load(path.encode())
                 if p == n:
                     self.hist = list(ids[:n])
@@ -1056,7 +1057,7 @@ class Model(object):
                 y, forced = forced, None
             elif sample:
                 d0 = dist(lg)
-                y = int(rng.choice(len(d0), p=d0))
+                y = int(cast(Any, rng).choice(len(d0), p=d0))
             else:
                 y = int(np.argmax(lg))
             out.append(y)
@@ -1104,6 +1105,7 @@ class Model(object):
                     k += 1
             draft = [int(x) for x in tok[1:1 + k]]
             if use_ng:
+                assert ngc is not None, "use_ng without a lookup"
                 draft = list(ngc[:kcap])
                 st["ng_steps"] = st.get("ng_steps", 0) + 1
             if stop_eos and self.eos in draft:
@@ -1118,7 +1120,7 @@ class Model(object):
                 st["union_experts"] = st.get("union_experts", 0) + u_
             a = 0
             if sample:
-                a, nxt = spec_accept(lambda i: dist(rows[i]), draft, rng)
+                a, nxt = spec_accept(lambda i, rows=rows: dist(rows[i]), draft, rng)
                 if a < len(draft):
                     forced = nxt                         # the residual sample replaces the rejected draft
             else:
@@ -1251,7 +1253,7 @@ class Model(object):
     def times(self):
         t = np.zeros(13, np.float64)
         lib().dsv_times(t.ctypes.data)
-        d = dict(zip(("dense", "moe", "attn", "idx", "total", "mix", "post", "engram", "compress", "qkv", "oquant",
+        d: dict[str, float] = dict(zip(("dense", "moe", "attn", "idx", "total", "mix", "post", "engram", "compress", "qkv", "oquant",
                       "route", "x7"), t.tolist(), strict=False))
         d["other"] = d["total"] - d["dense"] - d["moe"] - d["attn"] - d["idx"]
         return d
@@ -1450,12 +1452,16 @@ def main(argv=None):
                     t0 = time.time()
                     lib().dsv_interleave_file_pages(f.encode(), 3, 1)
                     print("%s: interleaved in %.0f s" % (os.path.basename(f), time.time() - t0), file=sys.stderr)
+        def _free():
+            v = free1()
+            assert v is not None, "the node's free memory is not readable"
+            return v
         for f in sorted(shards(a.model), key=os.path.getsize, reverse=True):
-            if free1() >= need:
+            if _free() >= need:
                 break
-            moved = lib().dsv_move_file_pages(f.encode(), 1, 0, need - free1() + (1 << 28))
+            moved = lib().dsv_move_file_pages(f.encode(), 1, 0, need - _free() + (1 << 28))
             print("%s: moved %.1f GB to node 0" % (os.path.basename(f), moved / 2**30), file=sys.stderr)
-        print("node 1 free: %.1f GB" % (free1() / 2**30), file=sys.stderr)
+        print("node 1 free: %.1f GB" % (_free() / 2**30), file=sys.stderr)
         return
     if a.cmd == "tokens":
         m = GGUF(shards(a.model)[0]).kv
