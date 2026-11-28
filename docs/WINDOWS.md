@@ -5,6 +5,12 @@ Windows. One PowerShell command installs everything: it turns on WSL2, makes a L
 Docker, checks the GPU, and runs the normal Kindi installer inside. Then Windows programs use Kindi at
 `http://localhost:8093/v1`, the same as on Linux.
 
+On Windows with an NVIDIA card, the upstream project also publishes a
+[native Kindi package](https://github.com/ahtx/kindi/releases/tag/v0.8.0) without WSL: extract
+`kindi-0.8.0-windows-x64.zip` and run `Install Kindi.cmd` inside the extracted folder (that package is
+0.8.0, not a fork release; see [the native Windows requirements](INSTALL.md#native-windows-without-wsl)).
+The fork does not publish a Windows bundle yet.
+
 The source tree also runs natively: the CPU engine is verified on the 2B/4B/9B, and the 2026-11-19 run
 measured the 2B GPU path on an RTX 4060 Ti. See the [native CPU quickstart](#native-windows-cpu-quickstart-without-wsl2)
 and [Native Windows GPU validation](#native-windows-gpu-validation-2026-11-19).
@@ -161,7 +167,7 @@ Two things this run showed and did not hide:
 - **The Windows and Linux installers used to report different versions.** At the time of this
   run the published `install.sh` said **0.6.1**, while `install.ps1` (`$KindiWinVersion`) and
   this tree's `install.sh` said **0.6.0**, so Settings > Apps showed 0.6.0 for a distribution
-  that held 0.6.1. Both installers, the package and the image tags now name **0.7.2-fork**, and
+  that held 0.6.1. Both installers, the package and the image tags now name **0.8.0-fork**, and
   `tests/test_version_consistency.py` pins the three literals together so they cannot drift again.
   Publishing the bundle remains the release-owner step tracked in
   [MANUAL-HELP-NEEDED.md](MANUAL-HELP-NEEDED.md) and [RELEASE-CHECKLIST.md](RELEASE-CHECKLIST.md);

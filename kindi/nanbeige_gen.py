@@ -98,6 +98,7 @@ def _response_grammar(req):
     if not is_structured(rf):
         return None
     return _response_format_grammar(rf)
+HEAD_FILE = "nanbeige-mtp.npz"      # an MTP head copied into the pack is loaded by default
 
 
 class Sorter(object):
@@ -153,6 +154,9 @@ class NanbeigeBackend(GrammarPrewarm):
         self.cached = []            # the token at each position whose K/V is on the cards
         # prompt-lookup drafting (config key lookup): up to this many drafted tokens per check pass, 0: off
         self.lookup = max(0, min(7, int(cfg.get("lookup") or 0)))
+        self.lookup_context = os.environ.get("KINDI_NB_LOOKUP_CONTEXT", "0") == "1"
+        self.lookup_reuse = os.environ.get("KINDI_NB_LOOKUP_REUSE", "0") == "1"
+        self.lookup_state = None
         self.lk_stats = [0] * 6     # this request: check passes, drafted tokens, kept tokens (lookup; MTP head)
         # config key mtp_head: an MTP head file, a serve-only draft source (the gateway and
         # verify/bench are non-drafting, so this wrapper is the only path that loads it)
@@ -221,6 +225,16 @@ class NanbeigeBackend(GrammarPrewarm):
             cand, sc = cand[keep], sc[keep]
         return Sampler._pick(cand, sc, temperature, top_p, top_k, rng)
 
+    def _lookup_for(self, ids):
+        if not self.lookup:
+            return None
+        if self.lookup_state is not None and self.lookup_state.extend_prompt(ids):
+            return self.lookup_state
+        look = Lookup(ids, match_context=self.lookup_context)
+        if self.lookup_reuse:
+            self.lookup_state = look
+        return look
+
     def generate(self, K, req, cancel=None):
         from .nanbeige_chat import prompt_ids, render
         cfg = K.cfg
@@ -286,7 +300,7 @@ class NanbeigeBackend(GrammarPrewarm):
             decoder = codecs.getincrementaldecoder("utf-8")(errors="replace")
             pos = len(ids)
             pending = False                   # a queued step whose result (the greedy token, the logits) is not read yet
-            look = Lookup(ids) if (self.lookup and jgrammar is None) else None
+            look = self._lookup_for(ids)
             queue = []                        # tokens a check pass chose: (token, fed, row); fed: its K/V is on the
             hrow = None                       # cards; row: the pass's row that gave it (the MTP head reads its state)
             mt = [1.0, 2.0]                   # MTP head: kept / checked drafts, decayed (prior 50%)

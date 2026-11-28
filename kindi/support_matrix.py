@@ -81,6 +81,9 @@ STATUS = {
     # The -mtp file is the same language model plus a 65th head block: the converter drops the block,
     # records it in the manifest and builds the identical pack, so its CPU cell matches the base one.
     "bonsai-2.5-27b-mtp": ["not run", "load+generate, no reference", "PTQ1_0 only", "n/a"],
+    # 0.8.0 names the same pack `bonsai25-27b` (its convert/verify/config read that id); the catalog
+    # keeps it as an alias with its own row so a matrix built from the catalog lists both names.
+    "bonsai25-27b": ["not run", "load+generate, no reference", "PTQ1_0 only", "n/a"],
     "nemotron-e4b": ["separate backend", "n/a", "n/a", "n/a"],
     "nanbeige-33b": ["separate backend", "n/a", "n/a", "n/a"],
     "lightning-30b": ["separate backend", "n/a", "n/a", "n/a"],
@@ -106,6 +109,8 @@ REF = {
                         " block; the converter builds the base pack and records the head in the manifest,"
                         " and Kindi does not draft with it (docs/MTP.md); no `kindi verify` reference"
                         " configuration exists for this release",
+    "bonsai25-27b": "the catalog alias for bonsai-2.5-27b: one PTQ1_0 pack, one set of evidence,"
+                    " listed under both ids so 0.8.0's name resolves to the same model",
     "nemotron-e4b": "separate backend; no `kindi verify` reference configuration recorded",
     "nanbeige-33b": "separate backend; no `kindi verify` reference configuration recorded",
     "lightning-30b": "separate backend; no `kindi verify` reference configuration recorded",

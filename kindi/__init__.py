@@ -1,12 +1,10 @@
 """Kindi - custom CUDA inference for ternary and Gemma 4 language models.
-
 Named after Abu Yusuf al-Kindi (c. 801-873), whose work on frequency analysis is the root of statistical
 language modelling.
 """
 import os
 import subprocess
-
-VERSION = "0.7.2-fork"
+VERSION = "0.8.0-fork"
 
 
 def _commit():
@@ -29,8 +27,6 @@ def _commit():
         return None
     except (OSError, subprocess.SubprocessError):
         return None
-
-
 COMMIT = _commit()
 __version__ = VERSION + ("+" + COMMIT[:7] if COMMIT and "-" in VERSION else "")
 MODEL_ID = "bonsai2-2b"

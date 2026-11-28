@@ -16,6 +16,7 @@ port = 8093
 # api_key = choose-a-long-random-string
 model_name = auto
 # largest request body accepted (MiB) and requests allowed to wait behind the active one
+# (a larger body gets HTTP 413 request_too_large; more waiters get HTTP 429 server_busy)
 max_body_mb = 16
 queue_max = 8
 # per source address generation requests per minute (0: off); health, metrics and model listing are exempt

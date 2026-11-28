@@ -204,6 +204,11 @@ def run(cfg, log=print, reference=None):
         ref = load_reference(rp, log=log)
         if ref is None:
             return 2
+        # 0.8.0: a reference made for another checkpoint of the same model must not be used silently
+        # (the file has no source hash when it was made before this check existed)
+        if ref.get("source_sha256") and ref["source_sha256"] != man.get("source_sha256"):
+            log("no llama.cpp reference for this source checkpoint")
+            return 2
     from .packcheck import PackError, check
     try:                                    # B16: every pack file as kindi convert wrote it (sha256)
         n = check(pack, "full", man)

@@ -656,6 +656,7 @@ class Engine(object):
         self.a = a
         self.enc = load_encoding(a.encoding)
         self.model = dsv41.Model(a.model, ctx=a.ctx, tmax=a.tmax)
+        self.model.adaptive_prefill = a.adaptive_prefill
         if a.dspark:
             self.model.dspark_load(a.dspark)
         self.lock = Gate()                              # one request at a time, chat before background
@@ -1082,7 +1083,10 @@ class Engine(object):
             spark = False                               # no DSpark rejection sampling in this engine: plain sampling
         if spark:
             kw = dict(samp, rng=rng) if temp > 0 else {}
-            M.generate_dspark(None, maxn, lg=lg, on_tokens=on_tokens, auto=True, cal=self.cal, stats=stats, **kw)
+            width = getattr(self.a, "dspark_verify_width", None)
+            if width is not None:
+                kw.update(kmax=width - 1, conf_min=float("-inf"))
+            M.generate_dspark(None, maxn, lg=lg, on_tokens=on_tokens, auto=width is None, cal=self.cal, stats=stats, **kw)
         elif temp > 0:
             self._sampled(lg, maxn, on_tokens, rng, **samp)
         else:
@@ -1598,8 +1602,16 @@ def main(argv=None):
                     help="context length in tokens (a positive integer; default: 32768)")
     ap.add_argument("--tmax", type=_positive_int, default=512,
                     help="prompt chunk size (a positive integer; default: 512)")
+    ap.add_argument("--adaptive-prefill", action=argparse.BooleanOptionalAction, default=None,
+                    help="with --tmax >= 1024, pipeline 1024-token chunks for 8192+ uncached tokens; "
+                         "otherwise use --tmax")
+    ap.add_argument("--turbo", action="store_true",
+                    help="faster settings with slightly different output (python -m kindi turbo lists them)")
     ap.add_argument("--dspark", type=dsv41._dspark_dir, default=None,
                     help="DSpark drafter directory (converted by kindi.dsv41_dspark)")
+    ap.add_argument("--dspark-verify-width", type=int, choices=range(1, 7), default=None,
+                    help="fix DSpark verification positions per step (target token plus up to five "
+                         "proposals); default: automatic")
     ap.add_argument("--cal", type=dsv41._cal_arg, default=(1.0, 0.0),
                     help="DSpark draft length calibration: two comma-separated finite numbers, a,b")
     ap.add_argument("--encoding", default=None,
@@ -1630,6 +1642,11 @@ def main(argv=None):
     ap.add_argument("--api-key", default=os.environ.get("KINDI_API_KEY"))
     a = ap.parse_args(argv)
     a.encoding = find_encoding(a)
+    from kindi import turbo
+    if a.turbo:
+        os.environ["KINDI_TURBO"] = "1"
+    turbo.apply("deepseek", log=_log)
+    turbo.dsv_prefill(a, log=_log)
     E = Engine(a)
     srv = ThreadingHTTPServer((a.host, a.port), make_handler(E))
 

@@ -8,6 +8,11 @@ for the device index the engine runs on: nvidia-smi lists every GPU on the
 host, so the bare first row can be the wrong card on a multi-GPU machine
 (the installer gives each server its own CUDA_VISIBLE_DEVICES).
 """
+
+# 0.8.0 ships an independent implementation of the same feature (`Monitor` + `visible_buses`, matching
+# cards by PCI bus id). This one is kept: it is the tested monitor with an injectable sampler, and its
+# CUDA_VISIBLE_DEVICES mapping already handles the renumbering the other version solves with bus ids.
+# Porting the bus-id match is a follow-up, not a merge-time rewrite of the bench wiring.
 import os
 import subprocess
 import threading

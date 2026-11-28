@@ -6,6 +6,7 @@
                                dry_run=true -> the exact prompt_tokens, no generation
   POST /v1/messages            the same engine path in Anthropic's shape (REQ-0028): content blocks, tool_use,
                                stop_reason/usage, and the Anthropic SSE event order; x-api-key or Bearer
+  POST /v1/messages/count_tokens  the prompt's token count in Anthropic's shape, no generation
   POST /v1/tokenize            {"content": text} or {"messages": [...], "tools": [...]} -> count, tokens
   POST /v1/detokenize          {"tokens": [...]} -> text
   POST /api/chat               the same, in Ollama's NDJSON form (stream defaults to true)
@@ -2404,6 +2405,37 @@ def create_app(cfg, log=print):
         _access(_CURRENT.get(), code, error=msg)
         body = anthropic.error_payload(msg, typ)
         return JSONResponse(body, status_code=code, headers=headers)
+
+    @app.post("/v1/messages/count_tokens")
+    async def messages_count_tokens(request: Request):
+        """Anthropic's token count for a Messages body: our own translation, then K.check_prompt, no generation.
+
+        0.8.0 answers this route too (kindi/anthropic.py); the fork keeps its own /v1/messages translation
+        (kindi/api/anthropic.py, selftested) and counts through the same prompt path the chat route uses, so
+        a count and the message_start usage cannot disagree.
+        """
+        if not _anthropic_auth(request):
+            return _anthropic_error(401, "invalid x-api-key", "authentication_error")
+        limited = _rate_limited(request)
+        if limited is not None:
+            return limited
+        try:
+            body = await _read_json_body(request)
+        except RequestTooLarge as e:
+            return _anthropic_error(413, str(e), "request_too_large")
+        except RequestError as e:
+            return _anthropic_error(400, str(e))
+        if isinstance(body, dict):
+            body = dict(body, max_tokens=body.get("max_tokens") or 1)   # count needs no reply length
+        try:
+            req = anthropic.to_chat(body)
+        except ValueError as e:
+            return _anthropic_error(400, str(e))
+        try:
+            ids = await asyncio.get_event_loop().run_in_executor(None, K.check_prompt, req)
+        except Exception as e:  # noqa: BLE001 - a prompt the engine cannot tokenize is a request error
+            return _anthropic_error(400, str(e))
+        return {"input_tokens": len(ids or [])}
 
     @app.post("/v1/messages")
     async def messages(request: Request):

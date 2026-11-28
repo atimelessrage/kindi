@@ -237,6 +237,7 @@ def engine_fingerprint(eng, cfg):
         "fd_ch": env.get("KINDI_FD_CH", "512"),       # positions per flash-decode block
         "kexpf": env.get("KINDI_KEXPF", "1"),         # kindi.cu's kexpf in the tc kernels (0: NVRTC's expf)
         "att_tc": env.get("KINDI_ATT_TC", "0"),       # tensor-core prompt attention (tca.cu / tca_turing.cu)
+        "tc_turing": env.get("KINDI_TC_TURING", "0"),  # tc.cu / tca.cu built for sm_75 (PR #75)
         "spec": env.get("KINDI_SPEC", "0"),
         "head": cfg.get("head", "exact"),
         "code": {},
