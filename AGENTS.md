@@ -228,7 +228,7 @@ Git object database, not the index or the files on disk:
 | worktree | branch | HEAD | role |
 |---|---|---|---|
 | `T:/kindi` | `main` | `3e03030` | main == session tip after the FF (3e03030); CPU-MTP WIP still uncommitted here |
-| `<worktree>` | `merge/upstream-0.7.0` | `3e03030` | session branch; main == session tip after the FF; hash names this commit's parent per rule 5a |
+| `<worktree>` | `merge/upstream-0.7.0` | `5bca42b` | session branch; main == session tip after the FF; hash names this commit's parent per rule 5a |
 
 Read its copy only while that worktree has uncommitted changes; otherwise this file is the source of truth.
 
