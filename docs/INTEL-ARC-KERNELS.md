@@ -205,6 +205,22 @@ work, not coverage: wider contexts, smaller private state, until
 `KINDI_INTEL_ATTN=1` measures strictly faster than the K7 path -- only then does
 the default flip.
 
+**Measured update, 2026-11-28 -- half8 vectorization.** `attn_decode` and
+`attn_fused` now load K/V with `vload_half8` (lanes accumulated left-to-right,
+scalar fallback, `FP_CONTRACT OFF`): token-identical on every run, and the verdict
+moved. At n ~= 1050 (same x70 prompt): K7 1088.319 vs split 1181.031 vs fused
+1013.924 ms/step -- fused beats K7 by 6.8% (was +66.0% pre-half8), split trails by
+8.5%
+([half8 page](benchmarks/2026-11-28-i7-8086k-arc-a770-bonsai25-27b-attn-half8/README.md)).
+At n ~= 15 (3 runs per arm, round-robin): K7 592.6 vs split 568.6 vs fused 575.4
+ms/step medians -- the same wash as pre-half8, all within 4%
+([short page](benchmarks/2026-11-28-i7-8086k-arc-a770-bonsai25-27b-attn-short/README.md)).
+4k K7 baseline: 4050-token prefill 0.69 tok/s, decode 2379.972 ms/step = 0.420 tok/s
+([4k page](benchmarks/2026-11-28-i7-8086k-arc-a770-bonsai25-27b-attn-4k/README.md));
+fused/split at 4k and wider token-identity probes are queued behind the running
+4k chain. No flip: single-digit margins on one host, and the winning device arm
+differs by context length (fused at 1050, split at 15).
+
    *Milestone: attention faster on device than on host; host sees only the token id.*
 
 ### Phase D - head and fusion (2-3 d)
