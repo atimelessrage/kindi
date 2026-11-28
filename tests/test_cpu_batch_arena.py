@@ -187,3 +187,20 @@ def test_release_frees_the_arena_and_the_next_prepare_rebuilds_it(lib):
     assert lib.kc_batch_prepare(ctypes.byref(b), 5) == 1
     assert lib.kc_batch_reuse_ok(ctypes.byref(b), 5) == 1
     assert lib.kc_batch_prepare(ctypes.byref(a), 5) == 1, "and it is re-sized for the older model"
+
+def test_an_allocation_that_fails_is_not_a_prepared_arena(lib):
+    """`batch_prepare` documents 0 on ENOMEM; it used to report success with a NULL buffer.
+
+    `b_rows()` returns 0 and records nothing, so the loop over `keep_p` could never see a failed
+    allocation - and because `B.owner` was already set, `batch_fits()` then handed the half-built
+    arena back as a cache hit forever, so the first batch would write through NULL instead of
+    returning -2.
+    """
+    m, keep = _model(2, ctx=8)
+    m.head.R = (1 << 31) - 1              # B.LOG = 8 rows x 2^31 floats: 64 GiB, nobody grants this
+    rc = lib.kc_batch_prepare(ctypes.byref(m), 8)
+    if rc == 1:                           # a host whose allocator overcommits that far
+        lib.kc_batch_release()
+        pytest.skip("this allocator granted the 64 GiB request")
+    assert rc == 0
+    assert lib.kc_batch_reuse_ok(ctypes.byref(m), 8) == 0, "a half-built arena must not look reusable"

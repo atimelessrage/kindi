@@ -522,3 +522,23 @@ def test_build_hands_the_attn_option_to_clbuildprogram():
     assert dev._build("source", "k", options=b"-DKINDI_NO_HALF8=1") == 5
     dev._build("source", "k")                       # the default still passes no options
     assert dev.lib.builds == [b"-DKINDI_NO_HALF8=1", None]
+
+def test_the_device_initialises_its_counters_before_setup():
+    """`_Device.__init__` must set its counters before `_setup` runs.
+
+    `_setup` writes the zeroed convolution state through `write()`, which increments
+    `self.enqueues`; the 2026-11-28 live gate died on that first write with
+    `AttributeError: '_Device' object has no attribute 'enqueues'` because the assignment had been
+    folded into the end of the `attn_options` comment. `_setup` is the device boundary here.
+    """
+    seen = {}
+
+    class _Probe(intel_step._Device):
+        def _setup(self, loader, opener, device, device_name):
+            seen["enqueues"] = self.enqueues
+            seen["attn_options"] = self.attn_options
+            raise RuntimeError("stop before OpenCL")
+
+    with pytest.raises(RuntimeError, match="stop before OpenCL"):
+        _Probe(None, None, 0, None, lambda *a: None, attn_options=b"-DKINDI_NO_HALF8=1")
+    assert seen == {"enqueues": 0, "attn_options": b"-DKINDI_NO_HALF8=1"}

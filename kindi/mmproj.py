@@ -271,8 +271,10 @@ def rss_bytes():
                             ("PeakPagefileUsage", ctypes.c_size_t)]
             counters = _Counters()
             counters.cb = ctypes.sizeof(counters)
-            proc = ctypes.windll.kernel32.GetCurrentProcess()
-            query = ctypes.windll.kernel32.K32GetProcessMemoryInfo
+            kernel32 = ctypes.windll.kernel32
+            kernel32.GetCurrentProcess.restype = ctypes.c_void_p   # -1 as a pseudo-handle, not a truncated int
+            proc = kernel32.GetCurrentProcess()
+            query = kernel32.K32GetProcessMemoryInfo
             query.argtypes = [ctypes.c_void_p, ctypes.POINTER(_Counters), ctypes.c_ulong]
             query.restype = ctypes.c_int
             if query(ctypes.c_void_p(proc), ctypes.byref(counters), counters.cb):

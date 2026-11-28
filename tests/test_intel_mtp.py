@@ -430,3 +430,46 @@ class _MtpEngShim(object):
 
     def gemv_rows(self, name, rows, x):
         return self._eng.gemv_rows(name, rows, x)
+
+def _arc_step(pack_dir, eng, embed, signs, residual):
+    """The Arc step's draft path with the two hardware boundaries faked - the trunk residual and the
+    output projection. The sidecar on disk, which is what this test is about, is real."""
+    from kindi import intel_step
+    step = intel_step.ArcStep.__new__(intel_step.ArcStep)
+    step.pack_dir = str(pack_dir)
+    step.D, step.HB = DIMS["D"], 8
+    step.signs = {DIMS["D"]: signs}
+    step._mtp_eng = lambda: eng
+    step._mtp_embed = embed                    # the callable itself, as ArcStep's method is
+    step.step = lambda tok, pos, head=True: residual
+    return step
+
+
+def test_mtp_draft_reads_the_sidecar_that_is_on_disk(tmp_path):
+    """Requirement: drafts come from the pack's sidecar file, so regenerating it changes the drafts.
+
+    `tools/mtp_arc_extract.py` rewrites `mtp_blk64.npz` in place (same shapes, new weights), and the
+    draft path caches the head it builds. The externally visible rule: while the file is unchanged
+    the drafts are stable, and after it is regenerated the drafts are exactly what a head built from
+    the new file produces. Before 2026-11-28 the cache keyed on the draft length alone, so the second
+    half of this test returned the old head's token.
+    """
+    sidecar = str(tmp_path / intel_mtp.SIDECAR)
+    _synthetic_sidecar(sidecar, seed=11)
+    rng = np.random.RandomState(5)
+    signs = np.where(rng.rand(DIMS["D"]) < 0.5, -1.0, 1.0).astype(np.float32)
+    emb = (rng.randn(DIMS["D"]) * 0.2).astype(np.float32)
+    residual = (rng.randn(DIMS["D"]) * 0.2).astype(np.float32)
+    eng = _StubEng()
+    step = _arc_step(tmp_path, eng, lambda t: emb, signs, residual)
+    prefix = [7, 9]
+
+    first = step.mtp_draft(prefix, 1, k=1)
+    assert first == step.mtp_draft(prefix, 1, k=1), "the same file must give the same draft"
+    assert first == intel_mtp.Head(sidecar, eng, lambda t: emb, signs, 8, k=1).draft(prefix, residual, 1)
+
+    _synthetic_sidecar(sidecar, seed=12)                     # regenerated in place: same shapes, new weights
+    after = step.mtp_draft(prefix, 1, k=1)
+    fresh = intel_mtp.Head(sidecar, eng, lambda t: emb, signs, 8, k=1).draft(prefix, residual, 1)
+    assert fresh != first, "the two synthetic heads drafted the same token; pick other seeds"
+    assert after == fresh, "the draft did not follow the regenerated sidecar"

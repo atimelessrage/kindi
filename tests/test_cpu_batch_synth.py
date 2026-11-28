@@ -290,3 +290,58 @@ def test_batch_pass_is_not_a_multiplicative_slowdown(pack):
     batch_s = time.perf_counter() - t0
     e.close()
     assert batch_s < 3.0 * plain_s, (batch_s, plain_s)
+
+def test_a_smaller_batch_does_not_expose_the_previous_batchs_rows(pack):
+    """The arena keeps its capacity across a smaller batch; the batch's own row count bounds the views.
+
+    `B.nt` is what the arena was sized for, not how many rows the last pass wrote: a 2-row batch in a
+    4-row arena leaves rows 2-3 holding the previous batch's vectors. `batch_rollback` used to accept
+    `keep <= B.nt`, replaying those stale rows into the GDN state, and `batch_logits`/`batch_hidden`
+    returned them as views (2026-11-28 audit of the arena).
+    """
+    e = _engine(pack)
+    e.reset()
+    for pos, tok in enumerate([1, 2, 3, 4, 5]):
+        e.feed(tok, pos)
+    e.step_batch([6, 7, 8, 9], 5)                    # sizes the arena for 4 rows
+    e.batch_rollback(0)                              # back to the 5-token prefix
+    e.step_batch([6, 7], 5)                          # 2 rows, same 4-row arena
+    assert e.batch_logits(1).shape == (VOCAB,)       # a row this batch wrote
+    assert e.batch_hidden(1).shape == (D,)
+    with pytest.raises(RuntimeError):
+        e.batch_logits(2)                            # a row of the previous batch
+    with pytest.raises(RuntimeError):
+        e.batch_hidden(2)
+    with pytest.raises(RuntimeError):
+        e.batch_rollback(3)                          # past this batch's rows
+    assert e.batch_rollback(2) == 0                  # the batch size itself is still a no-op
+    e.close()
+
+@pytest.mark.parametrize("keep", [0, 1, 2, 3], ids=lambda k: "keep-%d" % k)
+def test_rollback_matches_a_reference_engine_that_never_batched(pack, keep):
+    """State-machine law: after a batch and `batch_rollback(keep)`, the model is exactly where an
+    engine that only ever saw `keep` of those rows would be - same GDN state, same next token.
+
+    This is the verifier's contract stated without any internal notion of the arena: `save_state()`
+    and `step()` are public, and the reference is the same public API on a second engine.
+    """
+    pre = [1, 2, 3, 4, 5]
+    toks = [6, 7, 8]
+    e = _engine(pack)
+    e.reset()
+    for pos, tok in enumerate(pre):
+        e.feed(tok, pos)
+    e.step_batch(toks, len(pre))
+    # the return value is "rows replayed", not "rows kept": 0 both when nothing was undone and when
+    # every row ran, so the state below is the contract, not the count
+    e.batch_rollback(keep)
+
+    ref = _engine(pack)
+    ref.reset()
+    for pos, tok in enumerate(pre + toks[:keep]):
+        ref.feed(tok, pos)
+    assert e.save_state().tobytes() == ref.save_state().tobytes(), "the GDN state is not the accepted prefix's"
+    nxt = 9
+    assert e.step(nxt, len(pre) + keep) == ref.step(nxt, len(pre) + keep)
+    e.close()
+    ref.close()

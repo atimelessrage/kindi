@@ -664,10 +664,14 @@ typedef struct {
   float *H, *Y, *XN, *XP, *QKV, *ZV, *CS, *QK, *GOUT, *OUTN, *MM, *QN, *KR, *VV, *QR, *KRO, *ATT,
         *SC, *FFG, *FFU, *TAB, *LOG, *GB, *GG, *SCL, *R1, *R2, *R3, *STQ, *STX;
   uint8_t* SNAP;
+  int nlast;                        /* rows the last kc_step_batch() ran: SNAP/STQ/STX hold these */
   int keep_n;
   void* keep_p[40];
 } Batch;
 static Batch B;
+/* set when an arena buffer could not be allocated: b_rows() returns 0 and records nothing, so a NULL
+   cannot be spotted among the keep_p entries (they only ever hold successes). */
+static int b_oom;
 
 #ifdef _WIN32
 static void* b_alloc(size_t bytes){ return _aligned_malloc(bytes, 32); }
@@ -680,9 +684,9 @@ static void b_release(void* p){ free(p); }
 static float* b_rows(size_t n){
   float* p = (float*)b_alloc((n ? n : 1) * sizeof(float));
   if(p){
-    if(B.keep_n >= 40){ b_release(p); return 0; }   /* an untracked block would leak and go unnoticed */
+    if(B.keep_n >= 40){ b_release(p); b_oom = 1; return 0; }   /* an untracked block would leak and go unnoticed */
     B.keep_p[B.keep_n++] = p;
-  }
+  } else b_oom = 1;
   return p;
 }
 
@@ -691,6 +695,7 @@ static void batch_drop(void){
   b_release(B.SNAP);
   free(B.soff);
   memset(&B, 0, sizeof B);
+  b_oom = 0;
 }
 
 /* Would a batch of nt rows on this model reuse the arena as it stands?  One arena per process, so
@@ -725,7 +730,7 @@ static int batch_prepare(Model* m, int nt){
   const int D = m->D, NFF = m->NFF, NH = m->NH, NHKV = m->NHKV, HD = m->HD, NK = m->NK, HK = m->HK,
             NV = m->NV, CC = m->CONV_CH, ctx = m->ctx;
   const int NG = batch_gate_rows(m);
-  B.owner = m; B.nt = nt; B.NL = m->NL; B.D = D; B.NFF = NFF; B.CC = CC; B.NG = NG; B.NH = NH; B.NHKV = NHKV; B.HD = HD;
+  B.owner = m; B.nt = nt; B.nlast = 0; B.NL = m->NL; B.D = D; B.NFF = NFF; B.CC = CC; B.NG = NG; B.NH = NH; B.NHKV = NHKV; B.HD = HD;
   B.NK = NK; B.HK = HK; B.NV = NV; B.HB = m->HB; B.ctx = ctx; B.vocab = m->head.R;
   B.MW = D;
   if(NFF > B.MW) B.MW = NFF;
@@ -762,8 +767,9 @@ static int batch_prepare(Model* m, int nt){
   B.soff[m->NL] = len;
   B.snap_len = len;
   if(len) B.SNAP = (uint8_t*)b_alloc(len);
-  if(!B.soff || (len && !B.SNAP)) return 0;
-  for(int i = 0; i < B.keep_n; ++i) if(!B.keep_p[i]) return 0;
+  /* A failed buffer leaves B.owner set and every recorded size filled in, so batch_fits() would
+     hand the NULL arena back as a cache hit forever: drop it and leave owner 0. */
+  if(b_oom || !B.soff || (len && !B.SNAP)){ batch_drop(); return 0; }
   return 1;
 }
 
@@ -1212,6 +1218,9 @@ static void gdn_state_row(Model* m, Layer* L, const float* qkv, const float* xn)
 /* A batch is only defined on a whole model: a layer this backend does not own has no matrices. */
 static int batch_check(Model* m){
   if(!m || m->NL <= 0) return -1;
+  /* attn_b() keeps one q/k row in `float tmp[512]` and gdn_b() the delta scratch in `float sk[128]`,
+     so a pack past those widths would smash the stack. No such pack exists today; refuse, do not run. */
+  if(m->HD > 512 || m->HK > 128) return -5;
   for(int il = 0; il < m->NL; ++il){
     Layer* L = m->L + il;
     if(L->is_attn){ if(!L->q.R || !L->k.R || !L->v.R || !L->o.R) return -3; }
@@ -1233,6 +1242,7 @@ KC_API int kc_step_batch(Model* m, const int* toks, int nt, int pos0, int* out){
   const int bad = batch_check(m);
   if(bad) return bad;
   if(!batch_prepare(m, nt)) return -2;
+  B.nlast = nt;                       /* the rows the state now holds; the arena may be larger */
   t_last = omp_get_wtime(); t_cur = 0;
   #pragma omp parallel
   {
@@ -1262,9 +1272,11 @@ KC_API int kc_step_batch(Model* m, const int* toks, int nt, int pos0, int* out){
    from the stored vectors (no weights are read).  K/V needs nothing - the next pass rewrites every
    position it reads.  keep == the batch size is a no-op. */
 KC_API int kc_batch_rollback(Model* m, int keep){
-  if(!m || B.owner != m || B.nt < 2) return -1;   /* the replay reads B.SNAP, which belongs to B.owner */
-  if(keep < 0 || keep > B.nt) return -2;
-  if(keep == B.nt) return 0;
+  if(!m || B.owner != m || B.nlast < 2) return -1;   /* the replay reads B.SNAP, which belongs to B.owner */
+  /* B.nt is the arena's capacity: a 2-row batch in an 8-row arena stored only rows 0-1, so a
+     replay of rows past B.nlast would read the previous, larger batch's vectors. */
+  if(keep < 0 || keep > B.nlast) return -2;
+  if(keep == B.nlast) return 0;
   t_last = omp_get_wtime(); t_cur = 0;
   const size_t mb = (size_t)m->NV * m->HK * m->HK * sizeof(float);
   const size_t cb = (size_t)3 * m->CONV_CH * sizeof(float);
@@ -1292,11 +1304,11 @@ KC_API int kc_batch_rollback(Model* m, int keep){
 
 /* The logits of row t from the last batch (for exactness checks against plain decode). */
 KC_API const float* kc_batch_logits(Model* m, int t){
-  if(!m || B.owner != m || B.nt < 2 || t < 0 || t >= B.nt) return 0;
+  if(!m || B.owner != m || B.nlast < 2 || t < 0 || t >= B.nlast) return 0;
   return B.LOG + (size_t)t * B.vocab;
 }
 
-KC_API int kc_batch_vocab(Model* m){ return (m && B.owner == m && B.nt >= 2) ? B.vocab : 0; }
+KC_API int kc_batch_vocab(Model* m){ return (m && B.owner == m && B.nlast >= 2) ? B.vocab : 0; }
 
 /* Free the batch arena (SNAP + scratch). Idempotent; the next kc_step_batch re-prepares it, so an
    Engine may call this on teardown even while another Engine in the process still exists. */
@@ -1375,6 +1387,6 @@ KC_API int kc_state_load(Model* m, const float* buf){
 
 /* The residual of batch row t (the value plain decode keeps in m->h after its head). */
 KC_API const float* kc_batch_hidden(Model* m, int t){
-  if(!m || B.owner != m || B.nt < 2 || t < 0 || t >= B.nt) return 0;
+  if(!m || B.owner != m || B.nlast < 2 || t < 0 || t >= B.nlast) return 0;
   return B.H + (size_t)t * B.D;
 }

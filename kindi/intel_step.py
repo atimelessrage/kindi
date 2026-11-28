@@ -754,7 +754,8 @@ class _Device(object):
 
     def __init__(self, loader, opener, device, device_name, report, attn_options=None):
         self.report = report
-        self.attn_options = attn_options      # None: half8 loads where the device compiles them        self.enqueues = 0
+        self.attn_options = attn_options      # None: half8 loads where the device compiles them
+        self.enqueues = 0
         self.buffers, self.kernels, self.programs = [], [], []
         self._released = False
         try:
@@ -1739,21 +1740,29 @@ class ArcStep(object):
             raise ValueError("kindi: mtp_draft needs pos == len(toks) - 1 (got %d for %d toks)"
                              % (pos, len(toks)))
         if head is None:
-            # the sidecar is immutable, so one head per draft length is kept for the instance:
-            # building it parses the npz, checks its sha256 and dequantizes every Q4_0 matrix
-            # (~700 MB of I/O), which must not repeat per draft round
+            # One head per draft length is kept for the instance: building it parses the npz, checks
+            # its sha256 and dequantizes every Q4_0 matrix (~700 MB of I/O), which must not repeat per
+            # draft round.  The cache is keyed by the sidecar's stat, not by k alone: the file can be
+            # regenerated in place (`tools/mtp_arc_extract.py`), and a stale head would keep drafting
+            # from the old blk.64 for the life of the process.  One stat per round is microseconds; the
+            # stamp is path + mtime_ns + size, which changes on any rewrite the tool performs.
             heads = self.__dict__.setdefault("_mtp_heads", {})
-            head = heads.get(k)
+            stamps = self.__dict__.setdefault("_mtp_head_stamp", {})
+            sidecar = os.path.join(self.pack_dir, intel_mtp.SIDECAR)
+            try:
+                st = os.stat(sidecar)
+            except OSError:
+                raise ValueError(
+                    "kindi: no MTP head sidecar at %s "
+                    "(run tools/mtp_arc_extract.py --gguf <mtp.gguf> --pack %s)"
+                    % (sidecar, self.pack_dir)) from None
+            stamp = (sidecar, st.st_mtime_ns, st.st_size)
+            head = heads.get(k) if stamps.get(k) == stamp else None
             if head is None:
-                sidecar = os.path.join(self.pack_dir, intel_mtp.SIDECAR)
-                if not os.path.exists(sidecar):
-                    raise ValueError(
-                        "kindi: no MTP head sidecar at %s "
-                        "(run tools/mtp_arc_extract.py --gguf <mtp.gguf> --pack %s)"
-                        % (sidecar, self.pack_dir))
                 head = intel_mtp.Head(sidecar, self._mtp_eng(), self._mtp_embed,
                                       self.signs[self.D], self.HB, k=k)
                 heads[k] = head
+                stamps[k] = stamp
         h = self.step(toks[-1], pos, head=False)
         return head.draft(toks, h, k)
 

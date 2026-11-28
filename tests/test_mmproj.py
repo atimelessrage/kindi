@@ -218,3 +218,35 @@ def test_a_pack_that_declares_nothing_decides_nothing(tmp_path):
     man["vision"] = True
     (Path(vision) / "kindi_pack.json").write_text(json.dumps(man))
     assert mmproj.declared(vision) == {"bytes": 0, "file": None, "sha256": None, "place": None}
+
+def test_rss_bytes_reads_the_working_set_on_windows():
+    """The host-arena probe reports `rss_before`/`rss_after`; on Windows that is one K32 call.
+
+    The struct is the OS's PROCESS_MEMORY_COUNTERS (x64: 72 bytes, WorkingSetSize at offset 16) and
+    `GetCurrentProcess()` returns the -1 pseudo-handle, which is why its restype has to be declared
+    as a pointer: the default c_int truncates it and only sign-extension made the old call work.
+    """
+    if os.name != "nt":
+        import pytest
+        pytest.skip("Windows only")
+    value = mmproj.rss_bytes()
+    assert isinstance(value, int) and value > (1 << 20)
+
+def test_rss_bytes_tracks_a_deliberate_allocation():
+    """Requirement: the arena probe's rss_before/rss_after observe the process's resident memory.
+
+    Property rather than a fixed number: touching 64 MiB of fresh memory must raise the reading by
+    at least half of that. A monitor that reads the wrong struct field or the wrong process would
+    fail this while passing a "some plausible number" test.
+    """
+    import pytest
+    before = mmproj.rss_bytes()
+    if before is None:
+        pytest.skip("this host has no working resident-set read")
+    block = bytearray(64 << 20)
+    for i in range(0, len(block), 4096):
+        block[i] = 1                              # touch one byte per page, so the pages are resident
+    after = mmproj.rss_bytes()
+    del block
+    assert after is not None
+    assert after >= before + (32 << 20), (before, after)

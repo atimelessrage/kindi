@@ -1556,20 +1556,23 @@ class TPEngine(object):
             plans.append(segs)
         ring = ([], [])
         prev = ctypes.c_void_p()
-        drv.cuCtxGetCurrent(ctypes.byref(prev))          # restored at the end: CuPy follows the current context
-        for i in range(len(plans[0])):
-            for c, s in enumerate(self.cards):
-                drv.cuCtxSetCurrent(s.ctxh)
-                if i % 8 == 0 and i >= 16:
-                    drv.cuEventSynchronize(ring[c].pop(0))
-                for fn, g, b, arr, _ in plans[c][i]:
-                    if L(fn, g[0], g[1], g[2], b[0], b[1], b[2], 0, None, arr, None):
-                        raise RuntimeError("kindi: a kernel launch failed on card %d" % s.card)
-                if i % 8 == 7:
-                    e = s.events[(i // 8) % 8]
-                    drv.cuEventRecord(e, None)
-                    ring[c].append(e)
-        drv.cuCtxSetCurrent(prev)
+        drv.cuCtxGetCurrent(ctypes.byref(prev))
+        try:
+            for i in range(len(plans[0])):
+                for c, s in enumerate(self.cards):
+                    drv.cuCtxSetCurrent(s.ctxh)
+                    if i % 8 == 0 and i >= 16:
+                        drv.cuEventSynchronize(ring[c].pop(0))
+                    for fn, g, b, arr, _ in plans[c][i]:
+                        if L(fn, g[0], g[1], g[2], b[0], b[1], b[2], 0, None, arr, None):
+                            raise RuntimeError("kindi: a kernel launch failed on card %d" % s.card)
+                    if i % 8 == 7:
+                        e = s.events[(i // 8) % 8]
+                        drv.cuEventRecord(e, None)
+                        ring[c].append(e)
+        finally:
+            # CuPy follows the current context, so a failed launch must not leave it on card 1
+            drv.cuCtxSetCurrent(prev)
 
     def _check(self):
         for s in self.cards:
@@ -1950,19 +1953,21 @@ def _feed_batch(self, toks, pos):
             prev = ctypes.c_void_p()
             drv.cuCtxGetCurrent(ctypes.byref(prev))
             ring = ([], [])
-            for j in range(len(plans[0])):
-                for c, s in enumerate(self.cards):
-                    drv.cuCtxSetCurrent(s.ctxh)
-                    if j % 8 == 0 and j >= 16:
-                        drv.cuEventSynchronize(ring[c].pop(0))
-                    for fn, g, b, arr, _ in plans[c][j]:
-                        if L(fn, g[0], g[1], g[2], b[0], b[1], b[2], 0, None, arr, None):
-                            raise RuntimeError("kindi: a kernel launch failed on card %d" % s.card)
-                    if j % 8 == 7:
-                        e = s.events[(j // 8) % 8]
-                        drv.cuEventRecord(e, None)
-                        ring[c].append(e)
-            drv.cuCtxSetCurrent(prev)
+            try:
+                for j in range(len(plans[0])):
+                    for c, s in enumerate(self.cards):
+                        drv.cuCtxSetCurrent(s.ctxh)
+                        if j % 8 == 0 and j >= 16:
+                            drv.cuEventSynchronize(ring[c].pop(0))
+                        for fn, g, b, arr, _ in plans[c][j]:
+                            if L(fn, g[0], g[1], g[2], b[0], b[1], b[2], 0, None, arr, None):
+                                raise RuntimeError("kindi: a kernel launch failed on card %d" % s.card)
+                        if j % 8 == 7:
+                            e = s.events[(j // 8) % 8]
+                            drv.cuEventRecord(e, None)
+                            ring[c].append(e)
+            finally:
+                drv.cuCtxSetCurrent(prev)
             i += self.NB
         else:
             self.feed(toks[i], pos + i)

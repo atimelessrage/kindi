@@ -1001,11 +1001,17 @@ class Engine(object):
         n = int(self.lib.kc_batch_vocab(ctypes.byref(self.m)))
         if n <= 0:
             raise RuntimeError("kindi: no batch logits; run step_batch first")
-        return np.ctypeslib.as_array(self.lib.kc_batch_logits(ctypes.byref(self.m), int(row)), shape=(n,))
+        p = self.lib.kc_batch_logits(ctypes.byref(self.m), int(row))
+        if not p:                                  # the row is past the last batch's count (arena capacity is not it)
+            raise RuntimeError("kindi: row %d is not in the last batch" % int(row))
+        return np.ctypeslib.as_array(p, shape=(n,))
 
     def batch_hidden(self, row=0):
         """A view of row ``row``'s residual from the last batch (what get_hidden() would return)."""
-        return np.ctypeslib.as_array(self.lib.kc_batch_hidden(ctypes.byref(self.m), int(row)), shape=(self.D,))
+        p = self.lib.kc_batch_hidden(ctypes.byref(self.m), int(row))
+        if not p:
+            raise RuntimeError("kindi: row %d is not in the last batch" % int(row))
+        return np.ctypeslib.as_array(p, shape=(self.D,))
 
     def state_len(self):
         """Floats in the GDN state block (what :meth:`save_state` copies)."""

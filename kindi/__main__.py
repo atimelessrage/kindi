@@ -1227,6 +1227,10 @@ def main(argv=None):
         if a.max_tokens < 1 or (a.ctx is not None and a.ctx < 512):
             p.error("inkling requires --max-tokens >= 1 and --ctx >= 512")
         return run(a)
+    if a.cmd == "serve" and getattr(a, "turbo", False):
+        # upstream 0.8.0 sets the variable before the config load, which maps it to cfg["turbo"]; without
+        # this line the flag parses and does nothing (found by the cli-level equivalence test, 2026-11-28)
+        os.environ["KINDI_TURBO"] = "1"
     return _dispatch(_apply_overrides(a), a)
 
 
