@@ -1306,7 +1306,6 @@ class ArcStep(object):
         # buffers and the gate row count; the caller adds its own group read.
         dev, lib = self.dev, self.dev.lib
         bufs, rows_list = self._gemv_launch([p + "attn_qkv.weight", p + "attn_gate.weight"])
-        gate_rows = rows_list[1]
         g = self.gate[il]
         _set_arg(lib, dev.gates, 0, ctypes.c_void_p(int(self.xn)))
         _set_arg(lib, dev.gates, 1, ctypes.c_void_p(int(g["w"])))

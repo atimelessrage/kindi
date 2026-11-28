@@ -121,6 +121,7 @@ def test_extract_blk64_names_shapes_and_norms():
     if gguf is None:
         pytest.skip("no -mtp GGUF on this host")
     import tempfile
+
     from kindi.gguf import GGUF
     with tempfile.TemporaryDirectory() as tmp:
         out = os.path.join(tmp, "mtp_blk64.npz")
@@ -178,7 +179,6 @@ def test_head_row_is_token_identical_on_real_weights():
             h = runner.step(t0, 0, head=False)
             iemb = runner._mtp_embed(t1)
             from kindi import intel_layer
-            idx = json.load(open(os.path.join(pack, "index.json"), encoding="utf-8"))
             bc = runner.bc["token_embd.weight"]
             assert np.array_equal(iemb, intel_layer._row(runner.bcodes, runner.dpm16, bc, t1))
 
