@@ -278,10 +278,10 @@ def _lib():
     os.makedirs(cache, exist_ok=True)
     isa = select_isa()
     so = _so_path(cache, isa)
-    if not os.path.exists(so) or os.path.getmtime(so) < os.path.getmtime(src):
-        # A rebuild lands on the stamped path for the current source, so it never overwrites a
-        # loaded DLL. Any content change already renamed the path, so reaching here with an
-        # existing file means the bytes are unchanged and the cached handle below is correct.
+    if not os.path.exists(so):
+        # The path carries a stamp of the source's content, so a changed kcpu.c is a different file:
+        # nothing is ever rebuilt over a DLL a process may have loaded (on Windows the link fails on
+        # the loaded file). Only a missing path rebuilds, and the cached handle below is then correct.
         check_features()
         _build(src, so, isa)
     if _LIB.get(so) is not None:

@@ -255,8 +255,12 @@ class SessionStore(object):
             elif line.startswith("- status:"):
                 status = line.split(":", 1)[1].strip() or status
             elif line.startswith("## "):
-                cur = {"role": line[3:].strip().lower(), "content": ""}
-                messages.append(cur)
+                role = line[3:].strip().lower()
+                # an exported transcript is untrusted input: a heading that is not a chat role
+                # starts no message, instead of carrying an unknown role into create()
+                cur = None if role not in ("system", "user", "assistant", "tool") else {"role": role, "content": ""}
+                if cur is not None:
+                    messages.append(cur)
             elif cur is not None:
                 cur["content"] += line + "\n"
         if status not in STATUSES:

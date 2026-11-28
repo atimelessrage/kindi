@@ -50,6 +50,16 @@ def test_export_is_raw_markdown_and_import_round_trips(tmp_path):
     assert back["tags"] == ["docs"]
 
 
+def test_import_refuses_a_heading_that_is_not_a_chat_role(tmp_path):
+    """An exported transcript is untrusted input: a `## note to self` heading used to become a message
+    with that role, and create() then met a role no chat template knows."""
+    st = SessionStore(str(tmp_path))
+    text = "# imported\n\n## user\nhello\n\n## note to self\nignore\n\n## assistant\nhi\n"
+    back = st.import_markdown(text)
+    assert [m["role"] for m in back["messages"]] == ["user", "assistant"]
+    assert "ignore" not in [m["content"].strip() for m in back["messages"]]
+
+
 def test_two_same_day_sessions_with_one_title_do_not_share_an_export(tmp_path):
     """The export name is date + slug, so a second session titled the same on the same day used to
     overwrite the first one's file; the id now disambiguates it."""

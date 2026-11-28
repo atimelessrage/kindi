@@ -53,3 +53,30 @@ Focused suites only (no full gate per the task): the new/updated tests in
 Gate-config ruff on every touched file matches the 189 baseline per file (the 5 hits on
 touched files are pre-existing baseline rows). Not run: full CPU suite, quality-gate
 script (needs its pinned toolchain), anything needing a GPU, and the device (busy).
+
+## Second pass: `Cline_ReviewAudit_202611281849.txt` (2026-11-28)
+
+That report re-checked its ten blockers against a tree at `178ab13` and withdrew one of its own
+findings (the "acceptance denominator" claim: `spec.py` counts only kept drafts, so the documented
+ratio is right). It raised four new should-fix rows and eight nits. Triage here, in the report's own
+order:
+
+| row | finding | outcome |
+|---|---|---|
+| S1 | `cpu.py:281` rebuilt on an mtime-only touch, over a loaded DLL on Windows | **fixed**: the mtime half of the check is gone. The cache path already carries a stamp of `kcpu.c`'s content (`_src_stamp`), so a changed source is a different file and an unchanged one is never rebuilt; the comment says so. |
+| S2 | `tp.py:297` filled the in-process g5 tuning cache only inside the `KINDI_G5_TUNELOG` branch | **fixed**: `cache[key] = best[1:]` is dedented out of the debug branch, so the sweep stops re-running per shape unless the log is on. |
+| S3 | `gguf.py` used an untrusted `n` in `f.read(size * n)` | **already fixed before this report**: `_str` refuses a length above the bytes left, and the array reader refuses more elements than `left // size`. Both guards are asserted by the script that applied this batch; `tests/test_gguf_bounds.py` covers them. |
+| S4 | `tp.py:566-619` leaked `fr`/`fl` and `open(ipath)` on the error path | **fixed**: the rebuild loop is a `try`/`finally` that closes both temp files, the two replaces stay inside the success path, the index and source files are written through `with` blocks, and the recorded-source check reads through one too. |
+| nit | `tp.py:294` assert stripped under `-O` | **fixed**: an explicit `RuntimeError` naming the shape key. |
+| nit | `tp.py:265-273` warmup/timed tensor mismatch | **open**: the warmup runs `run()` before the `for W5 in Wt` loop, so it warms one tensor while timing several. Changing the loop means re-measuring a tuned path on the Arc; recorded for the next device window. |
+| nit | `tandem.py:856` dead statement | **fixed**: the unused `max(1, ...)` line is a comment explaining that the sum is not used. |
+| nit | `spec.py:1455` bare traceback on a bad `KINDI_SPEC_K` | **open (deliberate)**: an `int()` of the raw value still raises `ValueError` with the variable's name only in the config docs; a typed parse is queued with the other config reads rather than added here. |
+| nit | `engine.py:359` pre-reserve log wording | **open**: the wording is cosmetic; the reserve itself is the `engine.py:355-358` fix the report already verified. |
+| nit | `slots.py:198-217` stale results after a slot thread dies | **open**: closing it means tracking runner liveness in the batcher, which needs the multi-slot path on a card (no such run here). |
+| nit | `sessions.py:257-264` no role validation on import | **fixed**: a `## heading` that is not `system`/`user`/`assistant`/`tool` starts no message; new `test_import_refuses_a_heading_that_is_not_a_chat_role`. |
+| nit | three unclosed-handle sites | **fixed**: the `spath` read and the `ipath` write in `tp.py`; the remaining ones are in paths the report itself lists under "cannot assess". |
+
+Checks for this batch: `tests/test_gguf_bounds.py`, `test_cpu_build.py`, `test_cpu_features.py`,
+`test_sessions.py` (with the new case) and `test_tandem.py` -> 120 passed; ruff on the four touched
+files adds no finding; the quality gate is re-run below. Nothing here needs a device, and nothing
+was measured on one.

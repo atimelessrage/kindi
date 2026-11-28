@@ -291,10 +291,11 @@ def g5_tuned(s, name, R, NG, rowpar):
                         if best is None or ms < best[0]:
                             best, var = (ms, nt, rpt, sp), "as"
     s.__dict__.setdefault("g5var", {})[key] = var
-    assert best is not None                    # every call has at least one candidate (the first one)
+    if best is None:                           # every call has at least one candidate (the first one)
+        raise RuntimeError("kindi: the 5-trit tuner found no runnable config for %r" % (key,))
     if os.environ.get("KINDI_G5_TUNELOG"):
         print("g5 tune %s: %s %s %.1f us, %.0f GB/s" % (key, best[1:], var, best[0] * 1e3, R * NG * 28 / best[0] / 1e6), flush=True)
-        cache[key] = best[1:]
+    cache[key] = best[1:]
     if ck is not None:
         _calib.store_g5(ck[0], ck[1], bool(s.g5l), R, NG, rowpar, (*best[1:], var))
     return best[1:]
@@ -563,10 +564,14 @@ class Shard(object):
             from . import packcheck
             src = packcheck.source_of(tp.man)
             spath = os.path.join(tp.pack, "g5_%s.src" % key)
-            if src and os.path.exists(spath) and open(spath).read().strip() != src:
+            recorded = None
+            if src and os.path.exists(spath):
+                with open(spath) as f_src:
+                    recorded = f_src.read().strip()
+            if src and recorded is not None and recorded != src:
                 self.log("card %d: the 5-trit cache was made from other bcodes.bin; it is made again" % self.card)
                 stale = True
-            elif src and not os.path.exists(spath) and os.path.exists(cpath):
+            elif src and recorded is None and os.path.exists(cpath):
                 try:                                  # a cache from before 0.7.0: the pack must still be the one recorded
                     packcheck.check(tp.pack, "fast", tp.man)
                 except packcheck.PackError as e:
@@ -586,34 +591,41 @@ class Shard(object):
                 offs, o = {}, 0
                 fr = open(cpath + ".tmp", "wb")
                 fl = open(lpath + ".tmp", "wb") if (self.g5l or dual) else None
-                for name, (rows, cols) in tern.items():
-                    rec = tp.bi[name]
-                    R, C = rec["rows"], rec["ne0"]
-                    ns, P = C // 4, C // 128
-                    B = tp.bcm[rec["bc_off"]:rec["bc_off"] + ns * R].reshape(ns, R)
-                    S = tp.dpm[rec["dpm_off"] // 2:rec["dpm_off"] // 2 + P * R].reshape(P, R)
-                    if rows is not None:
-                        B, S = B[:, rows], S[:, rows]
-                    if cols is not None:
-                        B, S = B[cols[0] // 4:cols[1] // 4], S[cols[0] // 128:cols[1] // 128]
-                    R, C = B.shape[1], B.shape[0] * 4
-                    blob = g5_blob(B, S)
-                    del B, S
-                    offs[name] = (o, R, C)
-                    o += blob.size
-                    blob.tofile(fr)
+                try:
+                    for name, (rows, cols) in tern.items():
+                        rec = tp.bi[name]
+                        R, C = rec["rows"], rec["ne0"]
+                        ns, P = C // 4, C // 128
+                        B = tp.bcm[rec["bc_off"]:rec["bc_off"] + ns * R].reshape(ns, R)
+                        S = tp.dpm[rec["dpm_off"] // 2:rec["dpm_off"] // 2 + P * R].reshape(P, R)
+                        if rows is not None:
+                            B, S = B[:, rows], S[:, rows]
+                        if cols is not None:
+                            B, S = B[cols[0] // 4:cols[1] // 4], S[cols[0] // 128:cols[1] // 128]
+                        R, C = B.shape[1], B.shape[0] * 4
+                        blob = g5_blob(B, S)
+                        del B, S
+                        offs[name] = (o, R, C)
+                        o += blob.size
+                        blob.tofile(fr)
+                        if fl is not None:
+                            # 16-row tiles, byte position major: tile m of group g = 28 x 16 bytes, byte p of rows 16m .. 16m+15
+                            NG = C // 128
+                            v = blob.view(np.uint8).reshape(NG, R // 16, 16, 28)
+                            np.ascontiguousarray(v.transpose(0, 1, 3, 2)).tofile(fl)
+                        del blob
+                    fr.close()
+                    os.replace(cpath + ".tmp", cpath)
                     if fl is not None:
-                        # 16-row tiles, byte position major: tile m of group g = 28 x 16 bytes, byte p of rows 16m .. 16m+15
-                        NG = C // 128
-                        v = blob.view(np.uint8).reshape(NG, R // 16, 16, 28)
-                        np.ascontiguousarray(v.transpose(0, 1, 3, 2)).tofile(fl)
-                    del blob
-                fr.close()
-                os.replace(cpath + ".tmp", cpath)
-                if fl is not None:
-                    fl.close()
-                    os.replace(lpath + ".tmp", lpath)
-                json.dump(offs, open(ipath, "w"))
+                        fl.close()
+                        fl = None
+                        os.replace(lpath + ".tmp", lpath)
+                finally:
+                    for fh in (fr, fl):              # an error mid-tensor must not keep the temp files open
+                        if fh is not None and not fh.closed:
+                            fh.close()
+                with open(ipath, "w") as f_idx:
+                    json.dump(offs, f_idx)
                 if src:
                     with open(spath, "w") as f:
                         f.write(src + "\n")

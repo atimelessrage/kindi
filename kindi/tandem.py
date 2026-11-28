@@ -853,7 +853,7 @@ class TandemEngine(object):
             return None
         t = self.timing
         n = max(1, t["tokens"])
-        max(1, t["cpu_layers"] + t["gpu_layers"])
+        # the layer counts go out as counted below; the sum is not a normaliser here
         return {
             "tokens": t["tokens"],
             "cpu_ms_per_token": round(1000 * t["cpu_s"] / n, 3),
