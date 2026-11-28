@@ -87,10 +87,10 @@ file to `docs/development/AGENTS-HISTORY.md`-style history or delete it with the
 
 ## Coverage today
 
-67 gates, 726 numbers. Fourteen citations are listed as debt (`unclaimed` in `REGISTRY.json`, each with
-its reason): the Bonsai 2.5 and Arc-kernel docs cite device-run pages no claim JSON owns yet, so those
-numbers stay their page's own report. The MTP gate page owns its own now: its identity counts, accept
-counts and row-vector gaps are re-derived from the two tracked `.npz` artifacts (`npz` checks). Every `docs/benchmarks/<dir>` cited by the nine
+67 gates, 726 numbers. Fifteen citations are listed as debt (`unclaimed` in `REGISTRY.json`, each with
+its reason): the MTP, Bonsai 2.5 and Arc-kernel docs cite device-run pages no claim JSON owns yet, so
+those numbers stay their page's own report. The newest MTP page owns its own: its identity counts,
+accept counts and row-vector gaps are re-derived from the two tracked `.npz` artifacts (`npz` checks). Every `docs/benchmarks/<dir>` cited by the nine
 docs has an owning claim, including the autotune report, its two repeat reports, the tracked I/O
 probe and the promoted FP8 MMA log. The checker prints the gate, number and debt counts on every run.
 
