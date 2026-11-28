@@ -12,7 +12,7 @@ line of evidence (command + result). A task must be resumable from this file alo
 
 ### Handoff
 
-- **HEAD:** `2c10dfe` on `merge/upstream-0.7.0` (2026-11-28: **evidence-contract harness committed (schema + unbroken chains + one-prompt-one-sequence over six attn pages); de-orphan the 11-28 benchmark pages (Phase C records the half8 verdict with page links); round-8 re-check: no new review file (1348 is the worked round 8); remaining ruff drift fixed and committed, gate back at baseline 189; pyright slice already zero on intel_step/intel_mtp.**
+- **HEAD:** `058a6e4` on `merge/upstream-0.7.0` (2026-11-28: **main fast-forwarded to the session tip (058a6e4), WIP preserved; evidence-contract harness committed; de-orphan the 11-28 benchmark pages; round-8 re-check: no new review file (1348 is the worked round 8); remaining ruff drift fixed and committed, gate back at baseline 189; pyright slice already zero on intel_step/intel_mtp.**
   Keeps main's K3 wired step, 27B-on-A770 runs, CPU batch arena + pair-LUT, mmproj tier, Inkling engine, F3 gated plan
   and CPU-MTP work, and adds the session line's Bonsai 2.5 + Arc A770 report refresh (attn-online numbers, MTP baseline + scope).
   Table and HEAD line name the merge's first parent per rule 5a.)
@@ -227,8 +227,8 @@ Git object database, not the index or the files on disk:
 
 | worktree | branch | HEAD | role |
 |---|---|---|---|
-| `T:/kindi` | `main` | `72c69ff` | main checkout at 72c69ff; CPU-MTP WIP still uncommitted here; hash names this commit's parent per rule 5a |
-| `<worktree>` | `merge/upstream-0.7.0` | `2c10dfe` | session branch at this commit's parent; Arc lease stays open there; hash names this commit's parent per rule 5a |
+| `T:/kindi` | `main` | `058a6e4` | main fast-forwarded to the session tip; CPU-MTP WIP still uncommitted here; hash names this commit's parent per rule 5a |
+| `<worktree>` | `merge/upstream-0.7.0` | `058a6e4` | session branch at this commit's parent; Arc lease stays open there; hash names this commit's parent per rule 5a |
 
 Read its copy only while that worktree has uncommitted changes; otherwise this file is the source of truth.
 
