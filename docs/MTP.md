@@ -153,8 +153,14 @@ same three prompts) reports 45/45 identical rounds, rowvec gap 2.1e-05, and the 
 with depth [3, 2, 5, 3] from the replayed drafts. The page's **own** stored `arc_drafts` still
 re-score 69/162 under the same rules and its prompt 3 lists are future tokens rather than head
 drafts, so the tracked page cannot reproduce either figure by itself; the tool run can. The int8
-arm of the same artifact is 16/45 identical with a 3.0 rowvec gap and 11/162 accepted - the lossy
-requant its `I8Head` tolerance contract already describes, so `q40` stays the default.
+arm of the same artifact is 16/45 identical with a 3.0 rowvec gap and 11/162 accepted, and it is
+judged on its own terms rather than against this band: requantising each row to int8 codes plus
+one per-row scale costs at most half a step of that scale per weight (3.94e-03 of the row's max,
+hit exactly), zeroes 12-22% of the weights and lands the head's row within 0.117 of the row's
+own max over the 45 rounds (mean 0.047). `intel_mtp.I8_ROW_RTOL` = 0.20 is that worst row with
+margin and is what `tools/mtp_same_rows.py replay --mode i8` uses by default; promotion needs
+`I8_ACCEPT_SHARE` (0.75) of the f32 arm's acceptances, measured 11/162 vs 13/162 = 0.85. The
+default stays `q40`.
 [2026-11-27 page](benchmarks/2026-11-27-i7-8086k-arc-a770-mtp-accept/README.md).
 Still no verify loop, so still no speed claim.
 

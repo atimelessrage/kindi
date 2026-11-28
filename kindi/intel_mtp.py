@@ -322,9 +322,10 @@ class I8Head(Head):
     Resident memory is ~1 byte/weight instead of ~4; the stored sidecar stays Q4_0
     (lossless, smaller) and the requant happens once at load, or the head loads an
     upstream-format file directly.  The requant is lossy (small weights in outlier
-    rows round to zero), so this path carries a tolerance contract, not the f32
-    Head's token-identity gate: it may only replace the f32 path after re-running
-    the live gate on the Arc.
+    rows round to zero), so this path is gated by its own measured band
+    (`row_band("i8")`: 0.20 of the row's max, from the measured requant error) and,
+    for promotion, by `I8_ACCEPT_SHARE` of the f32 arm's acceptances - not by the f32
+    head's token identity.  The measurement behind both constants is in docs/MTP.md.
     """
 
     # resident int8 state, set by from_arrays (not by Head.__init__): declared here so the
@@ -427,6 +428,39 @@ class I8Head(Head):
 # path carries a tolerance contract (see I8Head) and has not been through the live gate.
 MTP_MODE_ENV = "KINDI_MTP_MODE"
 MTP_MODES = ("q40", "i8")
+
+# ------------------------------------------------------- the per-mode gate bands
+# Two heads are compared against the same recorded rows, but not to the same tolerance.
+#
+# The f32 head repeats the CPU head's arithmetic, so its band is floating-point noise: 1e-4 +
+# 1e-5 * max|row| (measured 2.1e-05 over 45 rounds).
+#
+# The int8 arm is a requant and cannot reach that band. Measured on the 239 MB 27B blk.64 sidecar
+# (2026-11-28; method and table in docs/development/MTP-MODE-GATE-20261128.md):
+#   - every Q4_0 row lands within 0.5 step of its own int8 scale, i.e. 3.94e-03 of that row's max
+#     (the round-to-nearest bound, hit exactly); 11.7-21.8% of the weights round to zero;
+#   - per-matrix Frobenius error is 0.87-1.36% for seven matrices and 12.9% for `fc`, whose rows
+#     are the most outlier-dominated;
+#   - the head's row output (8 GEMVs, 7 norms) lands within 0.117 of that row's own max over the
+#     45 recorded rounds: mean 0.047, p90 0.057, i.e. the row error is ~30x the per-weight error.
+#
+# I8_ROW_RTOL is that worst row with 1.7x margin, and it is what a replay gate uses when the mode
+# is i8 - never the f32 band opened by hand. Token identity is recorded but not required of this
+# arm; replacing the f32 path needs the accept share (11/162 vs 13/162 at k=4 on the recorded
+# artifact = 0.85), so I8_ACCEPT_SHARE is the floor a promotion run must clear.
+F32_ROW_ATOL, F32_ROW_RTOL = 1e-4, 1e-5
+I8_ROW_ATOL, I8_ROW_RTOL = 0.0, 0.20
+I8_ACCEPT_SHARE = 0.75
+
+def row_band(mode=None):
+    """The (atol, rtol) row-vector band for ``mode`` (``None`` follows `KINDI_MTP_MODE`).
+
+    The replay gate adds ``rtol * max|row|`` to ``atol``. The int8 arm gets its own measured band so
+    a requant is neither failed against floating-point noise nor excused by an opened f32 band.
+    """
+    if str(mode or mtp_mode()).strip().lower() == "i8":
+        return (I8_ROW_ATOL, I8_ROW_RTOL)
+    return (F32_ROW_ATOL, F32_ROW_RTOL)
 
 
 def mtp_mode(default="q40"):

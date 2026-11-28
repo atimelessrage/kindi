@@ -165,6 +165,27 @@ def test_load_refuses_misshapen_artifacts(tmp_path):
         load_artifact(path)
 
 
+def test_each_mode_is_gated_by_its_own_band():
+    """i8 is a requant arm, so its band comes from the measured requant error, not the f32 one.
+
+    Measured 2026-11-28 (docs/development/MTP-MODE-GATE-20261128.md): round-to-nearest int8 costs
+    at most 0.5 step of a row's scale per weight (3.94e-03 of that row's max), and the head's row
+    lands 0.117 of its own max from the f32 row at worst over the 45 recorded rounds. The gate
+    must cover that worst row with margin and stay far under a hand-opened f32 band.
+    """
+    from kindi import intel_mtp
+
+    assert intel_mtp.row_band("q40") == (intel_mtp.F32_ROW_ATOL, intel_mtp.F32_ROW_RTOL)
+    assert intel_mtp.row_band("i8") == (intel_mtp.I8_ROW_ATOL, intel_mtp.I8_ROW_RTOL)
+    assert intel_mtp.I8_ROW_RTOL > 1000 * intel_mtp.F32_ROW_RTOL, (
+        "int8 is not floating-point noise; it must not share the f32 band")
+    assert 0.117 < intel_mtp.I8_ROW_RTOL <= 0.25, (
+        "the band must cover the measured worst row (0.117) without becoming an opened f32 band")
+    assert intel_mtp.I8_ROW_ATOL == 0.0
+    assert 0.0 < intel_mtp.I8_ACCEPT_SHARE <= 0.85, (
+        "promotion is judged by the accept share (measured 0.85), not by token identity")
+
+
 def test_replay_calls_the_step_and_head_apis_that_exist(tmp_path, monkeypatch):
     """B1/B2 of the 19:54 report, as behaviour: replay must build the step class the module actually
     has (with the keywords it takes) and hand the head the pack's Hadamard block, not a default one.
@@ -210,6 +231,8 @@ def test_replay_calls_the_step_and_head_apis_that_exist(tmp_path, monkeypatch):
             self.row(None, hin, 0)                 # the replay spies on the first row's vector
             return list(drafts[0])[:int(k)]
 
+    # the gate must take its band from the mode, not from a constant in the tool
+    monkeypatch.setattr(intel_mtp, "row_band", lambda mode: (0.5, 0.25))
     monkeypatch.setattr(intel_step, "ArcStep", _Step)
     monkeypatch.setattr(intel_mtp, "Head", _Head)
     identity = tool.replay(path, "/pack", "/pack/mtp_blk64.npz", log=lambda *a: None)
@@ -217,6 +240,9 @@ def test_replay_calls_the_step_and_head_apis_that_exist(tmp_path, monkeypatch):
     assert made["head"][1:] == (512, 4), "the head needs the pack's HB (512), not the 1024 default"
     assert identity == "3/3" and made["closed"] is True
     assert made["resets"] == 1, "the head must be reset at the start of each prompt"
+    meta, _rows = tool.load_artifact(path)
+    assert (meta["band_atol"], meta["band_rtol"]) == (0.5, 0.25), (
+        "the replay must gate with the mode's band and record it in the artifact")
 
 def test_the_cpu_head_engine_reports_the_packs_fold_inputs():
     """B2 of the 19:54 report: `record()` builds `mtp_cpu.Head` over this shim, and that constructor

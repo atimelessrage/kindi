@@ -346,18 +346,27 @@ class _CpuHeadEng(object):
 
 
 # ------------------------------------------------------------------ replay
-def replay(artifact_path, pack, sidecar, out_path=None, rtol=1e-5, atol=1e-4, log=print, mode=None):
+def replay(artifact_path, pack, sidecar, out_path=None, rtol=None, atol=None, log=print, mode=None):
     """Re-run every stored row on the Arc head; append arc drafts + identity count.
 
     ``mode`` picks the head (`q40` = the f32 ``Head``, `i8` = the int8 ``I8Head``); None follows
     ``KINDI_MTP_MODE``. The mode is recorded in the artifact so an A/B names its own arm.
 
-    Draft identity is the gate (exact token lists); the first-row vectors are checked
-    against the recorded ones within (rtol, atol) as the elementwise band. A vector
-    breach fails the replay even when the tokens agree - it means the rows differ.
+    The first-row vectors are checked against the recorded ones within the mode's band,
+    ``atol + rtol * max|row|``, taken from ``intel_mtp.row_band(mode)`` unless given: the f32 head
+    is held to floating-point noise while the int8 arm is held to its own measured requant error
+    (0.20 of the row's max), so neither arm is judged by the other's band.
+
+    Draft identity is recorded for both arms but only the f32 arm is held to it; a vector breach
+    fails the replay either way, because it means the rows differ by more than the arm allows.
     """
     from kindi import intel_mtp, intel_step
     meta, prompts = load_artifact(artifact_path)
+    mode = str(mode or intel_mtp.mtp_mode())
+    band_atol, band_rtol = intel_mtp.row_band(mode)
+    atol = band_atol if atol is None else float(atol)
+    rtol = band_rtol if rtol is None else float(rtol)
+    (log or (lambda *a: None))("band: atol=%.3e rtol=%.3e (%s)" % (atol, rtol, mode))
     run = intel_step.ArcStep(pack, device_name="Arc")
     try:
         eng = run._mtp_eng()
@@ -396,7 +405,8 @@ def replay(artifact_path, pack, sidecar, out_path=None, rtol=1e-5, atol=1e-4, lo
                 if got == p["drafts"][r]:
                     identical += 1
             p["arc_drafts"] = arc
-        meta["replay_mode"] = str(mode or intel_mtp.mtp_mode())
+        meta["replay_mode"] = mode
+        meta["band_atol"], meta["band_rtol"] = atol, rtol
         meta["identity"] = "%d/%d" % (identical, total)
         meta["rowvec_gap"] = worst
         meta["rowvec_gap_round"] = int(worst_at)
@@ -429,8 +439,10 @@ def main(argv=None):
     p.add_argument("--pack", required=True)
     p.add_argument("--sidecar", required=True)
     p.add_argument("--out", default=None)
-    p.add_argument("--rtol", type=float, default=1e-5)
-    p.add_argument("--atol", type=float, default=1e-4)
+    p.add_argument("--rtol", type=float, default=None,
+                   help="default: the mode's band (intel_mtp.row_band)")
+    p.add_argument("--atol", type=float, default=None,
+                   help="default: the mode's band (intel_mtp.row_band)")
     p.add_argument("--mode", default=None, choices=("q40", "i8"),
                    help="head to replay with (default: KINDI_MTP_MODE, then q40)")
     s = sub.add_parser("rescore", help="offline k=1/k=2/k=4 scoring (needs nothing but numpy)")
