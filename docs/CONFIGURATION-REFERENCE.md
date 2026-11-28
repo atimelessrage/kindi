@@ -40,6 +40,7 @@ Each key can also be set from the environment as `KINDI_<KEY>` (for example `KIN
 | `queue_max` | int | `8` | requests that may wait behind the active one |
 | `rate_limit_per_min` | int | `0` | generation requests per source address per minute (0: off) |
 | `log_json` | int | `0` | 1: one JSON access-log line per inference request |
+| `turbo` | string | `0` | 1: the faster settings with slightly different output (kindi turbo lists them) |
 
 ### engine
 
@@ -122,17 +123,17 @@ direct sites.
 | `KINDI_CKPT_PINNED` | `"1" if _WDDM else "0"` | `kindi/cache.py:48` |
 | `KINDI_CKPT_STREAM` | (empty) | `kindi/cache.py:69` |
 | `KINDI_CKPT_VRAM` | `0` | `kindi/spec.py:592` |
-| `KINDI_CONFIG` | (unset) | `kindi/config.py:132` (+1 more) |
+| `KINDI_CONFIG` | (unset) | `kindi/config.py:134` (+1 more) |
 | `KINDI_CPU_CACHE` | (unset) | `kindi/cpu.py:269` (+8 more) |
-| `KINDI_CPU_ISA` | (empty) or `auto` | `kindi/__main__.py:710` (+1 more) |
+| `KINDI_CPU_ISA` | (empty) or `auto` | `kindi/__main__.py:723` (+1 more) |
 | `KINDI_CUDA_ARCH` | `sm_86` | `kindi/dsv41.py:50` |
 | `KINDI_D1` | `1` or `0` | `kindi/spec.py:750` (+1 more) |
 | `KINDI_DATA` | `/data` | `kindi/container.py:243` |
 | `KINDI_DENSE_FUSE` | `1` | `kindi/engine.py:183` |
 | `KINDI_DENSE_SPACING` | `256` | `kindi/cache.py:870` |
-| `KINDI_DEVICE` | `gpu` | `kindi/bench.py:36` (+11 more) |
+| `KINDI_DEVICE` | `gpu` | `kindi/bench.py:36` (+12 more) |
 | `KINDI_DOWNLOAD` | `1` | `kindi/container.py:108` |
-| `KINDI_DP4A` | `"1" if rt.is_hip else "0"` | `kindi/tp.py:470` |
+| `KINDI_DP4A` | `"1" if rt.is_hip else "0"` | `kindi/tp.py:471` |
 | `KINDI_DRAFT_POLICY` | `0` | `kindi/spec.py:1232` |
 | `KINDI_DSPINE` | (unset) | `kindi/dspine.py:43` (+1 more) |
 | `KINDI_DSPINE_K` | `str(_dsp.BLOCK - 1)` | `kindi/spec.py:1460` |
@@ -198,15 +199,15 @@ direct sites.
 | `KINDI_G4_TC` | `1` | `kindi/gemma4.py:93` (+3 more) |
 | `KINDI_G4_TP` | `auto` | `kindi/backends/gemma4.py:46` |
 | `KINDI_G4_WARPS` | `2560` | `kindi/gemma4.py:128` |
-| `KINDI_G5` | (empty) | `kindi/tp.py:466` |
-| `KINDI_G5L` | `"0" if rt.is_hip and os.environ.get("KINDI_TC", "0") != "1" else "1"` | `kindi/tp.py:469` |
+| `KINDI_G5` | (empty) | `kindi/tp.py:467` |
+| `KINDI_G5L` | `"0" if rt.is_hip and os.environ.get("KINDI_TC", "0") != "1" else "1"` | `kindi/tp.py:470` |
 | `KINDI_G5_AB` | `1` | `kindi/tp.py:254` |
-| `KINDI_G5_DUAL` | `"1" if rt.is_hip else "0"` | `kindi/tp.py:555` |
+| `KINDI_G5_DUAL` | `"1" if rt.is_hip else "0"` | `kindi/tp.py:556` |
 | `KINDI_G5_FUSED` | `1` | `kindi/tp.py:232` |
 | `KINDI_G5_PIN` | `1` | `kindi/tp.py:174` |
 | `KINDI_G5_PINS` | (empty) | `kindi/tp.py:154` |
 | `KINDI_G5_TUNE` | `1` | `kindi/tp.py:180` |
-| `KINDI_G5_TUNELOG` | (unset) | `kindi/tp.py:295` |
+| `KINDI_G5_TUNELOG` | (unset) | `kindi/tp.py:296` |
 | `KINDI_GBNF_MAX_DEPTH` | `str(DEFAULT_MAX_DEPTH)` | `kindi/gbnf.py:63` |
 | `KINDI_GBNF_MAX_STATES` | `str(DEFAULT_MAX_STATES)` | `kindi/gbnf.py:53` |
 | `KINDI_GEMV_BLOCKS` | (unset) | `kindi/engine.py:247` |
@@ -216,11 +217,11 @@ direct sites.
 | `KINDI_INKLING2_MODE` | (empty) | `kindi/inkling2.py:315` (+1 more) |
 | `KINDI_INKLING_EFFORT` | (unset) | `kindi/inkling2_gen.py:149` |
 | `KINDI_INKLING_SELFCHECK` | `1` | `kindi/inkling2_gen.py:140` |
-| `KINDI_INTEL_ARGMAX` | `1` | `kindi/intel_step.py:927` |
-| `KINDI_INTEL_ATTN` | `0` | `kindi/intel_step.py:918` |
-| `KINDI_INTEL_ATTN_FUSED` | `0` | `kindi/intel_step.py:924` |
-| `KINDI_INTEL_DELTA` | `1` | `kindi/intel_step.py:914` |
-| `KINDI_INTEL_GATES` | `1` | `kindi/intel_step.py:913` |
+| `KINDI_INTEL_ARGMAX` | `1` | `kindi/intel_step.py:949` |
+| `KINDI_INTEL_ATTN` | `0` | `kindi/intel_step.py:940` |
+| `KINDI_INTEL_ATTN_FUSED` | `0` | `kindi/intel_step.py:946` |
+| `KINDI_INTEL_DELTA` | `1` | `kindi/intel_step.py:936` |
+| `KINDI_INTEL_GATES` | `1` | `kindi/intel_step.py:935` |
 | `KINDI_IO_REPORT` | (unset) | `kindi/autotune.py:40` (+1 more) |
 | `KINDI_K420_MAX_EXPS` | `64` | `kindi/inkling2_gpu.py:252` |
 | `KINDI_K420_SPLIT` | `0.10` | `kindi/inkling2_gpu.py:239` |
@@ -281,7 +282,7 @@ direct sites.
 | `KINDI_MTP_HYST` | `0.10` | `kindi/qwen4exp_mtp.py:146` |
 | `KINDI_MTP_LM_PROMPT` | `1` | `kindi/qwen4exp_mtp.py:180` |
 | `KINDI_MTP_MIN_HOT_GB` | `0` | `kindi/qwen4exp_gen.py:168` (+2 more) |
-| `KINDI_MTP_MODE` | (unset) | `kindi/intel_mtp.py:414` |
+| `KINDI_MTP_MODE` | (unset) | `kindi/intel_mtp.py:434` |
 | `KINDI_MTP_PFIRST` | `0` | `kindi/qwen4exp_mtp.py:129` |
 | `KINDI_MTP_PMIN` | `0.5` | `kindi/qwen4exp_mtp.py:123` |
 | `KINDI_MTP_PROBE` | `64` | `kindi/qwen4exp_mtp.py:144` |
@@ -411,7 +412,7 @@ direct sites.
 | `KINDI_RESPONSE_FORMAT` | (empty) | `kindi/oai.py:35` |
 | `KINDI_ROWS_PREFETCH` | `1` | `kindi/qwen4exp_ref.py:30` |
 | `KINDI_SAMPLER_ORDER` | `llama` | `kindi/sampling.py:20` |
-| `KINDI_SLOTS` | `1` | `kindi/__main__.py:319` (+2 more) |
+| `KINDI_SLOTS` | `1` | `kindi/__main__.py:332` (+2 more) |
 | `KINDI_SLOTS_DEBUG` | (unset) | `kindi/slots.py:175` |
 | `KINDI_SLOTS_ROWS` | `1` | `kindi/spec.py:656` |
 | `KINDI_SLOTS_WAIT_MS` | `2` | `kindi/slots.py:170` |
@@ -457,8 +458,8 @@ direct sites.
 | `KINDI_THP` | `0` | `kindi/engine.py:103` |
 | `KINDI_THREADS` | (unset) | `kindi/inkling2.py:388` |
 | `KINDI_TP` | (empty) | `kindi/engine.py:1204` (+2 more) |
-| `KINDI_TP_SPLIT` | `equal` or `auto` | `kindi/tp.py:1046` (+1 more) |
-| `KINDI_TURBO` | (unset) | `kindi/dsv41_server.py:1647` (+1 more) |
+| `KINDI_TP_SPLIT` | `equal` or `auto` | `kindi/tp.py:1058` (+1 more) |
+| `KINDI_TURBO` | (unset) | `kindi/__main__.py:326` (+2 more) |
 | `KINDI_VERIFY_ON_START` | (unset) | `kindi/container.py:245` |
 | `KINDI_XC_CAL` | `1` | `kindi/dsv41.py:699` |
 | `KINDI_XC_RECAL` | (unset) | `kindi/dsv41_xcal.py:118` |

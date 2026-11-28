@@ -38,6 +38,7 @@ Relative path values are resolved against the server process's current working d
 | `queue_max` | `8` | requests allowed to wait behind the active one; further requests get `429` with `Retry-After: 1` |
 | `rate_limit_per_min` | `0` | generation requests allowed per source address per fixed minute; further requests get `429` with `Retry-After`; `0` disables it. Health, metrics and model listing are exempt. Behind a reverse proxy, all clients share the proxy address |
 | `log_json` | `0` | `1`: one JSON line per inference request on stdout (`request_id`, `status`, `duration_ms`, `queue_wait_ms`, token counts and `gen_tok_s`); the response also carries `X-Request-ID` |
+| `turbo` | `0` | `1`: the settings measured faster whose output is not bit-identical; [TURBO.md](TURBO.md) lists each one with its speed and its output change. `kindi serve --turbo` and `KINDI_TURBO=1` do the same; a setting's own environment variable still wins |
 
 ### Engine
 

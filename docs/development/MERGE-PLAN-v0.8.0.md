@@ -316,3 +316,24 @@ nothing reads. The reference and the support matrix are regenerated.
 - Phase 4: the live MTP gates need the Arc; nothing here was run on a device.
 - The fused attention path and the restored kernels need one GPU smoke run before any speed or
   exactness claim (`KINDI_DENSE_FUSE=1` vs `0` on the 2B).
+
+## Best-of audit (2026-11-28)
+
+Method: for every file upstream changed between `1cb59d2` (0.7.1) and `v0.8.0` (82 files), compare its blob
+with this tree: 0 files dropped, 0 absent, 29 byte-identical to upstream, 53 fork variants. A line-presence
+count says nothing on the variants (the fork rewrote most of them), so the audit then compared symbols: the
+148 `def`/`class` names upstream added, looked up across the whole tree. 13 were absent; each was triaged:
+
+| upstream symbol | file | outcome |
+|---|---|---|
+| `cmd_turbo` | `__main__.py` | **lost in the merge** - ported here: `kindi turbo`, `serve --turbo/--explain`, the `turbo` config key and `turbo.apply("serve")` in `cmd_serve` |
+| `_sm_major`, `_bonsai25_mtp` | `config.py` | **lost in the merge** - ported: the 2.5 27B MTP default (head in the pack, sm_80+, no `KINDI_SPEC` set) |
+| `anthropic_count` | `server.py` | present as the fork's `messages_count_tokens` (route wired, keep-both resolution) |
+| `_Admission`, `_a_auth`, `_a_body`, `_a_chat`, `_a_err`, `_invalid`, `_http_error` | `server.py` | superseded: `Gate`/`RateLimiter`/`_read_json_body` enforce the same caps inline (429 `server_busy` + `Retry-After`, 413); `kindi/admission.py` is kept as the upstream reference and now says so |
+| `_loop`, `_take` | `vram.py` | superseded: the fork's planner and sampler kept their own design (keep-ours in the conflict table above) |
+
+Ported from `c1735a4` (the only commit after `v0.8.0`, README only): the manual link names the 0.8.0 PDF, and
+the banner alt text lists Qwen3.8-Flash-Next and Inkling 2 Mini.
+
+Nothing here touched a device: both ports are CPU-verified (tests, `kindi turbo`, `serve --help`), so the 2.5
+27B MTP default and the turbo settings still need one GPU smoke run before anyone calls them faster.

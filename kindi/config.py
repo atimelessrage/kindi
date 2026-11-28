@@ -5,6 +5,7 @@ The config file is INI with a [kindi] section; it is looked for at --config, $KI
 ~/.kindi/kindi.conf, in that order. See kindi.conf.example for every key.
 """
 import configparser
+import ctypes
 import math
 import os
 import re
@@ -26,6 +27,7 @@ DEFAULTS = {
     "queue_max": "8",                   # requests that may wait behind the active one
     "rate_limit_per_min": "0",          # generation requests per source address per minute (0: off)
     "log_json": "0",                    # 1: one JSON access-log line per inference request
+    "turbo": "0",                       # 1: the faster settings with slightly different output (kindi turbo lists them)
     # engine
     "ctx": "24576",                     # requested context; each backend clamps it to available device memory
     "slots": "1",                       # requests written at the same time (decode slots, plan engine with KINDI_TC=1)
@@ -135,6 +137,33 @@ def _candidates(explicit):
     return out
 
 
+def _sm_major():
+    """the compute capability major of the first visible CUDA card (0 when there is none), without a context"""
+    try:
+        from .gpudrv import libcuda
+        cu, dev, major = libcuda(), ctypes.c_int(0), ctypes.c_int(0)
+        if cu.cuInit(0) or cu.cuDeviceGet(ctypes.byref(dev), 0) or cu.cuDeviceGetAttribute(ctypes.byref(major), 75, dev):
+            return 0
+        return major.value
+    except (OSError, AttributeError):
+        return 0
+
+
+def _bonsai25_mtp(cfg):
+    """Bonsai 2.5 27B with its MTP head in the pack (python -m kindi.bonsai25_mtp) on an sm_80+ card: two-draft MTP
+    on the tensor-core plan engine by default (0.8, RTX 3090: write 85-87 -> 135-167 tok/s, the same greedy tokens).
+    Any KINDI_SPEC setting (KINDI_SPEC=0: off) wins. The pack's id is bonsai2.5-27b here, bonsai25-27b upstream."""
+    head = os.path.join(cfg.get("pack") or "", BONSAI25_HEAD)
+    if cfg.get("model_name") not in ("bonsai2.5-27b", "bonsai25-27b") or "KINDI_SPEC" in os.environ \
+            or not os.path.isfile(head):
+        return
+    if os.environ.get("KINDI_DEVICE", "gpu") == "cpu" or _sm_major() < 8:
+        return
+    for k, v in (("KINDI_TC", "1"), ("KINDI_FD", "1"), ("KINDI_SPEC", "mtp"), ("KINDI_SPEC_K", "2"),
+                 ("KINDI_MTP_HEAD", head)):
+        os.environ.setdefault(k, v)
+
+
 def load(explicit=None, overrides=None):
     vals = dict(DEFAULTS)
     explicit_keys = set()          # the keys the user actually set: a sampling profile does not override them
@@ -209,6 +238,7 @@ def load(explicit=None, overrides=None):
                 if size:
                     break
             cfg["model_name"] = "bonsai2-%sb" % (size.group(1) if size else "2")
+    _bonsai25_mtp(cfg)
     if cfg["head"] not in ("exact", "fast"):
         raise SystemExit("kindi: head must be exact or fast, not %r" % cfg["head"])
     if cfg["sampling_profile"].lower() not in ("default", "publisher"):

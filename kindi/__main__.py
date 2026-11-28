@@ -310,8 +310,21 @@ def _require_pack(cfg):
     return pack
 
 
+def cmd_turbo(cfg, a):
+    from .turbo import table
+    print(table())
+    return 0
+
+
 def cmd_serve(cfg, a):
     _require_pack(cfg)
+    from . import turbo
+    if getattr(a, "explain", False):
+        print(turbo.table())
+        return 0
+    if turbo.active(cfg):
+        os.environ["KINDI_TURBO"] = "1"          # the DeepSeek engines read it from the environment
+        turbo.apply("serve", log=log, cfg=cfg)
     _setup_gpu_env(cfg)
     if getattr(a, "slots", None):
         cfg["slots"] = a.slots
@@ -915,7 +928,11 @@ def _build_parser():
     s.add_argument("--port", type=int)
     s.add_argument("--api-key", dest="api_key")
     s.add_argument("--head", choices=("exact", "fast"))
+    s.add_argument("--turbo", action="store_true",
+                   help="faster settings with slightly different output (kindi turbo lists them)")
+    s.add_argument("--explain", action="store_true", help="with --turbo: print what turbo changes and exit")
     _tandem_args(s)
+    sub.add_parser("turbo", help="list the turbo settings: speed and output change for each")
     s = sub.add_parser("chat", help="chat in the terminal")
     s.add_argument("--system", default="")
     s.add_argument("--temperature", type=float, default=0.7)
@@ -1155,6 +1172,7 @@ _COMMANDS = {
     "calibrate": cmd_calibrate,
     "plan": cmd_plan,
     "serve": cmd_serve,
+    "turbo": cmd_turbo,
     "chat": cmd_chat,
     "head": cmd_head,
     "info": cmd_info,
