@@ -147,11 +147,22 @@ def rescore_prompt(ids, toks, drafts, k):
             "E[1+a]": round(epa, 4), "model_speedup": round(epa / (k + 1), 3)}
 
 
-def rescore(meta, prompts, k):
-    """Sum rescore_prompt over prompts (depths add, E pools extra/rounds)."""
-    tot = {"rounds": 0, "offered": 0, "matched": 0, "extra": 0, "depth": [0] * k}
+def rescore(meta, prompts, k, arm="auto"):
+    """Sum rescore_prompt over prompts (depths add, E pools extra/rounds).
+
+    ``arm`` picks whose drafts are scored: ``arc`` (the replayed head's, stored by ``replay``),
+    ``recorded`` (the CPU head's, stored by ``record``) or ``auto`` = arc when a replay exists.
+    Only ``arc`` distinguishes two replay modes; scoring ``recorded`` twice reports the CPU head
+    on both sides of an A/B.
+    """
+    if arm == "auto":
+        arm = "arc" if prompts and "arc_drafts" in prompts[0] else "recorded"
+    if arm == "arc" and not (prompts and "arc_drafts" in prompts[0]):
+        raise SystemExit("kindi: --arm arc needs an artifact replay wrote (no arc_drafts here)")
+    dk = "arc_drafts" if arm == "arc" else "drafts"
+    tot = {"rounds": 0, "offered": 0, "matched": 0, "extra": 0, "depth": [0] * k, "arm": arm}
     for p in prompts:
-        s = rescore_prompt(p["ids"], p["tokens"], p["drafts"], k)
+        s = rescore_prompt(p["ids"], p["tokens"], p[dk], k)
         for key in ("rounds", "offered", "matched", "extra"):
             tot[key] += s[key]
         for j in range(k):
@@ -335,8 +346,11 @@ class _CpuHeadEng(object):
 
 
 # ------------------------------------------------------------------ replay
-def replay(artifact_path, pack, sidecar, out_path=None, rtol=1e-5, atol=1e-4, log=print):
+def replay(artifact_path, pack, sidecar, out_path=None, rtol=1e-5, atol=1e-4, log=print, mode=None):
     """Re-run every stored row on the Arc head; append arc drafts + identity count.
+
+    ``mode`` picks the head (`q40` = the f32 ``Head``, `i8` = the int8 ``I8Head``); None follows
+    ``KINDI_MTP_MODE``. The mode is recorded in the artifact so an A/B names its own arm.
 
     Draft identity is the gate (exact token lists); the first-row vectors are checked
     against the recorded ones within (rtol, atol) as the elementwise band. A vector
@@ -347,11 +361,12 @@ def replay(artifact_path, pack, sidecar, out_path=None, rtol=1e-5, atol=1e-4, lo
     run = intel_step.ArcStep(pack, device_name="Arc")
     try:
         eng = run._mtp_eng()
-        head = intel_mtp.Head(sidecar, eng, run._mtp_embed, run.signs[run.D], run.HB,
-                              k=int(meta.get("k_stored", K_STORED)))
+        head = intel_mtp.open_head(sidecar, eng, run._mtp_embed, run.signs[run.D], run.HB,
+                                   k=int(meta.get("k_stored", K_STORED)), mode_name=mode)
         identical = total = 0
-        worst = 0.0
-        for p in prompts:
+        worst, worst_at = 0.0, 0
+        for pi, p in enumerate(prompts):
+            head.reset()          # each prompt is its own trajectory (score_drafts resets per call)
             arc = []
             for r in range(len(p["drafts"])):
                 prefix = p["ids"] + p["tokens"][:r + 1]
@@ -370,17 +385,21 @@ def replay(artifact_path, pack, sidecar, out_path=None, rtol=1e-5, atol=1e-4, lo
                 if not seen:
                     raise ValueError("Arc head made no row calls at round %d" % r)
                 gap = float(np.abs(seen[0] - p["rowvec"][r]).max())
-                worst = max(worst, gap)
+                if gap > worst:
+                    worst, worst_at = gap, r
                 tol = atol + rtol * float(np.abs(p["rowvec"][r]).max())
                 if gap > tol:
-                    raise ValueError("round %d rowvec gap %.3e exceeds %.3e" % (r, gap, tol))
+                    raise ValueError("prompt %d round %d rowvec gap %.3e exceeds %.3e"
+                                     % (pi, r, gap, tol))
                 arc.append([int(t) for t in got])
                 total += 1
                 if got == p["drafts"][r]:
                     identical += 1
             p["arc_drafts"] = arc
+        meta["replay_mode"] = str(mode or intel_mtp.mtp_mode())
         meta["identity"] = "%d/%d" % (identical, total)
         meta["rowvec_gap"] = worst
+        meta["rowvec_gap_round"] = int(worst_at)
         (log or (lambda *a: None))("replay identity: %s, rowvec gap %.3e"
                                    % (meta["identity"], worst))
     finally:
@@ -412,11 +431,15 @@ def main(argv=None):
     p.add_argument("--out", default=None)
     p.add_argument("--rtol", type=float, default=1e-5)
     p.add_argument("--atol", type=float, default=1e-4)
+    p.add_argument("--mode", default=None, choices=("q40", "i8"),
+                   help="head to replay with (default: KINDI_MTP_MODE, then q40)")
     s = sub.add_parser("rescore", help="offline k=1/k=2/k=4 scoring (needs nothing but numpy)")
     s.add_argument("--artifact", default=None, help="the .npz row artifact")
     s.add_argument("--results", default=None,
                    help="a tracked results.json instead (k=1/2 re-derived from its depth histograms)")
     s.add_argument("--k", type=int, default=None, help="one of 1, 2, 4 (default: all)")
+    s.add_argument("--arm", default="auto", choices=("auto", "recorded", "arc"),
+                   help="whose drafts to score (default: arc when the artifact was replayed)")
     g = sub.add_parser("gate", help="token identity of a replayed artifact (needs nothing)")
     g.add_argument("--artifact", required=True)
     rp = sub.add_parser("report", help="what an artifact holds, including any recorded ms (needs nothing)")
@@ -432,7 +455,7 @@ def main(argv=None):
         print("wrote %s (%d prompts)" % (args.out, len(ps)))
     elif args.cmd == "replay":
         print("identity: %s" % replay(args.artifact, args.pack, args.sidecar, args.out,
-                                       rtol=args.rtol, atol=args.atol))
+                                       rtol=args.rtol, atol=args.atol, mode=args.mode))
     elif args.cmd == "gate":
         gate(args.artifact)
     elif args.cmd == "report":
@@ -450,9 +473,9 @@ def main(argv=None):
             if k > int(meta.get("k_stored", K_STORED)):
                 raise SystemExit("artifact stores k=%s drafts; k=%d needs a re-record"
                                  % (meta.get("k_stored"), k))
-            t = rescore(meta, ps, k)
-            print("k=%d: %d/%d (%.1f%%) depth=%s E[1+a]=%.4f model=%.3fx" % (
-                k, t["matched"], t["offered"], 100.0 * t["rate"], t["depth"],
+            t = rescore(meta, ps, k, arm=args.arm)
+            print("k=%d [%s]: %d/%d (%.1f%%) depth=%s E[1+a]=%.4f model=%.3fx" % (
+                k, t["arm"], t["matched"], t["offered"], 100.0 * t["rate"], t["depth"],
                 t["E[1+a]"], t["model_speedup"]))
 
 

@@ -126,6 +126,21 @@ def test_rescore_matches_score_drafts_at_k_1_2_4():
         assert t["rounds"] == len(TOKS) - 1
 
 
+def test_rescore_scores_the_replayed_arm_and_says_which_it_used():
+    """An A/B between two replay modes is only meaningful on the Arc head's drafts.
+
+    ``drafts`` is the CPU head's; if ``rescore`` kept reading it after a replay, both modes of an
+    A/B would report one set of numbers, so a stored ``arc_drafts`` wins unless asked otherwise.
+    """
+    ps = _artifact_prompts(DRAFTS4)
+    ps[0]["arc_drafts"] = [[20, 99, 99, 99], [30, 99, 99, 99], [40, 99, 99, 99]]
+    arc, rec = rescore({}, ps, 4), rescore({}, ps, 4, arm="recorded")
+    assert (arc["arm"], rec["arm"]) == ("arc", "recorded")
+    assert (arc["matched"], rec["matched"]) == (3, 4)
+    with pytest.raises(SystemExit):
+        rescore({}, _artifact_prompts(DRAFTS4), 4, arm="arc")
+
+
 def test_hand_computed_k2_numbers():
     # offered 5 (r2's d1 is past the end), matched 4, depth [3, 1],
     # extra 1+2+1 = 4 -> E = 1+4/3, model = E/3
@@ -148,3 +163,74 @@ def test_load_refuses_misshapen_artifacts(tmp_path):
     save_artifact(path, [bad2], {"k_stored": 4})
     with pytest.raises(ValueError):
         load_artifact(path)
+
+
+def test_replay_calls_the_step_and_head_apis_that_exist(tmp_path, monkeypatch):
+    """B1/B2 of the 19:54 report, as behaviour: replay must build the step class the module actually
+    has (with the keywords it takes) and hand the head the pack's Hadamard block, not a default one.
+
+    The device is the boundary, so `ArcStep` and `intel_mtp.Head` are stubs that reject the wrong call
+    shape; the artifact, the replay loop and the identity count are the tool's own code.
+    """
+    import mtp_same_rows as tool
+
+    from kindi import intel_mtp, intel_step
+
+    drafts = [[20, 21, 22, 23]]
+    prompts = _artifact_prompts(drafts * 3)
+    path = str(tmp_path / "rows.npz")
+    save_artifact(path, prompts, {"k_stored": 4})
+    made = {}
+
+    class _Step(object):
+        def __init__(self, pack, loader=None, opener=None, device=0, device_name=None, ctx=2048):
+            made["step"] = (pack, device_name)
+            self.D, self.HB, self.signs = 4, 512, {4: np.ones(4, np.float32)}
+
+        def _mtp_eng(self):
+            return object()
+
+        def _mtp_embed(self, tok):
+            return np.zeros(4, np.float32)
+
+        def close(self):
+            made["closed"] = True
+
+    class _Head(object):
+        def __init__(self, sidecar, eng, embed, signs, hb, k=4, window=64, log=print):
+            made["head"] = (sidecar, hb, k)
+
+        def reset(self):
+            made["resets"] = made.get("resets", 0) + 1   # one per prompt: each is its own trajectory
+
+        def row(self, emb, hin, pos):
+            return 20, np.zeros(4, np.float64)
+
+        def draft(self, prefix, hin, k=None):
+            self.row(None, hin, 0)                 # the replay spies on the first row's vector
+            return list(drafts[0])[:int(k)]
+
+    monkeypatch.setattr(intel_step, "ArcStep", _Step)
+    monkeypatch.setattr(intel_mtp, "Head", _Head)
+    identity = tool.replay(path, "/pack", "/pack/mtp_blk64.npz", log=lambda *a: None)
+    assert made["step"] == ("/pack", "Arc"), "the Arc must be selected by name, not by device order"
+    assert made["head"][1:] == (512, 4), "the head needs the pack's HB (512), not the 1024 default"
+    assert identity == "3/3" and made["closed"] is True
+    assert made["resets"] == 1, "the head must be reset at the start of each prompt"
+
+def test_the_cpu_head_engine_reports_the_packs_fold_inputs():
+    """B2 of the 19:54 report: `record()` builds `mtp_cpu.Head` over this shim, and that constructor
+    reads `engine.pack` for `signs_<D>.f32` and `engine.HB` for the Hadamard block. A shim without
+    them either fails at init or folds the output head with the 1024 default instead of the pack's."""
+    from mtp_same_rows import _CpuHeadEng
+
+    class _Eng(object):
+        pack, HB = "/pack", 512
+        head_name, ylog_n, head_off = "output.weight", 4, 0
+
+        def gemv_rows(self, name, rows, x):
+            return x
+
+    shim = _CpuHeadEng(_Eng())
+    assert (shim.pack, shim.HB) == ("/pack", 512)
+    assert shim.gemv_rows("output.weight", (0, 2), [1.0, 2.0]) == [1.0, 2.0]

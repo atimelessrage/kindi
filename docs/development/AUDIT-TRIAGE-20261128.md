@@ -29,7 +29,7 @@ here: needs a GPU, a C compiler, or a bigger blast radius than a review pass).
 | S12 | fingerprint omits KINDI_SPEC/MTP config | **closed**: `KINDI_SPEC` IS fingerprinted (`cache.py` "spec" key). MTP/spec-pack paths are drafter-side and never change verified tokens, so omitting them is correct; adding them would invalidate saved openings for zero gain. |
 | S13 | LoRA merge writes into fp32 copy in place | **fixed (narrow)**: `f32()` returns a cached view, so a second `load_lora` would merge twice. There is one caller (init) and no unload path, so a loud `SystemExit` guard on second load replaces silent corruption. `tests/test_lora.py` pins it. |
 | S14 | tandem head split | **deferred**: GPU-only paths, cannot verify here. |
-| S15 | batch arena aliasing | **deferred**: needs the C compiler this host lacks; the in-tree `kc_batch_reuse_ok` exposure is the existing mitigation. |
+| S15 | batch arena aliasing | **deferred**: needs the C compiler this host lacks; the in-tree `kc_batch_reuse_ok` exposure is the existing mitigation. (2026-11-28: the reason is wrong - `cpu._find_cc()` finds clang and `tests/test_cpu_batch_arena.py` builds and runs `kcpu.c`; the aliasing question is closed by the reuse key, and the arena's own defects found by reading it are in `AUDIT-TRIAGE-UNASSESSED-20261128.md`.) |
 | S16 | grammar fallback to unconstrained | **closed**: false positive. `_constrained` raises; no `except` in `kindi/server.py` swallows it (empty intersection is a 400 or 500, never silent sampling); `backends/nanbeige.py` has its own loud error. |
 | S17 | GRUB sed injection | **closed**: the edit is pinned by `tests/test_installer_grub.py`, and the "injected" content would come from a root-edited system file - the attacker is already root. |
 | S18 | thread count ignores Windows affinity | **fixed**: `_affinity()` had no Windows branch (`sched_getaffinity` doesn't exist there), so restricted processes counted the whole machine. It now reads `GetProcessAffinityMask` via ctypes, and `_physical_cores` scales the topology count down only when restricted (unrestricted masks keep the exact old number). `tests/test_cpu_threads.py` extended; the Linux path is untouched. |
@@ -93,7 +93,7 @@ measured on the Arc.
 | B2 | `_CpuHeadEng` carried no `pack`/`HB`, so the head failed at init or folded with `hb=1024` instead of the pack's `hadamard_block` | **fixed**: `self.pack, self.HB = eng.pack, eng.HB` with the reason in a comment. The wrong-fold path was silent, which is why it is worth the two lines. |
 | B3 | `docs/MTP.md` and `docs/BONSAI-2-SUPPORT.md` asserted 13/162 (8.0%) and 45/45 as fact while the artifact's integrity note says its stored drafts re-score 69/162 and cannot re-derive 45/45 | **fixed**: both docs now carry the caveat and name the tool that can re-run it (`tools/mtp_same_rows.py record|replay|rescore`). The numbers stay, labelled as that run's report. |
 | S1 | `I8Head._gemv` widened the whole int8 matrix to float32 per call (~356 MB transient) | **fixed**: 4096-row chunks, so the transient is one slab and the resident int8 codes are unchanged. |
-| S2 | `mtp_draft()` rebuilt the head from the sidecar every call (~700 MB I/O + full dequant) | **fixed**: one head per draft length kept on the instance (`_mtp_heads`), safe because the sidecar is immutable. |
+| S2 | `mtp_draft()` rebuilt the head from the sidecar every call (~700 MB I/O + full dequant) | **fixed**: one head per draft length kept on the instance (`_mtp_heads`). The cache is keyed by the sidecar's path + mtime_ns + size, not by `k` alone (2026-11-28 follow-up): the file can be regenerated in place by `tools/mtp_arc_extract.py`, and the earlier "the sidecar is immutable" assumption would have kept drafting from the old blk.64 for the life of the process. |
 | S3 | `check_sidecar` read the sidecar three times (hash last) | **fixed**: the sha256 runs first, and `check_sidecar(path, z)` takes the caller's open `np.load`, so `Head.__init__`/`from_sidecar` parse and hash once. |
 | S4 | no `HD % 8` guard beside the `HD > 256` check, so half8 read wrong K/V lanes for a non-multiple-of-8 head dim | **fixed, then corrected**: the first fix refused such a pack at init, which was too broad (half8 only exists when the driver reports `cl_khr_fp16`, so a non-fp16 driver was losing a pack that reads correctly there). The attn program is now built with `-DKINDI_NO_HALF8` unless `HD % 8 == 0`, so the pack runs and pays the scalar K/V loop instead; see the follow-up below. |
 | S5 | the NaN logit guard raised `ValueError`, which every generating route maps to 400 invalid_request_error | **fixed**: `kindi.sampling.EngineFault` (deliberately not a `ValueError`) from both guards; the routes' existing generic handler turns it into 500 `server_error` and calls `_after_engine_error`. 3 tests updated, plus one pinning that the fault is not a request error. |
@@ -182,3 +182,108 @@ routes through `TestClient` with a stub engine that raises `sampling.EngineFault
 buffered route answers 500 with `type: server_error` and the fault text, `K.stats["errors"] == 1`
 proves `_after_engine_error` ran, and the streaming route carries the same `server_error` in its SSE
 error event. Verified: `tests/test_server.py` -> 94 passed with it.
+
+## Round 10: `MiniMax-M3.1-Flash_ReviewAudit_202611281954.txt` (2026-11-28 19:54)
+
+Read-only report whose stated base is `7f7aa36` (`git log -1 7f7aa36` = 15:46), 33 commits behind this
+branch's tip. Every row was re-checked against the tree at HEAD: all but one nit are already fixed by
+that interval, and the fixes are cited below rather than taken from the report's prose. Two rows (A1,
+A2 of round 9) overlap the later 21:15 report; the rows unique to this one are B3, S1-S7 and most nits.
+
+| row | finding | outcome at HEAD |
+|---|---|---|
+| B1 | `replay()` called `intel_step.Runner` with `log=`, neither of which exists | **already fixed** (`c0d1407`): `tools/mtp_same_rows.py:347` `intel_step.ArcStep(pack, device_name="Arc")`; `ArcStep.__init__` has no `log`. |
+| B2 | `_CpuHeadEng` omitted `pack`/`HB`, so the CPU head could not build (or folded with 1024) | **already fixed** (`19e3e4e`): `tools/mtp_same_rows.py:329` `self.pack, self.HB = eng.pack, eng.HB`. |
+| B3 | headline 13/162 and 45/45 asserted without caveat; the artifact's stored drafts score 69/162 | **already fixed** (`19e3e4e`): `docs/MTP.md:150-157` and `docs/BONSAI-2-SUPPORT.md:244-248` carry the caveat, name `tools/mtp_same_rows.py` as the re-run, and `docs/claims/REGISTRY.json` keeps the page `unclaimed` with its reason. Re-derived here independently: the stored `arc_drafts` total **69/162** (2/54, 13/54, 54/54 per prompt) and prompt 3's lists are the future tokens verbatim on 12/15 rows. |
+| S1 | `I8Head._gemv` materialised the whole float32 matrix per call | **already fixed**: `kindi/intel_mtp.py:410-420` widens one 4096-row slab at a time (the 356 MB transient is gone). |
+| S2 | `mtp_draft()` rebuilt the ~239 MB head from disk every round | **already fixed** (`19e3e4e`): `kindi/intel_step.py:1749-1761` caches one head per k keyed by the sidecar's `(path, st_mtime_ns, st_size)`, so an in-place regeneration still reloads. |
+| S3 | `check_sidecar` read the npz twice and hashed last | **already fixed**: `kindi/intel_mtp.py:121-146` hashes first, then checks the arrays through a caller-supplied open npz (`Head.__init__` passes its own handle at `:186`). |
+| S4 | no `HD % 8` guard, so half8 would read the wrong K/V | **already fixed** (`0da9678`): `kindi/intel_step.py:740-751` builds the attn kernels with `-DKINDI_NO_HALF8` for a head dim that is not a multiple of 8 instead of refusing the pack; `tests/test_intel_step.py:489-492` pins 128/256 -> none and 100/6 -> the macro. |
+| S5 | NaN/Inf logits raised `ValueError` -> 400 | **already fixed** (`19e3e4e`, `3954fee`): `kindi/sampling.py:141` `EngineFault` (never a `ValueError`), raised at `:157`/`:190`; the routes answer 500 `server_error`, pinned by `tests/test_server.py::test_an_engine_fault_answers_500_server_error_not_400`. |
+| S6 | `from_upstream`'s checkpoint guard could never pass (no `man` on the real `_Eng`) | **already fixed**: `kindi/intel_step.py:1707` `man = step.manifest`, so the real Arc path carries `source_sha256`. |
+| S7 | `MTP.md`, `BONSAI-2-SUPPORT.md`, `INTEL-ARC-KERNELS.md` outside the claims harness | **already fixed** (`19e3e4e`): `REGISTRY.json["docs"]` lists nine docs including all three; their device-run pages are listed under `unclaimed` with the reason that only the run can re-derive them. |
+| N1 | `load_upstream_head` docstring promised `out_w`/`dims` | **already fixed**: `kindi/intel_mtp.py:271-276` names the four keys it returns. |
+| N2 | `meta = head["meta"]` assigned twice | **already fixed**: one assignment (`kindi/intel_mtp.py:393`). |
+| N3 | `I8Head.from_arrays` hand-copies `Head.__init__`'s state | **deferred (real, cosmetic)**: the two constructors set different resident state by design (`w`/`f32` vs `codes`/`scales`), the identical tail is exercised by the f32-vs-int8 row-equality tests, and a shared-helper refactor would touch a device-facing class with no device here to re-verify. |
+| N4 | empty `.sha256` -> `IndexError` | **already fixed**: `kindi/intel_mtp.py:127-132` splits and raises `ValueError`; pinned by `test_check_sidecar_refuses_an_empty_hash_file`. |
+| N5 | `savez` appends `.npz`, then the hash opens the wrong path | **already fixed**: `kindi/intel_mtp.py:113-116` appends `.npz` once, before the write and the hash. |
+| N6 | `I8GEMV_SRC` is correct only at local size 256 | **already fixed**: `kindi/intel_mtp.py:248-250` comments the constraint and returns when `get_local_size(0) != 256`. |
+| N7 | `GetProcessAffinityMask` called with no declared restype | **already fixed**: `kindi/cpu.py:387-392` declares `GetCurrentProcess.restype` and the mask argtypes. |
+| N8 | empty Windows affinity resolved to 1 core | **already fixed**: `kindi/cpu.py:600` `if aff and n ...` -- `[]` means "cannot say", as on Linux. |
+| N9 | CWD-relative `sys.path` in `tests/test_mtp_same_rows.py` | **already fixed**: `:14` resolves `tools` from `__file__`. |
+| N10 | 38/49/66 claim counts disagree | **already fixed** (`19e3e4e`): `docs/claims/README.md:88` and `AGENTS.md:158` both say 66 gates / 720 numbers, which is what `tools/check_claims.py` prints. |
+| N11 | `intel_sycl._bat()` wrote unescaped paths into `cmd /c` | **already fixed** (`f76f1a5`): `kindi/intel_sycl.py:46` `BAT_UNSAFE` and `_bat` refuses a path cmd would rewrite before writing the script. |
+
+**Harness addition:** B1/B2 are device-only code paths with no test, and they regressed once, so
+`tests/test_mtp_same_rows.py::test_replay_calls_the_step_and_head_apis_that_exist` drives `replay`
+with the device stubbed (so `ArcStep`/`Head` reject the wrong call shape) and
+`::test_the_cpu_head_engine_reports_the_packs_fold_inputs` pins the `record` shim's `pack`/`HB`.
+
+**Not verified:** anything needing the Arc or the 27B pack -- a re-record of the acceptance number with
+`tools/mtp_same_rows.py record|replay`, the I8 head's row count on a device, and the SYCL batch path.
+The audit's own "could not assess" list (half overload resolution, `cmd.exe` behaviour) stays open for
+the same reason.
+
+**Checks.** `python -m pytest` over the eight touched files -> 183 passed, 5 skipped; `tools/check_claims.py` -> 66 gates / 720 numbers / 9 docs / 15 citations as debt; `tools/check_python_quality.py` -> ruff 189, mypy 53, pyright 822, pylint 245 (all at or below baseline); `compileall kindi tests` -> 0; `git diff --check` -> 0. Mutation: restoring `intel_step.Runner(pack, log=log)` fails the replay pin, and deleting the shim's `pack`/`HB` line fails the record pin; both were restored afterwards.
+
+## Round 11: `MiniMax-M3.1-Flash_ReviewAudit_202611282053.txt` (2026-11-28 20:53)
+
+The third report against the same base (`7f7aa36`, 15:46), between the 19:54 and 21:15 ones. Its
+quick wins are the rows rounds 9 and 10 already closed, its B-rows are design-scale and its C-rows
+are roadmap, so no code changed here; the verdicts below are the triage, checked against HEAD.
+
+| row | finding | outcome |
+|---|---|---|
+| A1 | NaN/Inf logits answer 400 | **already fixed**: see round 9 A1 and round 10 S5 (`EngineFault`, 500 at the route). |
+| A2 | `mtp_same_rows` replay/record broken | **already fixed**: round 10 B1/B2, now pinned by the two tests named there. |
+| A3 | claim counts 38/49/66 disagree | **already fixed**: 66 gates / 720 numbers in `docs/claims/README.md:88` and `AGENTS.md:158`, which is what the checker prints. |
+| A4 | sidecar robustness (`intel_mtp.py`) | **already fixed**: empty `.sha256` -> `ValueError` (`intel_mtp.py:127`), hash before parse (`:121-146`), `.npz` appended before write/hash (`:113-116`); round 10 N4/N5/S3. |
+| A5 | CWD-relative `sys.path` in tooling | **already fixed**: round 9 B4 (both tool and test resolve from `__file__`). |
+| B1 | `server.py` is 2,564 lines mixing HTTP, engine and scheduling | **deferred (real, structural)**: not a defect -- routes, `Gate`, `RateLimiter`, `api/errors.py`, `cache.Runner` and `sampling` are already separate modules, and the suites that protect a split (`test_server.py` 94 tests, the route-level auth/500 tests) exist. Splitting the request path is a multi-day design change with no failing behaviour to anchor it; a review pass is the wrong place to start it. Roadmap material. |
+| B2 | `engine.py` (1,234 lines) glues CuPy to `__init__` | **deferred (real, structural)**: same reason; the pinned-pool and LoRA guards are pinned by tests, and the split would touch the one path that cannot be re-verified here (no GPU). |
+| B3 | `cache.py`'s broad `except Exception` swallows disk/write errors | **closed**: the write paths are counted and logged, not swallowed -- `openings.save_failures` at `cache.py:345` with `kindi_opening_save_failures_total` in `/metrics` (`server.py:2085-2087`, pinned by `tests/test_requirement_coverage.py:176`), the turn save logs "could not save the turn" (`:614`), and the load paths skip a damaged entry by design (`:277`, `:484`). The remaining bare excepts (`_host` pinned fallback, pool release, the LRU `meta.used` refresh) are annotated `noqa: BLE001` with their reason and cannot hide an error the caller needs. |
+| B4 | CWD-relative `sys.path` | **already fixed**: A5 above. |
+| C1 | ship an Arc SYCL backend | **deferred (strategic)**: `kindi intel-sycl` is a probe (Level Zero, 0 mismatches at 1,048,576/1/1,000,003 elements) and deliberately not a backend; the M2 target needs a Linux A770 host, an owner action in `docs/MANUAL-HELP-NEEDED.md`. |
+| C2 | 27B context fit + CPU/Arc tandem | **deferred (roadmap)**: `docs/ROADMAP.md` keeps both; each needs the card and a measurement, not a code pass. |
+| C3 | raise the CI coverage floor (27%) | **partially true, deferred**: 27 is the CI *total* floor (`.github/workflows/ci.yml:51`); the measured total is 46.36% and the real gate is per-module -- 46 floors in `tests/coverage_floors.json` via `tools/check_coverage.py`, which is stricter than a total. Raising the total needs a fresh measured coverage run (hours), so it is not a review-pass change. |
+| C4 | burn down 829 Pyright findings | **deferred (roadmap), and narrower than stated**: the ratchet's baseline is 829 and HEAD measures 822; `intel_step`/`intel_mtp` already measure 0 (per-module slice recorded in `AGENTS.md`). The remaining debt is spread over the bridge and the CUDA-side modules; a burn-down is a planned task, not a defect. |
+| C5 | make the MTP verify loop / acceptance a measured path | **deferred with its gate**: T-token verify measured at ~= T single steps, so there is no speed claim to make and CP1/CP2 gate any; the acceptance number is the one B3 of round 10 qualifies. |
+
+**Checks.** No code changed this round, so no new tests: `python -m pytest tests/test_docs_links.py tests/test_claims.py -q` -> 22 passed; `python tools/check_claims.py` -> 66 gates / 720 numbers / 9 docs / 15 citations as debt; `git diff --check` -> 0. The B3 evidence was re-read at the cited lines (`cache.py:265/345/407/614`, `server.py:2085-2087`), and the coverage/Pyright counts come from the tracked files (`ci.yml:51`, `tests/coverage_floors.json`, `tools/python_quality_baseline.json`), not from the report.
+
+## Round 12: `MiniMax-M3.1-Flash_ReviewAudit_202611282001.txt` (2026-11-28 20:01)
+
+A re-formatted re-run of the 19:54 report against the same base (`7f7aa36`): the blocker, should-fix
+and nit rows are the round-10 table verbatim in substance, and each verdict there applies unchanged.
+What is new is an improvement section, so this round triages only that; no code changed.
+
+| win | suggestion | outcome |
+|---|---|---|
+| W1 | re-seed the Arc head's window toward the 2B drafter's 30.6% acceptance | **deferred (device + measurement)**: the CPU ladder's 8.3% -> 13.9% came from normed hidden + seeding, and the Arc head inherits `seed()` from `mtp_cpu.Head` but its constructor pins `hidden="raw"`, `seed_enabled=False` (`intel_mtp.py:208-210`). The variant is reachable by a probe setting those fields after construction, so the blocker is measurement, not plumbing; it belongs after the W9 re-record, on the same prompts. |
+| W2 | row-sliced / batched ternary GEMV on the Arc for a verify loop | **deferred (design + device)**: the probe that splits the packed GEMV over weight phases exists (`kindi intel-ternary`, 0 mismatches at six shapes, 5.75x-14.14x), but a T-row verify kernel is a new kernel and only pays inside a loop that docs/MTP.md has not yet justified (T-token verify ~= T single steps). The head rebuild half of the row is already fixed (round 10 S2). |
+| W3 | context-aware auto-pick between fused and split attention | **deferred with its gate**: fused now wins at n~=1050 (+6.8%, 1013.924 vs 1088.319 ms/step) and loses at n~=15, so a default flip needs a wider margin or a full context sweep; the 4k fused arm is the queued measurement (`docs/benchmarks/2026-11-28-*`). `intel_step.py` already selects on `KINDI_INTEL_ATTN_FUSED`, so the auto-pick is a policy change on top of a measured curve, not a defect. |
+| W4 | port the normed+seeded variant to the Arc head | **deferred (same as W1)**: one seam, `intel_mtp.py:208-210`, but the payoff is an acceptance number only the card can produce; enabling it untested would move the headline on faith. |
+| W5 | extend the claims harness to the three Arc evidence docs | **done, and the rest needs the device**: `REGISTRY.json["docs"]` lists nine docs including `MTP.md`, `BONSAI-2-SUPPORT.md` and `INTEL-ARC-KERNELS.md`; their 15 cited device pages sit under `unclaimed` with the reason that only the run can re-derive them (claim JSONs re-derive numbers, and a CPU-only pass cannot re-run an Arc page). |
+| W6 | burn down Pyright on `intel_mtp` / `intel_step` / `mtp_cpu` | **stale**: that trio measures zero (recorded in `AGENTS.md`); the 822 open findings are elsewhere (bridge and CUDA-side modules). The ratchet refuses growth; the burn-down is roadmap. |
+| W7 | SYCL / Level-Zero ternary GEMV backend | **deferred (strategic)**: same as C1 of round 11 -- the smoke probe proves the toolchain, the backend needs the Linux A770 host (owner action). |
+| W8 | fast sidecar verify | **done**: `check_sidecar` hashes first and reuses one open npz (`intel_mtp.py:121-146`, `Head.__init__` passes its handle at `:186`), and the per-instance head cache keys on the sidecar's stat (`intel_step.py:1749-1761`), so the 239 MB read happens once per regeneration, not per draft. |
+| W9 | re-run `mtp_same_rows` so 13/162 is reproducible | **deferred (device)**: the tool's record/replay halves are fixed and now pinned by two tests (round 10), so the re-run is a card session, not a code change. It is the one action that turns the qualified number into a reproducible one. |
+
+**Checks.** No code changed: `python -m pytest tests/test_docs_links.py tests/test_claims.py -q` -> 22
+passed; `python tools/check_claims.py` -> 66 gates / 720 numbers / 9 docs / 15 citations as debt;
+`python tools/project_memory.py --check` -> 0; `git diff --check` -> 0.
+
+## Round 13: W9 closed - the MTP gate re-run on the Arc (2026-11-28)
+
+Round 12's W9 ("re-run `mtp_same_rows` so 13/162 is reproducible") was the one deferred card
+session. It ran: `record` on the CPU engine (3 prompts x 16 tokens, 115.1 s to engine ready),
+`replay` on the Arc A770 in both modes, `rescore` offline.
+
+| item | outcome |
+|---|---|
+| W9 re-run | **done**: `q40` is **45/45 identical, rowvec gap 2.098e-05**, and `rescore` gives the page's **13/162 at k=4, depth [3, 2, 5, 3]** (3/45 at k=1) from the replayed drafts, so the headline number now has a fresh artifact behind it. `i8` is 16/45 identical, gap 3.020e+00, 11/162 - the lossy requant its own docstring predicts, so `q40` stays the default (unchanged, as asked). |
+| tool defect 1 | **fixed**: `replay` never reset the head between prompts, so prompts 2-3 replayed against prompt 1's K/V ring; with `head.reset()` per prompt the same offline replay drops 3.398 -> 2.098e-05. The 38/45 result first reported was this defect, not the head. Pinned by `test_replay_calls_the_step_and_head_apis_that_exist` (`made["resets"] == 1`; mutation removal fails it). |
+| tool defect 2 | **fixed**: `rescore` read `drafts` (the CPU arm) and ignored `arc_drafts`, so both modes of an A/B printed 13/162. It now takes `--arm {auto,recorded,arc}`, prints the arm, and refuses `arc` on an un-replayed artifact. Pinned by `test_rescore_scores_the_replayed_arm_and_says_which_it_used`. |
+| docs | **updated**: `docs/MTP.md`'s 13/162 caveat now cites the re-run (45/45, 13/162, the `i8` arm) and still records that the 2026-11-27 page's own stored drafts re-score 69/162; the full record is `docs/development/MTP-MODE-GATE-20261128.md`. |
+
+**Checks.** `python -m pytest tests/test_mtp_same_rows.py tests/test_intel_mtp.py tests/test_intel_step.py tests/test_docs_links.py tests/test_claims.py -q` -> 65 passed, 5 skipped; `python tools/check_claims.py` -> 66 gates / 720 numbers / 9 docs / 15 citations as debt; `python -m compileall` on the three touched files -> 0; `python tools/check_python_quality.py` -> ruff 189, mypy 53, pyright 822 (baseline 829), pylint 245; `git diff --check` -> 0.
