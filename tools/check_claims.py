@@ -19,6 +19,8 @@ Kinds of check (one per number, `check` field):
     {"kind": "text",   "file": ..., "needle": "486-488 MiB"}   # verbatim in the artifact
     {"kind": "git",    "op": "diffstat", "revs": ["v0.6.0", "v0.6.1"], "field": "files",
                        "expect": 16}                   # numbers about the repository itself
+    {"kind": "npz",    "file": .../gate-q40.npz, "op": "identity" | "accept" | "max_rowvec_gap",
+                       "expect": "45/45" | 2.098e-05}   # a same-rows MTP artifact, re-scored
 
 A `git` check re-derives a figure from a revision range rather than from a file: `commits`
 (`rev-list --count a..b`), `diffstat` (`files`/`insertions`/`deletions` of `git diff --numstat`),
@@ -208,6 +210,72 @@ def _git_value(root, spec):
     raise ClaimError("unknown git op %r" % op)
 
 
+def _npz_gate(root, spec):
+    """Re-derive a figure from a `tools/mtp_same_rows.py` artifact (one .npz per replayed gate).
+
+    Ops: ``identity`` (the replayed head's draft lists equal the recorded head's, "matched/total"),
+    ``accept`` (the replayed drafts against the model's own greedy tokens, "matched/offered") and
+    ``max_rowvec_gap`` (the largest |replayed first row - recorded first row| over every round).
+    The rules are re-implemented here, not imported from the tool: a check sharing the tool's code
+    would not catch the tool being wrong, and this number is the reason the artifact is tracked.
+    """
+    import numpy as np
+
+    path = _join(root, spec["file"])
+    if not os.path.exists(path):
+        raise ClaimError("%s does not exist" % spec["file"])
+    op = spec.get("op")
+    if op not in ("identity", "accept", "max_rowvec_gap"):
+        raise ClaimError("unknown npz op %r" % (op,))
+    matched = offered = 0
+    worst = 0.0
+    with np.load(path) as z:
+        names = set(z.files)
+        i = 0
+        while ("ids_%d" % i) in names:
+            ids = [int(x) for x in z["ids_%d" % i]]
+            toks = [int(x) for x in z["tokens_%d" % i]]
+            recorded = [[int(x) for x in row] for row in z["drafts_%d" % i]]
+            if ("arc_drafts_%d" % i) not in names:
+                raise ClaimError("%s was never replayed (prompt %d has no arc_drafts)"
+                                 % (spec["file"], i))
+            replayed = [[int(x) for x in row] for row in z["arc_drafts_%d" % i]]
+            if len(replayed) != len(recorded):
+                raise ClaimError("%s: prompt %d has %d replayed rounds, %d recorded"
+                                 % (spec["file"], i, len(replayed), len(recorded)))
+            if op == "identity":
+                for arc, rec in zip(replayed, recorded):
+                    offered += 1
+                    matched += int(list(arc) == list(rec))
+            elif op == "accept":
+                at = {len(ids) + j: tok for j, tok in enumerate(toks)}
+                for r, drafts in enumerate(replayed):
+                    base = len(ids) + 1 + r      # round r drafts from base, like score_drafts
+                    for j, cand in enumerate(drafts):
+                        pos = base + j
+                        if pos not in at:          # a draft past the last generated token is not offered
+                            continue
+                        offered += 1
+                        matched += int(at[pos] == cand)
+            else:
+                key = "arc_row0_%d" % i
+                if key not in names:
+                    raise ClaimError("%s has no %s, so the gap cannot be re-derived"
+                                     % (spec["file"], key))
+                arc0 = np.asarray(z[key], dtype=np.float64)
+                ref = np.asarray(z["rowvec_%d" % i], dtype=np.float64)
+                if arc0.shape != ref.shape:
+                    raise ClaimError("%s: %s %s does not match rowvec %s"
+                                     % (spec["file"], key, arc0.shape, ref.shape))
+                worst = max(worst, float(np.abs(arc0 - ref).max()))
+            i += 1
+    if i == 0:
+        raise ClaimError("%s holds no prompts" % spec["file"])
+    if op == "max_rowvec_gap":
+        return worst
+    return "%d/%d" % (matched, offered)
+
+
 def run_check(root, spec):
     """Recompute one number; returns the value the artifact gives (or None for a text check)."""
     kind = spec.get("kind")
@@ -231,6 +299,8 @@ def run_check(root, spec):
         if b == 0:
             raise ClaimError("ratio denominator is zero")
         return a / b
+    if kind == "npz":
+        return _npz_gate(root, spec)
     if kind == "compare":
         worst = 0.0
         for file_a, ptr_a, file_b, ptr_b in spec["pairs"]:
@@ -350,6 +420,12 @@ def check_claim(claim, root=None, tracked=True):
             continue
         if "expect" not in number["check"]:
             problems.append("%s/%s: check has no expect" % (name, ident))
+            continue
+        if isinstance(got, str):        # npz counts ("45/45"): an equality, not a tolerance
+            want = str(number["check"]["expect"])
+            if norm(got) != norm(want):
+                problems.append("%s/%s: artifact says %r, the claim quotes %r"
+                                % (name, ident, got, want))
             continue
         # "compare" is a bound (the gap must stay under it), every other kind is an equality.
         if number["check"].get("kind") == "compare":

@@ -303,3 +303,75 @@ def test_paths_separates_the_unproposed_gap_from_the_pr_footprint(tmp_path):
     assert check_claims.run_check(root, dict(spec, field="union")) == 2.0   # a.txt and b.txt
     with pytest.raises(check_claims.ClaimError):
         check_claims.run_check(root, dict(spec, field="everything"))
+
+
+def _same_rows_artifact(path):
+    """A minimal replayed artifact: 3 rounds, 4-d rows, drafts and replayed drafts hand-picked."""
+    import numpy as np
+
+    ids, toks = [7, 8], [10, 20, 30, 40]
+    # round r drafts from base len(ids)+1+r; at[3]=20, at[4]=30, at[5]=40 (tokens[1..])
+    arc = [[20, 30, 40, 99], [30, 40, 99, 99], [40, 99, 98, 97]]
+    drafts = [arc[0], [20, 30, 99, 99], arc[2]]                      # round 1 differs
+    np.savez(str(path), allow_pickle=False,
+             meta_json=np.array("{}"),
+             ids_0=np.asarray(ids, dtype=np.int64),
+             tokens_0=np.asarray(toks, dtype=np.int64),
+             drafts_0=np.asarray(drafts, dtype=np.int64),
+             arc_drafts_0=np.asarray(arc, dtype=np.int64),
+             rowvec_0=np.asarray([[1.0, 2.0], [3.0, 4.0], [5.0, 6.0]]),
+             arc_row0_0=np.asarray([[1.0, 4.0], [3.0, 4.0], [5.0, 6.0]]))
+    return str(path)
+
+
+def test_npz_check_rederives_counts_and_the_row_gap(tmp_path):
+    """The npz kind scores an artifact itself: identity against the recorded drafts, accept against
+    the model's own tokens on the `score_drafts` positions, and the gap from the stored row vectors."""
+    path = _same_rows_artifact(tmp_path / "gate.npz")
+    root = str(tmp_path)
+
+    def run(op, expect):
+        return check_claims.run_check(root, {"kind": "npz", "file": "gate.npz", "op": op,
+                                             "expect": expect})
+
+    # round r drafts from base len(ids)+1+r: r0 offers positions 3..5 (at[6] does not exist)
+    assert run("accept", "6/6") == "6/6"
+    assert run("identity", "2/3") == "2/3"
+    assert run("max_rowvec_gap", 2.0) == 2.0
+
+    with pytest.raises(check_claims.ClaimError):
+        check_claims.run_check(root, {"kind": "npz", "file": "gate.npz", "op": "nonsense"})
+    with pytest.raises(check_claims.ClaimError):
+        check_claims.run_check(root, {"kind": "npz", "file": "nope.npz", "op": "identity"})
+
+
+def test_npz_check_refuses_an_artifact_that_was_never_replayed(tmp_path):
+    """A recording has `drafts` but no `arc_*`: the checker must say so, not score zero rounds."""
+    import numpy as np
+
+    path = str(tmp_path / "rows.npz")
+    np.savez(path, allow_pickle=False, meta_json=np.array("{}"),
+             ids_0=np.asarray([7, 8], dtype=np.int64),
+             tokens_0=np.asarray([10, 20, 30, 40], dtype=np.int64),
+             drafts_0=np.asarray([[10, 99, 99, 99], [20, 30, 99, 99], [30, 40, 99, 97]],
+                                 dtype=np.int64))
+    with pytest.raises(check_claims.ClaimError) as exc:
+        check_claims.run_check(str(tmp_path), {"kind": "npz", "file": "rows.npz",
+                                               "op": "identity", "expect": "0/3"})
+    assert "never replayed" in str(exc.value)
+
+
+def test_the_tracked_mtp_gate_artifacts_rederive_the_published_numbers():
+    """The page's six figures come from the two committed .npz files, not from prose."""
+    page = "docs/benchmarks/2026-11-28-i7-8086k-arc-a770-mtp-gate"
+
+    def run(arm, op, expect):
+        return check_claims.run_check(ROOT, {"kind": "npz", "file": "%s/%s.npz" % (page, arm),
+                                             "op": op, "expect": expect})
+
+    assert run("gate-q40", "identity", "45/45") == "45/45"
+    assert run("gate-q40", "accept", "13/162") == "13/162"
+    assert abs(run("gate-q40", "max_rowvec_gap", 2.098e-05) - 2.098e-05) <= 2.098e-05 * 0.002
+    assert run("gate-i8", "identity", "16/45") == "16/45"
+    assert run("gate-i8", "accept", "11/162") == "11/162"
+    assert abs(run("gate-i8", "max_rowvec_gap", 3.020) - 3.020) <= 3.020 * 0.002

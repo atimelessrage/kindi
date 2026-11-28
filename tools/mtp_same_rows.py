@@ -60,6 +60,10 @@ def save_artifact(path, prompts, meta):
         out[dk] = np.ascontiguousarray(p["drafts"], dtype=np.int64)
         if "arc_drafts" in p:
             out["arc_drafts_%d" % i] = np.ascontiguousarray(p["arc_drafts"], dtype=np.int64)
+        if "arc_row0" in p:
+            # each replayed round's first-row vector (what the gap is measured on): the claim checker
+            # recomputes the gap from these instead of trusting meta["rowvec_gap"]
+            out["arc_row0_%d" % i] = np.ascontiguousarray(p["arc_row0"], dtype=F32)
     np.savez(path, allow_pickle=False, **out)
     return path
 
@@ -85,6 +89,8 @@ def load_artifact(path):
             resid = np.array(z[rk], dtype=np.float64)
             rowvec = np.array(z[vk], dtype=np.float64)
             drafts = [[int(t) for t in row] for row in z[dk]]
+            row0 = (np.array(z["arc_row0_%d" % i], dtype=np.float64)
+                    if ("arc_row0_%d" % i) in names else None)
             if rowpos != [len(ids) - 1 + r for r in range(len(toks) - 1)]:
                 raise ValueError("prompt %d: row positions %s are not consecutive from len(ids)-1"
                                  % (i, rowpos))
@@ -106,6 +112,11 @@ def load_artifact(path):
             if "arc_drafts_%d" % i in names:
                 rows = np.asarray(z["arc_drafts_%d" % i])
                 p["arc_drafts"] = [[int(t) for t in row] for row in rows]
+            if row0 is not None:
+                if row0.shape != rowvec.shape:
+                    raise ValueError("prompt %d: arc_row0 %s does not match rowvec %s"
+                                     % (i, row0.shape, rowvec.shape))
+                p["arc_row0"] = row0
             prompts.append(p)
             i += 1
     if not prompts:
@@ -376,7 +387,7 @@ def replay(artifact_path, pack, sidecar, out_path=None, rtol=None, atol=None, lo
         worst, worst_at = 0.0, 0
         for pi, p in enumerate(prompts):
             head.reset()          # each prompt is its own trajectory (score_drafts resets per call)
-            arc = []
+            arc, rows0 = [], []
             for r in range(len(p["drafts"])):
                 prefix = p["ids"] + p["tokens"][:r + 1]
                 seen = []
@@ -401,10 +412,12 @@ def replay(artifact_path, pack, sidecar, out_path=None, rtol=None, atol=None, lo
                     raise ValueError("prompt %d round %d rowvec gap %.3e exceeds %.3e"
                                      % (pi, r, gap, tol))
                 arc.append([int(t) for t in got])
+                rows0.append(np.array(seen[0], dtype=F32))
                 total += 1
                 if got == p["drafts"][r]:
                     identical += 1
             p["arc_drafts"] = arc
+            p["arc_row0"] = np.vstack(rows0)
         meta["replay_mode"] = mode
         meta["band_atol"], meta["band_rtol"] = atol, rtol
         meta["identity"] = "%d/%d" % (identical, total)

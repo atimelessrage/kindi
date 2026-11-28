@@ -1,0 +1,4 @@
+band: atol=0.000e+00 rtol=2.000e-01 (i8)
+Arc MTP int8 head ready: 8 matrices, 24 heads x 256, window 64
+replay identity: 16/45, rowvec gap 3.020e+00
+identity: 16/45

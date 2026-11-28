@@ -1,0 +1,102 @@
+{
+  "gate": "arc-a770-mtp-gate-20261128",
+  "title": "Arc A770: the f32 MTP head reproduces the CPU head's 45 rows; the int8 arm passes its own band",
+  "measured": "2026-11-28",
+  "commit": "unreleased",
+  "command": "python tools/mtp_same_rows.py replay --artifact rows.npz --pack <pack> --sidecar <pack>/mtp_blk64.npz --out gate-q40.npz --mode q40 (and --mode i8); record on the CPU engine first",
+  "notes": "Both artifacts are the tool's own output, kept so the gate numbers are re-derivable without the device. q40 must reproduce the CPU head's tokens and row vectors (fp-noise band); i8 is a requant and is judged by the band derived from its measured error (0.20 of the row's max) and, for promotion, by 0.75 of the f32 arm's acceptances. The 3.020 absolute gap is 0.075 of that row's own max. No verify loop, so no speed claim.",
+  "evidence": [
+    "docs/benchmarks/2026-11-28-i7-8086k-arc-a770-mtp-gate/gate-q40.npz",
+    "docs/benchmarks/2026-11-28-i7-8086k-arc-a770-mtp-gate/gate-i8.npz",
+    "docs/benchmarks/2026-11-28-i7-8086k-arc-a770-mtp-gate/gate-q40.log",
+    "docs/benchmarks/2026-11-28-i7-8086k-arc-a770-mtp-gate/gate-i8.log",
+    "docs/benchmarks/2026-11-28-i7-8086k-arc-a770-mtp-gate/record.log",
+    "docs/benchmarks/2026-11-28-i7-8086k-arc-a770-mtp-gate/README.md"
+  ],
+  "numbers": [
+    {
+      "id": "q40-identity",
+      "display": "45/45",
+      "quoted_in": [
+        "docs/MTP.md",
+        "docs/benchmarks/2026-11-28-i7-8086k-arc-a770-mtp-gate/README.md"
+      ],
+      "check": {
+        "kind": "npz",
+        "file": "docs/benchmarks/2026-11-28-i7-8086k-arc-a770-mtp-gate/gate-q40.npz",
+        "op": "identity",
+        "expect": "45/45"
+      }
+    },
+    {
+      "id": "q40-rowvec-gap",
+      "display": "2.1e-05",
+      "quoted_in": [
+        "docs/MTP.md",
+        "docs/benchmarks/2026-11-28-i7-8086k-arc-a770-mtp-gate/README.md"
+      ],
+      "check": {
+        "kind": "npz",
+        "file": "docs/benchmarks/2026-11-28-i7-8086k-arc-a770-mtp-gate/gate-q40.npz",
+        "op": "max_rowvec_gap",
+        "expect": 2.098e-05
+      }
+    },
+    {
+      "id": "q40-accept",
+      "display": "13/162",
+      "quoted_in": [
+        "docs/MTP.md",
+        "docs/benchmarks/2026-11-28-i7-8086k-arc-a770-mtp-gate/README.md"
+      ],
+      "check": {
+        "kind": "npz",
+        "file": "docs/benchmarks/2026-11-28-i7-8086k-arc-a770-mtp-gate/gate-q40.npz",
+        "op": "accept",
+        "expect": "13/162"
+      }
+    },
+    {
+      "id": "i8-identity",
+      "display": "16/45",
+      "quoted_in": [
+        "docs/MTP.md",
+        "docs/benchmarks/2026-11-28-i7-8086k-arc-a770-mtp-gate/README.md"
+      ],
+      "check": {
+        "kind": "npz",
+        "file": "docs/benchmarks/2026-11-28-i7-8086k-arc-a770-mtp-gate/gate-i8.npz",
+        "op": "identity",
+        "expect": "16/45"
+      }
+    },
+    {
+      "id": "i8-rowvec-gap",
+      "display": "3.0",
+      "quoted_in": [
+        "docs/MTP.md",
+        "docs/benchmarks/2026-11-28-i7-8086k-arc-a770-mtp-gate/README.md"
+      ],
+      "check": {
+        "kind": "npz",
+        "file": "docs/benchmarks/2026-11-28-i7-8086k-arc-a770-mtp-gate/gate-i8.npz",
+        "op": "max_rowvec_gap",
+        "expect": 3.02
+      }
+    },
+    {
+      "id": "i8-accept",
+      "display": "11/162",
+      "quoted_in": [
+        "docs/MTP.md",
+        "docs/benchmarks/2026-11-28-i7-8086k-arc-a770-mtp-gate/README.md"
+      ],
+      "check": {
+        "kind": "npz",
+        "file": "docs/benchmarks/2026-11-28-i7-8086k-arc-a770-mtp-gate/gate-i8.npz",
+        "op": "accept",
+        "expect": "11/162"
+      }
+    }
+  ]
+}

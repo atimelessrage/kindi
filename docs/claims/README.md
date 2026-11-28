@@ -61,6 +61,8 @@ Optional: `notes`, and per number `tolerance` (relative, default `0.002`).
 | `text` | nothing; the `needle` must appear verbatim in the artifact (whitespace-insensitive) | `file`, `needle` |
 | `git` | a figure from a revision range: `commits` (`rev-list --count a..b`), `diffstat` (`files`/`insertions`/`deletions`), `deleted` (files removed), `treefiles` (tracked files at one revision), `paths` (changed files minus every file the refs matching `exclude_glob` propose; `field: union` counts that footprint instead) | `op`, `revs` or `rev`, optional `field`/`path`/`match`/`exclude_glob`, `expect` |
 
+| `npz` | a `tools/mtp_same_rows.py` artifact: `identity` and `accept` counts ("45/45", "13/162") or the largest row-vector gap | `file`, `op`, `expect` |
+
 `text` is for runs whose evidence is prose. It is the weakest kind: it proves the page still records
 the figure, not that the figure was recomputed. Prefer a JSON or CSV row when the run wrote one.
 
@@ -85,9 +87,10 @@ file to `docs/development/AGENTS-HISTORY.md`-style history or delete it with the
 
 ## Coverage today
 
-66 gates, 720 numbers. Fifteen citations are listed as debt (`unclaimed` in `REGISTRY.json`, each with
-its reason): the MTP, Bonsai 2.5 and Arc-kernel docs cite device-run pages no claim JSON owns yet, so
-those numbers stay their page's own report. Every `docs/benchmarks/<dir>` cited by the nine
+67 gates, 726 numbers. Fourteen citations are listed as debt (`unclaimed` in `REGISTRY.json`, each with
+its reason): the Bonsai 2.5 and Arc-kernel docs cite device-run pages no claim JSON owns yet, so those
+numbers stay their page's own report. The MTP gate page owns its own now: its identity counts, accept
+counts and row-vector gaps are re-derived from the two tracked `.npz` artifacts (`npz` checks). Every `docs/benchmarks/<dir>` cited by the nine
 docs has an owning claim, including the autotune report, its two repeat reports, the tracked I/O
 probe and the promoted FP8 MMA log. The checker prints the gate, number and debt counts on every run.
 

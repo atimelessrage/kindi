@@ -137,6 +137,8 @@ passes or fails on its own terms, and `q40` remains the default.
 - `docs/MTP.md`'s 13/162 entry now cites this re-run; the 2026-11-27 page's own stored `arc_drafts`
   still re-score 69/162 and its prompt 3 lists are future tokens, so that page remains unreproducible
   from its own file.
-- Artifacts (temp, not tracked): `%LOCALAPPDATA%/Temp/kindi-mtp-gate/{rows,rows-q40b,rows-i8d}.npz`
-  and their logs. A reproducible page needs the artifact copied under `docs/benchmarks/` and a claim
-  JSON.
+- Artifacts are tracked now: `docs/benchmarks/2026-11-28-i7-8086k-arc-a770-mtp-gate/` holds
+  `gate-q40.npz` and `gate-i8.npz` (each round's replayed draft list and first-row vector), the three
+  logs and the page, and `docs/claims/arc-a770-mtp-gate-20261128.json` re-derives the identity counts,
+  accept counts and row-vector gaps from those files with the checker's `npz` kind. The CPU recording
+  (`rows.npz`) and the earlier flood experiments stay in `%LOCALAPPDATA%/Temp/kindi-mtp-gate/`.

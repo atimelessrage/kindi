@@ -1,0 +1,6 @@
+kindi-cpu ready: Ternary-Bonsai-2.5-27B, avx2-fma-f16c, 6 threads, ctx 1024 (115.1s)
+MTP head ready: Ternary-Bonsai-2.5-27B-PTQ1_0-mtp.gguf blk.64, 239 MB Q4_0, 24 heads x 256, window 64
+recorded 15 rounds for 'In one sentence: what is a ternary weight?'
+recorded 15 rounds for '2 + 2 = ? Answer with the number only.'
+recorded 15 rounds for 'List the first five prime numbers.'
+wrote %LOCALAPPDATA%/Temp/kindi-mtp-gate/rows.npz (3 prompts)

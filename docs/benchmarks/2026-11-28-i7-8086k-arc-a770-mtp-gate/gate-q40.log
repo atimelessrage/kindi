@@ -1,0 +1,4 @@
+band: atol=1.000e-04 rtol=1.000e-05 (q40)
+Arc MTP head ready: blk.64 sidecar ~/.kindi/packs/bonsai-2.5-27b-mtp/mtp_blk64.npz, 24 heads x 256, window 64
+replay identity: 45/45, rowvec gap 2.098e-05
+identity: 45/45
