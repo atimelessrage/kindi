@@ -395,27 +395,33 @@ def _persist_validate(lib, context, queue, kernel, x_buf, bcodes, dpm16, small, 
     lists = work_lists([small])
     holds = [lists["mrows"], lists["mcols"], lists["pref"], lists["coffs"], lists["soffs"],
              lists["ppref"]]
-    codes_buf = _buffer(lib, context, CL_MEM_READ_ONLY | CL_MEM_COPY_HOST_PTR,
-                        bcodes[small["bc_off"]:small["bc_off"] + small["codes_bytes"]],
-                        report, "clCreateBufferPersistValidationCodes")
-    scales_buf = _buffer(lib, context, CL_MEM_READ_ONLY | CL_MEM_COPY_HOST_PTR,
-                         widened(dpm16, small), report, "clCreateBufferPersistValidationScales")
-    part_buf = _buffer(lib, context, CL_MEM_WRITE_ONLY, np.zeros(rows, dtype=np.float32),
-                       report, "clCreateBufferPersistValidation")
-    arrays = [_buffer(lib, context, CL_MEM_READ_ONLY | CL_MEM_COPY_HOST_PTR, a, report,
-                      "clCreateBufferPersistValidationList") for a in holds]
-    _set_persist_args(lib, kernel, codes_buf, scales_buf, x_buf, part_buf, arrays, 1, lists["work"])
-    _launch_1d(lib, queue, kernel, min(lists["work"], PERSIST_MAX_GRID), report,
-               "clEnqueuePersistValidation")
-    _finish(lib, queue, report, "clFinishPersistValidation")
-    raw = _read_back(lib, queue, part_buf, rows, report, "clReadPersistValidation")
-    actual = np.frombuffer(raw, dtype=np.float32)
-    report["persistent"]["validation"].update({
-        "tensor": small["name"], "rows": rows, "cols": small["cols"],
-        "mismatches": int(np.count_nonzero(actual != expected)),
-    })
-    for handle in [codes_buf, scales_buf, part_buf] + arrays:
-        lib.clReleaseMemObject(handle)
+    codes_buf = scales_buf = part_buf = None
+    arrays = []
+    try:
+        codes_buf = _buffer(lib, context, CL_MEM_READ_ONLY | CL_MEM_COPY_HOST_PTR,
+                            bcodes[small["bc_off"]:small["bc_off"] + small["codes_bytes"]],
+                            report, "clCreateBufferPersistValidationCodes")
+        scales_buf = _buffer(lib, context, CL_MEM_READ_ONLY | CL_MEM_COPY_HOST_PTR,
+                             widened(dpm16, small), report, "clCreateBufferPersistValidationScales")
+        part_buf = _buffer(lib, context, CL_MEM_WRITE_ONLY, np.zeros(rows, dtype=np.float32),
+                           report, "clCreateBufferPersistValidation")
+        arrays = [_buffer(lib, context, CL_MEM_READ_ONLY | CL_MEM_COPY_HOST_PTR, a, report,
+                          "clCreateBufferPersistValidationList") for a in holds]
+        _set_persist_args(lib, kernel, codes_buf, scales_buf, x_buf, part_buf, arrays, 1, lists["work"])
+        _launch_1d(lib, queue, kernel, min(lists["work"], PERSIST_MAX_GRID), report,
+                   "clEnqueuePersistValidation")
+        _finish(lib, queue, report, "clFinishPersistValidation")
+        raw = _read_back(lib, queue, part_buf, rows, report, "clReadPersistValidation")
+        actual = np.frombuffer(raw, dtype=np.float32)
+        report["persistent"]["validation"].update({
+            "tensor": small["name"], "rows": rows, "cols": small["cols"],
+            "mismatches": int(np.count_nonzero(actual != expected)),
+        })
+    finally:
+        # a launch or a read that raises must not leave this tensor's buffers on the device
+        for handle in [codes_buf, scales_buf, part_buf] + arrays:
+            if handle is not None:
+                lib.clReleaseMemObject(handle)
 
 
 def _persist_pass(lib, context, queue, kernel, x_buf, bcodes, dpm16, tensors, repeats, report,
@@ -436,35 +442,41 @@ def _persist_pass(lib, context, queue, kernel, x_buf, bcodes, dpm16, tensors, re
         scales = np.concatenate([widened(dpm16, t) for t in chunk])
         holds = [lists["mrows"], lists["mcols"], lists["pref"], lists["coffs"], lists["soffs"],
                  lists["ppref"]]
-        codes_buf = _buffer(lib, context, CL_MEM_READ_ONLY | CL_MEM_COPY_HOST_PTR, codes,
-                            report, "clCreateBufferPersistCodes")
-        scales_buf = _buffer(lib, context, CL_MEM_READ_ONLY | CL_MEM_COPY_HOST_PTR, scales,
-                             report, "clCreateBufferPersistScales")
-        part_buf = _buffer(lib, context, CL_MEM_WRITE_ONLY,
-                           np.zeros(lists["rows"], dtype=np.float32),
-                           report, "clCreateBufferPersistPartial")
-        arrays = [_buffer(lib, context, CL_MEM_READ_ONLY | CL_MEM_COPY_HOST_PTR, a, report,
-                          "clCreateBufferPersistList") for a in holds]
-        _set_persist_args(lib, kernel, codes_buf, scales_buf, x_buf, part_buf, arrays,
-                          len(chunk), lists["work"])
-        grid = min(lists["work"], PERSIST_MAX_GRID)
-        _launch_1d(lib, queue, kernel, grid, report, "clEnqueuePersistWarmup")
-        _finish(lib, queue, report, "clFinishPersistWarmup")
-        started = time.perf_counter()
-        for _ in range(repeats):
-            _launch_1d(lib, queue, kernel, grid, report, "clEnqueuePersist")
-        _finish(lib, queue, report, "clFinishPersist")
-        elapsed = (time.perf_counter() - started) / repeats
-        moved = sum(t["codes_bytes"] + t["rows"] * t["phases"] * 2 for t in chunk)
-        seconds += elapsed
-        weight_bytes += moved
-        section["launches"] += 1
-        section["chunks"].append({"tensors": len(chunk), "rows": lists["rows"],
-                                  "work": lists["work"], "grid": grid,
-                                  "mean_ms": round(elapsed * 1000.0, 4),
-                                  "gbps": round(moved / elapsed / 1e9, 3) if elapsed > 0 else None})
-        for handle in [codes_buf, scales_buf, part_buf] + arrays:
-            lib.clReleaseMemObject(handle)
+        codes_buf = scales_buf = part_buf = None
+        arrays = []
+        try:
+            codes_buf = _buffer(lib, context, CL_MEM_READ_ONLY | CL_MEM_COPY_HOST_PTR, codes,
+                                report, "clCreateBufferPersistCodes")
+            scales_buf = _buffer(lib, context, CL_MEM_READ_ONLY | CL_MEM_COPY_HOST_PTR, scales,
+                                 report, "clCreateBufferPersistScales")
+            part_buf = _buffer(lib, context, CL_MEM_WRITE_ONLY,
+                               np.zeros(lists["rows"], dtype=np.float32),
+                               report, "clCreateBufferPersistPartial")
+            arrays = [_buffer(lib, context, CL_MEM_READ_ONLY | CL_MEM_COPY_HOST_PTR, a, report,
+                              "clCreateBufferPersistList") for a in holds]
+            _set_persist_args(lib, kernel, codes_buf, scales_buf, x_buf, part_buf, arrays,
+                              len(chunk), lists["work"])
+            grid = min(lists["work"], PERSIST_MAX_GRID)
+            _launch_1d(lib, queue, kernel, grid, report, "clEnqueuePersistWarmup")
+            _finish(lib, queue, report, "clFinishPersistWarmup")
+            started = time.perf_counter()
+            for _ in range(repeats):
+                _launch_1d(lib, queue, kernel, grid, report, "clEnqueuePersist")
+            _finish(lib, queue, report, "clFinishPersist")
+            elapsed = (time.perf_counter() - started) / repeats
+            moved = sum(t["codes_bytes"] + t["rows"] * t["phases"] * 2 for t in chunk)
+            seconds += elapsed
+            weight_bytes += moved
+            section["launches"] += 1
+            section["chunks"].append({"tensors": len(chunk), "rows": lists["rows"],
+                                      "work": lists["work"], "grid": grid,
+                                      "mean_ms": round(elapsed * 1000.0, 4),
+                                      "gbps": round(moved / elapsed / 1e9, 3) if elapsed > 0 else None})
+        finally:
+            # one failed chunk launch returns its nine buffers instead of leaking them into the next
+            for handle in [codes_buf, scales_buf, part_buf] + arrays:
+                if handle is not None:
+                    lib.clReleaseMemObject(handle)
     section.update({
         "weight_bytes": int(weight_bytes),
         "seconds": round(seconds, 6),

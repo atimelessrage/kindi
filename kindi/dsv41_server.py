@@ -101,16 +101,26 @@ class BodyTooLarge(ValueError):
     """The request body exceeds MAX_BODY_BYTES: an HTTP 413, not a request-shape error."""
 
 
+class MissingLength(ValueError):
+    """The request carries no Content-Length: an HTTP 411, not an empty body.
+
+    Reading such a request as `{}` answers the client while its bytes stay in the socket, and
+    HTTP/1.1 keep-alive then parses those bytes as the next request line.
+    """
+
+
 def read_json_body(headers, rfile, limit=MAX_BODY_BYTES):
     """Read and parse a JSON body with a hard size cap.
 
-    A declared Content-Length over the cap is refused before the body is read; a missing header
-    keeps the old empty-body behavior. The reader never asks for more than the cap, so a lying
-    length cannot make this allocate beyond it either.
+    A declared Content-Length over the cap is refused before the body is read, and a missing one
+    is refused rather than read as an empty body (the bytes would otherwise desync keep-alive).
+    The reader never asks for more than the cap, so a lying length cannot make this allocate
+    beyond it either, and a body shorter than its declared length is an error: a truncated
+    request must not parse as valid JSON.
     """
     declared = headers.get("Content-Length")
     if declared is None:
-        return {}
+        raise MissingLength("the request needs a Content-Length header")
     try:
         length = int(declared)
     except (TypeError, ValueError):
@@ -119,10 +129,65 @@ def read_json_body(headers, rfile, limit=MAX_BODY_BYTES):
         raise ValueError("invalid Content-Length")
     if length > limit:
         raise BodyTooLarge("the request body is larger than %d bytes" % limit)
+    raw = rfile.read(length)
+    if len(raw) != length:
+        raise ValueError("the body is shorter than its Content-Length")
     try:
-        return json.loads(rfile.read(length) or b"{}")
+        return json.loads(raw or b"{}")
     except (TypeError, ValueError, UnicodeDecodeError):
         raise ValueError("the body is not JSON")
+
+
+def write_all(wfile, connection, data):
+    """Write one piece of a response, retrying a would-block or an interrupted call.
+
+    EAGAIN and EINTR are not a dead client: a busy or non-blocking socket must not end a stream
+    that is still being read. The retries are bounded, so a client that never accepts the bytes
+    still ends the stream (with an OSError the streamer treats as a dead peer) instead of wedging
+    the request thread.
+    """
+    for _ in range(50):
+        try:
+            wfile.write(data)
+            wfile.flush()
+            return
+        except InterruptedError:              # a signal: write again
+            continue
+        except BlockingIOError:               # the socket buffer is full: wait for room
+            if connection is not None:
+                try:
+                    select.select([], [connection], [], 0.1)
+                except (OSError, ValueError):
+                    pass
+            continue
+    raise OSError("the client did not accept the response bytes")
+
+
+def peer_closed(connection):
+    """True when the peer has closed the connection; never true for a merely quiet one.
+
+    An interrupted select/recv is retried, and EAGAIN means "no byte to peek yet" rather than
+    "gone": a non-blocking socket with nothing to read would otherwise abort a stream whose client
+    is perfectly alive.
+    """
+    for _ in range(3):
+        try:
+            ready, _, _ = select.select([connection], [], [], 0)
+        except InterruptedError:
+            continue
+        except (OSError, ValueError):
+            return True
+        if not ready:
+            return False
+        try:
+            return connection.recv(1, socket.MSG_PEEK) == b""
+        except InterruptedError:
+            continue
+        except BlockingIOError:
+            return False
+        except (OSError, ValueError):
+            return True
+    return False
 
 
 PRIO_CHAT, PRIO_BACKGROUND = 0, 1
@@ -1246,6 +1311,9 @@ def make_handler(E):
             except BodyTooLarge as e:
                 self.close_connection = True
                 return self._err(413, str(e), "request_too_large")
+            except MissingLength as e:
+                self.close_connection = True
+                return self._err(411, str(e), "length_required")
             except Exception:
                 self.close_connection = True
                 return self._err(400, "invalid JSON")
@@ -1357,6 +1425,9 @@ def make_handler(E):
             except BodyTooLarge as e:
                 self.close_connection = True
                 return self._err(413, str(e), "request_too_large")
+            except MissingLength as e:
+                self.close_connection = True
+                return self._err(411, str(e), "length_required")
             except Exception:
                 self.close_connection = True
                 return self._err(400, "invalid JSON")
@@ -1388,8 +1459,7 @@ def make_handler(E):
 
             def write(b):
                 with wlock:
-                    self.wfile.write(b)
-                    self.wfile.flush()
+                    write_all(self.wfile, self.connection, b)
 
             def chunk(delta, finish=None, usage=None):
                 c = {"id": cid, "object": "chat.completion.chunk", "created": created, "model": MODEL_ID,
@@ -1425,11 +1495,7 @@ def make_handler(E):
 
             def client_gone():
                 """the client closed the connection (hermes /stop, a new session, a timeout)"""
-                try:
-                    r, _, _ = select.select([self.connection], [], [], 0)
-                    return bool(r) and self.connection.recv(1, socket.MSG_PEEK) == b""
-                except (OSError, ValueError):
-                    return True
+                return peer_closed(self.connection)
 
             def emit(kind, s):
                 if not stream or not s:

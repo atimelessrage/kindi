@@ -12,13 +12,13 @@ line of evidence (command + result). A task must be resumable from this file alo
 
 ### Handoff
 
-- **HEAD:** `88a9ebc` on `merge/upstream-0.7.0` (2026-11-28: **main fast-forwarded to the session tip (3e03030), CPU-MTP WIP preserved untouched; same-rows replay script ready for the next Arc window (record/replay/rescore, offline scorer proven equal to score_drafts); Cline audit triaged (10 fixed incl. auth digest-compare, gate pre-reject, NaN guards, sidecar sha, Windows affinity, LoRA guard; 10 closed as false positives with reasons; rest deferred with reasons); attn harnesses all tracked (ruff clean, compile ok); mtp-accept integrity note (stored rows don't reproduce 13/162, no rescore off them); int8 head seam landed (`requant_int8` mirrors upstream, `I8Head` resident int8 + OpenCL text, 5 new CPU tests green); attn3 three-way reproducible from the repo alone (tracked loop script, README points at it); main fast-forwarded to the session tip, WIP preserved; evidence-contract harness committed; round-8 re-check: no new review file (1348 is the worked round 8); remaining ruff drift fixed and committed, gate back at baseline 189; pyright slice already zero on intel_step/intel_mtp.**
+- **HEAD:** `d43b02d` on `merge/upstream-0.7.0` (2026-11-28: **main fast-forwarded to the session tip (3e03030), CPU-MTP WIP preserved untouched; same-rows replay script ready for the next Arc window (record/replay/rescore, offline scorer proven equal to score_drafts); Cline audit triaged (10 fixed incl. auth digest-compare, gate pre-reject, NaN guards, sidecar sha, Windows affinity, LoRA guard; 10 closed as false positives with reasons; rest deferred with reasons); attn harnesses all tracked (ruff clean, compile ok); mtp-accept integrity note (stored rows don't reproduce 13/162, no rescore off them); int8 head seam landed (`requant_int8` mirrors upstream, `I8Head` resident int8 + OpenCL text, 5 new CPU tests green); attn3 three-way reproducible from the repo alone (tracked loop script, README points at it); main fast-forwarded to the session tip, WIP preserved; evidence-contract harness committed; round-8 re-check: no new review file (1348 is the worked round 8); remaining ruff drift fixed and committed, gate back at baseline 189; pyright slice already zero on intel_step/intel_mtp.**
   Keeps main's K3 wired step, 27B-on-A770 runs, CPU batch arena + pair-LUT, mmproj tier, Inkling engine, F3 gated plan
   and CPU-MTP work, and adds the session line's Bonsai 2.5 + Arc A770 report refresh (attn-online numbers, MTP baseline + scope).
   Table and HEAD line name the merge's first parent per rule 5a.)
-  **2026-11-28 (review audit, `c0d1407` + `88a9ebc`):** allowed-id sampling, pump-owned relay slot, arena pair stride from B.MW/2 + thread-sized scratch + embed/kc_step bounds + owner-checked release,
-  post-call text in both streamers, router auth-before-body + urlsplit, `KINDI_MTP_MODE` (q40 default) + `open_head`,
-  `mtp_same_rows` gate/report/`rescore --results` (k=1 3/45, k=2 5/87, k=4 13/162, re-derived offline).
+  **2026-11-28 (review audits, `c0d1407` + `88a9ebc` + `d43b02d`):** allowed-id sampling, pump-owned relay slot, arena pair stride from B.MW/2 + thread-sized scratch + owner-checked release, router auth-before-body,
+  `KINDI_MTP_MODE` + `open_head`, `mtp_same_rows` gate/report/rescore; then one verify-before-extract `src_fetch` for both install paths (no `curl | tar`) + a quote-safe copy,
+  dsv41 411 for a missing Content-Length and EAGAIN/EINTR not read as gone, FFN-down split bounds, `_Device.release()`/`close()` + per-chunk pack frees, GGUF length bounds.
   **2026-11-24:** the llama.cpp proxy backend landed (wildcard; 12 CPU tests, live gate open, no
   arbitrary-GGUF claim) with REQ-0030's native-CPU 2B profile, and `Backend.capabilities` was declared
   instead of `None` (six adapters' mypy `assignment` finding gone, 59 -> 53). Suite: 1,633 / 47 / 0.
@@ -228,7 +228,7 @@ Git object database, not the index or the files on disk:
 | worktree | branch | HEAD | role |
 |---|---|---|---|
 | `T:/kindi` | `main` | `1a6e09b` | main == session tip after the FF (1a6e09b); CPU-MTP WIP still uncommitted here |
-| `<worktree>` | `merge/upstream-0.7.0` | `88a9ebc` | session branch; hash names this commit's parent per rule 5a |
+| `<worktree>` | `merge/upstream-0.7.0` | `d43b02d` | session branch; hash names this commit's parent per rule 5a |
 
 Read its copy only while that worktree has uncommitted changes; otherwise this file is the source of truth.
 

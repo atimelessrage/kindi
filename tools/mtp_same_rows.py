@@ -381,7 +381,7 @@ def replay(artifact_path, pack, sidecar, out_path=None, rtol=1e-5, atol=1e-4, lo
         (log or (lambda *a: None))("replay identity: %s, rowvec gap %.3e"
                                    % (meta["identity"], worst))
     finally:
-        run.finish()
+        run.close()
     save_artifact(out_path or artifact_path, prompts, meta)
     return meta["identity"]
 

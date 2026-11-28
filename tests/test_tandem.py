@@ -831,3 +831,33 @@ def test_a_non_dense_family_is_refused_without_a_hint(tmp_path):
         json.dumps({"backend": "kindi_gemma4", "dimensions": {"layers": 4}}), encoding="utf-8")
     with pytest.raises(SystemExit, match="dense Bonsai packs"):
         tandem.TandemEngine(str(tmp_path), ctx=64, cpu_layers=1, mode="cpu-first", log=lambda *a: None)
+
+
+def test_a_ffn_down_split_needs_a_proper_row_subset_and_matching_gpu_rows():
+    """The split is validated while the engine is configured, not at the first token.
+
+    Rows 0..r0 stay on the GPU, r0..r1 go to the CPU, r1..D stay on the GPU: a start of 0 or a
+    stop of D leaves one side empty, and the launch writes D - r1 rows, so a GPU tensor holding
+    anything else would write past the sub-buffer.
+    """
+
+    class Cpu(object):
+        def gemv_rows(self, name, rows, x):
+            return np.zeros(int(rows[1]) - int(rows[0]), dtype=np.float32)
+
+    eng = Engine.__new__(Engine)
+    eng.D = 64
+    eng.w = {}
+    for rows in ((0, 32), (16, 64), (48, 16), (16, 16)):
+        with pytest.raises(ValueError, match="0 < start < stop"):
+            eng.set_down_split(Cpu(), rows)
+    with pytest.raises(ValueError, match=r"\(start, stop\) pair"):
+        eng.set_down_split(Cpu(), (16,))
+    with pytest.raises(TypeError, match="gemv_rows"):
+        eng.set_down_split(object(), (16, 48))
+    eng.set_down_split(Cpu(), (16, 48))
+    assert eng._down_split[1] == (16, 48)
+
+    eng.w["blk.0.ffn_down.weight"] = (None, None, np.int32(64), np.int32(128))
+    with pytest.raises(ValueError, match="must hold 16 rows"):
+        eng._ffn_down_split("blk.0.")

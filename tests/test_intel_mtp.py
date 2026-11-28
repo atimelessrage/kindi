@@ -271,7 +271,7 @@ def test_head_row_is_token_identical_on_real_weights():
             assert itok == mtok
             assert np.isfinite(iout).all()
         finally:
-            runner.finish()
+            runner.close()
 
 
 def _i8_pair(tmp_path, seed=21, k=3):

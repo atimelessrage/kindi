@@ -15,8 +15,10 @@ def test_a_body_under_the_cap_is_parsed():
     body = json.dumps({"messages": []}).encode()
     assert dsv41_server.read_json_body(
         {"Content-Length": str(len(body))}, io.BytesIO(body)) == {"messages": []}
-    # no header: the old empty-body behavior, and nothing is read
-    assert dsv41_server.read_json_body({}, io.BytesIO(b"ignored")) == {}
+    # no header: a 411 and nothing is read - a body left on the socket would be parsed as the
+    # next request on the same keep-alive connection
+    with pytest.raises(dsv41_server.MissingLength, match="Content-Length"):
+        dsv41_server.read_json_body({}, io.BytesIO(b"ignored"))
 
 
 def test_a_declared_body_over_the_cap_is_refused_before_reading():
@@ -40,6 +42,66 @@ def test_a_malformed_length_or_body_is_a_request_error():
                           ({"Content-Length": "2"}, b"no")):
         with pytest.raises(ValueError):
             dsv41_server.read_json_body(headers, io.BytesIO(body))
+
+
+def test_a_body_shorter_than_its_content_length_is_refused():
+    """A truncated request must not parse as a smaller, valid object."""
+    with pytest.raises(ValueError, match="shorter than its Content-Length"):
+        dsv41_server.read_json_body({"Content-Length": "10"}, io.BytesIO(b"{}"))
+
+
+class _Peer(object):
+    """A socket whose next recv() raises or returns what the test names."""
+
+    def __init__(self, peek):
+        self.peek = list(peek) if isinstance(peek, list) else [peek]
+
+    def recv(self, size, flags=0):
+        action = self.peek.pop(0)
+        if isinstance(action, BaseException):
+            raise action
+        return action
+
+
+def test_a_quiet_or_would_block_peer_is_not_a_closed_one(monkeypatch):
+    """EAGAIN and EINTR are not a dead client: a live stream must not be aborted by either."""
+    monkeypatch.setattr(dsv41_server.select, "select", lambda *a, **k: ([object()], [], []))
+    assert dsv41_server.peer_closed(_Peer(BlockingIOError(11, "try again"))) is False
+    assert dsv41_server.peer_closed(_Peer([InterruptedError(), b""])) is True
+    assert dsv41_server.peer_closed(_Peer(OSError(104, "reset by peer"))) is True
+    monkeypatch.setattr(dsv41_server.select, "select", lambda *a, **k: ([], [], []))
+    assert dsv41_server.peer_closed(_Peer(b"x")) is False
+
+
+class _Flaky(object):
+    def __init__(self, failures):
+        self.failures = list(failures)
+        self.written = b""
+
+    def write(self, data):
+        if self.failures:
+            raise self.failures.pop(0)
+        self.written += data
+
+    def flush(self):
+        pass
+
+
+def test_write_all_retries_a_busy_socket_within_a_bound():
+    w = _Flaky([BlockingIOError(11, "again"), InterruptedError()])
+    dsv41_server.write_all(w, None, b"data")
+    assert w.written == b"data"
+    with pytest.raises(OSError, match="broken pipe"):
+        dsv41_server.write_all(_Flaky([OSError(32, "broken pipe")]), None, b"x")
+    with pytest.raises(OSError, match="did not accept"):
+        dsv41_server.write_all(_Flaky([BlockingIOError(11, "again")] * 200), None, b"x")
+
+
+def test_the_tokenize_endpoint_returns_411_without_a_content_length():
+    h, sent = _handler({}, b'{"messages": []}')
+    h._tokenize()
+    assert sent and sent[0][0] == 411 and sent[0][2] == "length_required"
+    assert h.close_connection is True
 
 
 class _Engine:

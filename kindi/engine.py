@@ -633,10 +633,24 @@ class Engine(object):
         return self.w[name]
 
     def set_down_split(self, cpu, rows):
-        """Split one FFN-down matrix between this GPU engine (upper rows) and a CPU engine (lower rows)."""
-        r0, r1 = int(rows[0]), int(rows[1])
-        if r0 < 0 or r1 > self.D or r0 >= r1:
-            raise ValueError("kindi: FFN-down row range %r is outside 0..%d" % (rows, self.D - 1))
+        """Split one FFN-down matrix between this GPU engine (upper rows) and a CPU engine (lower rows).
+
+        The range is checked here, while the engine is still being configured, not at the first
+        token: a split with an empty side (start 0, or stop D) cannot be expressed as "GPU rows
+        0..start, CPU rows start..stop", and `_ffn_down_split` would otherwise refuse it only after
+        the weights were loaded.
+        """
+        try:
+            r0, r1 = int(rows[0]), int(rows[1])
+        except (IndexError, TypeError, ValueError):
+            raise ValueError("kindi: an FFN-down row split is a (start, stop) pair, got %r"
+                             % (rows,)) from None
+        if not 0 < r0 < r1 < self.D:
+            raise ValueError("kindi: an FFN-down row split needs 0 < start < stop < %d so both sides "
+                             "keep rows, got %r" % (self.D, rows))
+        if not callable(getattr(cpu, "gemv_rows", None)):
+            raise TypeError("kindi: the CPU side of an FFN-down split needs gemv_rows (got %r)"
+                            % (type(cpu).__name__,))
         self._down_split = (cpu, (r0, r1))
 
     def reset(self):
@@ -765,11 +779,20 @@ class Engine(object):
             raise RuntimeError("kindi: no FFN-down row split is configured")
         cpu, rows = self._down_split
         r0, r1 = rows
-        if not 0 <= r0 < r1 < self.D:
+        if not 0 < r0 < r1 < self.D:
             raise ValueError("kindi: a down split needs a proper row subset of 0..%d" % (self.D - 1))
+        # The launch below writes D - r1 rows into y[r1:D], so the GPU copy must hold exactly those
+        # rows: a split configured against a full matrix would write past the sub-buffer.
+        name = p + "ffn_down.weight"
+        w = self.w.get(name)
+        gpu_rows = int(w[2]) if w is not None and len(w) > 2 else None
+        if gpu_rows != self.D - r1:
+            raise ValueError("kindi: the FFN-down split leaves rows %d..%d on the CPU, so the GPU "
+                             "tensor must hold %d rows, but %s holds %s"
+                             % (r0, r1, self.D - r1, name, gpu_rows))
         getter = "get"
         x = getattr(self.fo6, getter)().copy()      # the CPU needs the same folded FFN input
-        self.gemv([p + "ffn_down.weight"], self.fo6, [self.y[r1:self.D]])
+        self.gemv([name], self.fo6, [self.y[r1:self.D]])
         cpu_part = cpu.gemv_rows(p + "ffn_down.weight", (r0, r1), x)
         self.y[r0:r1].set(np.asarray(cpu_part, dtype=np.float32))
         return 1

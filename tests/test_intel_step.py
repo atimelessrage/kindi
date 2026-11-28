@@ -440,3 +440,43 @@ def test_attn_fused_matches_fallback(monkeypatch):
     assert fused["ok"] and split["ok"] and off["ok"]
     assert [s["tok"] for s in fused["steps"]] == [s["tok"] for s in split["steps"]]
     assert [s["tok"] for s in fused["steps"]] == [s["tok"] for s in off["steps"]]
+
+
+class _ClLib(object):
+    """Records the release calls a device makes; every call answers CL_SUCCESS."""
+
+    def __init__(self):
+        self.calls = []
+
+    def __getattr__(self, name):
+        def call(*args, **kwargs):
+            self.calls.append(name)
+            return 0
+        return call
+
+
+def test_a_device_release_frees_every_object_it_created_once():
+    dev = intel_step._Device.__new__(intel_step._Device)
+    dev.report = {"returncodes": {}}
+    dev.lib = _ClLib()
+    dev.queue, dev.context = 11, 12
+    dev.buffers, dev.kernels, dev.programs = [21, 22], [31, 32], [41]
+    dev.enqueues, dev._released = 0, False
+    assert dev.release() == 5              # two kernels, one program, two buffers
+    assert dev.lib.calls == ["clFinish", "clReleaseKernel", "clReleaseKernel", "clReleaseProgram",
+                             "clReleaseMemObject", "clReleaseMemObject",
+                             "clReleaseCommandQueue", "clReleaseContext"]
+    assert (dev.buffers, dev.kernels, dev.programs) == ([], [], [])
+    assert dev.queue is None and dev.context is None
+    assert dev.release() == 0 and len(dev.lib.calls) == 8      # a second call is a no-op
+
+
+def test_a_device_whose_setup_failed_halfway_still_releases():
+    dev = intel_step._Device.__new__(intel_step._Device)
+    dev.report = {"returncodes": {}}
+    dev.lib = _ClLib()
+    dev.queue = dev.context = None
+    dev.buffers, dev.kernels, dev.programs = [], [7], []
+    dev.enqueues, dev._released = 0, False
+    assert dev.release() == 1
+    assert dev.lib.calls == ["clReleaseKernel"]

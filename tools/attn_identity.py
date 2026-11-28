@@ -88,7 +88,7 @@ def main():
                    "fused_env": os.environ.get("KINDI_INTEL_ATTN_FUSED", "0")}, f)
     log("done %s toks=%s prefill=%.0fs ms/step=%.1f"
         % (args.out, out, prefill_s, sum(ms_all) / len(ms_all)))
-    r.finish()
+    r.close()
 
 
 if __name__ == "__main__":

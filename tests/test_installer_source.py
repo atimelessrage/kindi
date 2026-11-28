@@ -30,6 +30,14 @@ def source_block():
     return text[start:end]
 
 
+def installer_function(name):
+    """One shell function from install.sh, from `name() {` to its closing `}` in column 0."""
+    text = installer_text()
+    start = text.index("%s() {" % name)
+    end = text.index("\n}\n", start) + 3
+    return text[start:end]
+
+
 def run_block(fake_hash):
     bash = shutil.which("bash")
     if bash is None:
@@ -39,6 +47,7 @@ def run_block(fake_hash):
         marker = Path(d) / "tar-called"
         script = """#!/usr/bin/env bash
 set -euo pipefail
+exec 3>&1
 DRY=0
 SOURCE=""
 SOURCE_URL="https://example.invalid/kindi-v0.5.0.tar.gz"
@@ -55,8 +64,10 @@ sha256sum() {{ printf '%s  %s\\n' "$FAKE_HASH" "$1"; }}
 tar() {{ : > "$TAR_MARKER"; }}
 run() {{ "$@"; }}
 die() {{ echo "STOP: $*" >&2; exit 1; }}
+{helpers}
 {block}
 """.format(expected="a" * 64, dir=shlex.quote(d), marker=shlex.quote(str(marker)),
+           helpers=installer_function("src_do") + installer_function("src_fetch"),
            block=source_block())
         path = Path(d) / "case.sh"
         path.write_text(script, encoding="utf-8", newline="\n")
@@ -82,12 +93,27 @@ def test_source_archive_has_a_pinned_release_sha256():
 
 
 def test_source_block_never_pipes_curl_into_tar():
+    """Both the image build and the --place path load the archive through src_fetch, which
+    downloads to a file, hashes it and only then extracts. `src_dir` used to pipe curl into tar,
+    and the plan path runs before the image build, so the unchecked copy won."""
     block = source_block()
-    assert 'curl -fsSL "$tarball" -o "$part"' in block
-    assert 'sha256sum "$part"' in block
-    assert 'tar -xzf "$part"' in block
-    assert "| tar" not in block
-    assert block.index('sha256sum "$part"') < block.index('tar -xzf "$part"')
+    fetch = installer_function("src_fetch")
+    assert 'src_fetch "$tarball" "$SRC" "$DRY"' in block
+    assert "| tar" not in block and "| tar" not in fetch
+    assert 'curl -fsSL "$tarball" -o "$part"' in fetch
+    assert 'sha256sum "$part"' in fetch
+    assert 'tar -xzf "$part"' in fetch
+    assert fetch.index('sha256sum "$part"') < fetch.index('tar -xzf "$part"')
+    plan = installer_function("src_dir")
+    assert 'src_fetch "${SOURCE:-$SOURCE_URL}" "$SRC" 0' in plan
+    assert "| tar" not in plan
+
+
+def test_the_bridge_copy_does_not_quote_a_path_into_sh_c():
+    """A source folder whose name holds a single quote broke `sh -c "cd '$src' ..."`."""
+    text = installer_text()
+    assert 'run copy_tree "$src" "$BRIDGE_HOME/src"' in text
+    assert "sh -c \"cd '$src'" not in text
 
 
 def test_port_probe_does_not_require_ss():
@@ -115,6 +141,69 @@ def test_matching_source_archive_is_extracted():
     code, _out, err, tar_called, part_left = got
     assert code == 0, err
     assert tar_called
+    assert not part_left
+
+
+def run_src_dir(fake_hash):
+    """Call src_dir (the --place path) with fake curl/sha256sum/tar: it must verify before extract."""
+    bash = shutil.which("bash")
+    if bash is None:
+        return None
+    d = tempfile.mkdtemp(prefix="kindi-srcdir-")
+    try:
+        marker = Path(d) / "tar-called"
+        script = """#!/usr/bin/env bash
+set -euo pipefail
+exec 3>&1
+DRY=0
+SOURCE=""
+SOURCE_URL="https://example.invalid/kindi-v0.5.0.tar.gz"
+SOURCE_SHA256="{expected}"
+KINDI_SOURCE_SHA256=""
+KINDI_VERSION="0.5.0-fork"
+DIR={dir}
+TAR_MARKER={marker}
+export TAR_MARKER
+curl() {{ printf 'archive' > "$4"; }}
+sha256sum() {{ printf '%s  %s\\n' "$FAKE_HASH" "$1"; }}
+tar() {{ : > "$TAR_MARKER"; }}
+run() {{ "$@"; }}
+die() {{ echo "STOP: $*" >&2; exit 1; }}
+{helpers}
+src_dir
+echo "SRC=$SRC"
+""".format(expected="a" * 64, dir=shlex.quote(d), marker=shlex.quote(str(marker)),
+           helpers=(installer_function("src_do") + installer_function("src_fetch")
+                    + installer_function("src_dir")))
+        path = Path(d) / "case.sh"
+        path.write_text(script, encoding="utf-8", newline="\n")
+        proc = subprocess.run([bash, str(path)], env=dict(os.environ, FAKE_HASH=fake_hash),
+                              stdout=subprocess.PIPE, stderr=subprocess.PIPE, timeout=60)
+        return (proc.returncode, proc.stdout.decode("utf-8", "replace"),
+                proc.stderr.decode("utf-8", "replace"), marker.exists(),
+                (Path(d) / "src-0.5.0-fork.tar.gz.part").exists())
+    finally:
+        shutil.rmtree(d, ignore_errors=True)
+
+
+def test_the_plan_path_extracts_a_matching_archive():
+    got = run_src_dir("a" * 64)
+    if got is None:
+        return
+    code, out, err, tar_called, part_left = got
+    assert code == 0, err
+    assert tar_called and not part_left
+    assert "SRC=" in out and "src-0.5.0-fork" in out
+
+
+def test_the_plan_path_does_not_extract_a_mismatched_archive():
+    got = run_src_dir("b" * 64)
+    if got is None:
+        return
+    code, _out, err, tar_called, part_left = got
+    assert code != 0
+    assert "STOP:" in err and "source archive sha256" in err
+    assert not tar_called
     assert not part_left
 
 

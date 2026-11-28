@@ -146,3 +146,44 @@ def test_report_is_json_serialisable(tmp_path):
     json.dumps(report)
     text = "\n".join(intel_pack.render(report))
     assert "no model run" in text and "result: fail" in text
+
+
+class _Lib(object):
+    """An OpenCL stand-in: records the buffers it hands out and frees, and fails at one call."""
+
+    def __init__(self, fail=None):
+        self.fail = fail
+        self.created, self.freed = [], []
+        self._next = 100
+
+    def clCreateBuffer(self, context, flags, size, pointer, error):
+        self._next += 1
+        self.created.append(self._next)
+        return self._next
+
+    def clReleaseMemObject(self, handle):
+        self.freed.append(handle)
+        return 0
+
+    def __getattr__(self, name):
+        def call(*args, **kwargs):
+            if name == self.fail:
+                raise RuntimeError(name)
+            return 0
+        return call
+
+
+def test_a_failed_persistent_read_releases_the_tensor_it_uploaded(tmp_path):
+    """A launch or read that raises must return this tensor's nine buffers, not leak them."""
+    pack = _pack(tmp_path)
+    tensors, _manifest, _index = intel_pack.pack_tensors(pack)
+    bcodes = np.fromfile(os.path.join(str(pack), "bcodes.bin"), dtype=np.uint8)
+    dpm16 = np.fromfile(os.path.join(str(pack), "dpm.bin"), dtype=np.float16)
+    small = tensors[0]
+    lib = _Lib(fail="clEnqueueReadBuffer")
+    report = {"returncodes": {}, "persistent": {"validation": {}, "chunks": [], "launches": 0}}
+    with pytest.raises(RuntimeError, match="clEnqueueReadBuffer"):
+        intel_pack._persist_validate(lib, None, None, 1, 2, bcodes, dpm16, small,
+                                     np.zeros(small["rows"], dtype=np.float32), report)
+    assert len(lib.created) == 9          # codes, scales, partial and the six lists
+    assert set(lib.created) == set(lib.freed)

@@ -327,7 +327,7 @@ bridge_install() {   # $1 = the port of the first Kindi server
   [ -x "$BRIDGE_HOME/venv/bin/python" ] || run "$py" -m venv "$BRIDGE_HOME/venv"
   # build from a copy: pip writes build files next to the source, and the source can be read-only
   run rm -rf "$BRIDGE_HOME/src"; run mkdir -p "$BRIDGE_HOME/src"
-  run sh -c "cd '$src' && tar -c --exclude=./.git --exclude=./.venv --exclude='*.egg-info' --exclude=__pycache__ . | tar -x -C '$BRIDGE_HOME/src'"
+  run copy_tree "$src" "$BRIDGE_HOME/src"
   run "$BRIDGE_HOME/venv/bin/pip" install -q --upgrade "$BRIDGE_HOME/src$([ "$knowledge" = 1 ] && echo '[knowledge]')" >/dev/null
   [ "$DRY" = 1 ] || cat > "$BRIDGE_BIN" <<EOF
 #!/bin/sh
@@ -1059,15 +1059,51 @@ PLAN="$DIR/plan.json"; DSV_PLAN=0
 if [ "$PLAN_MODE" = 1 ] && [ "$DRY" = 1 ]; then      # --dry-run: the plan goes to a temporary file
   PLAN=$(mktemp "${TMPDIR:-/tmp}/kindi-plan.XXXXXX.json"); trap 'rm -f "$PLAN"' EXIT
 fi
+src_do() {   # $1 = 1 to honour --dry-run, then the command (0: run it even in a dry run)
+  local dry=$1; shift
+  if [ "$dry" = 1 ]; then run "$@"; else echo "    \$ $*" >&3; "$@"; fi
+}
+# Load a source archive into a folder: download to a file, verify the pinned sha256, and only then
+# extract. A bad or truncated download must never be unpacked, and a remote archive is never piped
+# into tar. $1 = a local archive or an http(s) URL, $2 = destination, $3 = 1 to honour --dry-run.
+src_fetch() {
+  local tarball=$1 dest=$2 dry=$3 want="" part got
+  case "$tarball" in
+    http://*|https://*|ftp://*) if [ "$tarball" = "$SOURCE_URL" ]; then want="$SOURCE_SHA256"
+                                else want="${KINDI_SOURCE_SHA256:-}"; fi ;;
+    *) want="${KINDI_SOURCE_SHA256:-}" ;;
+  esac
+  src_do "$dry" mkdir -p "$dest"
+  if [ -f "$tarball" ]; then
+    if [ -n "$want" ]; then
+      [ "$dry" = 1 ] || got=$(sha256sum "$tarball" | cut -d' ' -f1)
+      [ "$dry" = 1 ] || [ "$got" = "$want" ] || \
+        die "source archive ${tarball} sha256 ${got} is not the expected ${want}"
+    fi
+    src_do "$dry" tar -xzf "$tarball" -C "$dest" --strip-components=1
+    return 0
+  fi
+  part="$dest.tar.gz.part"
+  src_do "$dry" curl -fsSL "$tarball" -o "$part"
+  if [ -n "$want" ]; then
+    [ "$dry" = 1 ] || got=$(sha256sum "$part" | cut -d' ' -f1)
+    [ "$dry" = 1 ] || [ "$got" = "$want" ] || {
+      src_do 0 rm -f "$part"
+      die "source archive sha256 ${got} is not the expected ${want} (deleted)"
+    }
+  fi
+  src_do "$dry" tar -xzf "$part" -C "$dest" --strip-components=1
+  src_do "$dry" rm -f "$part"
+}
+# a copy of a source folder without git, venv or build files: a pipeline, not an `sh -c` with the
+# path inside single quotes (a folder name containing one would break the quoting)
+copy_tree() { ( cd "$1" && tar -c --exclude=./.git --exclude=./.venv --exclude='*.egg-info' --exclude=__pycache__ . ) | tar -x -C "$2"; }
 # the Kindi source, early: kindi plan runs from it (in step 4 the image is built from the same folder)
 src_dir() {
   if [ -n "$SOURCE" ] && [ -d "$SOURCE" ]; then SRC="$SOURCE"; return 0; fi
   SRC="$DIR/src-${KINDI_VERSION}"
-  local tarball="${SOURCE:-$SOURCE_URL}"
   if [ ! -f "$SRC/kindi/place.py" ]; then
-    mkdir -p "$SRC"
-    if [ -f "$tarball" ]; then tar -xzf "$tarball" -C "$SRC" --strip-components=1
-    else curl -fsSL "$tarball" | tar -xz -C "$SRC" --strip-components=1; fi
+    src_fetch "${SOURCE:-$SOURCE_URL}" "$SRC" 0      # the plan needs the source even in a dry run
   fi
 }
 kplan() { PYTHONPATH="$SRC" python3 -m kindi.place "$@"; }
@@ -1349,27 +1385,10 @@ for e in $IMAGES; do
     if [ ! -f "$SRC/$DOCKERFILE" ] || [ -n "$SOURCE" ]; then
       [ -n "$SOURCE" ] && run rm -rf "$SRC"
       # source-archive: begin
-      # Download to a file and verify it before extraction. Never pipe a remote archive into tar:
-      # a bad or truncated download must not be unpacked. The default release archive is pinned here;
-      # a custom URL can be pinned with KINDI_SOURCE_SHA256.
-      run mkdir -p "$SRC"
-      if [ -f "$tarball" ]; then
-        run tar -xzf "$tarball" -C "$SRC" --strip-components=1
-      else
-        part="$SRC.tar.gz.part"
-        run curl -fsSL "$tarball" -o "$part"
-        if [ "$tarball" = "$SOURCE_URL" ]; then want="$SOURCE_SHA256"
-        else want="${KINDI_SOURCE_SHA256:-}"; fi
-        if [ -n "$want" ]; then
-          [ "$DRY" = 1 ] || got=$(sha256sum "$part" | cut -d' ' -f1)
-          [ "$DRY" = 1 ] || [ "$got" = "$want" ] || {
-            run rm -f "$part"
-            die "source archive sha256 ${got} is not the expected ${want} (deleted)"
-          }
-        fi
-        run tar -xzf "$part" -C "$SRC" --strip-components=1
-        run rm -f "$part"
-      fi
+      # Download to a file and verify it before extraction (src_fetch): never pipe a remote
+      # archive into tar, and never unpack before the sha256 matches. The default release archive
+      # is pinned in SOURCE_SHA256; a custom URL can be pinned with KINDI_SOURCE_SHA256.
+      src_fetch "$tarball" "$SRC" "$DRY"
       # source-archive: end
     fi
   fi

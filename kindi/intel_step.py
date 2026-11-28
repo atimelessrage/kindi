@@ -735,6 +735,18 @@ class _Device(object):
     def __init__(self, loader, opener, device, device_name, report):
         self.report = report
         self.enqueues = 0
+        self.buffers, self.kernels, self.programs = [], [], []
+        self._released = False
+        try:
+            self._setup(loader, opener, device, device_name)
+        except BaseException:
+            # a context, a queue or a kernel build that fails halfway must not stay on the device:
+            # the caller never receives this object, so nothing else could release them
+            self.release()
+            raise
+
+    def _setup(self, loader, opener, device, device_name):
+        report = self.report
         lib, error = _open(loader, opener)
         if lib is None:
             raise ValueError(error or "OpenCL loader unavailable")
@@ -789,7 +801,6 @@ class _Device(object):
         self.attndec = self._kernel(gates_program, b"attn_decode")
         self.attnfused = self._kernel(gates_program, b"attn_fused")
         self.argmax = self._kernel(gates_program, b"argmax_row")
-        self.buffers = []
 
     def _build(self, source, kernel_name):
         code = ctypes.c_int(0)
@@ -806,6 +817,7 @@ class _Device(object):
         if build != CL_SUCCESS:
             raise ValueError("the kernel did not build: %s"
                              % _build_log(self.lib, program, self.device_handle))
+        self.programs.append(program)
         return program
 
     def _kernel(self, program, name):
@@ -814,7 +826,50 @@ class _Device(object):
         self.report["returncodes"]["clCreateKernel/" + name.decode()] = _hex(code.value)
         if not kernel:
             raise ValueError("clCreateKernel failed")
+        self.kernels.append(kernel)
         return kernel
+
+    def release(self):
+        """Free every OpenCL object this device created, once.
+
+        The buffers, kernels, programs, the queue and the context are all created here and nothing
+        else owns them, so a run that ends - or a setup that raises - frees them at one point. The
+        queue is drained first: releasing a buffer with work still queued against it is undefined.
+        A second call is a no-op, so both the run's `finally` and a caller's cleanup can ask.
+        """
+        if self._released:
+            return 0
+        self._released = True
+        # a setup that raised before the library loaded has nothing to free
+        lib = getattr(self, "lib", None)
+        queue = getattr(self, "queue", None)
+        context = getattr(self, "context", None)
+        if lib is None:
+            return 0
+        freed = 0
+        if queue is not None:
+            try:
+                _finish(lib, queue, self.report, "clFinishRelease")
+            except Exception:                # a failed drain must not keep the allocations
+                pass
+        try:
+            for kernel in self.kernels:
+                lib.clReleaseKernel(kernel)
+                freed += 1
+            for program in self.programs:
+                lib.clReleaseProgram(program)
+                freed += 1
+            for buf in self.buffers:
+                lib.clReleaseMemObject(buf)
+                freed += 1
+            if queue is not None:
+                lib.clReleaseCommandQueue(queue)
+            if context is not None:
+                lib.clReleaseContext(context)
+        finally:
+            self.kernels, self.programs, self.buffers = [], [], []
+            self.queue = self.context = None
+        return freed
 
     def buffer(self, data, flags, key):
         from .intel_ternary import _buffer
@@ -829,8 +884,11 @@ class _Device(object):
         host must not free or mutate the source before the queue drains, which the blocking
         reads do. A blocking write costs its own sync (~0.2 ms here) and buys nothing."""
         array = np.ascontiguousarray(data, dtype=np.float32)
+        queue = self.queue
+        if queue is None:
+            raise RuntimeError("kindi: this device was released")
         code = int(self.lib.clEnqueueWriteBuffer(
-            ctypes.c_void_p(int(self.queue)), ctypes.c_void_p(int(buf)), ctypes.c_uint(0),
+            ctypes.c_void_p(int(queue)), ctypes.c_void_p(int(buf)), ctypes.c_uint(0),
             ctypes.c_size_t(0),
             ctypes.c_size_t(int(array.nbytes)),
             ctypes.cast(array.ctypes.data, ctypes.c_void_p), ctypes.c_uint(0), None, None))
@@ -1686,6 +1744,13 @@ class ArcStep(object):
     def finish(self):
         _finish(self.dev.lib, self.dev.queue, self.report, "clFinish")
 
+    def close(self):
+        """Drain the queue, then free the device's buffers, kernels, programs, queue and context."""
+        try:
+            self.finish()
+        finally:
+            self.dev.release()
+
 
 def run_step(pack_dir, prefix_ids, nsteps, loader=None, opener=None, device=0, device_name=None,
              ctx=2048):
@@ -1748,7 +1813,7 @@ def run_step(pack_dir, prefix_ids, nsteps, loader=None, opener=None, device=0, d
     finally:
         if runner is not None:
             try:
-                runner.finish()
+                runner.close()
             except Exception:
                 pass
     return report
@@ -1815,7 +1880,7 @@ def run_generate(pack_dir, prompt_ids, ntokens, loader=None, opener=None, device
     finally:
         if runner is not None:
             try:
-                runner.finish()
+                runner.close()
             except Exception:
                 pass
     return report

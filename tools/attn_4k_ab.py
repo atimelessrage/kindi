@@ -102,7 +102,7 @@ def main():
     log("decode %.1f ms/step (trunk %.1f + head %.1f) -> %.3f tok/s"
         % (res["ms_per_step"], res["trunk_ms_per_step"],
            res["head_ms_per_step"], res["tok_s"]))
-    r.finish()
+    r.close()
     log("done %s" % args.out)
 
 
