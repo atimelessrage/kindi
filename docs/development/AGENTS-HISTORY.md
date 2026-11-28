@@ -1953,4 +1953,8 @@ The v0.8.0 merge's HEAD parenthetical used to carry these two lines; the live fi
 so the record lives here.
 
 Keeps main's K3 wired step, 27B-on-A770 runs, CPU batch arena + pair-LUT, mmproj tier, Inkling engine, F3 gated plan
-and CPU-MTP work, and adds the session line's Bonsai 2.5 + Arc A770 report refresh (attn-online numbers, MTP baseline + scope).
+and CPU-MTP work, and adds the session line's Bonsai 2.5 + Arc A770 report refresh (attn-online numbers, MTP baseline + scope).
+
+### Lease row moved out of the live table (2026-11-28)
+
+| Third review pass (2026-11-28) | `<worktree>` | `merge/upstream-0.8.0` | `kindi/intel_mtp.py`, `kindi/intel_step.py`, `kindi/sampling.py`, `kindi/cpu.py`, `tools/mtp_same_rows.py`, `docs/MTP.md`, `docs/BONSAI-2-SUPPORT.md`, `docs/claims/*`, `docs/development/AUDIT-TRIAGE-20261128.md`, `tests/test_sampling.py`, `tests/test_claims.py`, `tests/test_mtp_same_rows.py` | **done at `19e3e4e`, CPU-only, device idle.** MiniMax-M3.1-Flash report triaged: 2 blockers + 7 should-fix + 8 nits fixed, B1/N4 already fixed, N3 left open with its reason. The one behavioural change is `EngineFault` (non-finite logits answer 500, not 400); the claims gate now covers nine docs. No GPU run, so the half8 build option and the head cache are code-reviewed, not exercised. Round-9 report (21:15) re-checked: A1-A4/B4 already fixed, B1-B3/C1-C5 deferred as before, and its A1 row now has a route-level 500 test. `main` was fast-forwarded to `acafadd` (it was 29 behind and 3 behind `origin/main`, whose commits our tip already contains): the FF was blocked by `T:/kindi`'s uncommitted `kindi/mtp_cpu.py`, so that file was restored, the FF run, and the WIP re-applied from the saved patch - `tests/test_mtp_cpu.py` 10 passed on the new base. Triage: `docs/development/AUDIT-TRIAGE-20261128.md`. |
