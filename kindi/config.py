@@ -5,6 +5,7 @@ The config file is INI with a [kindi] section; it is looked for at --config, $KI
 ~/.kindi/kindi.conf, in that order. See kindi.conf.example for every key.
 """
 import configparser
+import math
 import os
 import re
 
@@ -170,9 +171,12 @@ def load(explicit=None, overrides=None):
                 raise SystemExit("kindi: %s must be an integer (got %r)" % (k, raw))
         elif k in FLOAT_KEYS:
             try:
-                cfg[k] = float(v)
+                num = float(v)
             except ValueError:
                 raise SystemExit("kindi: %s must be a number (got %r)" % (k, raw))
+            if not math.isfinite(num):      # "nan"/"inf" parse but make every later comparison false
+                raise SystemExit("kindi: %s must be a finite number (got %r)" % (k, raw))
+            cfg[k] = num
         elif k in PATH_KEYS:
             cfg[k] = os.path.abspath(os.path.expanduser(v))
         elif k == "lora" and v:

@@ -349,15 +349,22 @@ def error_event(message_text, error_type="api_error"):
     return event("error", error_payload(message_text, error_type))
 
 
-def stream(chunks, model_id, message_id, input_tokens=0):
+def stream(chunks, model_id, message_id, input_tokens=0, has_tools=None):
     """Engine ``(kind, value)`` items -> the Anthropic SSE sequence.
 
     Text is held back from a ``<tool_call>`` onward, exactly as the OpenAI route
     does, so a parsed call is emitted as a ``tool_use`` block instead of leaking
     its raw text; text held when the call does not parse is flushed as a text
-    delta before the block closes.
+    delta before the block closes, and text that follows a closed call is
+    ordinary text again (it used to be swallowed for the rest of the reply).
+
+    ``has_tools=False`` (a request that supplied no tools) turns the holding off:
+    the model's own words are then sent as they arrive, markup included, because
+    there is no call for a client to run. ``None`` keeps the hold-on-always
+    behaviour the pre-tools callers rely on.
     """
     yield _message_start(model_id, message_id, input_tokens)
+    hold_calls = has_tools is not False
     index, text_open, held, in_call = 0, False, "", False
     info = None
 
@@ -370,7 +377,7 @@ def stream(chunks, model_id, message_id, input_tokens=0):
                 info = value
             continue
         held += value
-        if not in_call and "<tool_call>" in held:
+        if not in_call and hold_calls and "<tool_call>" in held:
             head = held[:held.index("<tool_call>")]
             held = held[held.index("<tool_call>"):]
             in_call = True
@@ -381,7 +388,13 @@ def stream(chunks, model_id, message_id, input_tokens=0):
                 yield _text_delta(index, head)
             continue
         if in_call:
-            continue
+            end = held.find("</tool_call>")
+            if end < 0:
+                continue                    # a partial call: keep it out of the text stream
+            held = held[end + len("</tool_call>"):]   # what follows the call is text again
+            in_call = False
+            if not held:
+                continue
         cut = max(held.rfind("<"), 0) if "<" in held[-12:] else len(held)
         out, held = held[:cut], held[cut:]
         if out:

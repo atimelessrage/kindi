@@ -358,7 +358,7 @@ def cmd_chat(cfg, a):
                 reply += val
                 sys.stdout.write(val)
                 sys.stdout.flush()
-            else:
+            elif kind == "done":        # "reasoning" pieces are plain strings and carry no timing
                 sys.stdout.write("\n  (%.1f tokens/s)" % val["timing"]["gen_tok_s"])
         msgs.append({"role": "assistant", "content": reply})
     if not a.no_record:

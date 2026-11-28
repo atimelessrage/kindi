@@ -459,6 +459,9 @@ static void head_body(Model* m, int add, int* best){
 }
 
 static void embed(Model* m, int tok){
+  /* A token id outside the embedding rows would read past W/S; plain decode refuses it here so a
+     bad id is a clean -1 from kc_step() rather than a heap read. */
+  if(!m || tok < 0 || tok >= m->emb.R) return;
   const int C = m->emb.C, R = m->emb.R;
   #pragma omp for schedule(static)
   for(int g = 0; g < C / 128; ++g){
@@ -466,7 +469,8 @@ static void embed(Model* m, int tok){
     const uint32_t* pw = (const uint32_t*)m->emb.W + ((size_t)(tok / 8) * (C / 128) + g) * 64;
     const float d = m->emb.S[((size_t)(tok / 8) * (C / 128) + g) * 8 + (tok & 7)];
     for(int p = 0; p < 64; ++p){
-      const int code = (pw[p] >> (4 * (tok & 7))) & 15;
+      int code = (pw[p] >> (4 * (tok & 7))) & 15;
+      if(code > 8) code = 8;            /* 9..15 are unused in the format; 8 is the both-zero pair */
       m->m[g * 128 + 2 * p] = (float)W0[code] * d;
       m->m[g * 128 + 2 * p + 1] = (float)W1[code] * d;
     }
@@ -482,6 +486,7 @@ static void embed(Model* m, int tok){
 /* one token; head != 0: also the output head (logits in m->logits); returns the greedy token or -1 */
 KC_API int kc_step(Model* m, int tok, int pos, int head){
   int best = -1;
+  if(!m || pos < 0 || pos >= m->ctx || tok < 0 || tok >= m->emb.R) return -1;
   t_last = omp_get_wtime(); t_cur = 0;
   #pragma omp parallel
   {
@@ -653,6 +658,7 @@ typedef struct {
   Model* owner;                    /* the Model this arena was sized for; reuse only for it */
   int nt, NL, D, NFF, CC, NG, NH, NHKV, HD, NK, HK, NV, HB, ctx, vocab;
   int MW, QW, KW, AW;              /* MM and XP / QN / KR|KRO|VV / ATT row widths */
+  int RT;                          /* replay scratch slots: omp_get_max_threads() at prepare time */
   size_t tabp;                     /* pair tables per row (the widest matrix input) */
   size_t snap_len, *soff;          /* SNAP: the GDN state of every layer, one block each */
   float *H, *Y, *XN, *XP, *QKV, *ZV, *CS, *QK, *GOUT, *OUTN, *MM, *QN, *KR, *VV, *QR, *KRO, *ATT,
@@ -709,7 +715,7 @@ static int batch_fits(Model* m, int nt){
       && B.NL == m->NL && B.D == m->D && B.NFF == m->NFF && B.CC == m->CONV_CH
       && B.NG == batch_gate_rows(m) && B.NH == m->NH && B.NHKV == m->NHKV && B.HD == m->HD
       && B.NK == m->NK && B.HK == m->HK && B.NV == m->NV && B.HB == m->HB && B.ctx == m->ctx
-      && B.vocab == m->head.R;
+      && B.vocab == m->head.R && B.RT == (omp_get_max_threads() > 0 ? omp_get_max_threads() : 1);
 }
 
 /* Allocate for nt rows against this model (releases a smaller set).  Returns 0 on ENOMEM. */
@@ -726,7 +732,13 @@ static int batch_prepare(Model* m, int nt){
   if(NV * HK > B.MW) B.MW = NV * HK;
   if(NH * HD > B.MW) B.MW = NH * HD;
   B.QW = 2 * NH * HD; B.KW = NHKV * HD; B.AW = NH * HD;
-  B.tabp = (size_t)((D > NFF ? D : NFF) / 2);
+  /* The pair table of one row holds C/2 entries (8 floats each) for an input of C values, so the
+     row stride is sized from the widest input actually fed to a GEMV - B.MW, not max(D, NFF):
+     attn_b() (NH*HD) and gdn_b() (NV*HK) can both be wider than either of those. */
+  B.tabp = ((size_t)B.MW + 1) / 2;
+  /* The replay scratch is indexed by omp_get_thread_num(), so it needs one slot per thread the
+     machine can start, not the fixed 64 that only happened to cover ordinary core counts. */
+  B.RT = omp_get_max_threads() > 0 ? omp_get_max_threads() : 1;
   const size_t n = (size_t)nt, MW = (size_t)B.MW;
   B.H = b_rows(n * D); B.Y = b_rows(n * D); B.XN = b_rows(n * D); B.XP = b_rows(n * MW);
   B.QKV = b_rows(n * CC); B.ZV = b_rows(n * NG); B.CS = b_rows(n * CC); B.QK = b_rows(n * 2 * NK * HK);
@@ -737,8 +749,9 @@ static int batch_prepare(Model* m, int nt){
   B.TAB = b_rows(n * B.tabp * 8); B.LOG = b_rows(n * (size_t)B.vocab);
   B.GB = b_rows(n * NV); B.GG = b_rows(n * NV); B.SCL = b_rows(n);
   /* per-thread replay scratch: the layer replay runs one layer per thread */
-  B.R1 = b_rows(64 * (CC > 2 * NK * HK ? (size_t)CC : (size_t)2 * NK * HK));
-  B.R2 = b_rows(64 * (size_t)2 * NK * HK); B.R3 = b_rows(64 * (size_t)2 * NV);
+  const size_t RT = (size_t)B.RT;
+  B.R1 = b_rows(RT * (CC > 2 * NK * HK ? (size_t)CC : (size_t)2 * NK * HK));
+  B.R2 = b_rows(RT * (size_t)2 * NK * HK); B.R3 = b_rows(RT * (size_t)2 * NV);
   B.STQ = b_rows(n * m->NL * CC); B.STX = b_rows(n * m->NL * D);
   B.soff = (size_t*)calloc((size_t)m->NL + 1, sizeof(size_t));
   size_t len = 0;
@@ -929,7 +942,8 @@ static void embed_b(Model* m, const int* toks, int nt){
       const float d = m->emb.S[((size_t)(tok / 8) * (C / 128) + g) * 8 + (tok & 7)];
       float* o = B.MM + (size_t)t * MW;
       for(int p = 0; p < 64; ++p){
-        const int code = (pw[p] >> (4 * (tok & 7))) & 15;
+        int code = (pw[p] >> (4 * (tok & 7))) & 15;
+        if(code > 8) code = 8;        /* W0/W1 hold 9 entries; 9..15 are unused, 8 is both-zero */
         o[g * 128 + 2 * p] = (float)W0[code] * d;
         o[g * 128 + 2 * p + 1] = (float)W1[code] * d;
       }
@@ -1215,6 +1229,7 @@ static int batch_check(Model* m){
 KC_API int kc_step_batch(Model* m, const int* toks, int nt, int pos0, int* out){
   if(!toks || !out || nt < 2 || nt > KC_MAXB || pos0 < 0) return -1;
   if(!m || pos0 + nt > m->ctx) return -1;
+  for(int t = 0; t < nt; ++t) if(toks[t] < 0 || toks[t] >= m->emb.R) return -1;   /* embed_b reads W/S */
   const int bad = batch_check(m);
   if(bad) return bad;
   if(!batch_prepare(m, nt)) return -2;
@@ -1286,6 +1301,14 @@ KC_API int kc_batch_vocab(Model* m){ return (m && B.owner == m && B.nt >= 2) ? B
 /* Free the batch arena (SNAP + scratch). Idempotent; the next kc_step_batch re-prepares it, so an
    Engine may call this on teardown even while another Engine in the process still exists. */
 KC_API int kc_batch_release(void){ batch_drop(); return 0; }
+
+/* Owner-checked release, for an Engine teardown: frees the arena only when it was built for this
+   model, so one Engine's close() cannot free B out from under another live Engine that is batching. */
+KC_API int kc_batch_release_owned(Model* m){
+  if(m && B.owner && B.owner != m) return 0;      /* not ours: leave it (and its SNAP) alone */
+  batch_drop();
+  return 0;
+}
 
 /* The arena contract, for tests that must not load a pack (tests/test_cpu_batch_arena.py): size the
    arena for a model without running a batch, and ask whether a following batch would reuse it.

@@ -1032,6 +1032,10 @@ class Kindi(GrammarPrewarm):
         think = bool((req.get("chat_template_kwargs") or {}).get("enable_thinking", req.get("enable_thinking", False)))
         if force is not None:
             think = False                                # a forced call is the whole reply: no thinking block first
+        if grammar is not None:
+            # the grammar constrains the visible reply; a thinking block would sample the same
+            # constrained vocabulary into reasoning and spend the answer's tokens on it
+            think = False
         forced = oai.forced_call_prefix(force) if force is not None else ""
         budget = req.get("thinking_budget_tokens") or req.get("thinking_budget") or cfg.get("thinking_budget") or 0
         budget = int(budget) if think else 0
@@ -1196,9 +1200,14 @@ class Kindi(GrammarPrewarm):
                     budget = len(gen)                         # a loop in the thinking: close it now, then answer
                 if st["think"] and budget and len(gen) >= budget and not st["forced"]:
                     # thinking budget spent: close the thinking for the model, then let it answer
+                    if len(gen) >= max_new:
+                        finish = "length"       # the close needs tokens too: never overshoot max_tokens
+                        break
                     st["forced"] = True
                     self.log("thinking budget of %d tokens reached; closing the thinking" % budget)
                     for ft in self.tok.encode(THINK_CLOSE):
+                        if len(gen) >= max_new:
+                            break                    # the loop's own max_new check stops the reply
                         gen.append(ft)
                         piece = dec.decode(self.tok.decode_bytes(ft))
                         text += piece
@@ -2250,7 +2259,15 @@ def create_app(cfg, log=print):
                             elif kind == "text":
                                 held += val
                                 if in_call:
-                                    continue                  # keep the call text until it parses (or not)
+                                    end = held.find("</tool_call>")
+                                    if end < 0:
+                                        continue              # keep the call text until it parses (or not)
+                                    # the call closed: the text after it is ordinary text again
+                                    # (it used to be dropped for the rest of the reply)
+                                    held = held[end + len("</tool_call>"):]
+                                    in_call = False
+                                    if not held:
+                                        continue
                                 if req.get("tools") and "<tool_call>" in held:
                                     pre = held[:held.index("<tool_call>")]
                                     if pre:
@@ -2447,7 +2464,8 @@ def create_app(cfg, log=print):
                     mine["started"] = True
                     try:
                         for item in anthropic.stream(_logged(run_generate(K, req, cancel, prio), meta, True),
-                                                     model_id, msg_id, input_tokens):
+                                                     model_id, msg_id, input_tokens,
+                                                     has_tools=bool(req.get("tools"))):
                             yield item
                     except OverflowError as e:
                         yield anthropic.error_event(str(e))

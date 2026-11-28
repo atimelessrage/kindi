@@ -16,9 +16,12 @@ import argparse
 import asyncio
 import json
 import os
+import ssl
 import sys
+import threading
 import time
 import urllib.request
+from urllib.parse import urlsplit
 
 from .api.auth import bearer_matches
 from .api.errors import error_body
@@ -37,6 +40,9 @@ class Router(object):
         self.log = log or (lambda m: print("[kindi route] %s" % m, file=sys.stderr, flush=True))
         self._listed, self._listed_at = {}, 0.0
         self._turn = {}                                  # model -> the next of its servers (several servers: in turn)
+        # pick()/listed() run in executor threads and both write: the round-robin turn and the
+        # cached listing were unsynchronised, so two requests could take the same turn slot.
+        self._lock = threading.Lock()
 
     # ---- the model -> server map
     def _fetch(self, url, timeout=5):
@@ -46,15 +52,19 @@ class Router(object):
 
     def listed(self, refresh=False):
         """{name: [ids the server lists in /v1/models]} (cached for 30 s)"""
-        if refresh or time.time() - self._listed_at > 30:
-            out = {}
-            for name, (base, _) in self.backends.items():
-                try:
-                    out[name] = [m.get("id") for m in self._fetch(base + "/v1/models").get("data", []) if m.get("id")]
-                except Exception:  # noqa: BLE001 - a server that is down lists nothing
-                    out[name] = []
+        now = time.time()
+        with self._lock:
+            if not refresh and now - self._listed_at <= 30:
+                return self._listed
+        out = {}
+        for name, (base, _) in self.backends.items():
+            try:
+                out[name] = [m.get("id") for m in self._fetch(base + "/v1/models").get("data", []) if m.get("id")]
+            except Exception:  # noqa: BLE001 - a server that is down lists nothing
+                out[name] = []
+        with self._lock:                      # the network fetch stays outside the lock
             self._listed, self._listed_at = out, time.time()
-        return self._listed
+            return self._listed
 
     def pick(self, model):
         """the server name for a request's model, or None"""
@@ -71,8 +81,9 @@ class Router(object):
         if not hits:
             return None
         # one model on several servers (a 27B on each of two cards): the requests go to them in turn
-        k = self._turn.get(model, 0)
-        self._turn[model] = k + 1
+        with self._lock:
+            k = self._turn.get(model, 0)
+            self._turn[model] = k + 1
         return hits[k % len(hits)]
 
     def models(self):
@@ -135,9 +146,11 @@ class Router(object):
             return await self._reply(writer, 400, error_body("Content-Length is negative"))
         if n > MAX_BODY_BYTES:
             return await self._reply(writer, 413, error_body("the request body is too large"))
-        body = await reader.readexactly(n) if n else b""
+        # The key is checked before the body is read: an unauthenticated caller used to be able to
+        # make the router read (and hold) a body of up to MAX_BODY_BYTES.
         if not bearer_matches(hl.get("authorization", ""), self.key):
             return await self._reply(writer, 401, error_body("wrong or missing API key", "authentication_error"))
+        body = await reader.readexactly(n) if n else b""
         p = path.split("?", 1)[0]
         if method == "GET" and p in ("/v1/models", "/models"):
             return await self._reply(writer, 200, await asyncio.get_event_loop().run_in_executor(None, self.models))
@@ -165,9 +178,15 @@ class Router(object):
                 "several servers: say which one with \"model\" (%s)" % ", ".join(avail),
                 code="model_not_found", param="model"))
         base = self.backends[name][0]
-        hostport = base.split("//", 1)[1].rstrip("/")
-        host, _, port = hostport.partition(":")
-        r2, w2 = await asyncio.open_connection(host, int(port or 80))
+        # urlsplit, not split("//")+":": that parsed a path into the host, took https for port 80
+        # and broke on [::1]:8093 (an IPv6 host plus its port).
+        u = urlsplit(base)
+        hostport = u.netloc
+        host = u.hostname or ""
+        secure = u.scheme == "https"
+        port = u.port or (443 if secure else 80)
+        r2, w2 = await asyncio.open_connection(
+            host, port, ssl=ssl.create_default_context() if secure else None)
         out = ["%s %s HTTP/1.1" % (method, path), "Host: %s" % hostport, "Connection: close",
                "Content-Length: %d" % len(body)]
         out += ["%s: %s" % (k, v) for k, v in hdr if k.lower() not in HOP]

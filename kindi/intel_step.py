@@ -1584,6 +1584,9 @@ class ArcStep(object):
 
     def step(self, tok, pos, head=True):
         """One decode token: returns (greedy token, logits) or just the residual after the stack."""
+        if not 0 <= int(pos) < self.ctx:
+            # the K/V cache is indexed by pos: an out-of-range position would write past it
+            raise ValueError("kindi: position %d is outside the context (0..%d)" % (pos, self.ctx - 1))
         h = self._embed(tok)
         for il in range(self.NL):
             if il in self.attn_layers:
@@ -1852,9 +1855,12 @@ def render(report):
         lines.append("  error: %s" % report["error"])
         return "\n".join(lines)
     for s in report["steps"]:
+        # a step that never ran (an early error) carries no diff: print it as nan, not a crash
+        mad = s["max_abs_diff"] if s["max_abs_diff"] is not None else float("nan")
+        rel = s["max_rel_diff"] if s["max_rel_diff"] is not None else float("nan")
         lines.append("  pos %d: tok %d -> ref %d / arc %d%s  max|dlogit| %.4g (%.3g rel)  %.2f ms, %d enqueues"
                      % (s["pos"], s["tok"], s["ref_tok"], s["got_tok"],
-                        "" if s["match"] else "  MISMATCH", s["max_abs_diff"], s["max_rel_diff"],
+                        "" if s["match"] else "  MISMATCH", mad, rel,
                         s["ms"], s["enqueues"]))
     lines.append("  verdict: %s; %.2f ms/step, %.1f enqueues/step" % (
         "token-exact" if report["ok"] else "DIVERGED", report["ms_per_step"],

@@ -54,6 +54,35 @@ def test_wrong_key_is_401():
     assert code == 401
 
 
+def test_a_wrong_key_is_401_before_the_body_is_read():
+    """The key used to be checked after `readexactly(n)`: an unauthenticated caller could make the
+    router read and hold a body of up to 16 MiB. This reader carries no body at all, so a 401
+    proves the body was never read (FakeReader.readexactly asserts it has the bytes)."""
+    head = (b"POST /v1/chat/completions HTTP/1.1\r\nHost: x\r\nAuthorization: Bearer wrong\r\n"
+            b"Content-Length: 32\r\n\r\n")
+    code, obj = run_handle(make_router(), FakeReader(head=head))
+    assert code == 401 and obj["error"]["type"] == "authentication_error"
+
+
+def test_an_ipv6_backend_reaches_the_right_host_and_port(monkeypatch):
+    """The backend URL was split on \"//\" and then on \":\": an IPv6 host ([::1]:8093) became host
+    \"[\", and no default port was applied for https."""
+    seen = {}
+
+    async def fake_open(host, port, ssl=None):
+        seen.update(host=host, port=port, secure=ssl is not None)
+        raise ConnectionError("stop the test here")
+
+    monkeypatch.setattr(route.asyncio, "open_connection", fake_open)
+    router = route.Router({"b1": ("http://[::1]:8093", ["m1"])}, api_key=None, log=lambda m: None)
+    head = b"POST /v1/chat/completions HTTP/1.1\r\nHost: x\r\nContent-Length: 0\r\n\r\n"
+    try:
+        run_handle(router, FakeReader(head=head))
+    except ConnectionError:
+        pass
+    assert seen == {"host": "::1", "port": 8093, "secure": False}
+
+
 def test_missing_key_is_401_when_a_key_is_set():
     head = b"GET /v1/models HTTP/1.1\r\nHost: x\r\n\r\n"
     code, _ = run_handle(make_router(), FakeReader(head=head))

@@ -150,6 +150,32 @@ def test_more_rows_than_allocated_is_never_reused(lib):
     assert lib.kc_batch_reuse_ok(ctypes.byref(m), 8) == 0
 
 
+def test_release_owned_leaves_another_models_arena_alone(lib):
+    """Engine.close()/__del__ used to drop the global arena whoever owned it, so one Engine's
+    teardown could free B (and its SNAP) out from under another live Engine that was batching."""
+    if not hasattr(lib, "kc_batch_release_owned"):
+        pytest.skip("this CPU library predates the owner-checked release")
+    lib.kc_batch_release_owned.argtypes = [ctypes.POINTER(cpu.Model)]
+    lib.kc_batch_release_owned.restype = ctypes.c_int
+    a, keep_a = _model(2)
+    b, keep_b = _model(3)
+    assert lib.kc_batch_prepare(ctypes.byref(a), 5) == 1
+    assert lib.kc_batch_release_owned(ctypes.byref(b)) == 0
+    assert lib.kc_batch_reuse_ok(ctypes.byref(a), 5) == 1, "b's close must not free a's arena"
+    assert lib.kc_batch_release_owned(ctypes.byref(a)) == 0
+    assert lib.kc_batch_reuse_ok(ctypes.byref(a), 5) == 0, "a's own close does free it"
+
+
+def test_a_wide_head_or_gate_input_is_accepted(lib):
+    """The pair-table row stride was sized from max(D, NFF)/2, but attn_b (NH*HD) and gdn_b
+    (NV*HK) can both be wider, and pair_tables() then filled past the row. Here NH*HD (128) is
+    twice D and NFF, the geometry that used to overflow; the arena must still prepare."""
+    m, keep = _model(3, d=64, nff=64, nh=16, nhkv=2)
+    assert m.NH * (m.D // 8) > max(m.D, m.NFF)
+    assert lib.kc_batch_prepare(ctypes.byref(m), 5) == 1
+    assert lib.kc_batch_reuse_ok(ctypes.byref(m), 5) == 1
+
+
 def test_release_frees_the_arena_and_the_next_prepare_rebuilds_it(lib):
     """Engine teardown calls kc_batch_release; the arena must come back for whoever batches next."""
     a, keep_a = _model(2)

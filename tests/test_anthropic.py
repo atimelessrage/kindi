@@ -191,6 +191,33 @@ def test_a_streamed_tool_call_is_not_leaked_as_text():
     assert out[-2][1]["delta"]["stop_reason"] == "tool_use"
 
 
+def test_text_after_a_closed_call_is_still_sent():
+    """A reply that writes prose after its call used to lose that prose: once `in_call` was set
+    nothing but the call left the stream. Text after `</tool_call>` is ordinary text again."""
+    call = {"id": "toolu_2", "function": {"name": "read_file", "arguments": "{\"path\": \"a\"}"}}
+    chunks = [("text", "looking at "),
+              ("text", '<tool_call>{"name": "read_file", "arguments": {"path": "a"}}</tool_call>'),
+              ("text", " and that is all"),
+              ("done", {"content": "", "tool_calls": [call], "finish": "tool_calls", "usage": {}})]
+    out = events("".join(anthropic.stream(chunks, "m", "msg_7", has_tools=True)))
+    text = "".join(p["delta"]["text"] for n, p in out if n == "content_block_delta"
+                   and p["delta"]["type"] == "text_delta")
+    assert text == "looking at  and that is all"
+    assert "<tool_call>" not in text
+    assert out[-2][1]["delta"]["stop_reason"] == "tool_use"
+
+
+def test_without_tools_the_markup_is_sent_as_plain_text():
+    """No tools in the request means there is no call to run, so the model's own words go out
+    verbatim instead of being held back for a parse that can never produce a call."""
+    chunks = [("text", 'a <tool_call>{"name": "x"}</tool_call> b'),
+              ("done", {"content": "", "tool_calls": [], "finish": "stop", "usage": {}})]
+    out = events("".join(anthropic.stream(chunks, "m", "msg_8", has_tools=False)))
+    text = "".join(p["delta"]["text"] for n, p in out if n == "content_block_delta"
+                   and p["delta"]["type"] == "text_delta")
+    assert text == 'a <tool_call>{"name": "x"}</tool_call> b'
+
+
 def test_text_held_before_an_incomplete_call_is_flushed_not_dropped():
     chunks = [("text", "answer <tool_call>{half"), ("done", {"content": "", "tool_calls": [],
                                                              "finish": "length", "usage": {}})]

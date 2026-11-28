@@ -338,6 +338,9 @@ def _lib():
         if hasattr(lib, "kc_batch_release"):
             lib.kc_batch_release.argtypes = []
             lib.kc_batch_release.restype = ctypes.c_int
+        if hasattr(lib, "kc_batch_release_owned"):
+            lib.kc_batch_release_owned.argtypes = [ctypes.POINTER(Model)]
+            lib.kc_batch_release_owned.restype = ctypes.c_int
         if hasattr(lib, "kc_batch_reuse_ok"):      # the arena contract, for tests without a pack
             lib.kc_batch_reuse_ok.argtypes = [ctypes.POINTER(Model), ctypes.c_int]
             lib.kc_batch_reuse_ok.restype = ctypes.c_int
@@ -868,10 +871,13 @@ class Engine(object):
     def close(self):
         """Free the process-wide batch arena (the ~157 MB SNAP on the 27B); idempotent.
 
-        The arena is shared by every Engine in the process, but freeing it is safe: the next
-        step_batch re-prepares it for whichever model calls it.
+        The arena is shared by every Engine in the process, so the owner-checked release is used
+        where it exists: a close() on one Engine must not free the arena another live Engine is
+        batching with. The next step_batch re-prepares it for whichever model calls it.
         """
-        if hasattr(self.lib, "kc_batch_release"):
+        if hasattr(self.lib, "kc_batch_release_owned"):
+            self.lib.kc_batch_release_owned(ctypes.byref(self.m))
+        elif hasattr(self.lib, "kc_batch_release"):
             self.lib.kc_batch_release()
 
     def __del__(self):

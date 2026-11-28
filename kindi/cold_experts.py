@@ -370,6 +370,12 @@ class ColdExpertReader(object):
     def _read_unbuffered_windows(self, start, size):
         from ctypes import wintypes
 
+        # A no-buffering read must not cross EOF: the aligned end of the last range runs past the
+        # file, and ReadFile then fails with ERROR_INVALID_PARAMETER instead of a short read (the
+        # posix path just returns fewer bytes). Clamp to what the file has.
+        size = min(int(size), max(0, os.path.getsize(self.path) - int(start)))
+        if size <= 0:
+            return b""
         buf = mmap.mmap(-1, size)
         addr = ctypes.addressof(ctypes.c_char.from_buffer(buf))
         try:
