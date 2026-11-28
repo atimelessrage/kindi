@@ -1,0 +1,357 @@
+# SPDX-License-Identifier: AGPL-3.0-only
+"""MTP same-rows replay with a re-scorable artifact (the 2026-11-27 lesson).
+
+The 11-27 throwaway harness scored drafts live and kept only totals, so when the
+stored draft lists later failed to reproduce the headline number there was no way
+to re-derive anything. This script records everything one artifact per run:
+
+- ``record``  (needs the CPU engine, the -mtp pack and the -mtp GGUF): greedy
+  decode each prompt with ``mtp_cpu.score_drafts`` wrapped in a recording drafter,
+  so the stored rows ARE the scored rows by construction. Stores per round the
+  base position, the residual row, the head's row-output vector and the k=4 draft
+  list, plus ids, model tokens and the run meta. Nothing is substituted, so the
+  trajectory is plain greedy decode.
+- ``replay``  (needs the Arc, the 27B pack and the sidecar): re-runs every stored
+  row through ``intel_mtp.Head`` / ``I8Head`` and checks draft identity plus the
+  row-vector band. Appends the Arc drafts and the identity count to the artifact.
+- ``rescore`` (needs nothing but numpy): scores the stored k=4 draft lists at
+  k=1, k=2 and k=4 under the exact ``score_drafts`` rule and prints offered /
+  matched / depth / E[1+a] / verify-cost-model speedup. k=1 and k=2 are prefixes
+  of the stored lists (``Head.draft`` extends sequentially and deterministically),
+  so no re-run is needed for smaller k.
+
+Artifact layout (one .npz): ``meta_json`` plus, per prompt i, ``ids_i``,
+``tokens_i``, ``base0_i`` (first drafted position), ``resid_i`` (R x D float32),
+``rowvec_i`` (R x D float32) and ``drafts_i`` (R x K int64); ``replay`` adds
+``arc_drafts_i`` and records the identity count in the meta.
+"""
+
+import argparse
+import json
+import os
+import sys
+
+import numpy as np
+
+sys.path.insert(0, os.path.dirname(os.path.dirname(os.path.abspath(__file__))))
+
+F32 = np.float32
+K_STORED = 4
+VERSION = 1
+
+
+# ------------------------------------------------------------------ artifact io
+def _prompt_keys(z, i):
+    return ("ids_%d" % i, "tokens_%d" % i, "base0_%d" % i, "rowpos_%d" % i,
+            "resid_%d" % i, "rowvec_%d" % i, "drafts_%d" % i)
+
+
+def save_artifact(path, prompts, meta):
+    """prompts: list of dicts with ids/tokens/base0/resid/rowvec/drafts (+arc_drafts)."""
+    out = {"meta_json": np.array(json.dumps(meta))}
+    for i, p in enumerate(prompts):
+        ik, tk, bk, qk, rk, vk, dk = _prompt_keys(None, i)
+        out[ik] = np.asarray(p["ids"], dtype=np.int64)
+        out[tk] = np.asarray(p["tokens"], dtype=np.int64)
+        out[bk] = np.array(int(p["base0"]), dtype=np.int64)
+        out[qk] = np.ascontiguousarray(p["rowpos"], dtype=np.int64)
+        out[rk] = np.ascontiguousarray(p["resid"], dtype=F32)
+        out[vk] = np.ascontiguousarray(p["rowvec"], dtype=F32)
+        out[dk] = np.ascontiguousarray(p["drafts"], dtype=np.int64)
+        if "arc_drafts" in p:
+            out["arc_drafts_%d" % i] = np.ascontiguousarray(p["arc_drafts"], dtype=np.int64)
+    np.savez(path, **out)
+    return path
+
+
+def load_artifact(path):
+    """Read and structurally validate the artifact; raises ValueError on any defect."""
+    with np.load(str(path)) as z:
+        names = set(z.files)
+        if "meta_json" not in names:
+            raise ValueError("not a same-rows artifact (no meta_json): %s" % path)
+        meta = json.loads(str(z["meta_json"]))
+        prompts = []
+        i = 0
+        while "ids_%d" % i in names:
+            ik, tk, bk, qk, rk, vk, dk = _prompt_keys(None, i)
+            for k in (ik, tk, bk, qk, rk, vk, dk):
+                if k not in names:
+                    raise ValueError("prompt %d is missing %s" % (i, k))
+            ids = [int(t) for t in z[ik]]
+            toks = [int(t) for t in z[tk]]
+            base0 = int(z[bk])
+            rowpos = [int(p) for p in z[qk]]
+            resid = np.array(z[rk], dtype=np.float64)
+            rowvec = np.array(z[vk], dtype=np.float64)
+            drafts = [[int(t) for t in row] for row in z[dk]]
+            if rowpos != [len(ids) - 1 + r for r in range(len(toks) - 1)]:
+                raise ValueError("prompt %d: row positions %s are not consecutive from len(ids)-1"
+                                 % (i, rowpos))
+            n_rounds = len(toks) - 1
+            if n_rounds < 1:
+                raise ValueError("prompt %d has %d tokens, need at least 2" % (i, len(toks)))
+            if not (len(drafts) == resid.shape[0] == rowvec.shape[0] == n_rounds):
+                raise ValueError("prompt %d: %d rounds but %d draft rows / resid %s / rowvec %s" % (
+                    i, n_rounds, len(drafts), resid.shape, rowvec.shape))
+            if resid.shape[1] == 0 or resid.shape[1] != rowvec.shape[1]:
+                raise ValueError("prompt %d: residual dim %s vs rowvec dim %s" % (
+                    i, resid.shape, rowvec.shape))
+            if any(len(d) != meta.get("k_stored", K_STORED) for d in drafts):
+                raise ValueError("prompt %d: draft rows are not all k=%s" % (i, meta.get("k_stored")))
+            if base0 != len(ids) + 1:
+                raise ValueError("prompt %d: base0 %d != len(ids)+1 (%d)" % (i, base0, len(ids) + 1))
+            p = {"ids": ids, "tokens": toks, "base0": base0, "rowpos": rowpos,
+                 "resid": resid, "rowvec": rowvec, "drafts": drafts}
+            if "arc_drafts_%d" % i in names:
+                p["arc_drafts"] = [[int(t) for t in row] for row in z["arc_drafts_%d" % i]]
+            prompts.append(p)
+            i += 1
+    if not prompts:
+        raise ValueError("artifact holds no prompts: %s" % path)
+    return meta, prompts
+
+
+# ------------------------------------------------------------------ rescore
+def rescore_prompt(ids, toks, drafts, k):
+    """The score_drafts rule at width k over stored draft lists.
+
+    Round r drafts from base = len(ids)+1+r; a draft past the last decoded token
+    is not offered. extra is the leading run of in-range matches (what a verify
+    pass would keep); E[1+a] = 1 + extra/rounds; the model reports E/(k+1).
+    """
+    n_rounds = len(toks) - 1
+    at = {len(ids) + i: t for i, t in enumerate(toks)}
+    off = mat = extra = 0
+    depth = [0] * k
+    for r in range(n_rounds):
+        base = len(ids) + 1 + r
+        dl = [int(x) for x in drafts[r][:k]]
+        for j, cand in enumerate(dl):
+            p = base + j
+            if p not in at:
+                continue
+            off += 1
+            if at[p] == cand:
+                mat += 1
+                depth[j] += 1
+        for j, cand in enumerate(dl):
+            p = base + j
+            if p not in at or at[p] != cand:
+                break
+            extra += 1
+    epa = 1.0 + extra / n_rounds
+    return {"rounds": n_rounds, "offered": off, "matched": mat,
+            "rate": (mat / off) if off else 0.0, "depth": depth, "extra": extra,
+            "E[1+a]": round(epa, 4), "model_speedup": round(epa / (k + 1), 3)}
+
+
+def rescore(meta, prompts, k):
+    """Sum rescore_prompt over prompts (depths add, E pools extra/rounds)."""
+    tot = {"rounds": 0, "offered": 0, "matched": 0, "extra": 0, "depth": [0] * k}
+    for p in prompts:
+        s = rescore_prompt(p["ids"], p["tokens"], p["drafts"], k)
+        for key in ("rounds", "offered", "matched", "extra"):
+            tot[key] += s[key]
+        for j in range(k):
+            tot["depth"][j] += s["depth"][j]
+    epa = 1.0 + tot["extra"] / tot["rounds"]
+    tot["rate"] = round(tot["matched"] / tot["offered"], 4) if tot["offered"] else 0.0
+    tot["E[1+a]"] = round(epa, 4)
+    tot["model_speedup"] = round(epa / (k + 1), 3)
+    tot["k"] = k
+    return tot
+
+
+# ------------------------------------------------------------------ record
+class _Recorder(object):
+    """A drafter wrapper that stores (residual row, first-row vector, drafts) per round.
+
+    The row vector is spied out of ``head.row`` during the draft loop itself: calling
+    ``row`` again afterwards would advance the K/V ring to different positions and
+    return a different vector, so a recompute is not the recorded row.
+    """
+
+    def __init__(self, head):
+        self.head, self.rounds, self.calls = head, [], []
+        orig = head.row
+
+        def spy(emb, hin, pos):
+            tok, out = orig(emb, hin, pos)
+            self.calls.append((int(pos), np.array(out, dtype=F32).copy()))
+            return tok, out
+        head.row = spy
+        self._orig = orig
+
+    def reset(self):
+        self.rounds, self.calls = [], []
+        self.head.reset()
+
+    def unspy(self):
+        self.head.row = self._orig
+
+    def draft(self, prefix, hin, k=None):
+        before = len(self.calls)
+        drafts = self.head.draft(prefix, hin, k)
+        new = self.calls[before:]
+        if not new:
+            raise ValueError("head.draft made no row calls")
+        pos0, vec0 = new[0]
+        self.rounds.append({"hidden": np.array(hin, dtype=F32).copy(),
+                            "pos": pos0, "rowvec": vec0,
+                            "drafts": [int(t) for t in drafts]})
+        return drafts
+
+
+def record(pack, gguf, prompt_texts, n_tokens, k=K_STORED, log=print):
+    """Greedy-decode each prompt on the CPU engine, recording every scored row."""
+    from kindi import cpu as _cpu
+    from kindi import mtp_cpu
+    eng = _cpu.Engine(pack, ctx=max(1024, max(len(t) for t in prompt_texts) + n_tokens + 8))
+    head = mtp_cpu.Head(gguf, _CpuHeadEng(eng), k=k)
+    prompts, meta_prompts = [], []
+    for text in prompt_texts:
+        ids = [int(t) for t in eng.tokenize(text)]
+        rec = _Recorder(head)
+        try:
+            toks, _stats = mtp_cpu.score_drafts(eng, ids, n_tokens, rec, k=k)
+        finally:
+            rec.unspy()
+        toks = [int(t) for t in toks]
+        if len(rec.rounds) != len(toks) - 1:
+            raise ValueError("recorded %d rows for %d tokens" % (len(rec.rounds), len(toks)))
+        want_pos = [len(ids) - 1 + r for r in range(len(toks) - 1)]
+        got_pos = [r["pos"] for r in rec.rounds]
+        if got_pos != want_pos:
+            raise ValueError("row positions %s != expected %s" % (got_pos, want_pos))
+        prompts.append({"ids": ids, "tokens": toks, "base0": len(ids) + 1,
+                        "resid": np.array([r["hidden"] for r in rec.rounds], dtype=F32),
+                        "rowpos": np.array(got_pos, dtype=np.int64),
+                        "rowvec": np.array([r["rowvec"] for r in rec.rounds], dtype=F32),
+                        "drafts": [r["drafts"] for r in rec.rounds]})
+        meta_prompts.append(text)
+        (log or (lambda *a: None))("recorded %d rounds for %r" % (len(rec.rounds), text[:48]))
+    meta = {"tool": "mtp_same_rows", "version": VERSION, "k_stored": int(k),
+            "tokens": int(n_tokens), "pack": str(pack), "gguf": os.path.basename(str(gguf)),
+            "order": head.order, "hidden": head.hidden, "emb_mode": head.emb_mode,
+            "prompts": meta_prompts}
+    return meta, prompts
+
+
+class _CpuHeadEng(object):
+    """mtp_cpu.Head only needs the output projection plus pack/HB/signs at init."""
+
+    def __init__(self, eng):
+        self._eng = eng
+        self.head_name = eng.head_name
+        self.ylog_n, self.head_off = eng.ylog_n, eng.head_off
+
+    def gemv_rows(self, name, rows, x):
+        return self._eng.gemv_rows(name, rows, x)
+
+
+# ------------------------------------------------------------------ replay
+def replay(artifact_path, pack, sidecar, out_path=None, rtol=1e-5, atol=1e-4, log=print):
+    """Re-run every stored row on the Arc head; append arc drafts + identity count.
+
+    Draft identity is the gate (exact token lists); the first-row vectors are checked
+    against the recorded ones within (rtol, atol) as the elementwise band. A vector
+    breach fails the replay even when the tokens agree - it means the rows differ.
+    """
+    from kindi import intel_mtp, intel_step
+    meta, prompts = load_artifact(artifact_path)
+    run = intel_step.Runner(pack, log=log)
+    try:
+        eng = run._mtp_eng()
+        head = intel_mtp.Head(sidecar, eng, run._mtp_embed, run.signs[run.D], run.HB,
+                              k=int(meta.get("k_stored", K_STORED)))
+        identical = total = 0
+        worst = 0.0
+        for p in prompts:
+            arc = []
+            for r in range(len(p["drafts"])):
+                prefix = p["ids"] + p["tokens"][:r + 1]
+                seen = []
+                orig = head.row
+
+                def spy(emb, hin, pos, _o=orig, _s=seen):
+                    tok, out = _o(emb, hin, pos)
+                    _s.append(np.array(out, dtype=np.float64).copy())
+                    return tok, out
+                head.row = spy
+                try:
+                    got = head.draft(prefix, p["resid"][r], k=len(p["drafts"][r]))
+                finally:
+                    head.row = orig
+                if not seen:
+                    raise ValueError("Arc head made no row calls at round %d" % r)
+                gap = float(np.abs(seen[0] - p["rowvec"][r]).max())
+                worst = max(worst, gap)
+                tol = atol + rtol * float(np.abs(p["rowvec"][r]).max())
+                if gap > tol:
+                    raise ValueError("round %d rowvec gap %.3e exceeds %.3e" % (r, gap, tol))
+                arc.append([int(t) for t in got])
+                total += 1
+                if got == p["drafts"][r]:
+                    identical += 1
+            p["arc_drafts"] = arc
+        meta["identity"] = "%d/%d" % (identical, total)
+        meta["rowvec_gap"] = worst
+        (log or (lambda *a: None))("replay identity: %s, rowvec gap %.3e"
+                                   % (meta["identity"], worst))
+    finally:
+        run.finish()
+    save_artifact(out_path or artifact_path, prompts, meta)
+    return meta["identity"]
+
+
+# ------------------------------------------------------------------ main
+PROMPTS = ["In one sentence: what is a ternary weight?",
+           "2 + 2 = ? Answer with the number only.",
+           "List the first five prime numbers."]
+
+
+def main(argv=None):
+    ap = argparse.ArgumentParser(description=__doc__)
+    sub = ap.add_subparsers(dest="cmd", required=True)
+    r = sub.add_parser("record", help="CPU greedy decode + row recording (needs packs)")
+    r.add_argument("--pack", required=True)
+    r.add_argument("--gguf", required=True)
+    r.add_argument("--tokens", type=int, default=16)
+    r.add_argument("--out", required=True)
+    r.add_argument("--prompt", action="append", default=[],
+                   help="repeatable; defaults to the three 11-27 prompts")
+    p = sub.add_parser("replay", help="Arc replay of a recorded artifact (needs the device)")
+    p.add_argument("--artifact", required=True)
+    p.add_argument("--pack", required=True)
+    p.add_argument("--sidecar", required=True)
+    p.add_argument("--out", default=None)
+    p.add_argument("--rtol", type=float, default=1e-5)
+    p.add_argument("--atol", type=float, default=1e-4)
+    s = sub.add_parser("rescore", help="offline k=1/k=2/k=4 scoring (needs nothing but numpy)")
+    s.add_argument("--artifact", required=True)
+    s.add_argument("--k", type=int, default=None, help="one of 1, 2, 4 (default: all)")
+    args = ap.parse_args(argv)
+    if args.cmd == "record":
+        prompts = args.prompt or PROMPTS
+        meta, ps = record(args.pack, args.gguf, prompts, args.tokens)
+        save_artifact(args.out, ps, meta)
+        print("wrote %s (%d prompts)" % (args.out, len(ps)))
+    elif args.cmd == "replay":
+        print("identity: %s" % replay(args.artifact, args.pack, args.sidecar, args.out,
+                                       rtol=args.rtol, atol=args.atol))
+    elif args.cmd == "rescore":
+        meta, ps = load_artifact(args.artifact)
+        print("artifact: %s (identity %s)" % (args.artifact, meta.get("identity", "not replayed")))
+        for k in ([args.k] if args.k else [1, 2, 4]):
+            if k > int(meta.get("k_stored", K_STORED)):
+                raise SystemExit("artifact stores k=%s drafts; k=%d needs a re-record"
+                                 % (meta.get("k_stored"), k))
+            t = rescore(meta, ps, k)
+            print("k=%d: %d/%d (%.1f%%) depth=%s E[1+a]=%.4f model=%.3fx" % (
+                k, t["matched"], t["offered"], 100.0 * t["rate"], t["depth"],
+                t["E[1+a]"], t["model_speedup"]))
+
+
+if __name__ == "__main__":
+    main()
