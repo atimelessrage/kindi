@@ -80,3 +80,41 @@ Checks for this batch: `tests/test_gguf_bounds.py`, `test_cpu_build.py`, `test_c
 `test_sessions.py` (with the new case) and `test_tandem.py` -> 120 passed; ruff on the four touched
 files adds no finding; the quality gate is re-run below. Nothing here needs a device, and nothing
 was measured on one.
+
+## Third pass: `MiniMax-M3.1-Flash_ReviewAudit_202611281915.txt` (2026-11-28)
+
+Reviewed read-only at `7f7aa36` in the main worktree; fixed here on `merge/upstream-0.8.0`. Device
+work stayed off: every item below is host code, host-observable behaviour or docs, and nothing was
+measured on the Arc.
+
+| row | finding | outcome |
+|---|---|---|
+| B1 | `mtp_same_rows.replay()` called `intel_step.Runner`, which does not exist | **already fixed before this report**: the line is `run = intel_step.ArcStep(pack, device_name="Arc")` and `ArcStep` accepts no `log=`. |
+| B2 | `_CpuHeadEng` carried no `pack`/`HB`, so the head failed at init or folded with `hb=1024` instead of the pack's `hadamard_block` | **fixed**: `self.pack, self.HB = eng.pack, eng.HB` with the reason in a comment. The wrong-fold path was silent, which is why it is worth the two lines. |
+| B3 | `docs/MTP.md` and `docs/BONSAI-2-SUPPORT.md` asserted 13/162 (8.0%) and 45/45 as fact while the artifact's integrity note says its stored drafts re-score 69/162 and cannot re-derive 45/45 | **fixed**: both docs now carry the caveat and name the tool that can re-run it (`tools/mtp_same_rows.py record|replay|rescore`). The numbers stay, labelled as that run's report. |
+| S1 | `I8Head._gemv` widened the whole int8 matrix to float32 per call (~356 MB transient) | **fixed**: 4096-row chunks, so the transient is one slab and the resident int8 codes are unchanged. |
+| S2 | `mtp_draft()` rebuilt the head from the sidecar every call (~700 MB I/O + full dequant) | **fixed**: one head per draft length kept on the instance (`_mtp_heads`), safe because the sidecar is immutable. |
+| S3 | `check_sidecar` read the sidecar three times (hash last) | **fixed**: the sha256 runs first, and `check_sidecar(path, z)` takes the caller's open `np.load`, so `Head.__init__`/`from_sidecar` parse and hash once. |
+| S4 | no `HD % 8` guard beside the `HD > 256` check, so half8 read wrong K/V lanes for a non-multiple-of-8 head dim | **fixed**: such a pack is refused at init with the reason (the fp16 macro is a compile-time property of the device, so the guard cannot be conditional on it host-side). |
+| S5 | the NaN logit guard raised `ValueError`, which every generating route maps to 400 invalid_request_error | **fixed**: `kindi.sampling.EngineFault` (deliberately not a `ValueError`) from both guards; the routes' existing generic handler turns it into 500 `server_error` and calls `_after_engine_error`. 3 tests updated, plus one pinning that the fault is not a request error. |
+| S6 | `from_upstream`'s base-checkpoint guard could never pass on the real Arc path (`_mtp_eng` stub had no `man`) | **fixed**: `_Eng.man = step.manifest`. |
+| S7 | `REGISTRY.json` left `docs/MTP.md`, `docs/BONSAI-2-SUPPORT.md` and `docs/INTEL-ARC-KERNELS.md` outside the claims gate | **fixed**: all three registered (nine docs now). Their 15 device-run page citations are recorded as `unclaimed` debt with a reason instead of being given claims this CPU-only pass cannot re-derive; `test_claims` pins the count so a new one has to be argued for. |
+| N1 | `load_upstream_head` docstring promised `out_w`/`dims` it does not return | **fixed** |
+| N2 | duplicated `meta = head["meta"]` | **fixed** |
+| N3 | the 15-attribute init duplicated between `Head` and `I8Head` | **open**: a pure refactor of two classes whose behaviour is only observable through a device path; no test here could tell the two versions apart, so it is left for a change that has one. |
+| N4 | `IndexError` on an empty `.sha256` | **already guarded before this report**: `if not fields: raise ValueError(...)`. |
+| N5 | `np.savez(out_path)` then `open(out_path)` while savez appends `.npz` | **fixed**: the path gains `.npz` once, so the hash is taken over the file that was written. |
+| N6 | `I8GEMV_SRC`'s `part[256]` assumes local size 256 without enforcing it | **fixed**: the kernel returns unless `get_local_size(0) == 256`, with the reason. |
+| N7 | `GetCurrentProcess`/`GetProcessAffinityMask` had no `restype`/`argtypes` | **fixed**: `c_void_p` return and both pointer arguments declared. |
+| N8 | an empty Windows affinity mask read as "1 core" | **fixed**: `if aff and ...`, so `[]` falls through to the topology count as the Linux branch does. |
+| N9 | CWD-relative `sys.path.insert(0, "tools")` in `tests/test_mtp_same_rows.py` | **fixed**: resolved from the test file's own directory. |
+| N10 | three inconsistent claim counts (38 gates/270 numbers, 49/416, 66 files) | **fixed** from the checker's own output: 66 gates, 720 numbers, 9 docs, 15 citations as debt, in `AGENTS.md` and `docs/claims/README.md`. |
+
+Checks for this batch: `git diff --check`; `compileall` on `kindi`/`tools`/`tests`;
+`tests/test_sampling.py test_intel_mtp.py test_mtp_same_rows.py test_cpu_threads.py test_claims.py
+test_agents_handoff.py` -> 75 passed, 1 skipped after the claim-count pin was updated;
+`python tools/check_claims.py` -> `OK 66 gates, 720 numbers ... 9 docs ... 15 debt`;
+`python tools/check_python_quality.py` -> ruff 189 (= baseline), mypy 53 (=), pyright 822 (-7),
+pylint 245 (=). Nothing was run on a device, and no speed was measured: the `_gemv` chunking changes
+allocation, not arithmetic, and its numbers are unchanged by construction (same products, same order
+per row).

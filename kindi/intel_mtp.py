@@ -107,6 +107,8 @@ def extract_blk64(gguf_path, out_path, log=print):
         out["out_norm_w"] = out_w
     out["dims_json"] = np.array(json.dumps(dims))
     out["meta_json"] = np.array(json.dumps({"source": os.path.basename(gguf_path), "block": int(block)}))
+    if not str(out_path).endswith(".npz"):
+        out_path = str(out_path) + ".npz"       # savez appends .npz itself; hash the file it wrote
     np.savez(out_path, **out)
     with open(out_path, "rb") as f:
         digest = hashlib.sha256(f.read()).hexdigest()
@@ -116,36 +118,14 @@ def extract_blk64(gguf_path, out_path, log=print):
     return out_path
 
 
-def check_sidecar(path):
-    """Refuse a sidecar that is not an ``extract_blk64`` file: wrong array set, dtype,
-    shape, or a sha256 mismatch against its ``.sha256`` file when one exists.
+def check_sidecar(path, z=None):
+    """Refuse a sidecar that is not an ``extract_blk64`` file.
 
-    A corrupt download or partial write used to surface as cryptic dequant failures;
-    the structural check always runs, the hash check runs when the sidecar was written
-    by the extractor above (older sidecars predate the hash file).
+    The sha256 check runs first (when a ``.sha256`` file exists), so a truncated or foreign
+    file is refused before its arrays are parsed; the structural check follows: array set,
+    dtype, shape and the dims keys. ``z`` lets a caller hand in the open ``np.load`` it is
+    about to read, so a head build parses the sidecar once instead of twice.
     """
-    want_q4 = {"q4_" + key for key, _sfx in mtp_cpu.MATS}
-    want_n = {"n_" + key for key, _sfx in mtp_cpu.NORMS}
-    want = want_q4 | want_n | {"out_norm_w", "dims_json", "meta_json"}
-    with np.load(str(path)) as z:
-        names = set(z.files)
-        if names != want:
-            raise ValueError("kindi: %s holds %d arrays, expected the %d sidecar arrays"
-                             % (path, len(names), len(want)))
-        for key in want_q4 | want_n | {"out_norm_w"}:
-            a = z[key]
-            want_dtype = np.uint8 if key in want_q4 else F32
-            if a.dtype != want_dtype:
-                raise ValueError("kindi: %s array %s has dtype %s" % (path, key, a.dtype))
-            if a.ndim != (3 if key in want_q4 else 1) or a.size == 0:
-                raise ValueError("kindi: %s array %s has shape %s" % (path, key, a.shape))
-        for key in want_q4:
-            if z[key].shape[1] == 0 or z[key].shape[2] != 18:
-                raise ValueError("kindi: %s array %s is not Q4_0 blocks" % (path, key))
-        dims = json.loads(str(z["dims_json"]))
-        for k in ("D", "NFF", "NH", "NHKV", "HD", "RD", "base", "block"):
-            if k not in dims:
-                raise ValueError("kindi: %s dims have no %s" % (path, k))
     side = str(path) + ".sha256"
     if os.path.exists(side):
         with open(side, encoding="ascii") as f:
@@ -157,7 +137,36 @@ def check_sidecar(path):
             actual = hashlib.sha256(f.read()).hexdigest()
         if recorded != actual:
             raise ValueError("kindi: %s fails its sha256 check" % path)
+    if z is not None:
+        _check_sidecar_arrays(path, z)
+    else:
+        with np.load(str(path)) as zf:
+            _check_sidecar_arrays(path, zf)
 
+
+def _check_sidecar_arrays(path, z):
+    """The structural half of :func:`check_sidecar`, over an open npz."""
+    want_q4 = {"q4_" + key for key, _sfx in mtp_cpu.MATS}
+    want_n = {"n_" + key for key, _sfx in mtp_cpu.NORMS}
+    want = want_q4 | want_n | {"out_norm_w", "dims_json", "meta_json"}
+    names = set(z.files)
+    if names != want:
+        raise ValueError("kindi: %s holds %d arrays, expected the %d sidecar arrays"
+                         % (path, len(names), len(want)))
+    for key in want_q4 | want_n | {"out_norm_w"}:
+        a = z[key]
+        want_dtype = np.uint8 if key in want_q4 else F32
+        if a.dtype != want_dtype:
+            raise ValueError("kindi: %s array %s has dtype %s" % (path, key, a.dtype))
+        if a.ndim != (3 if key in want_q4 else 1) or a.size == 0:
+            raise ValueError("kindi: %s array %s has shape %s" % (path, key, a.shape))
+    for key in want_q4:
+        if z[key].shape[1] == 0 or z[key].shape[2] != 18:
+            raise ValueError("kindi: %s array %s is not Q4_0 blocks" % (path, key))
+    dims = json.loads(str(z["dims_json"]))
+    for k in ("D", "NFF", "NH", "NHKV", "HD", "RD", "base", "block"):
+        if k not in dims:
+            raise ValueError("kindi: %s dims have no %s" % (path, k))
 
 class Head(mtp_cpu.Head):
     """The blk.64 head forward, sharing ``mtp_cpu.Head``'s row math.
@@ -173,8 +182,8 @@ class Head(mtp_cpu.Head):
 
     def __init__(self, sidecar, eng, embed, signs, hb, k=4, window=64, log=print):
         self.path = str(sidecar)
-        check_sidecar(sidecar)
         with np.load(str(sidecar)) as z:
+            check_sidecar(sidecar, z)      # the file is hashed and then read through this handle
             dims = json.loads(str(z["dims_json"]))
             raw = {key: np.array(z["q4_" + key]) for key, _sfx in mtp_cpu.MATS}
             norms = {key: np.array(z["n_" + key], dtype=F32) for key, _sfx in mtp_cpu.NORMS}
@@ -236,6 +245,9 @@ __kernel void i8gemv(__global const char *W, __global const float *sc,
      the scale applied once at the end is the m_gemv8 math; the strided-then-tree
      summation order is this kernel's own and matches neither numpy nor CUDA. */
   const int r = get_group_id(0);
+  /* part[256] and the 128-strided tree below are only correct at local size 256: above it the
+     tree reads past the array, below it the upper half is never written. The host launches 256. */
+  if(get_local_size(0) != 256) return;
   const int lid = get_local_id(0);
   __local float part[256];
   float acc = 0.f;
@@ -269,7 +281,7 @@ def requant_int8(raw, rows, cols):
 def load_upstream_head(path):
     """Read an upstream-format head file (``<key>.w`` int8 + ``<key>.s`` f32).
 
-    Returns ``{"codes", "scales", "norms", "out_w", "dims", "meta"}`` with shapes and
+    Returns ``{"codes", "scales", "norms", "meta"}`` with shapes and
     dtypes validated; refuses a file whose matrix set, shape or dtype is not the
     upstream layout instead of running a half-loaded head.
     """
@@ -355,8 +367,8 @@ class I8Head(Head):
     @classmethod
     def from_sidecar(cls, sidecar, eng, embed, signs, hb, k=4, window=64, log=print):
         """Build from our Q4_0 sidecar, requantizing once at load."""
-        check_sidecar(sidecar)
         with np.load(str(sidecar)) as z:
+            check_sidecar(sidecar, z)
             dims = json.loads(str(z["dims_json"]))
             norms = {key: np.array(z["n_" + key], dtype=F32) for key, _s in mtp_cpu.NORMS}
             out_w = np.array(z["out_norm_w"], dtype=F32)
@@ -382,7 +394,6 @@ class I8Head(Head):
         man = getattr(eng, "man", None) or {}
         if meta.get("base_sha256") and meta["base_sha256"] != man.get("source_sha256"):
             raise ValueError("the MTP head was made for a different base checkpoint")
-        meta = head["meta"]
         try:
             # upstream names differ (rope_dim/rope_theta); block is 64 because
             # bonsai25_mtp.py only handles the 27B's blk.64 head.
@@ -397,7 +408,16 @@ class I8Head(Head):
                                dims, eng, embed, signs, hb, k=k, window=window, log=log)
 
     def _gemv(self, key, x):
-        return (self.codes[key].astype(F32) @ np.asarray(x, dtype=F32)) * self.scales[key]
+        # The resident state is the int8 codes, but numpy has no int8 matmul: each chunk is
+        # widened to float32 and dropped again, so the transient is one 4096-row slab
+        # instead of the whole matrix (5120 x 17408 is ~356 MB as float32).
+        codes, scales = self.codes[key], self.scales[key]
+        xv = np.asarray(x, dtype=F32)
+        out = np.empty(codes.shape[0], np.float32)
+        for r0 in range(0, codes.shape[0], 4096):
+            r1 = min(codes.shape[0], r0 + 4096)
+            out[r0:r1] = (codes[r0:r1].astype(F32) @ xv) * scales[r0:r1]
+        return out
 
 
 # ------------------------------------------------------------------ mode switch

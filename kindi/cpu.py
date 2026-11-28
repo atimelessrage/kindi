@@ -384,6 +384,11 @@ def _affinity():
     if os.name == "nt":
         try:
             k32 = ctypes.windll.kernel32
+            # GetCurrentProcess returns a 64-bit pseudo-handle and ctypes would default the
+            # return to a 32-bit int: the value survives today, the declaration should say so
+            k32.GetCurrentProcess.restype = ctypes.c_void_p
+            k32.GetProcessAffinityMask.argtypes = (ctypes.c_void_p, ctypes.POINTER(ctypes.c_ulonglong),
+                                                  ctypes.POINTER(ctypes.c_ulonglong))
             mask, system = ctypes.c_ulonglong(), ctypes.c_ulonglong()
             if k32.GetProcessAffinityMask(k32.GetCurrentProcess(),
                                            ctypes.byref(mask), ctypes.byref(system)):
@@ -592,7 +597,7 @@ def _physical_cores():
     if os.name == "nt":
         n = _windows_cores()
         aff = _affinity()
-        if aff is not None and n and len(aff) < (os.cpu_count() or len(aff)):
+        if aff and n and len(aff) < (os.cpu_count() or len(aff)):   # [] means "cannot say", as on Linux
             # restricted affinity: scale the machine physical count down by the restricted
             # share (SMT is assumed uniform); unrestricted masks keep the topology count above
             smt = max(1, (os.cpu_count() or 1) // max(1, n))

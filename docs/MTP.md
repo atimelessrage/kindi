@@ -147,7 +147,13 @@ engine records each round's residual row and `mtp_cpu.Head`'s drafts, and `intel
 replays the same rows (sidecar dequant, device head GEMV). The Arc drafts are bit-identical
 to the CPU head's on all 45 rounds, so the Arc head's number is the CPU head's number:
 **13/162 (8.0%) at k=4**, depth [3, 2, 5, 3], implied k=1 rate 3/45 (6.7%). The two shared
-prompts reproduce the ladder's `eh` 9/108 exactly. Tracked evidence:
+prompts reproduce the ladder's `eh` 9/108 exactly. **Caveat (2026-11-28):** those two numbers are
+that run's own report, not a figure the artifact re-derives -- the page's stored `arc_drafts`
+re-score 69/162 under the same rules, and its prompt 3 lists are future tokens rather than head
+drafts, so 13/162 and the 45/45 identity count cannot be recovered from the tracked file alone.
+The re-run that can is `tools/mtp_same_rows.py record|replay|rescore` (record on the CPU engine,
+replay on the Arc), which now builds both heads; until it has run again, read both numbers as that
+run's report. Tracked evidence:
 [2026-11-27 page](benchmarks/2026-11-27-i7-8086k-arc-a770-mtp-accept/README.md).
 Still no verify loop, so still no speed claim.
 

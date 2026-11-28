@@ -5,12 +5,13 @@ Only the device-free parts run here (artifact round-trip, the scorer, structural
 validation). record needs the CPU engine + GGUF, replay needs the Arc; both are
 untested in this file by construction.
 """
+import os
 import sys
 
 import numpy as np
 import pytest
 
-sys.path.insert(0, "tools")
+sys.path.insert(0, os.path.join(os.path.dirname(os.path.dirname(os.path.abspath(__file__))), "tools"))
 
 from mtp_same_rows import load_artifact, rescore, rescore_prompt, save_artifact  # noqa: E402
 

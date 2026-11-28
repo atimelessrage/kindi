@@ -242,7 +242,10 @@ What is **not** verified and must not be claimed:
   `tools/mtp_arc_extract.py` writes the 15 `blk.64` tensors to `mtp_blk64.npz` (239.0 MB) and
   `intel_mtp.Head` runs the forward on the Arc -- token-identical gate on a real row, drafts
   bit-identical to the CPU head's on 45/45 same-rows rounds, acceptance 13/162 = 8.0% at k=4
-  (page `docs/benchmarks/2026-11-27-i7-8086k-arc-a770-mtp-accept/`). Still no T-token verify loop
+  (page `docs/benchmarks/2026-11-27-i7-8086k-arc-a770-mtp-accept/`). Both numbers are that run's
+  report, not re-derivable from the page: its stored drafts re-score 69/162 and its prompt 3 lists
+  are future tokens, as the page's own integrity note says; the re-run is
+  `tools/mtp_same_rows.py`. Still no T-token verify loop
   (a verify pass costs ~= T single steps on this GEMV path), so the `-mtp` file on the Arc still
   buys no speed and still does not draft.
 - The `mmproj` vision artifacts are unsupported as before (section 4.1): the 2.5 ships the same separate

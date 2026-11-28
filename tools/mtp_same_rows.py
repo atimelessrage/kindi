@@ -324,6 +324,9 @@ class _CpuHeadEng(object):
 
     def __init__(self, eng):
         self._eng = eng
+        # mtp_cpu.Head reads signs_<D>.f32 from engine.pack and folds the output projection with
+        # engine.HB; without them the head either fails at init or folds with the wrong block
+        self.pack, self.HB = eng.pack, eng.HB
         self.head_name = eng.head_name
         self.ylog_n, self.head_off = eng.ylog_n, eng.head_off
 

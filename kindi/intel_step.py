@@ -940,6 +940,11 @@ class ArcStep(object):
         self.CC = 2 * self.NK * self.HK + self.NV * self.HK
         if self.HK > 128:
             raise ValueError("K7 gdn_delta stages at most 128 head channels, not %d" % self.HK)
+        if self.HD % 8:
+            # attn_decode / attn_fused read their K/V with vload_half8 at offsets advanced in
+            # steps of 8 half positions; a head dim that is not a multiple of 8 shifts the
+            # vector index and silently reads the wrong lanes, so such a pack is refused here.
+            raise ValueError("kindi: half8 attention needs a head_dim that is a multiple of 8, not %d" % self.HD)
         if self.HD > 256:
             raise ValueError("K10 attn_decode / attn_fused stage at most 256 head channels, not %d" % self.HD)
         self.vocab = int(manifest["vocab"])
@@ -1678,6 +1683,7 @@ class ArcStep(object):
 
         class _Eng(object):
             head_name = step.head
+            man = step.manifest      # source_sha256 the upstream head's base_sha256 is checked against
             ylog_n = step.vocab
             head_off = 0
 
@@ -1712,14 +1718,21 @@ class ArcStep(object):
             raise ValueError("kindi: mtp_draft needs pos == len(toks) - 1 (got %d for %d toks)"
                              % (pos, len(toks)))
         if head is None:
-            sidecar = os.path.join(self.pack_dir, intel_mtp.SIDECAR)
-            if not os.path.exists(sidecar):
-                raise ValueError(
-                    "kindi: no MTP head sidecar at %s "
-                    "(run tools/mtp_arc_extract.py --gguf <mtp.gguf> --pack %s)"
-                    % (sidecar, self.pack_dir))
-            head = intel_mtp.Head(sidecar, self._mtp_eng(), self._mtp_embed,
-                                  self.signs[self.D], self.HB, k=k)
+            # the sidecar is immutable, so one head per draft length is kept for the instance:
+            # building it parses the npz, checks its sha256 and dequantizes every Q4_0 matrix
+            # (~700 MB of I/O), which must not repeat per draft round
+            heads = self.__dict__.setdefault("_mtp_heads", {})
+            head = heads.get(k)
+            if head is None:
+                sidecar = os.path.join(self.pack_dir, intel_mtp.SIDECAR)
+                if not os.path.exists(sidecar):
+                    raise ValueError(
+                        "kindi: no MTP head sidecar at %s "
+                        "(run tools/mtp_arc_extract.py --gguf <mtp.gguf> --pack %s)"
+                        % (sidecar, self.pack_dir))
+                head = intel_mtp.Head(sidecar, self._mtp_eng(), self._mtp_embed,
+                                      self.signs[self.D], self.HB, k=k)
+                heads[k] = head
         h = self.step(toks[-1], pos, head=False)
         return head.draft(toks, h, k)
 

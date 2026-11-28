@@ -138,6 +138,15 @@ class Sampler(object):
         return int(rng.choice(idx, p=p))
 
 
+class EngineFault(Exception):
+    """The engine produced a state the caller cannot fix (non-finite logits).
+
+    Deliberately not a ValueError: every generating route maps ValueError to a 400
+    invalid_request_error, while NaN in the model's logits is a server fault that belongs
+    on the 500 path (where _after_engine_error and any 5xx monitor can see it).
+    """
+
+
 def distribution(cand, z, temperature, top_p, kk, min_p=0.0):
     """the sampler's distribution over the candidates: (token ids, best first; probabilities). The one place that
     defines it - plain sampling and speculative sampling (spec._dist) both use it.
@@ -145,7 +154,7 @@ def distribution(cand, z, temperature, top_p, kk, min_p=0.0):
     and min-p see the probabilities at temperature 1. KINDI_SAMPLER_ORDER=hf applies the temperature first for top-p
     (the Hugging Face and vLLM order); at temperature < 1 that keeps fewer tokens and samples more greedily."""
     if not np.all(np.isfinite(np.asarray(z))):
-        raise ValueError("sampling distribution: logits contain NaN or Inf")
+        raise EngineFault("sampling distribution: logits contain NaN or Inf")
     k = max(1, min(kk or len(cand), len(cand)))
     sel = np.argpartition(-z, k - 1)[:k] if k < len(cand) else np.arange(len(cand))
     idx, zs = cand[sel], z[sel]
@@ -178,7 +187,7 @@ def pick_from_logits(z, temperature, top_p, top_k, rng, min_p=0.0, allowed=None,
     """
     z = np.asarray(z, dtype=np.float64)
     if not np.all(np.isfinite(z)):
-        raise ValueError("pick_from_logits: logits contain NaN or Inf")
+        raise EngineFault("pick_from_logits: logits contain NaN or Inf")
     ids = None
     if allowed is not None:
         # Restrict to the allowed ids instead of masking the logits with -np.inf: the finite check

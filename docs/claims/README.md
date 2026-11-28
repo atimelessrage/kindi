@@ -85,10 +85,12 @@ file to `docs/development/AGENTS-HISTORY.md`-style history or delete it with the
 
 ## Coverage today
 
-38 gates, 270 numbers. No citation is listed as debt: every `docs/benchmarks/<dir>` cited by the six
+66 gates, 720 numbers. Fifteen citations are listed as debt (`unclaimed` in `REGISTRY.json`, each with
+its reason): the MTP, Bonsai 2.5 and Arc-kernel docs cite device-run pages no claim JSON owns yet, so
+those numbers stay their page's own report. Every `docs/benchmarks/<dir>` cited by the nine
 docs has an owning claim, including the autotune report, its two repeat reports, the tracked I/O
 probe and the promoted FP8 MMA log. The checker prints the gate, number and debt counts on every run.
 
-The rule covers these six docs and the gates behind them. A number in another page is still prose;
+The rule covers these nine docs and the gates behind them. A number in another page is still prose;
 widening the `docs` list in `REGISTRY.json` is what extends the harness, and the checker does the
 rest.

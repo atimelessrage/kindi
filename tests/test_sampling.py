@@ -38,16 +38,22 @@ def test_top_p_keeps_the_nucleus():
     assert set(rng.idx) == {0, 1}
 
 
+def test_engine_fault_is_not_a_request_error():
+    """Every generating route maps ValueError to 400 invalid_request_error; non-finite logits are
+    a server fault, so the exception must not be ValueError or the 5xx path never sees it."""
+    assert not issubclass(sampling.EngineFault, ValueError)
+
+
 def test_distribution_refuses_nan_and_inf():
     for bad in (float("nan"), float("inf"), float("-inf")):
-        with pytest.raises(ValueError):
+        with pytest.raises(sampling.EngineFault):
             sampling.distribution([0, 1, 2], [1.0, bad, 0.5], 1.0, 1.0, 0)
 
 
 def test_pick_from_logits_refuses_nan_and_inf():
     rng = RecordingRng()
     for bad in (float("nan"), float("inf")):
-        with pytest.raises(ValueError):
+        with pytest.raises(sampling.EngineFault):
             sampling.pick_from_logits([1.0, bad], 0, 1.0, 0, rng)
 
 
@@ -63,7 +69,7 @@ def test_pick_from_logits_sampled_with_a_mask_keeps_the_finite_check_on_raw_logi
     for _ in range(20):
         assert sampling.pick_from_logits(np.array([0.0, 5.0, 1.0, 4.0]), 1.0, 1.0, 0, RecordingRng(),
                                          allowed=[0, 2]) in (0, 2)
-    with pytest.raises(ValueError):
+    with pytest.raises(sampling.EngineFault):
         sampling.pick_from_logits(np.array([1.0, np.nan]), 1.0, 1.0, 0, RecordingRng(), allowed=[1])
 
 

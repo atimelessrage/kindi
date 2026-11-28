@@ -5,7 +5,71 @@
     "UPSTREAM-COMPARISON.md",
     "docs/AUTOTUNE.md",
     "docs/FP8-BF16.md",
-    "docs/BENCHMARKS.md"
+    "docs/BENCHMARKS.md",
+    "docs/MTP.md",
+    "docs/BONSAI-2-SUPPORT.md",
+    "docs/INTEL-ARC-KERNELS.md"
   ],
-  "unclaimed": []
+  "unclaimed": [
+    {
+      "dir": "2026-11-14-i7-8086k-rtx4060ti-drafter-24k",
+      "reason": "cited by the MTP / Bonsai / Arc-kernel docs for context; no claim JSON exists for it yet, so its numbers stay that page's own report (the CPU-only pass that registered these docs could not re-derive device-run pages)"
+    },
+    {
+      "dir": "2026-11-17-i7-8086k-rtx4060ti-27b-drafter",
+      "reason": "cited by the MTP / Bonsai / Arc-kernel docs for context; no claim JSON exists for it yet, so its numbers stay that page's own report (the CPU-only pass that registered these docs could not re-derive device-run pages)"
+    },
+    {
+      "dir": "2026-11-17-i7-8086k-rtx4060ti-mtp-context",
+      "reason": "cited by the MTP / Bonsai / Arc-kernel docs for context; no claim JSON exists for it yet, so its numbers stay that page's own report (the CPU-only pass that registered these docs could not re-derive device-run pages)"
+    },
+    {
+      "dir": "2026-11-18-i7-8086k-rtx4060ti-27b-spec-ab",
+      "reason": "cited by the MTP / Bonsai / Arc-kernel docs for context; no claim JSON exists for it yet, so its numbers stay that page's own report (the CPU-only pass that registered these docs could not re-derive device-run pages)"
+    },
+    {
+      "dir": "2026-11-19-i7-8086k-rtx4060ti-mtp-k1-confirm",
+      "reason": "cited by the MTP / Bonsai / Arc-kernel docs for context; no claim JSON exists for it yet, so its numbers stay that page's own report (the CPU-only pass that registered these docs could not re-derive device-run pages)"
+    },
+    {
+      "dir": "2026-11-26-i7-8086k-cpu-pack-load",
+      "reason": "cited by the MTP / Bonsai / Arc-kernel docs for context; no claim JSON exists for it yet, so its numbers stay that page's own report (the CPU-only pass that registered these docs could not re-derive device-run pages)"
+    },
+    {
+      "dir": "2026-11-27-i7-8086k-arc-a770-bonsai25-27b-argmax",
+      "reason": "cited by the MTP / Bonsai / Arc-kernel docs for context; no claim JSON exists for it yet, so its numbers stay that page's own report (the CPU-only pass that registered these docs could not re-derive device-run pages)"
+    },
+    {
+      "dir": "2026-11-27-i7-8086k-arc-a770-bonsai25-27b-attn-longctx",
+      "reason": "cited by the MTP / Bonsai / Arc-kernel docs for context; no claim JSON exists for it yet, so its numbers stay that page's own report (the CPU-only pass that registered these docs could not re-derive device-run pages)"
+    },
+    {
+      "dir": "2026-11-27-i7-8086k-arc-a770-bonsai25-27b-attn-online",
+      "reason": "cited by the MTP / Bonsai / Arc-kernel docs for context; no claim JSON exists for it yet, so its numbers stay that page's own report (the CPU-only pass that registered these docs could not re-derive device-run pages)"
+    },
+    {
+      "dir": "2026-11-27-i7-8086k-arc-a770-bonsai25-27b-k7",
+      "reason": "cited by the MTP / Bonsai / Arc-kernel docs for context; no claim JSON exists for it yet, so its numbers stay that page's own report (the CPU-only pass that registered these docs could not re-derive device-run pages)"
+    },
+    {
+      "dir": "2026-11-27-i7-8086k-arc-a770-bonsai25-27b-k9k10",
+      "reason": "cited by the MTP / Bonsai / Arc-kernel docs for context; no claim JSON exists for it yet, so its numbers stay that page's own report (the CPU-only pass that registered these docs could not re-derive device-run pages)"
+    },
+    {
+      "dir": "2026-11-27-i7-8086k-arc-a770-mtp-accept",
+      "reason": "cited by the MTP / Bonsai / Arc-kernel docs for context; no claim JSON exists for it yet, so its numbers stay that page's own report (the CPU-only pass that registered these docs could not re-derive device-run pages)"
+    },
+    {
+      "dir": "2026-11-28-i7-8086k-arc-a770-bonsai25-27b-attn-4k",
+      "reason": "cited by the MTP / Bonsai / Arc-kernel docs for context; no claim JSON exists for it yet, so its numbers stay that page's own report (the CPU-only pass that registered these docs could not re-derive device-run pages)"
+    },
+    {
+      "dir": "2026-11-28-i7-8086k-arc-a770-bonsai25-27b-attn-half8",
+      "reason": "cited by the MTP / Bonsai / Arc-kernel docs for context; no claim JSON exists for it yet, so its numbers stay that page's own report (the CPU-only pass that registered these docs could not re-derive device-run pages)"
+    },
+    {
+      "dir": "2026-11-28-i7-8086k-arc-a770-bonsai25-27b-attn-short",
+      "reason": "cited by the MTP / Bonsai / Arc-kernel docs for context; no claim JSON exists for it yet, so its numbers stay that page's own report (the CPU-only pass that registered these docs could not re-derive device-run pages)"
+    }
+  ]
 }
