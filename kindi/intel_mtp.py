@@ -165,3 +165,181 @@ class Head(mtp_cpu.Head):
 
     def _embed(self, tok):
         return self._embed_fn(int(tok))
+
+
+# ------------------------------------------------------------------ int8 path
+# Upstream's head file (bonsai25_mtp.py) stores each matrix as int8 codes plus one
+# fp32 scale per row, and its m_gemv8 kernel computes y[r] = sc[r] * sum_c W[r][c]
+# x[c] in fp32 with the scale applied once at the end.  The Arc has no int8 GEMV
+# kernel yet either; this section is the integration seam: the requant loop mirrors
+# the upstream builder exactly, I8Head keeps codes + scales resident (no f32 expand)
+# and computes the same math in numpy, and I8GEMV_SRC is the OpenCL kernel text for
+# the later device swap.  I8GEMV_SRC is NOT compiled or run here (no device in the
+# turn that adds it); the numpy mirror is the tested contract.  Summation order
+# differs between numpy, m_gemv8 and the kernel below, so the contract is a
+# tolerance band, never bit identity - unlike the f32 Head's token-identity gate.
+I8GEMV_SRC = r"""
+__kernel void i8gemv(__global const char *W, __global const float *sc,
+                     __global const float *x, __global float *y,
+                     const int C){
+  /* y[r] = sc[r] * sum_c (float)W[r * C + c] * x[c], one work-group per row.
+     Launch with local size 256 and global size R * 256.  The fp32 accumulate with
+     the scale applied once at the end is the m_gemv8 math; the strided-then-tree
+     summation order is this kernel's own and matches neither numpy nor CUDA. */
+  const int r = get_group_id(0);
+  const int lid = get_local_id(0);
+  __local float part[256];
+  float acc = 0.f;
+  __global const char *Wr = W + (long)r * C;
+  for(int c = lid; c < C; c += 256) acc += (float)Wr[c] * x[c];
+  part[lid] = acc;
+  barrier(CLK_LOCAL_MEM_FENCE);
+  for(int s = 128; s; s >>= 1){
+    if(lid < s) part[lid] += part[lid + s];
+    barrier(CLK_LOCAL_MEM_FENCE);
+  }
+  if(lid == 0) y[r] = part[0] * sc[r];
+}
+"""
+
+
+def requant_int8(raw, rows, cols):
+    """(rows, cols//32, 18) Q4_0 blocks -> (int8 codes, f32 per-row scales).
+
+    The upstream ``bonsai25_mtp.py`` loop, vectorized: dequantize exactly as the f32
+    path does, then one scale per row (``max|row| / 127``, floored at 1e-12) and
+    ``clip(rint(w / s), -127, 127)``.  Clipping to -127 (not -128) is upstream's
+    choice, kept so bytes built here match bytes built there.
+    """
+    w = mtp_cpu.q4_dequant(np.asarray(raw, dtype=np.uint8), rows, cols).astype(np.float64)
+    s = np.maximum(np.abs(w).max(axis=1), 1e-12) / 127.0
+    codes = np.clip(np.rint(w / s[:, None]), -127, 127).astype(np.int8)
+    return codes, s.astype(F32)
+
+
+def load_upstream_head(path):
+    """Read an upstream-format head file (``<key>.w`` int8 + ``<key>.s`` f32).
+
+    Returns ``{"codes", "scales", "norms", "out_w", "dims", "meta"}`` with shapes and
+    dtypes validated; refuses a file whose matrix set, shape or dtype is not the
+    upstream layout instead of running a half-loaded head.
+    """
+    with np.load(str(path)) as z:
+        names = set(z.files)
+        want = set()
+        for key, _sfx in mtp_cpu.MATS:
+            want.add(key + ".w")
+            want.add(key + ".s")
+        for key, _sfx in mtp_cpu.NORMS:
+            want.add(key)
+        missing = want - names
+        if missing:
+            raise ValueError("kindi: %s is not an upstream head file (missing %s)"
+                             % (path, sorted(missing)[0]))
+        codes, scales = {}, {}
+        for key, _sfx in mtp_cpu.MATS:
+            c, s = np.array(z[key + ".w"]), np.array(z[key + ".s"])
+            if c.dtype != np.int8 or s.dtype != np.float32:
+                raise ValueError("kindi: %s has dtype %s/%s, expected int8/float32"
+                                 % (key, c.dtype, s.dtype))
+            if c.ndim != 2 or s.ndim != 1 or s.shape[0] != c.shape[0]:
+                raise ValueError("kindi: %s has shape %s/%s" % (key, c.shape, s.shape))
+            codes[key], scales[key] = np.ascontiguousarray(c), np.ascontiguousarray(s)
+        norms = {key: np.array(z[key], dtype=F32) for key, _sfx in mtp_cpu.NORMS}
+        meta = json.loads(bytes(z["meta"]).decode()) if "meta" in names else {}
+    # NOTE: the file's "out_norm" is nextn.shared_head_norm (one of the seven head
+    # norms, already in ``norms``), NOT the output projection's output_norm.weight -
+    # the caller supplies that from the pack, as extract_blk64 does.
+    return {"codes": codes, "scales": scales, "norms": norms, "meta": meta}
+
+
+class I8Head(Head):
+    """The blk.64 head forward over resident int8 codes + per-row fp32 scales.
+
+    Same row math as :class:`Head` except ``_gemv``: ``(codes @ x) * scale``, the
+    m_gemv8 arithmetic (fp32 accumulate, scale applied once at the end) in numpy.
+    Resident memory is ~1 byte/weight instead of ~4; the stored sidecar stays Q4_0
+    (lossless, smaller) and the requant happens once at load, or the head loads an
+    upstream-format file directly.  The requant is lossy (small weights in outlier
+    rows round to zero), so this path carries a tolerance contract, not the f32
+    Head's token-identity gate: it may only replace the f32 path after re-running
+    the live gate on the Arc.
+    """
+
+    @classmethod
+    def from_arrays(cls, codes, scales, norms, out_w, dims, eng, embed, signs, hb,
+                    k=4, window=64, log=print):
+        self = cls.__new__(cls)
+        self.path = "int8-resident"
+        self.codes = {key: np.ascontiguousarray(np.asarray(codes[key], dtype=np.int8))
+                      for key in codes}
+        self.scales = {key: np.ascontiguousarray(np.asarray(scales[key], dtype=F32))
+                       for key in scales}
+        for key in self.codes:
+            if self.scales[key].shape != (self.codes[key].shape[0],):
+                raise ValueError("kindi: int8 scales for %s do not match its rows" % key)
+        self.w = {key: (self.codes[key], self.codes[key].shape[0], self.codes[key].shape[1])
+                  for key in self.codes}
+        self.n, self.out_w, self.dims = dict(norms), np.asarray(out_w, dtype=F32), dict(dims)
+        self.eng = eng
+        self._embed_fn = embed
+        self.signs = np.asarray(signs, dtype=F32)
+        self.hb = int(hb)
+        self.k, self.W = int(k), int(window)
+        self.order, self.hidden, self.emb_mode = "eh", "raw", "raw"
+        self.rope_off, self.seed_enabled, self.seed_last, self.last_u = 0, False, False, None
+        d = self.dims
+        self.K = np.zeros((self.W, d["NHKV"], d["HD"]), dtype=F32)
+        self.V = np.zeros((self.W, d["NHKV"], d["HD"]), dtype=F32)
+        self.kp = np.full(self.W, -(1 << 30), dtype=np.int64)
+        self.stats = {"rows": 0, "drafts": 0}
+        self.reset()
+        (log or (lambda *a: None))("Arc MTP int8 head ready: %d matrices, %d heads x %d, window %d" % (
+            len(self.codes), d["NH"], d["HD"], self.W))
+        return self
+
+    @classmethod
+    def from_sidecar(cls, sidecar, eng, embed, signs, hb, k=4, window=64, log=print):
+        """Build from our Q4_0 sidecar, requantizing once at load."""
+        with np.load(str(sidecar)) as z:
+            dims = json.loads(str(z["dims_json"]))
+            norms = {key: np.array(z["n_" + key], dtype=F32) for key, _s in mtp_cpu.NORMS}
+            out_w = np.array(z["out_norm_w"], dtype=F32)
+            codes, scales = {}, {}
+            for key, _sfx in mtp_cpu.MATS:
+                raw = np.array(z["q4_" + key])
+                c, s = requant_int8(raw, raw.shape[0], raw.shape[1] * 32)
+                codes[key], scales[key] = c, s
+        return cls.from_arrays(codes, scales, norms, out_w, dims, eng, embed, signs, hb,
+                               k=k, window=window, log=log)
+
+    @classmethod
+    def from_upstream(cls, path, out_w, eng, embed, signs, hb, k=4, window=64, log=print):
+        """Build from an upstream-format head file (``bonsai25_mtp.py`` output).
+
+        ``out_w`` is the pack's output_norm.weight (the upstream file does not
+        carry it).  Refuses a file whose ``meta`` carries a ``base_sha256`` that
+        does not match the engine manifest's ``source_sha256`` - the guard the f32
+        sidecar still lacks - instead of drafting from a foreign checkpoint's head.
+        """
+        head = load_upstream_head(path)
+        meta = head["meta"]
+        man = getattr(eng, "man", None) or {}
+        if meta.get("base_sha256") and meta["base_sha256"] != man.get("source_sha256"):
+            raise ValueError("the MTP head was made for a different base checkpoint")
+        meta = head["meta"]
+        try:
+            # upstream names differ (rope_dim/rope_theta); block is 64 because
+            # bonsai25_mtp.py only handles the 27B's blk.64 head.
+            dims = {"D": int(meta["D"]), "NH": int(meta["NH"]), "NHKV": int(meta["NHKV"]),
+                    "HD": int(meta["HD"]), "NFF": int(meta["NFF"]),
+                    "RD": int(meta["rope_dim"]), "base": float(meta["rope_theta"]),
+                    "block": 64}
+        except KeyError as e:
+            msg = "kindi: upstream head meta has no %s" % (e,)
+            raise ValueError(msg) from e
+        return cls.from_arrays(head["codes"], head["scales"], head["norms"], out_w,
+                               dims, eng, embed, signs, hb, k=k, window=window, log=log)
+
+    def _gemv(self, key, x):
+        return (self.codes[key].astype(F32) @ np.asarray(x, dtype=F32)) * self.scales[key]

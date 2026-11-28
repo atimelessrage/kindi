@@ -215,6 +215,123 @@ def test_head_row_is_token_identical_on_real_weights():
             runner.finish()
 
 
+def _i8_pair(tmp_path, seed=21, k=3):
+    """A synthetic sidecar with its f32 Head and int8 I8Head on the same stub."""
+    sidecar = str(tmp_path / ("mtp_blk64_%d.npz" % seed))
+    saved = _synthetic_sidecar(sidecar, seed=seed)
+    rng = np.random.RandomState(seed)
+    signs = np.where(rng.rand(DIMS["D"]) < 0.5, -1.0, 1.0).astype(np.float32)
+    emb = (rng.randn(DIMS["D"]) * 0.2).astype(np.float32)
+    hin = (rng.randn(DIMS["D"]) * 0.2).astype(np.float32)
+    eng = _StubEng()
+    f32h = intel_mtp.Head(sidecar, eng, lambda t: emb, signs, 8, k=k,
+                           log=lambda *a: None)
+    i8h = intel_mtp.I8Head.from_sidecar(sidecar, eng, lambda t: emb, signs, 8, k=k,
+                                        log=lambda *a: None)
+    return saved, f32h, i8h, emb, hin
+
+
+def test_requant_stays_within_half_lsb(tmp_path):
+    """Per weight, the int8 round-trip error never exceeds half its row's step."""
+    saved, _f32h, _i8h, _emb, _hin = _i8_pair(tmp_path)
+    for key, (rows, cols) in SHAPES.items():
+        raw = np.array(saved["q4_" + key])
+        w = mtp_cpu.q4_dequant(raw, rows, cols).astype(np.float64)
+        codes, scales = intel_mtp.requant_int8(raw, rows, cols)
+        assert codes.dtype == np.int8 and scales.dtype == np.float32
+        assert codes.min() >= -127 and codes.max() <= 127
+        err = np.abs(codes.astype(np.float64) * scales[:, None].astype(np.float64) - w)
+        # slack 1e-7: the returned scales are f32, and their own rounding moves
+        # the reconstruction by up to ~127 ulps of the scale (~8e-9 here).
+        bound = np.broadcast_to(scales[:, None].astype(np.float64) / 2 + 1e-7, err.shape)
+        np.testing.assert_array_less(err, bound)
+
+
+def test_i8_head_matches_f32_head_within_requant_band(tmp_path):
+    """Same sidecar, same stub, same inputs: the int8 row lands in the measured band.
+
+    The band (atol 0.05 on D=32 synthetic dims) is ~6x the observed 8.6e-3 max: the
+    requant is lossy by construction, so this path carries tolerance, never the f32
+    Head's token-identity gate.  The draft list agrees on this input, documented as
+    the common case, not a promise.
+    """
+    _saved, f32h, i8h, emb, hin = _i8_pair(tmp_path)
+    itok, iout = i8h.row(emb, hin, 0)
+    ftok, fout = f32h.row(emb, hin, 0)
+    assert itok == ftok
+    np.testing.assert_allclose(iout, fout, rtol=0.5, atol=0.05)
+    assert i8h.draft([5, 6], hin, k=3) == f32h.draft([5, 6], hin, k=3)
+    assert i8h.stats["rows"] == f32h.stats["rows"]
+    i8bytes = sum(v.nbytes for v in i8h.codes.values())
+    i8bytes += sum(v.nbytes for v in i8h.scales.values())
+    assert i8bytes * 3 < sum(v.nbytes for v in f32h.f32.values())
+
+
+def _upstream_layout_npz(path, i8h, meta_extra=None):
+    out = {}
+    for key in i8h.codes:
+        out[key + ".w"], out[key + ".s"] = i8h.codes[key], i8h.scales[key]
+    for key in i8h.n:
+        out[key] = i8h.n[key]
+    meta = {"D": 32, "NH": 4, "NHKV": 1, "HD": 8, "NFF": 64,
+            "rope_dim": 8, "rope_theta": 10000.0}
+    meta.update(meta_extra or {})
+    out["meta"] = np.frombuffer(json.dumps(meta).encode(), dtype=np.uint8)
+    np.savez(path, **out)
+
+
+def test_upstream_layout_roundtrip_and_from_upstream_identity(tmp_path):
+    """The loader reads the upstream layout byte-exact, and from_upstream == from_sidecar."""
+    _saved, f32h, i8h, emb, hin = _i8_pair(tmp_path)
+    path = str(tmp_path / "head_up.npz")
+    _upstream_layout_npz(path, i8h)
+    head = intel_mtp.load_upstream_head(path)
+    for key in i8h.codes:
+        np.testing.assert_array_equal(head["codes"][key], i8h.codes[key])
+        np.testing.assert_array_equal(head["scales"][key], i8h.scales[key])
+    for key in i8h.n:
+        np.testing.assert_array_equal(head["norms"][key], i8h.n[key])
+    eng = _StubEng()
+    rng = np.random.RandomState(21)
+    signs = np.where(rng.rand(DIMS["D"]) < 0.5, -1.0, 1.0).astype(np.float32)
+    uh = intel_mtp.I8Head.from_upstream(path, i8h.out_w, eng, lambda t: emb, signs, 8,
+                                        k=3, log=lambda *a: None)
+    utok, uout = uh.row(emb, hin, 0)
+    itok, iout = i8h.row(emb, hin, 0)
+    assert utok == itok
+    np.testing.assert_array_equal(uout, iout)
+
+
+def test_load_upstream_head_refuses_a_non_head_file(tmp_path):
+    path = str(tmp_path / "nope.npz")
+    np.savez(path, a=np.zeros(3, dtype=np.int8))
+    with pytest.raises(ValueError):
+        intel_mtp.load_upstream_head(path)
+    path2 = str(tmp_path / "baddtype.npz")
+    out = {"meta": np.frombuffer(b"{}", dtype=np.uint8)}
+    for key, _sfx in mtp_cpu.MATS:
+        out[key + ".w"] = np.zeros((4, 32), dtype=np.float32)
+        out[key + ".s"] = np.zeros(4, dtype=np.float32)
+    for key, _sfx in mtp_cpu.NORMS:
+        out[key] = np.zeros(32, dtype=np.float32)
+    np.savez(path2, **out)
+    with pytest.raises(ValueError):
+        intel_mtp.load_upstream_head(path2)
+
+
+def test_from_upstream_refuses_a_foreign_checkpoint(tmp_path):
+    _saved, _f32h, i8h, emb, _hin = _i8_pair(tmp_path)
+    path = str(tmp_path / "head_foreign.npz")
+    _upstream_layout_npz(path, i8h, {"base_sha256": "0" * 64})
+    eng = _StubEng()
+    eng.man = {"source_sha256": "1" * 64}
+    rng = np.random.RandomState(21)
+    signs = np.where(rng.rand(DIMS["D"]) < 0.5, -1.0, 1.0).astype(np.float32)
+    with pytest.raises(ValueError):
+        intel_mtp.I8Head.from_upstream(path, i8h.out_w, eng, lambda t: emb, signs, 8,
+                                       log=lambda *a: None)
+
+
 class _MtpEngShim(object):
     """mtp_cpu.Head only needs pack/HB/signs at init plus the projector at row time."""
 

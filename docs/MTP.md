@@ -126,6 +126,16 @@ about T single steps on this GEMV path, so a loop would not pay and nothing here
   one side, the host ternary reference on the other) agree on the output vector within 1e-4 and
   pick the same token. The same file's synthetic twin and the sidecar shape/norm checks run
   without the card.
+- **The int8 seam (2026-11-28, no device run).** Upstream's head file (`bonsai25_mtp.py`)
+  stores int8 codes plus one fp32 scale per row with an int8-GEMV forward; `kindi.intel_mtp`
+  now mirrors that layout without converting the sidecar: `requant_int8` is the upstream
+  requant loop, `load_upstream_head` reads `<key>.w`/`<key>.s` files (refusing shape, dtype
+  and foreign-checkpoint mismatches), and `I8Head` keeps codes + scales resident (~1 byte
+  per weight instead of ~4) with the scale-last fp32 accumulate as its `_gemv`. `I8GEMV_SRC`
+  is the matching one-group-per-row OpenCL kernel text for the later Arc swap — uncompiled
+  and unrun here, the numpy mirror is the tested contract. The requant is lossy (small
+  weights in outlier rows round to zero), so this path carries a tolerance band, not token
+  identity, and it may only replace the f32 Head after re-running the live gate on the Arc.
 
 ### The Arc head's acceptance (2026-11-27)
 
