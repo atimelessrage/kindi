@@ -53,6 +53,10 @@ and identity is the gate.)
 
 (`pack.dir` in the JSONs is sanitized to `~/` before staging.)
 
+Reproduce end to end from the repo alone with `tools/attn_short_3way.sh`
+(same nine commands, round-robin, ~10 min on a free Arc; the committed JSONs
+are the sanitized outputs).
+
 ## What this is not
 
 - **Not a flip case.** Single-digit margins on one host, one prompt; K7's range
