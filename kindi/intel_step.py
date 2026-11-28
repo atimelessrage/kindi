@@ -1600,7 +1600,10 @@ class ArcStep(object):
         same way the twin does -- so it goes straight into the GEMV's input buffer and
         through the same ternary kernel the trunk's own argmax uses, read back to the host.
         No new kernel, and the trunk greedy path is untouched (the head only reads the
-        residual this returns)."""
+        residual this returns). Each call costs one full head GEMV plus one full
+        readback (the [lo:hi] slice happens on the host), so this stub is measurement
+        only: a future verify loop would want a row-sliced or batched projection
+        instead of paying O(vocab) traffic per draft row."""
         step = self
 
         class _Eng(object):

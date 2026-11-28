@@ -12,7 +12,7 @@ line of evidence (command + result). A task must be resumable from this file alo
 
 ### Handoff
 
-- **HEAD:** `c9b58c3` on `merge/upstream-0.7.0` (2026-11-28: **audit grind: round-7 findings triaged (F1/F6 already closed in docs), ruff gate drift measured (+7, all pre-existing, none from half8), dead `gate_rows`/`idx` assignments and an isort grouping fixed in the Arc files.**
+- **HEAD:** `fcc818d` on `merge/upstream-0.7.0` (2026-11-28: **round-8 grind: F8 secret-guard clean (9 passed), F9 hot-path cost noted on the `_mtp_eng` stub; no code behavior changed.**
   Keeps main's K3 wired step, 27B-on-A770 runs, CPU batch arena + pair-LUT, mmproj tier, Inkling engine, F3 gated plan
   and CPU-MTP work, and adds the session line's Bonsai 2.5 + Arc A770 report refresh (attn-online numbers, MTP baseline + scope).
   Table and HEAD line name the merge's first parent per rule 5a.)
@@ -228,7 +228,7 @@ Git object database, not the index or the files on disk:
 | worktree | branch | HEAD | role |
 |---|---|---|---|
 | `T:/kindi` | `main` | `72c69ff` | main checkout at 72c69ff; CPU-MTP WIP still uncommitted here; hash names this commit's parent per rule 5a |
-| `<worktree>` | `merge/upstream-0.7.0` | `c9b58c3` | session branch at this commit's parent; Arc lease stays open there; hash names this commit's parent per rule 5a |
+| `<worktree>` | `merge/upstream-0.7.0` | `fcc818d` | session branch at this commit's parent; Arc lease stays open there; hash names this commit's parent per rule 5a |
 
 Read its copy only while that worktree has uncommitted changes; otherwise this file is the source of truth.
 
