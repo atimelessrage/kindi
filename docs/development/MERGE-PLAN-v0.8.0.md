@@ -231,3 +231,88 @@ follow this decision.
   `kindi/tokenizer.py`, `kindi/tp.py`, `kindi/verify.py`, `kindi/vram.py`, `windows/monitor/kindi-monitor.c`,
   plus the doc/install/version files in §3.2.
 - No speed numbers in this plan were measured here; every 0.8.0 figure is attributed to its upstream page.
+
+## Execution log (2026-11-28, phases 1-3)
+
+Merge commit `8160225` on `merge/upstream-0.8.0` (parent `da95e08`, merged `v0.8.0`). CPU-only:
+`compileall`, `git diff --check`, `config_reference --check`, `support_matrix --check`, 514 tests over
+the touched surface plus the version/installer/docs-links/agents-handoff pins. No device run, so the
+fused attention launch and the kernel-file edits are unexercised on a GPU.
+
+### Per-file outcome
+
+- **§3.4 clean takes (34 files):** accepted as-is.
+- **Add/add:** `jsonio.py` and `lora.py` theirs (the new fused call sites need them); `vram.py` and
+  `tc_turing.py` ours, with upstream's `Monitor`/`visible_buses` bus-id variant kept as a comment in
+  `vram.py` for a later test.
+- **Ours, full:** `tp.py` (upstream only reordered imports and dropped `kv_mode`), `convert.py` (ours
+  carries PQ2_0/Q2_0/fp8 and the MTP-head block, theirs is the 0.7-era text), `verify.py` (+ their
+  `source_sha256` guard), `cache.py` (+ their `tc_turing` fingerprint key), `spec.py`,
+  `route.py`, `config.py`, `__main__.py`, `bench.py`, `oai.py`, `cpu.py`, `chunk1.py`, `catalog.py`
+  (+ the `bonsai25-27b` alias row and support-matrix entry), `dsv41*.py` (+ their
+  `--adaptive-prefill` / `--turbo` / `--dspark-verify-width` flags).
+- **Theirs, full:** `qwen4exp_gpu.py` (coalesced ring, prefetch slicing), `kindi.cu`'s new fused
+  kernels — but see the restore below.
+- **Union:** `nanbeige_gen.py` (our `_response_grammar` + `attach_mtp`, their `HEAD_FILE` constant and
+  `_lookup_for` call site).
+
+### engine.py (13 hunks, keep-both)
+
+| # | hunk | resolution |
+|---|---|---|
+| 1 | top-of-file import | theirs `from .jsonio import load_json` — the fork already imports it at line 49, so the duplicate was dropped |
+| 2 | `KERNELS` tuple | union: our names + `k_gdn_pro`, `k_gdn_epi`, `k_att_pro` |
+| 3 | `__init__` signature/CPU guard | ours (`layers`, `embed`, `head`, `head_rows`, CuPy check) |
+| 4 | `_all_bi` + `_select_layers` | ours (upstream has no layer select) |
+| 5 | `f32.bin`/signs/LoRA init | ours: `_partial_head`, `signs_%d.f32`, lora dicts, pinned-pool free on failure |
+| 6 | second `load_lora` refusal | ours (restart-to-reload guard) |
+| 7-8 | adapter uploads | ours `_upload`/`np.ascontiguousarray` (memory guard) |
+| 9 | `lora_nmp` | ours `self.nsm` |
+| 10 | adapter dtype | ours `np.float32` |
+| 11 | attention | **both**: `if self.fuse_attn:` their `k_att_pro` launch; `else:` our `Kn`/`qc`/`q` rms_rows + two `k_rope` calls |
+| 12 | `make_engine` | ours (the whole plan-engine dispatcher) |
+| 13 | `KINDI_TP` refusal text | ours (names the `KINDI_TP=0` fix) |
+
+The `fuse_gdn`/`fuse_attn` flags and the `k_gdn_pro`/`k_gdn_epi` call sites auto-merged, so hunk 11 is
+the only place the fused path touches our code.
+
+### kindi.cu
+
+Taking 0.8.0's kernel file silently dropped three kernels the fork still calls: `k_padd` (the plan
+engine's in-plan residual add, `tp.py`), `k_store_fp8` and `k_store_k8v4` (the fp8 and k8v4 K/V store
+modes in `engine.py`). All three are restored verbatim at the end of the file under a comment, and
+`tests/test_kernel_arity.py` goes green again (117 -> 118 checked sites, no new pin needed: the
+restored declaration resolves the site that had become unresolvable).
+
+### server.py (11 hunks, keep-both)
+
+| # | hunk | resolution |
+|---|---|---|
+| 1 | module docstring | ours + a `/v1/messages/count_tokens` line |
+| 2 | imports | ours (`api_errors`, `api.anthropic`, `api.auth`, `runtime`) |
+| 3 | engine construction | ours (`tandem`, `cpu_layers`, `gpu`, `clusters` when tandem is off) |
+| 4 | app setup | ours: `Gate`, `RateLimiter`, `_access`, `_logged`, `_request_meta`, `_err`, `_busy` (their `admission.Admission` middleware is not added — the same limits live in `Gate`) |
+| 5 | FastAPI error handlers | ours (`api_errors.response`, 404/405/422 with `param`) |
+| 6 | `_bad`/validation body | ours `api_errors.error_body` |
+| 7 | `/health` | ours (slots, `runtime.describe`, gate/scheduler counters, GPU MiB) |
+| 8 | `_overflow` | ours (`context_length_exceeded` + `param`) |
+| 9 | chat body read | ours `_read_json_body` + `_validate_request` (16 MiB cap, per-field 400s) |
+| 10-11 | SSE / non-stream error shapes | ours (`api_errors.error_body`) |
+
+New in this merge: `POST /v1/messages/count_tokens`, built on the fork's own `api/anthropic.to_chat`
+and `K.check_prompt` rather than upstream's `kindi/anthropic.py`, so a count and the `/v1/messages`
+`message_start` usage come from the same path.
+
+### Docs and version
+
+`VERSION` and every installer/docker/README/WHY/SECURITY reference is `0.8.0-fork`;
+`docs/CONFIGURATION.md` keeps the fork's rows plus the upstream rows whose code the fork now carries,
+and drops 22 rows only upstream code reads (`KINDI_FNCPU_*`, `KINDI_QXG_*`, `KINDI_MTP_STAGE_PROMPT`,
+`KINDI_SPLIT_*`, `KINDI_DSV_PREFILL_REUSE_UPLOADS`) — `tests/test_config_reference.py` refuses a row
+nothing reads. The reference and the support matrix are regenerated.
+
+### Open
+
+- Phase 4: the live MTP gates need the Arc; nothing here was run on a device.
+- The fused attention path and the restored kernels need one GPU smoke run before any speed or
+  exactness claim (`KINDI_DENSE_FUSE=1` vs `0` on the 2B).
