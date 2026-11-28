@@ -87,6 +87,14 @@ MAX_BODY_BYTES = MAX_BODY_MB << 20
 # pipelined bytes) before the final close: enough to keep the 413/400 from turning into a TCP
 # reset, while a multi-gigabyte Content-Length cannot hold the handler open indefinitely.
 CLOSE_DRAIN_BYTES = MAX_BODY_BYTES + (64 << 10)
+# A platform name becomes "<platform>.json" under reqdir, so it must never carry a path separator
+# or a dot: checked as a character set (no regex import, no locale dependence).
+_PLATFORM_OK = frozenset("abcdefghijklmnopqrstuvwxyzABCDEFGHIJKLMNOPQRSTUVWXYZ0123456789_-")
+
+
+def platform_ok(name):
+    """True when ``name`` is a safe platform file stem: letters, digits, '_' and '-', nothing else."""
+    return bool(name) and len(name) <= 64 and set(name) <= _PLATFORM_OK
 
 
 class BodyTooLarge(ValueError):
@@ -1284,6 +1292,11 @@ def make_handler(E):
 
         def do_GET(self):
             if self.path.rstrip("/") in ("/health", ""):
+                # A probe needs liveness only. Queue depths, slot state and the expert I/O table are an
+                # inventory of the host and the model, so they are served only to an authenticated
+                # caller; /health used to answer in full before _auth().
+                if not bearer_matches(self.headers.get("Authorization", ""), E.a.api_key):
+                    return self._json(200, {"status": "ok", "model": MODEL_ID})
                 return self._json(200, {"status": "ok", "model": MODEL_ID, "state": E.state, "last": E.last,
                                         "ctx": E.model.ctx, "dspark": bool(getattr(E.model, "dspark", False)),
                                         "drafting": E.drafting(),
@@ -1317,6 +1330,9 @@ def make_handler(E):
                         E.state.update(busy=True, since=time.strftime("%H:%M:%S"))
                         try:
                             pf = str(body.get("platform") or "telegram")
+                            if not platform_ok(pf):   # it names a file under reqdir: never a path
+                                return self._err(400, "platform: letters, digits, '_' and '-' only",
+                                                 "invalid_request_error")
                             r = {}
                             if body.get("fresh"):
                                 r["fresh"] = E.warm_fresh(pf, body.get("system"), body.get("tools"))
@@ -1328,8 +1344,8 @@ def make_handler(E):
                             E.state.update(busy=False)
                     return self._json(200, r)
                 except Exception as e:
-                    _log("warm failed:", repr(e))
-                    return self._err(500, repr(e), "server_error")
+                    _log("warm failed:", repr(e))   # the log keeps the detail; the client gets no repr()
+                    return self._err(500, "warm failed: see the server log", "server_error")
             if self.path.rstrip("/") in ("/v1/tokenize", "/tokenize"):
                 return self._tokenize()
             if self.path.rstrip("/") in ("/v1/detokenize", "/detokenize"):

@@ -179,24 +179,32 @@ def pick_from_logits(z, temperature, top_p, top_k, rng, min_p=0.0, allowed=None,
     z = np.asarray(z, dtype=np.float64)
     if not np.all(np.isfinite(z)):
         raise ValueError("pick_from_logits: logits contain NaN or Inf")
+    ids = None
     if allowed is not None:
+        # Restrict to the allowed ids instead of masking the logits with -np.inf: the finite check
+        # above is on the raw logits, and ``distribution`` refuses a non-finite candidate, so a
+        # -inf mask used to raise on every sampled call with a mask (temperature > 0 + allowed).
         keep = np.zeros(z.size, dtype=bool)
         ids = np.fromiter((int(t) for t in allowed), dtype=np.int64, count=len(allowed))
         ids = ids[(ids >= 0) & (ids < z.size)]
         if not ids.size:
             return None
         keep[ids] = True
-        z = np.where(keep, z, -np.inf)
+        ids = np.flatnonzero(keep).astype(np.int64)   # vocabulary order, like the full-vocab path
+        view = z[ids]
+    else:
+        view = z
     if temperature <= 0:
-        return int(np.argmax(z))
+        return int(ids[int(np.argmax(view))] if ids is not None else np.argmax(view))
     k = int(top_k or 0)
     if band is not None:
-        cand = np.flatnonzero(z >= z.max() - float(band) * temperature).astype(np.int64)
-    elif 0 < k < z.size:
-        cand = np.argpartition(-z, k - 1)[:k].astype(np.int64)
+        pos = np.flatnonzero(view >= view.max() - float(band) * temperature)
+    elif 0 < k < view.size:
+        pos = np.argpartition(-view, k - 1)[:k]
     else:
-        cand = np.arange(z.size, dtype=np.int64)
-    return Sampler._pick(cand, z[cand], temperature, top_p, k, rng, min_p)
+        pos = np.arange(view.size)
+    cand = ids[pos] if ids is not None else pos.astype(np.int64)
+    return Sampler._pick(cand, view[pos], temperature, top_p, k, rng, min_p)
 
 
 def spec_accept(dists, d, rng, qdists=None):

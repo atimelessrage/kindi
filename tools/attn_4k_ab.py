@@ -37,7 +37,7 @@ def log(*m):
 
 
 def main():
-    ap = argparse.ArgumentParser(description=__doc__.splitlines()[0])
+    ap = argparse.ArgumentParser(description=(__doc__ or "").strip().splitlines()[0] if (__doc__ or "").strip() else "")
     ap.add_argument("--out", required=True, help="output JSON path")
     ap.add_argument("--pack", default=PACK)
     ap.add_argument("--ctx", type=int, default=8192)

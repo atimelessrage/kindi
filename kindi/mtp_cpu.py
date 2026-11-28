@@ -414,9 +414,12 @@ def speculative_decode(eng, ids, n, drafter, k=4):
     q = len(ids)                                   # the position `pending` occupies
     stats = {"rounds": 0, "offered": 0, "matched": 0, "depth": [0] * max(0, int(k)),
              "rows": 0, "kept": 0, "batch_ms": 0.0, "rollback_ms": 0.0}
+    # The drafter's residual. Round 0 has no batch yet, so it is the single-step hidden at q-1
+    # (what `score_drafts` passes); every later round takes the last row the batch kept, row
+    # `keep - 1`, never row 0 (that row is the oldest position, not the new pending token's).
+    h = eng.get_hidden().copy()
     while len(out) - len(ids) < n:
         prefix = list(out)                         # tokens at positions 0..q-1
-        h = eng.batch_hidden(0).copy() if hasattr(eng.lib, "kc_batch_hidden") and stats["rounds"] else None
         # the drafter must see `pending` too: row 0's argmax is the token after it, so draft 0 is
         # compared with a row that already consumed `pending`
         drafts = drafter.draft(prefix + [pending], h, k)
@@ -443,6 +446,8 @@ def speculative_decode(eng, ids, n, drafter, k=4):
         out.extend([pending] + accepted)           # the rows this round commits
         pending = preds[matched]
         q += keep
+        if hasattr(eng.lib, "kc_batch_hidden"):
+            h = eng.batch_hidden(keep - 1).copy()  # the residual of the row the state kept
     stats["rate"] = (stats["matched"] / float(stats["offered"])) if stats["offered"] else 0.0
     return out[len(ids):len(ids) + n], stats
 

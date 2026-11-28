@@ -149,7 +149,10 @@ def check_sidecar(path):
     side = str(path) + ".sha256"
     if os.path.exists(side):
         with open(side, encoding="ascii") as f:
-            recorded = f.read().split()[0]
+            fields = f.read().split()
+        if not fields:
+            raise ValueError("kindi: %s is empty (no sha256 recorded)" % side)
+        recorded = fields[0]
         with open(str(path), "rb") as f:
             actual = hashlib.sha256(f.read()).hexdigest()
         if recorded != actual:
@@ -311,6 +314,11 @@ class I8Head(Head):
     Head's token-identity gate: it may only replace the f32 path after re-running
     the live gate on the Arc.
     """
+
+    # resident int8 state, set by from_arrays (not by Head.__init__): declared here so the
+    # type checkers see the attributes the row math reads.
+    codes: dict
+    scales: dict
 
     @classmethod
     def from_arrays(cls, codes, scales, norms, out_w, dims, eng, embed, signs, hb,

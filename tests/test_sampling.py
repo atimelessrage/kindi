@@ -51,6 +51,28 @@ def test_pick_from_logits_refuses_nan_and_inf():
             sampling.pick_from_logits([1.0, bad], 0, 1.0, 0, rng)
 
 
+def test_pick_from_logits_sampled_with_a_mask_keeps_the_finite_check_on_raw_logits():
+    """temperature > 0 + allowed used to crash: the mask was written into the logits as -inf and
+    `distribution` refuses a non-finite candidate. The allowed ids are now selected first."""
+    rng = RecordingRng()
+    out = sampling.pick_from_logits(np.array([1.0, 2.0, 3.0]), 0.8, 1.0, 0, rng, allowed=[1])
+    assert out == 1
+    assert rng.idx == [1]
+    assert rng.p is not None and abs(sum(rng.p) - 1.0) < 1e-9   # a distribution over the allowed id
+    # a masked sampled call over several ids never leaves the mask, and non-finite raw logits still raise
+    for _ in range(20):
+        assert sampling.pick_from_logits(np.array([0.0, 5.0, 1.0, 4.0]), 1.0, 1.0, 0, RecordingRng(),
+                                         allowed=[0, 2]) in (0, 2)
+    with pytest.raises(ValueError):
+        sampling.pick_from_logits(np.array([1.0, np.nan]), 1.0, 1.0, 0, RecordingRng(), allowed=[1])
+
+
+def test_pick_from_logits_temperature_zero_with_a_mask_takes_the_best_allowed():
+    out = sampling.pick_from_logits(np.array([9.0, 1.0, 2.0]), 0, 1.0, 0, RecordingRng(), allowed=[1, 2])
+    assert out == 2
+    assert sampling.pick_from_logits(np.array([1.0]), 1.0, 1.0, 0, RecordingRng(), allowed=[]) is None
+
+
 def test_hf_order_applies_temperature_before_top_p(monkeypatch):
     z = [math.log(0.6), math.log(0.3), math.log(0.1)]
     _, llama = pick(z, temperature=0.4, top_p=0.8)

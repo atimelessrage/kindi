@@ -41,6 +41,18 @@ def test_valid_document_walks_to_done():
     assert parsed["name"] == " Ada "
 
 
+def test_number_prefix_has_no_dead_end():
+    """`1.e` was a live number buffer although no completion of it is a number (the exponent
+    needed the fraction to have digits), so the automaton walked into a state it could not leave."""
+    g = grammar_from_schema({"type": "object", "properties": {"x": {"type": "number"}},
+                             "required": ["x"]})
+    assert walk(g, '{"x": 1.') is not None          # still a prefix of 1.5
+    assert walk(g, '{"x": 1.e') is None            # no number starts like that
+    assert walk(g, '{"x": 1e') is not None          # and a bare exponent prefix stays live
+    assert g.done(walk(g, '{"x": 1.5e-3}'))
+    assert g.done(walk(g, '{"x": -0.25}'))
+
+
 def test_optionals_can_be_skipped():
     g = grammar_from_schema(SCHEMA)
     assert g.done(walk(g, '{"name": "x\\u00e9", "age": 0, "mood": "sad"}'))

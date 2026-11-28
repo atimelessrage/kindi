@@ -237,6 +237,7 @@ def forward(token_ids, weights, spec, loops=None):
         if il == ni:
             input_h = h.copy()
         if il >= ni and il < rec_end and (il - ni) % nr == 0:
+            assert input_h is not None      # set above at il == ni, the first recurrent layer
             h = l2_norm(h + input_h)
         resid = h
         if dory_map.step_kind(spec, phys) == dory_map.MLP:
@@ -376,7 +377,9 @@ def load_gguf_weights(gguf_path, spec):
 
 def synthetic_weights(rng, spec):
     """Tiny random logical weights with the right shapes (for tests only)."""
-    rnd = np.random.RandomState() if rng is None else rng
+    # default_rng, not the C-level RandomState (invisible to Pylint): this default is only the
+    # unseeded case, so the stream change costs nothing - callers that care pass `rng`.
+    rnd = np.random.default_rng() if rng is None else rng
     e = spec.embd
     weights = {
         "token_embd": (0.1 * rnd.standard_normal((32, e))).astype(np.float32),

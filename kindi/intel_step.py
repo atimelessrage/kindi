@@ -465,7 +465,11 @@ __kernel void qk_norm_rope(__global const float *qn, __global const float *kr,
 }
 
 /// `attn_decode` (ARC-1/K10) runs one GQA head per work-item exactly like kcpu.c's score,
-/// softmax and weighted-V loops: scores from the f16 K cache (vload_half8, lanes left-to-right), x1/16, max-shift
+/// softmax and weighted-V loops: scores from the f16 K cache (vload_half8, lanes left-to-right), x1/16, max-shift.
+/// The half8 offset (base+j)>>3 is exact at every vector step: j advances in 8s from 0
+/// (scalar tail only runs when HD%8 != 0, after the last full block) and moff is an HD
+/// multiple, so base+j stays 8-aligned in half units -- and vloadn needs no alignment anyway.
+/// HD > 256 is refused host-side, so the private acc cannot overflow.
 /// softmax, then the V accumulation with the sigmoid gate from the GEMV q output. The head
 /// accumulator is private (HD <= 256, guarded host-side); the score row is recomputed three
 /// times instead of being spilled because n is dynamic. Output lands in h for the fold.
@@ -1259,6 +1263,11 @@ class ArcStep(object):
         D, NV, NK, HK, CC = self.D, self.NV, self.NK, self.HK, self.CC
         p = "blk.%d." % il
         self._norm_fold(h, p + "attn_norm.weight")
+        # `use_gates`/`use_delta` are fixed for a pack, so exactly one branch below fills these;
+        # binding them first makes the one-branch-only assignment explicit (Pylint E0606) and
+        # keeps their element type an array rather than None for the type checkers.
+        empty = np.zeros(0, dtype=np.float32)
+        cs = gb = gg = zv = outn = empty
         if self.use_gates and self.use_delta:
             outn_d, zv = self._gdn_delta(il, p, CC, NV, NK, HK)
             outn = outn_d.reshape(NV, HK)

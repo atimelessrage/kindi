@@ -1595,6 +1595,11 @@ def create_app(cfg, log=print):
                     loop.call_soon_threadsafe(q.put_nowait, item)
             finally:
                 loop.call_soon_threadsafe(q.put_nowait, END)
+                # The engine slot belongs to the worker, not to the waiter: releasing it in the
+                # async finally (below) skipped the release when the waiter was cancelled during
+                # the 30 s await, and released it while the pump was still using the engine when
+                # that await timed out.
+                gate.release()
         fut = asyncio.wrap_future(SCHED.submit(pump, prio))
         try:
             while True:
@@ -1608,8 +1613,7 @@ def create_app(cfg, log=print):
                 yield item
         finally:
             cancel.set()
-            await asyncio.wait([fut], timeout=30)
-            gate.release()
+            await asyncio.wait([fut], timeout=30)   # the pump's finally releases the slot
 
     def _rate_limited(request):
         """A 429 response when this source address exhausted its generation budget, else None."""

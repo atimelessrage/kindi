@@ -60,7 +60,7 @@ def save_artifact(path, prompts, meta):
         out[dk] = np.ascontiguousarray(p["drafts"], dtype=np.int64)
         if "arc_drafts" in p:
             out["arc_drafts_%d" % i] = np.ascontiguousarray(p["arc_drafts"], dtype=np.int64)
-    np.savez(path, **out)
+    np.savez(path, allow_pickle=False, **out)
     return path
 
 
@@ -104,7 +104,8 @@ def load_artifact(path):
             p = {"ids": ids, "tokens": toks, "base0": base0, "rowpos": rowpos,
                  "resid": resid, "rowvec": rowvec, "drafts": drafts}
             if "arc_drafts_%d" % i in names:
-                p["arc_drafts"] = [[int(t) for t in row] for row in z["arc_drafts_%d" % i]]
+                rows = np.asarray(z["arc_drafts_%d" % i])
+                p["arc_drafts"] = [[int(t) for t in row] for row in rows]
             prompts.append(p)
             i += 1
     if not prompts:
@@ -206,12 +207,15 @@ class _Recorder(object):
 def record(pack, gguf, prompt_texts, n_tokens, k=K_STORED, log=print):
     """Greedy-decode each prompt on the CPU engine, recording every scored row."""
     from kindi import cpu as _cpu
-    from kindi import mtp_cpu
+    from kindi import intel_step, mtp_cpu
+    # the CPU engine carries no tokenizer: the pack's own vocabulary does the text->ids step
+    # (cpu.Engine has no .tokenize, which the first version of this tool assumed)
+    tok = intel_step.load_tokenizer(pack)
     eng = _cpu.Engine(pack, ctx=max(1024, max(len(t) for t in prompt_texts) + n_tokens + 8))
     head = mtp_cpu.Head(gguf, _CpuHeadEng(eng), k=k)
     prompts, meta_prompts = [], []
     for text in prompt_texts:
-        ids = [int(t) for t in eng.tokenize(text)]
+        ids = [int(t) for t in tok.encode(text)]
         rec = _Recorder(head)
         try:
             toks, _stats = mtp_cpu.score_drafts(eng, ids, n_tokens, rec, k=k)
@@ -260,7 +264,7 @@ def replay(artifact_path, pack, sidecar, out_path=None, rtol=1e-5, atol=1e-4, lo
     """
     from kindi import intel_mtp, intel_step
     meta, prompts = load_artifact(artifact_path)
-    run = intel_step.Runner(pack, log=log)
+    run = intel_step.ArcStep(pack, device_name="Arc")
     try:
         eng = run._mtp_eng()
         head = intel_mtp.Head(sidecar, eng, run._mtp_embed, run.signs[run.D], run.HB,

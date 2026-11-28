@@ -42,7 +42,9 @@ _NUM = re.compile(r"-?(0|[1-9][0-9]*)(\.[0-9]+)?([eE][+-]?[0-9]+)?\Z")
 _INT = re.compile(r"-?(0|[1-9][0-9]*)\Z")
 # The prefix language of each: every number buffer is a prefix of some complete
 # match, so the automaton never paints itself into a dead number ("1.2.3", "1e2.3").
-_NUM_PRE = re.compile(r"-?(0|[1-9][0-9]*)(\.[0-9]*)?([eE][+-]?[0-9]*)?\Z")
+# The fraction needs digits before an exponent: "1." is still a live prefix (of 1.5) but
+# "1.e" has no completion, so an exponent may only follow a complete integer or fraction.
+_NUM_PRE = re.compile(r"-?((0|[1-9][0-9]*)(\.[0-9]+)?([eE][+-]?[0-9]*)?|(0|[1-9][0-9]*)\.)\Z")
 _INT_PRE = re.compile(r"-?(0|[1-9][0-9]*)\Z")
 _META = ("$schema", "title", "description")
 _SUPPORTED_KEYS = _META + ("type", "properties", "required", "items", "enum", "const",

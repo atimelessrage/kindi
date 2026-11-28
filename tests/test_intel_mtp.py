@@ -135,6 +135,21 @@ def test_check_sidecar_refuses_wrong_arrays_dtype_and_hash(tmp_path):
     intel_mtp.check_sidecar(sidecar)      # matching hash passes
 
 
+def test_check_sidecar_refuses_an_empty_hash_file(tmp_path):
+    """A zero-byte .sha256 (an interrupted extractor run) used to raise IndexError from
+    `f.read().split()[0]`; it must be the same ValueError as any other bad sidecar."""
+    sidecar = str(tmp_path / "mtp_blk64.npz")
+    _synthetic_sidecar(sidecar)
+    with open(sidecar + ".sha256", "w", encoding="ascii") as f:
+        f.write("")
+    with pytest.raises(ValueError, match="empty"):
+        intel_mtp.check_sidecar(sidecar)
+    with open(sidecar + ".sha256", "w", encoding="ascii") as f:
+        f.write("   \n")
+    with pytest.raises(ValueError, match="empty"):
+        intel_mtp.check_sidecar(sidecar)
+
+
 def test_i8_from_sidecar_verifies_the_file(tmp_path):
     sidecar = str(tmp_path / "mtp_blk64.npz")
     _synthetic_sidecar(sidecar)
