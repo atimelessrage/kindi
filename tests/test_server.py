@@ -16,7 +16,7 @@ import pytest
 from fastapi.testclient import TestClient
 
 from gbnf_fixtures import CANONICAL_JSON
-from kindi import server, token_classes
+from kindi import sampling, server, token_classes
 
 
 def test_kindi_close_releases_the_engine_once():
@@ -1496,3 +1496,35 @@ def test_unknown_reasoning_effort_is_a_400_naming_the_field():
     server._validate_request({"messages": messages, "chat_template_kwargs": {"reasoning_effort": "low"}},
                              variant="bonsai27")
     server._validate_request({"messages": messages, "reasoning_effort": "max"}, variant="qwen35")
+
+
+class _FaultEngine(_FakeKindi):
+    """`sampling.EngineFault` out of the generator body: the non-finite-logits case, from the server's side."""
+
+    def generate(self, req, cancel=None):
+        yield "text", "ok"
+        raise sampling.EngineFault("sampling distribution: logits contain NaN or Inf")
+
+
+def test_an_engine_fault_answers_500_server_error_not_400(monkeypatch, tmp_path):
+    """A non-finite logit vector is the pack or the kernel, not the request: it must reach the existing
+    `server_error` envelope on both generating routes, or a monitor keyed on 5xx never sees a corrupt
+    pack while the client is told to fix its (valid) request. The envelope types are unchanged."""
+    pack = tmp_path / "p"
+    pack.mkdir()
+    (pack / "kindi_pack.json").write_text('{"model": "bonsai2-2b"}', encoding="utf-8")
+    K = _FaultEngine()
+    monkeypatch.setattr(server, "_make_engine", lambda cfg, log: K)
+    app = server.create_app({"model_name": "bonsai2-2b", "api_key": "", "pack": str(pack)},
+                            log=lambda *a: None)
+    body = {"model": "bonsai2-2b", "messages": [{"role": "user", "content": "hi"}]}
+    with TestClient(app) as client:
+        buffered = client.post("/v1/chat/completions", json=body)
+        assert buffered.status_code == 500, buffered.text
+        error = buffered.json()["error"]
+        assert error["type"] == "server_error", error
+        assert "NaN" in error["message"], error
+        assert K.stats.get("errors") == 1               # _after_engine_error ran: the cache was dropped
+        with client.stream("POST", "/v1/chat/completions", json=dict(body, stream=True)) as stream:
+            text = "".join(stream.iter_text())
+    assert "server_error" in text and "NaN" in text, text[-400:]

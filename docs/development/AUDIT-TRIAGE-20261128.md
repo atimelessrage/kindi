@@ -160,3 +160,25 @@ the option to `clBuildProgram` (and still passing `None` by default). Not verifi
 the scalar path is bit-identical to the half8 path for a non-multiple-of-8 head dim (no such pack
 exists here - 2B/4B/9B/27B all have `head_dim` 128 or 256), and that oneAPI's compiler keeps
 `vload_half` resolving for the scalar tail at that head dim.
+
+## Round 9: `MiniMax-M3.1-Flash_ReviewAudit_202611282115.txt` (2026-11-28 21:15)
+
+Read-only report against `7f7aa36` (the main worktree, before this branch's fixes). Nothing in it is
+open here; each row was re-checked against the tree rather than taken from the report's own text.
+
+| row | finding | outcome |
+|---|---|---|
+| A1 | NaN/Inf logits answer 400 | **already fixed** (`19e3e4e`): `kindi/sampling.py:141` `EngineFault` (not a `ValueError`), raised at `:157`/`:190`; the routes' generic handler answers 500 `server_error` and calls `_after_engine_error`. |
+| A2 | `mtp_same_rows` record/replay broken (`pack`/`HB` missing, `intel_step.Runner` gone, `log=` not an `ArcStep` parameter) | **already fixed** (`19e3e4e`): `tools/mtp_same_rows.py:329` `self.pack, self.HB = eng.pack, eng.HB`; `:347` `intel_step.ArcStep(pack, device_name="Arc")`, no `log=`. |
+| A3 | three claim counts | **already fixed** (`19e3e4e`): the checker prints 66 gates / 720 numbers / 9 docs / 15 citations as debt, and `AGENTS.md:158` + `docs/claims/README.md:88` say exactly that; `REGISTRY.json` lists 9 docs. |
+| A4 | empty `.sha256` -> `IndexError`; `savez` path vs the hashed path | **already fixed** (`19e3e4e`): `check_sidecar` splits first and raises `ValueError` on an empty file (pinned by `test_check_sidecar_refuses_an_empty_hash_file`); `extract_blk64` appends `.npz` once, before the write and the hash. |
+| B4 | CWD-relative `sys.path` in tooling/tests | **already fixed**: `tests/test_mtp_same_rows.py:14` resolves `tools` from `__file__`; `tools/mtp_same_rows.py` resolves the repo root the same way. `grep -rn 'sys.path.insert(0, "'` over `kindi/`, `tools/`, `tests/` finds nothing; the only `os.getcwd()` uses are the documented default state dir (`server.py:1938`), `kindi session export`'s default output (`__main__.py:91`) and a guard in `tools/stock_parity.py` that reads it on purpose. |
+| B1-B3, C1-C5 | server/engine de-god, cache error taxonomy, Arc SYCL backend, coverage floor, Pyright burn-down, MTP verify loop | **deferred with the reasons recorded in the third-pass section above** (multi-day design work, verification needs the full server suite and, for the Arc/MTP rows, the card). They are open roadmap work, not defects a review pass closes. |
+
+**Harness addition** (the one thing this round did change): nothing pinned A1 at the HTTP boundary -
+`grep -rn server_error tests/` found no test at all, so the change rested on reading the handler. New
+`tests/test_server.py::test_an_engine_fault_answers_500_server_error_not_400` drives both generating
+routes through `TestClient` with a stub engine that raises `sampling.EngineFault` mid-stream: the
+buffered route answers 500 with `type: server_error` and the fault text, `K.stats["errors"] == 1`
+proves `_after_engine_error` ran, and the streaming route carries the same `server_error` in its SSE
+error event. Verified: `tests/test_server.py` -> 94 passed with it.
