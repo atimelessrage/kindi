@@ -12,7 +12,7 @@ line of evidence (command + result). A task must be resumable from this file alo
 
 ### Handoff
 
-- **HEAD:** `763cd79` on `merge/upstream-0.7.0` (2026-11-28: **Cline audit triaged (10 fixed incl. auth digest-compare, gate pre-reject, NaN guards, sidecar sha, Windows affinity, LoRA guard; 10 closed as false positives with reasons; rest deferred with reasons); attn harnesses all tracked (ruff clean, compile ok); mtp-accept integrity note (stored rows don't reproduce 13/162, no rescore off them); int8 head seam landed (`requant_int8` mirrors upstream, `I8Head` resident int8 + OpenCL text, 5 new CPU tests green); attn3 three-way reproducible from the repo alone (tracked loop script, README points at it); main fast-forwarded to the session tip, WIP preserved; evidence-contract harness committed; round-8 re-check: no new review file (1348 is the worked round 8); remaining ruff drift fixed and committed, gate back at baseline 189; pyright slice already zero on intel_step/intel_mtp.**
+- **HEAD:** `9553877` on `merge/upstream-0.7.0` (2026-11-28: **Cline audit triaged (10 fixed incl. auth digest-compare, gate pre-reject, NaN guards, sidecar sha, Windows affinity, LoRA guard; 10 closed as false positives with reasons; rest deferred with reasons); attn harnesses all tracked (ruff clean, compile ok); mtp-accept integrity note (stored rows don't reproduce 13/162, no rescore off them); int8 head seam landed (`requant_int8` mirrors upstream, `I8Head` resident int8 + OpenCL text, 5 new CPU tests green); attn3 three-way reproducible from the repo alone (tracked loop script, README points at it); main fast-forwarded to the session tip, WIP preserved; evidence-contract harness committed; round-8 re-check: no new review file (1348 is the worked round 8); remaining ruff drift fixed and committed, gate back at baseline 189; pyright slice already zero on intel_step/intel_mtp.**
   Keeps main's K3 wired step, 27B-on-A770 runs, CPU batch arena + pair-LUT, mmproj tier, Inkling engine, F3 gated plan
   and CPU-MTP work, and adds the session line's Bonsai 2.5 + Arc A770 report refresh (attn-online numbers, MTP baseline + scope).
   Table and HEAD line name the merge's first parent per rule 5a.)
@@ -228,7 +228,7 @@ Git object database, not the index or the files on disk:
 | worktree | branch | HEAD | role |
 |---|---|---|---|
 | `T:/kindi` | `main` | `058a6e4` | main fast-forwarded to the session tip; CPU-MTP WIP still uncommitted here; hash names this commit's parent per rule 5a |
-| `<worktree>` | `merge/upstream-0.7.0` | `bb4d5e8` | session branch at this commit's parent; Arc lease stays open there; hash names this commit's parent per rule 5a |
+| `<worktree>` | `merge/upstream-0.7.0` | `9553877` | session branch at this commit's parent; Arc lease stays open there; hash names this commit's parent per rule 5a |
 
 Read its copy only while that worktree has uncommitted changes; otherwise this file is the source of truth.
 
