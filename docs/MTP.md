@@ -136,6 +136,9 @@ about T single steps on this GEMV path, so a loop would not pay and nothing here
   and unrun here, the numpy mirror is the tested contract. The requant is lossy (small
   weights in outlier rows round to zero), so this path carries a tolerance band, not token
   identity, and it may only replace the f32 Head after re-running the live gate on the Arc.
+  `KINDI_MTP_MODE` selects which of the two a caller gets (`q40` = `Head`, `i8` = `I8Head`
+  built from the same sidecar) through `intel_mtp.open_head`, so an A/B is one environment
+  variable and the stored file never changes; `q40` is the default.
 
 ### The Arc head's acceptance (2026-11-27)
 

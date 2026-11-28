@@ -290,6 +290,36 @@ def _i8_pair(tmp_path, seed=21, k=3):
     return saved, f32h, i8h, emb, hin
 
 
+def test_open_head_defaults_to_q40_and_follows_the_env(tmp_path, monkeypatch):
+    """D1 keep-both: one sidecar, one call site, and KINDI_MTP_MODE picks the resident form.
+
+    The default must stay the f32 path (the int8 one is tolerance-only until the live gate),
+    and building the i8 head must not touch the stored file.
+    """
+    sidecar = str(tmp_path / "mtp_blk64_mode.npz")
+    _synthetic_sidecar(sidecar, seed=5)
+    with open(sidecar, "rb") as f:
+        before = f.read()
+    rng = np.random.RandomState(5)
+    signs = np.where(rng.rand(DIMS["D"]) < 0.5, -1.0, 1.0).astype(np.float32)
+    emb = (rng.randn(DIMS["D"]) * 0.2).astype(np.float32)
+    eng = _StubEng()
+    monkeypatch.delenv(intel_mtp.MTP_MODE_ENV, raising=False)
+    assert intel_mtp.mtp_mode() == "q40"
+    head = intel_mtp.open_head(sidecar, eng, lambda t: emb, signs, 8, k=2, log=lambda *a: None)
+    assert type(head) is intel_mtp.Head
+    monkeypatch.setenv(intel_mtp.MTP_MODE_ENV, "i8")
+    i8 = intel_mtp.open_head(sidecar, eng, lambda t: emb, signs, 8, k=2, log=lambda *a: None)
+    assert isinstance(i8, intel_mtp.I8Head)
+    with open(sidecar, "rb") as f:
+        assert f.read() == before, "the stored sidecar is the Q4_0 file in both modes"
+    monkeypatch.setenv(intel_mtp.MTP_MODE_ENV, "int8")
+    with pytest.raises(SystemExit):
+        intel_mtp.mtp_mode()
+    assert intel_mtp.open_head(sidecar, eng, lambda t: emb, signs, 8, k=2, log=lambda *a: None,
+                               mode_name="q40").__class__ is intel_mtp.Head
+
+
 def test_requant_stays_within_half_lsb(tmp_path):
     """Per weight, the int8 round-trip error never exceeds half its row's step."""
     saved, _f32h, _i8h, _emb, _hin = _i8_pair(tmp_path)

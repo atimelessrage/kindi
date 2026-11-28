@@ -164,6 +164,83 @@ def rescore(meta, prompts, k):
     return tot
 
 
+def rescore_results(path, ks=(1, 2, 4)):
+    """Rescore a tracked ``results.json`` (a benchmark page) at k=1/2/4 without the .npz rows.
+
+    Such a page stores the depth histogram plus the k=4 offered count, not per-round drafts, so
+    the smaller k are re-derived from the rule it was scored under: ``score_drafts`` runs
+    ``len(tokens) - 1`` rounds, round r offers ``min(k, n - 1 - r)`` drafts (a draft past the last
+    generated position is not offered), and ``depth[i]`` counts the rounds where draft i + 1 was
+    accepted. k=4 must reproduce the page's own offered/accepted - that is the check on the rule.
+    """
+    with open(str(path), encoding="utf-8") as f:
+        doc = json.load(f)
+    out = {}
+    for k in ks:
+        rounds = offered = matched = 0
+        depth = [0] * k
+        for row in doc["rows"]:
+            n = len(row["tokens"])
+            nrounds = max(0, n - 1)
+            rounds += nrounds
+            offered += sum(min(k, n - 1 - r) for r in range(nrounds))
+            matched += sum(row["depth"][:k])
+            for j in range(min(k, len(row["depth"]))):
+                depth[j] += row["depth"][j]
+        epa = 1.0 + matched / float(rounds) if rounds else 1.0
+        out[k] = {"k": k, "rounds": rounds, "offered": offered, "matched": matched,
+                  "depth": depth, "rate": round(matched / float(offered), 4) if offered else 0.0,
+                  "E[1+a]": round(epa, 4), "model_speedup": round(epa / (k + 1), 3)}
+    return out
+
+
+def gate(artifact_path, log=print):
+    """The token-identity gate on a replayed artifact: is every Arc draft row the CPU head's row?
+
+    Returns the identity string (``"N/N"``). A row is identical when the whole draft list for it
+    matches; the row-vector band is not part of the gate, only reported.
+    """
+    meta, prompts = load_artifact(artifact_path)
+    same = total = 0
+    for i, p in enumerate(prompts):
+        if "arc_drafts" not in p:
+            raise SystemExit("prompt %d has no arc_drafts: run replay first" % i)
+        for cpu_row, arc_row in zip(p["drafts"], p["arc_drafts"], strict=False):
+            total += 1
+            if [int(t) for t in arc_row] == [int(t) for t in cpu_row]:
+                same += 1
+    verdict = "PASS" if same == total and total else "FAIL"
+    (log or (lambda *a: None))("gate %s: %d/%d rounds identical, rowvec gap %.3e"
+                               % (verdict, same, total, float(meta.get("rowvec_gap", 0.0))))
+    print("gate %s: %d/%d rounds identical, rowvec gap %.3e"
+          % (verdict, same, total, float(meta.get("rowvec_gap", 0.0))))
+    return "%d/%d" % (same, total)
+
+
+def report(artifact_path, log=print):
+    """What the artifact holds, one line per fact: rounds, identity, and every recorded timing.
+
+    The artifact carries timings only when the arm that wrote it measured them; ``record`` times
+    nothing (it is the CPU reference trajectory) and ``replay`` does not time the Arc, so a
+    missing ``*_ms`` key is printed as not recorded rather than as zero.
+    """
+    meta, prompts = load_artifact(artifact_path)
+    rounds = sum(len(p["drafts"]) for p in prompts)
+    lines = ["artifact: %s" % artifact_path,
+             "prompts: %d, rounds: %d, k stored: %s"
+             % (len(prompts), rounds, meta.get("k_stored")),
+             "identity: %s (rowvec gap %.3e)"
+             % (meta.get("identity", "not replayed"), float(meta.get("rowvec_gap", 0.0)))]
+    timings = sorted(k for k in meta if str(k).endswith("_ms"))
+    for k in timings:
+        lines.append("%s: %s" % (k, meta[k]))
+    if not timings:
+        lines.append("ms/step: none recorded in this artifact")
+    for line in lines:
+        print(line)
+    return meta
+
+
 # ------------------------------------------------------------------ record
 class _Recorder(object):
     """A drafter wrapper that stores (residual row, first-row vector, drafts) per round.
@@ -333,9 +410,18 @@ def main(argv=None):
     p.add_argument("--rtol", type=float, default=1e-5)
     p.add_argument("--atol", type=float, default=1e-4)
     s = sub.add_parser("rescore", help="offline k=1/k=2/k=4 scoring (needs nothing but numpy)")
-    s.add_argument("--artifact", required=True)
+    s.add_argument("--artifact", default=None, help="the .npz row artifact")
+    s.add_argument("--results", default=None,
+                   help="a tracked results.json instead (k=1/2 re-derived from its depth histograms)")
     s.add_argument("--k", type=int, default=None, help="one of 1, 2, 4 (default: all)")
+    g = sub.add_parser("gate", help="token identity of a replayed artifact (needs nothing)")
+    g.add_argument("--artifact", required=True)
+    rp = sub.add_parser("report", help="what an artifact holds, including any recorded ms (needs nothing)")
+    rp.add_argument("--artifact", required=True)
     args = ap.parse_args(argv)
+    if args.cmd in ("rescore", "gate", "report") and not (getattr(args, "artifact", None)
+                                                          or getattr(args, "results", None)):
+        ap.error("%s needs --artifact (or --results for rescore)" % args.cmd)
     if args.cmd == "record":
         prompts = args.prompt or PROMPTS
         meta, ps = record(args.pack, args.gguf, prompts, args.tokens)
@@ -344,6 +430,16 @@ def main(argv=None):
     elif args.cmd == "replay":
         print("identity: %s" % replay(args.artifact, args.pack, args.sidecar, args.out,
                                        rtol=args.rtol, atol=args.atol))
+    elif args.cmd == "gate":
+        gate(args.artifact)
+    elif args.cmd == "report":
+        report(args.artifact)
+    elif args.cmd == "rescore" and args.results:
+        want = [args.k] if args.k else [1, 2, 4]
+        for k, t in sorted(rescore_results(args.results, want).items()):
+            print("k=%d: %d/%d (%.1f%%) rounds=%d depth=%s E[1+a]=%.4f model=%.3fx" % (
+                k, t["matched"], t["offered"], 100.0 * t["rate"], t["rounds"], t["depth"],
+                t["E[1+a]"], t["model_speedup"]))
     elif args.cmd == "rescore":
         meta, ps = load_artifact(args.artifact)
         print("artifact: %s (identity %s)" % (args.artifact, meta.get("identity", "not replayed")))

@@ -398,3 +398,35 @@ class I8Head(Head):
 
     def _gemv(self, key, x):
         return (self.codes[key].astype(F32) @ np.asarray(x, dtype=F32)) * self.scales[key]
+
+
+# ------------------------------------------------------------------ mode switch
+# D1 keep-both: the sidecar stays the Q4_0 file either way, so the stored format has one
+# definition and the switch only decides what the forward keeps resident. KINDI_MTP_MODE is
+# read when a head is built, never at import, and the default is the float32 path - the int8
+# path carries a tolerance contract (see I8Head) and has not been through the live gate.
+MTP_MODE_ENV = "KINDI_MTP_MODE"
+MTP_MODES = ("q40", "i8")
+
+
+def mtp_mode(default="q40"):
+    """The compute mode for the MTP head: ``q40`` (stored Q4_0, f32 rows) or ``i8`` (int8 + scale)."""
+    v = str(os.environ.get("KINDI_MTP_MODE") or default).strip().lower()   # literal: config_reference scans it
+    if v not in MTP_MODES:
+        raise SystemExit("kindi: %s must be q40 or i8 (got %r)" % (MTP_MODE_ENV, v))
+    return v
+
+
+def open_head(sidecar, eng, embed, signs, hb, k=4, window=64, log=print, mode_name=None):
+    """Build the Arc MTP head in ``mode_name`` or ``KINDI_MTP_MODE`` (default q40).
+
+    ``q40`` is :class:`Head` (the token-identity path); ``i8`` is :class:`I8Head` built from the
+    same Q4_0 sidecar with one requant at load. The caller passes the same arguments to either,
+    so an A/B is one environment variable, not a different call site.
+    """
+    m = str(mode_name or mtp_mode()).strip().lower()
+    if m == "i8":
+        return I8Head.from_sidecar(sidecar, eng, embed, signs, hb, k=k, window=window, log=log)
+    if m != "q40":
+        raise SystemExit("kindi: unknown MTP mode %r (q40 or i8)" % (m,))
+    return Head(sidecar, eng, embed, signs, hb, k=k, window=window, log=log)

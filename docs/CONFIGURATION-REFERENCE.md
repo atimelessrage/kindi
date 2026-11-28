@@ -101,7 +101,7 @@ direct sites.
 
 | variable | default | read in |
 |---|---|---|
-| `KINDI_API_KEY` | (unset) | `kindi/dsv41_server.py:1548` (+2 more) |
+| `KINDI_API_KEY` | (unset) | `kindi/dsv41_server.py:1564` (+2 more) |
 | `KINDI_ATT_TC` | `0` | `kindi/chunk.py:515` (+1 more) |
 | `KINDI_BACKEND_MODULES` | (empty) | `kindi/backends/__init__.py:58` (+1 more) |
 | `KINDI_BATCH` | `4` | `kindi/spec.py:2043` (+1 more) |
@@ -122,7 +122,7 @@ direct sites.
 | `KINDI_CKPT_PINNED` | `"1" if _WDDM else "0"` | `kindi/cache.py:48` |
 | `KINDI_CKPT_STREAM` | (empty) | `kindi/cache.py:69` |
 | `KINDI_CKPT_VRAM` | `0` | `kindi/spec.py:592` |
-| `KINDI_CONFIG` | (unset) | `kindi/config.py:129` (+1 more) |
+| `KINDI_CONFIG` | (unset) | `kindi/config.py:130` (+1 more) |
 | `KINDI_CPU_CACHE` | (unset) | `kindi/cpu.py:269` (+7 more) |
 | `KINDI_CPU_ISA` | (empty) or `auto` | `kindi/__main__.py:710` (+1 more) |
 | `KINDI_CUDA_ARCH` | `sm_86` | `kindi/dsv41.py:49` |
@@ -140,7 +140,7 @@ direct sites.
 | `KINDI_DSV_CKV4` | `0` | `kindi/dsv41.py:840` |
 | `KINDI_DSV_CPUS0` | (unset) | `kindi/dsv41.py:611` |
 | `KINDI_DSV_CPUS1` | (unset) | `kindi/dsv41.py:612` |
-| `KINDI_DSV_ENCODING` | (unset) | `kindi/dsv41_server.py:409` |
+| `KINDI_DSV_ENCODING` | (unset) | `kindi/dsv41_server.py:417` |
 | `KINDI_DSV_EXPERTS` | `mmap` | `kindi/dsv41.py:148` (+2 more) |
 | `KINDI_DSV_GATE` | `os.path.expanduser("~/.cache/kindi/dsv41-gate")` | `kindi/dsv41.py:1204` |
 | `KINDI_DSV_GPU` | `0` | `kindi/dsv41.py:171` (+4 more) |
@@ -272,6 +272,7 @@ direct sites.
 | `KINDI_MTP_HYST` | `0.10` | `kindi/qwen4exp_mtp.py:146` |
 | `KINDI_MTP_LM_PROMPT` | `1` | `kindi/qwen4exp_mtp.py:177` |
 | `KINDI_MTP_MIN_HOT_GB` | `0` | `kindi/qwen4exp_gen.py:159` (+2 more) |
+| `KINDI_MTP_MODE` | (unset) | `kindi/intel_mtp.py:414` |
 | `KINDI_MTP_PFIRST` | `0` | `kindi/qwen4exp_mtp.py:129` |
 | `KINDI_MTP_PMIN` | `0.5` | `kindi/qwen4exp_mtp.py:123` |
 | `KINDI_MTP_PROBE` | `64` | `kindi/qwen4exp_mtp.py:144` |
@@ -450,5 +451,5 @@ direct sites.
 | `KINDI_XC_RECAL` | (unset) | `kindi/dsv41_xcal.py:117` |
 | `KINDI_XS_CHUNK` | `str(1 << 20)` | `kindi/qx_cpu.py:272` |
 | `KINDI_XS_DROP` | `0` | `kindi/dsv41.py:641` |
-| `KINDI_XS_GB` | (unset) | `kindi/dsv41_server.py:607` |
+| `KINDI_XS_GB` | (unset) | `kindi/dsv41_server.py:615` |
 | `KINDI_XS_THREADS` | `8` | `kindi/qx_cpu.py:271` |
