@@ -195,11 +195,11 @@ def test_the_mtp_file_carries_the_base_files_trunk_tensors_byte_identical():
     mtp_info = {t[0]: (i, t[1], t[2], t[3]) for i, t in enumerate(mtp.tensors)}
     base_end = os.path.getsize(base_path) - base.data_start
     mtp_end = os.path.getsize(mtp_path) - mtp.data_start
-    for g, path, end in ((base, base_path, base_end), (mtp, mtp_path, mtp_end)):
+    for g, _path, _end in ((base, base_path, base_end), (mtp, mtp_path, mtp_end)):
         offs = [t[3] for t in g.tensors]
         assert offs == sorted(offs)
     with open(base_path, "rb") as fb, open(mtp_path, "rb") as fm:
-        for name, ne, ty, off in base.tensors:
+        for name, ne, ty, _off in base.tensors:
             size = _tensor_bytes(ne, ty)
             digests = []
             for g, f, info, end in ((base, fb, base_info, base_end),

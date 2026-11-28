@@ -47,7 +47,6 @@ sys.path.insert(0, ROOT)
 
 from kindi import dory as dory_map  # noqa: E402
 from kindi.dtypes import bf16_to_f32  # noqa: E402
-from kindi.qwen4exp_quant import BLOCK as KQUANT_BLOCK  # noqa: E402
 from kindi.qwen4exp_quant import decode as kquant_decode  # noqa: E402
 from kindi.qwen4exp_quant import nbytes as kquant_nbytes  # noqa: E402
 
