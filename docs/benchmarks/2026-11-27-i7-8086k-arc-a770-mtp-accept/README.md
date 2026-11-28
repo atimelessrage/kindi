@@ -38,3 +38,11 @@ gap to a useful drafter is the head's, not the port's.
 
 Nothing here is a speed claim: there is still no verify loop, and a drafted run
 costs strictly more than plain decode (each draft row is a head forward).
+
+Integrity note (2026-11-28): the stored `arc_drafts` in `results.json` do not
+reproduce the table above under the `score_drafts` rule stated here (they score
+69/162 — prompt 3's lists are verbatim future tokens, not head drafts), so no
+k=1/k=2 rescore can be built from the stored rows, and the 45/45 identity claim
+is unverifiable from this artifact alone. The table stays as the live run's
+numbers, but nothing should be derived from the stored lists until a re-run with
+a tracked harness replaces them.
