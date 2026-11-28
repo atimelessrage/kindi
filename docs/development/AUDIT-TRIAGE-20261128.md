@@ -118,3 +118,22 @@ test_agents_handoff.py` -> 75 passed, 1 skipped after the claim-count pin was up
 pylint 245 (=). Nothing was run on a device, and no speed was measured: the `_gemv` chunking changes
 allocation, not arithmetic, and its numbers are unchanged by construction (same products, same order
 per row).
+
+## Third report, second round: `..._202611281954.txt`, `..._202611282001.txt` and
+## `..._202611282053.txt` (2026-11-28)
+
+The three later MiniMax-M3.1-Flash reports re-state the 19:15 findings at the same reviewed commit
+(`7f7aa36`) and add one finding plus a strategic backlog. The re-stated rows are the ones fixed in
+`19e3e4e` above (B1-B3, S1-S7, N1-N10); this section records only what was new.
+
+| row | finding | outcome |
+|---|---|---|
+| N11 (1954, 2001) | `kindi/intel_sycl.py` `_bat()` splices `vcvars`, `bin_dirs`, `lib_dirs`, the compiler and the binary path straight into a `.bat` run as `cmd /c`. `%` expands as a variable there and `"` ends a quoted string, so a path containing either produces a silently wrong `PATH`/`LIB` (or a broken quote) instead of an error. | **fixed**: `BAT_UNSAFE` + `_bat_value(field, value)` refuse `% " & ^ | < >` by field name, and `build()` turns that refusal into its normal `{"ok": False, "error": ...}` before the script is written. Refused, not escaped: a PATH that silently loses a segment still compiles, which is the failure mode worth failing hard on. New `test_build_refuses_a_path_cmd_would_rewrite` (all seven characters, and the `.bat` is not written) and `test_bat_keeps_a_clean_script_unchanged` (the guard is not a rewrite). |
+| A1-A5 (2053) | NaN logs map to 400; `mtp_same_rows` record/replay broken; three claim counts; empty `.sha256` -> `IndexError`; `savez` path/`.npz` mismatch | **already fixed in `19e3e4e`** (S5, B1+B2, N10+S7, N4 was already guarded, N5). |
+| B4 (2053) | CWD-relative `sys.path` in tooling/tests | **fixed in `19e3e4e`** for `tests/test_mtp_same_rows.py`; the report's `tools/mtp_same_rows.py:13` citation is stale: that file has resolved its own root from `__file__` since it landed (`sys.path.insert(0, os.path.dirname(os.path.dirname(os.path.abspath(__file__))))`). A grep for `sys.path.insert(0, "` across `tests/`, `tools/` and `kindi/` now finds nothing. |
+| B1-B4 (2053), C1-C5 (2053) | de-god `server.py`/`engine.py`, cache error taxonomy, Arc SYCL backend, coverage floor, Pyright burn-down, MTP verify loop | **deferred, out of this task's scope.** Each is a multi-day design change (extract modules, a new backend, an acceptance re-measurement) whose verification needs `tests/test_server*.py` in full and, for C1/C2/C5, the card. They are already tracked as open work in `AGENTS.md` (owner gates, phase 4) and `docs/ROADMAP.md`; nothing here is a defect a review pass can close. |
+| W1-W9 (2001) | watch list: acceptance 8.0% with no verify loop, per-row vocab GEMV, fused attn now ahead at long context, seeding only the last row, claim scope, Pyright debt, SYCL probe-only, sidecar reads, replay tool | **acknowledged, not code changes.** W5 (claim scope) and W8 (sidecar reads) were closed by S7 and S3; W3 and W7 are the existing documented state; W1/W2/W4/W6/W9 are measurement or design work that needs the device or a re-run ladder, so they stay on the roadmap. |
+
+Checks: `tests/test_intel_sycl.py` -> 13 passed (2 new); `compileall` on `kindi`; the quality ratchet
+below. Nothing was run on a GPU, and `cmd.exe` behaviour is reasoned from batch semantics, not
+executed on a Windows shell from inside the test (the refusal happens before the shell is reached).

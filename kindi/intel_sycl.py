@@ -38,6 +38,22 @@ SOURCE = os.path.join(ROOT, "tools", "intel_sycl_vecadd.cpp")
 COMPILERS = ("icpx", "dpcpp", "icx-cl")
 BUILD_TIMEOUT = 600
 RUN_TIMEOUT = 600
+# cmd.exe rewrites these inside a batch line: `%` expands a variable, `"` ends the quoted
+# string, and `&`, `^`, `|`, `<`, `>` are operators. Every path that reaches build.bat is
+# operator-supplied (KINDI_VCVARS, KINDI_ONEAPI_ROOT, --compiler, --root, the TMP dir), so a
+# name needing one of them is refused by field name instead of escaped: a PATH that silently
+# loses a segment still compiles, and that is the failure mode this check exists to stop.
+BAT_UNSAFE = '%"&^|<>'
+
+
+def _bat_value(field, value):
+    """One path as it may appear in build.bat, refusing what cmd would reinterpret."""
+    text = str(value)
+    bad = "".join(sorted({ch for ch in text if ch in BAT_UNSAFE}))
+    if bad:
+        raise ValueError("intel-sycl: %s %r contains %s, which cmd.exe rewrites in a .bat"
+                         % (field, text, bad))
+    return text
 _VCVARS = ("VC", "Auxiliary", "Build", "vcvars64.bat")
 
 
@@ -193,12 +209,16 @@ def _bat(tc, binary, source):
     """The build script: vcvars first (MSVC headers/libs), then the DPC++ compiler."""
     lines = ["@echo off"]
     if tc.get("vcvars"):
-        lines.append('call "%s" >nul 2>&1' % tc["vcvars"])
+        lines.append('call "%s" >nul 2>&1' % _bat_value("vcvars", tc["vcvars"]))
     if tc.get("bin_dirs"):
-        lines.append('set "PATH=%s;%%PATH%%"' % ";".join(tc["bin_dirs"]))
+        lines.append('set "PATH=%s;%%PATH%%"'
+                     % _bat_value("bin_dirs", ";".join(tc["bin_dirs"])))
     if tc.get("lib_dirs"):
-        lines.append('set "LIB=%s;%%LIB%%"' % ";".join(tc["lib_dirs"]))
-    lines.append('"%s" -fsycl -O2 -o "%s" "%s"' % (tc["compiler"], binary, source))
+        lines.append('set "LIB=%s;%%LIB%%"'
+                     % _bat_value("lib_dirs", ";".join(tc["lib_dirs"])))
+    lines.append('"%s" -fsycl -O2 -o "%s" "%s"'
+                 % (_bat_value("compiler", tc["compiler"]),
+                    _bat_value("binary", binary), _bat_value("source", source)))
     lines.append("exit /b %ERRORLEVEL%")
     return "\r\n".join(lines) + "\r\n"
 
@@ -214,8 +234,13 @@ def build(tc, workdir=None, builder=None):
     workdir = workdir or tempfile.mkdtemp(prefix="kindi-sycl-")
     binary = os.path.join(workdir, "intel_sycl_vecadd.exe" if os.name == "nt" else "intel_sycl_vecadd")
     bat = os.path.join(workdir, "build.bat")
+    try:
+        script = _bat(tc, binary, SOURCE)      # refuses a path cmd would rewrite, before writing
+    except ValueError as e:
+        return {"ok": False, "log": "", "error": str(e), "binary": "",
+                "sha256": None, "source_sha256": None, "command": None}
     with open(bat, "w", encoding="utf-8", newline="\r\n") as f:
-        f.write(_bat(tc, binary, SOURCE))
+        f.write(script)
     command = "%s -fsycl -O2 -o <binary> tools/intel_sycl_vecadd.cpp" % os.path.basename(
         tc["compiler"])
     if builder is None:

@@ -152,3 +152,27 @@ def test_sizes_are_the_documented_ones():
     """The guard size must not be a multiple of the work-group size, or it proves nothing."""
     assert intel_sycl.SIZES[2] % 64 != 0
     assert intel_sycl.REPEATS == 5
+
+
+def test_build_refuses_a_path_cmd_would_rewrite(tmp_path):
+    """`build.bat` runs under `cmd /c`, where `%` expands a variable, `"` ends the quoted string
+    and `&`, `^`, `|`, `<`, `>` are operators. Every path in the script is operator-supplied, so
+    the driver refuses the offending field by name before writing the file: a PATH that silently
+    loses a segment still compiles, which is the failure this check exists to prevent."""
+    for char in ('%', '"', '&', '^', '|', '<', '>'):
+        work = tmp_path / ("w%d" % ord(char))
+        work.mkdir()
+        tc = _tc(work)
+        tc["vcvars"] = str(work / ("vcvars%s.bat" % char))
+        out = intel_sycl.build(tc, workdir=str(work), builder=_builder())
+        assert out["ok"] is False, char
+        assert "vcvars" in out["error"] and char in out["error"], (char, out["error"])
+        assert not (work / "build.bat").exists(), char        # refused before the write
+
+
+def test_bat_keeps_a_clean_script_unchanged(tmp_path):
+    """The guard is a refusal, not a rewrite: a normal path produces the same script as before."""
+    tc = _tc(tmp_path)
+    script = intel_sycl._bat(tc, str(tmp_path / "x.exe"), "s.cpp")
+    assert script.startswith("@echo off")
+    assert str(tc["compiler"]) in script and "%PATH%" in script     # cmd expands it, so it is literal
