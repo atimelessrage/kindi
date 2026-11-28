@@ -277,6 +277,12 @@ __kernel void silu_mul(__global const float *g, __global const float *u, __globa
 
 GATES_SOURCE = """
 #pragma OPENCL FP_CONTRACT OFF
+#ifdef cl_khr_fp16
+#pragma OPENCL EXTENSION cl_khr_fp16 : enable
+#define HAVE_HALF8 1
+#else
+#define HAVE_HALF8 0
+#endif
 /* K5 (ssm_gates) + K6 (conv1d_silu): the GDN gates and depthwise conv on the device.
 ///
 /// The folded input xn and the qkv GEMV output are already resident when these launch, and the
@@ -459,7 +465,7 @@ __kernel void qk_norm_rope(__global const float *qn, __global const float *kr,
 }
 
 /// `attn_decode` (ARC-1/K10) runs one GQA head per work-item exactly like kcpu.c's score,
-/// softmax and weighted-V loops: scores from the f16 K cache (vload_half), x1/16, max-shift
+/// softmax and weighted-V loops: scores from the f16 K cache (vload_half8, lanes left-to-right), x1/16, max-shift
 /// softmax, then the V accumulation with the sigmoid gate from the GEMV q output. The head
 /// accumulator is private (HD <= 256, guarded host-side); the score row is recomputed three
 /// times instead of being spilled because n is dynamic. Output lands in h for the fold.
@@ -477,7 +483,21 @@ __kernel void attn_decode(__global const float *qr,
     for (uint t = 0; t < n; t++) {
         size_t base = moff + ((size_t)t * NKV + kv) * HD;
         float a = 0.0f;
-        for (uint j = 0; j < HD; j++) a += vload_half(base + j, Kdev) * q[j];
+        for (uint j = 0; j < HD;) {
+#if HAVE_HALF8
+            if (j + 8u <= HD) {
+                float8 kf = vload_half8((base + j) >> 3, (const __global half *)Kdev);
+                float8 qv = vload8(0, q + j);
+                float8 pr = kf * qv;
+                a += pr.s0; a += pr.s1; a += pr.s2; a += pr.s3;
+                a += pr.s4; a += pr.s5; a += pr.s6; a += pr.s7;
+                j += 8u;
+                continue;
+            }
+#endif
+            a += vload_half(base + j, Kdev) * q[j];
+            j++;
+        }
         float s = a * 0.0625f;
         mx = fmax(mx, s);
     }
@@ -485,7 +505,21 @@ __kernel void attn_decode(__global const float *qr,
     for (uint t = 0; t < n; t++) {
         size_t base = moff + ((size_t)t * NKV + kv) * HD;
         float a = 0.0f;
-        for (uint j = 0; j < HD; j++) a += vload_half(base + j, Kdev) * q[j];
+        for (uint j = 0; j < HD;) {
+#if HAVE_HALF8
+            if (j + 8u <= HD) {
+                float8 kf = vload_half8((base + j) >> 3, (const __global half *)Kdev);
+                float8 qv = vload8(0, q + j);
+                float8 pr = kf * qv;
+                a += pr.s0; a += pr.s1; a += pr.s2; a += pr.s3;
+                a += pr.s4; a += pr.s5; a += pr.s6; a += pr.s7;
+                j += 8u;
+                continue;
+            }
+#endif
+            a += vload_half(base + j, Kdev) * q[j];
+            j++;
+        }
         tot += exp(a * 0.0625f - mx);
     }
     float acc[ATTN_HD_MAX];
@@ -493,10 +527,38 @@ __kernel void attn_decode(__global const float *qr,
     for (uint t = 0; t < n; t++) {
         size_t kb = moff + ((size_t)t * NKV + kv) * HD;
         float a = 0.0f;
-        for (uint j = 0; j < HD; j++) a += vload_half(kb + j, Kdev) * q[j];
+        for (uint j = 0; j < HD;) {
+#if HAVE_HALF8
+            if (j + 8u <= HD) {
+                float8 kf = vload_half8((kb + j) >> 3, (const __global half *)Kdev);
+                float8 qv = vload8(0, q + j);
+                float8 pr = kf * qv;
+                a += pr.s0; a += pr.s1; a += pr.s2; a += pr.s3;
+                a += pr.s4; a += pr.s5; a += pr.s6; a += pr.s7;
+                j += 8u;
+                continue;
+            }
+#endif
+            a += vload_half(kb + j, Kdev) * q[j];
+            j++;
+        }
         float pt = exp(a * 0.0625f - mx) / tot;
         size_t vb = moff + ((size_t)t * NKV + kv) * HD;
-        for (uint j = 0; j < HD; j++) acc[j] += pt * vload_half(vb + j, Vdev);
+        for (uint j = 0; j < HD;) {
+#if HAVE_HALF8
+            if (j + 8u <= HD) {
+                float8 vf = vload_half8((vb + j) >> 3, (const __global half *)Vdev);
+                acc[j] += pt * vf.s0; acc[j + 1u] += pt * vf.s1;
+                acc[j + 2u] += pt * vf.s2; acc[j + 3u] += pt * vf.s3;
+                acc[j + 4u] += pt * vf.s4; acc[j + 5u] += pt * vf.s5;
+                acc[j + 6u] += pt * vf.s6; acc[j + 7u] += pt * vf.s7;
+                j += 8u;
+                continue;
+            }
+#endif
+            acc[j] += pt * vload_half(vb + j, Vdev);
+            j++;
+        }
     }
     __global const float *gate = qn + (size_t)hh * 2u * HD + HD;
     for (uint j = 0; j < HD; j++)
@@ -508,7 +570,7 @@ __kernel void attn_decode(__global const float *qr,
 /// row into a private array (the `qr` global round-trip is gone), the first item of each
 /// GQA group appends that group's f16 K/V at [pos] exactly like `qk_norm_rope` (the `kro`
 /// round-trip is gone too), a global-memory barrier makes the appends visible to the whole
-/// group, then one online-softmax pass over the f16 cache (running max + running sum with
+/// group, then one online-softmax pass over the f16 cache (half8 loads, lanes left-to-right; running max + running sum with
 /// rescaling) replaces the three score passes of the split K10: the batch max-shift result
 /// up to rescale rounding (~ulp), two K-cache read passes saved per layer on top of the one
 /// launch and two global round-trips. The single work-group is
@@ -589,14 +651,42 @@ __kernel void attn_fused(__global const float *qn, __global const float *kr,
     for (uint t = 0; t < n; t++) {
         size_t base = moff + ((size_t)t * NKV + kv) * HD;
         float a = 0.0f;
-        for (uint j = 0; j < HD; j++) a += vload_half(base + j, Kdev) * q[j];
+        for (uint j = 0; j < HD;) {
+#if HAVE_HALF8
+            if (j + 8u <= HD) {
+                float8 kf = vload_half8((base + j) >> 3, (const __global half *)Kdev);
+                float8 qv = vload8(0, q + j);
+                float8 pr = kf * qv;
+                a += pr.s0; a += pr.s1; a += pr.s2; a += pr.s3;
+                a += pr.s4; a += pr.s5; a += pr.s6; a += pr.s7;
+                j += 8u;
+                continue;
+            }
+#endif
+            a += vload_half(base + j, Kdev) * q[j];
+            j++;
+        }
         float s = a * 0.0625f;
         float m_new = fmax(m, s);
         float r = exp(m - m_new);
         float e = exp(s - m_new);
         m = m_new;
         l = l * r + e;
-        for (uint j = 0; j < HD; j++) acc[j] = acc[j] * r + e * vload_half(base + j, Vdev);
+        for (uint j = 0; j < HD;) {
+#if HAVE_HALF8
+            if (j + 8u <= HD) {
+                float8 vf = vload_half8((base + j) >> 3, (const __global half *)Vdev);
+                acc[j] = acc[j] * r + e * vf.s0; acc[j + 1u] = acc[j + 1u] * r + e * vf.s1;
+                acc[j + 2u] = acc[j + 2u] * r + e * vf.s2; acc[j + 3u] = acc[j + 3u] * r + e * vf.s3;
+                acc[j + 4u] = acc[j + 4u] * r + e * vf.s4; acc[j + 5u] = acc[j + 5u] * r + e * vf.s5;
+                acc[j + 6u] = acc[j + 6u] * r + e * vf.s6; acc[j + 7u] = acc[j + 7u] * r + e * vf.s7;
+                j += 8u;
+                continue;
+            }
+#endif
+            acc[j] = acc[j] * r + e * vload_half(base + j, Vdev);
+            j++;
+        }
     }
     __global const float *gate = qn + (size_t)hh * 2u * HD + HD;
     float inv = 1.0f / l;

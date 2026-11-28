@@ -12,7 +12,7 @@ line of evidence (command + result). A task must be resumable from this file alo
 
 ### Handoff
 
-- **HEAD:** `0b6d26c` on `main` (2026-11-27: **support report refreshed for the MTP head + long-context A/B, merged into `main`, so `main` is the best of both.**
+- **HEAD:** `72c69ff` on `merge/upstream-0.7.0` (2026-11-28: **half8 vectorization in `attn_decode`/`attn_fused` plus the attn4 evidence (half8 A/B at n ~= 1050, 4k plain baseline); the 4k MTP arm runs in the background.**
   Keeps main's K3 wired step, 27B-on-A770 runs, CPU batch arena + pair-LUT, mmproj tier, Inkling engine, F3 gated plan
   and CPU-MTP work, and adds the session line's Bonsai 2.5 + Arc A770 report refresh (attn-online numbers, MTP baseline + scope).
   Table and HEAD line name the merge's first parent per rule 5a.)
@@ -227,8 +227,8 @@ Git object database, not the index or the files on disk:
 
 | worktree | branch | HEAD | role |
 |---|---|---|---|
-| `T:/kindi` | `main` | `0b6d26c` | main checkout at this merge; CPU-MTP WIP still uncommitted here; hash names the merge's first parent per rule 5a |
-| `<worktree>` | `merge/upstream-0.7.0` | `0b6d26c` | session branch, contained in `main` after this merge; Arc lease stays open there; hash names the merge's first parent per rule 5a |
+| `T:/kindi` | `main` | `72c69ff` | main checkout at 72c69ff; CPU-MTP WIP still uncommitted here; hash names this commit's parent per rule 5a |
+| `<worktree>` | `merge/upstream-0.7.0` | `72c69ff` | session branch at this commit's parent; Arc lease stays open there; hash names this commit's parent per rule 5a |
 
 Read its copy only while that worktree has uncommitted changes; otherwise this file is the source of truth.
 
@@ -327,7 +327,7 @@ is what makes it trip.
 | task | worktree | branch | shared files | state |
 |---|---|---|---|---|
 | 2.5 MTP head acceptance (2026-11-25) | `T:/kindi` | `main` (`1009bfd`) | `docs/MTP.md`, `docs/ROADMAP.md`, `CHANGELOG.md` | **merged into `main`, unproven.** `kindi/mtp_cpu.py` normed hidden + `seed()`, `tools/mtp_cpu_probe.py`, one plumbing test; acceptance 8.3% -> 13.9% vs the 2B drafter's 30.6%, so no speedup claim, and CP1 builds against the 2B. Next measurement: seed the whole prompt and dump `u`/`out` per row, then re-run the probe. Evidence: tracked at `docs/benchmarks/2026-11-25-i7-8086k-27b-cpu-mtp-variants/` (claim `mtp-cpu-variants-20261125`), sanitized from `bench-logs/probe*.log`/`probe-out*.jsonl`; `docs/MTP.md` has the ladder. |
-| Bonsai 2.5 27B on Arc with/without MTP | `<worktree>` | `merge/upstream-0.7.0` | `kindi/intel_step.py`, `kindi/intel_mtp.py`, `tools/mtp_arc_extract.py`, `tests/test_intel_mtp.py`, `docs/MTP.md`, `docs/benchmarks/` | open, **head forward landed; no loop.** without-MTP baseline at HEAD 588.681 ms/step (16/16 prime tokens, exit 0); blk.64 now extracts to `mtp_blk64.npz` (239.0 MB, 18 arrays) and `intel_mtp.Head` runs it over the trunk's own device fold + ternary head GEMV;   live gate (2026-11-27) picks the same token as `mtp_cpu.Head` on a real row. T-token verify measured at ~= T single steps, so no verify loop and no speed claim — acceptance measured 13/162 (8.0%) at k=4 on 3 prompts x 16 tokens (45/45 Arc drafts identical to the CPU head's). Still open: a T-row GEMV kernel if a loop is ever wanted. |
+| Bonsai 2.5 27B on Arc with/without MTP | `<worktree>` | `merge/upstream-0.7.0` | `kindi/intel_step.py`, `kindi/intel_mtp.py`, `tools/mtp_arc_extract.py`, `tests/test_intel_mtp.py`, `docs/MTP.md`, `docs/benchmarks/` | open, **head forward landed; no loop.** without-MTP baseline at HEAD 588.681 ms/step (16/16 prime tokens, exit 0); blk.64 now extracts to `mtp_blk64.npz` (239.0 MB, 18 arrays) and `intel_mtp.Head` runs it over the trunk's own device fold + ternary head GEMV;   live gate (2026-11-27) picks the same token as `mtp_cpu.Head` on a real row. T-token verify measured at ~= T single steps, so no verify loop and no speed claim — acceptance measured 13/162 (8.0%) at k=4 on 3 prompts x 16 tokens (45/45 Arc drafts identical to the CPU head's). **2026-11-28: half8 landed** (`vload_half8` left-to-right in `attn_decode`/`attn_fused`, `FP_CONTRACT OFF`, scalar fallback): n ~= 1050 K7 1088.319 vs split 1181.031 vs fused 1013.924 ms/step, token-identical, fused now beats K7 by 6.8% (was +66.0%); 4k plain baseline 4050-token prefill 5866.2 s (0.69 tok/s), decode 2379.972 ms/step (0.420 tok/s), same 16 prime tokens (`docs/benchmarks/2026-11-28-*-attn-half8/`, `docs/benchmarks/2026-11-28-*-attn-4k/`). Still open: 4k MTP arm (k=2, background) and a T-row GEMV kernel if a loop is ever wanted. |
 
 ## Layout
 
