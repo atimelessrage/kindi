@@ -492,6 +492,89 @@ def test_the_attn_build_option_follows_the_head_dim():
     assert intel_step._attn_build_options(6) == b"-DKINDI_NO_HALF8=1"
 
 
+def _half8_lane(base, j):
+    """The K/V half `vload_half8((base + j) >> 3, Kdev)` reads for lane j (OpenCL: p[8o .. 8o+7])."""
+    return ((base + j) >> 3) * 8
+
+
+def _kv_dot(K, q, hd, base, vector):
+    """The kernel's score loop (intel_step.py:530-545): vector blocks of 8, then the scalar tail."""
+    a, j = 0.0, 0
+    while vector and j + 8 <= hd:
+        o = _half8_lane(base, j)
+        # the kernel's `a += pr.s0; a += pr.s1; ...`: eight sequential adds, left to right, so an
+        # exactly aligned load reproduces the scalar sum bit for bit (a np.dot here would round
+        # differently and hide that the indices are what changed)
+        for lane in range(8):
+            a += float(K[o + lane]) * float(q[j + lane])
+        j += 8
+    while j < hd:
+        a += float(K[base + j]) * float(q[j])
+        j += 1
+    return a
+
+
+def test_half8_kv_lanes_read_the_wrong_block_when_head_dim_is_not_a_multiple_of_8():
+    """Pins the arithmetic behind `-DKINDI_NO_HALF8` without the Arc.
+
+    `attn_decode`/`attn_fused` compute `base = moff + (t * NKV + kv) * HD` and load K with
+    `vload_half8((base + j) >> 3, Kdev)` (intel_step.py:530-537 and its four siblings).
+    `vload_half8` returns p[8o .. 8o+7], so lane j comes from `8 * ((base + j) // 8)`, which is
+    `base + j` only while that index is 8-aligned. The host computes `moff = ai * ctx * NKV * HD`
+    (intel_step.py:1558), so every base is a multiple of HD: aligned for HD % 8 == 0, and for any
+    other HD the `(t * NKV + kv)` term walks off the grid. The first `base % 8` lanes of each 8-block
+    then read halves *before* the row (the tail of the block is still right, which is why the bug
+    looks like a small numeric drift). `_attn_build_options` turns the vector path off for exactly
+    those packs, and the scalar `vload_half(base + j)` is exact at every HD.
+    """
+    hd, nkv = 12, 2                       # a legal head_dim (HD > 256 is what the host refuses)
+    rng = np.random.default_rng(11)
+    K = rng.standard_normal(2048).astype(np.float16)   # the f16 K cache, one distinct half per index
+    q = rng.standard_normal(hd).astype(np.float32)
+    assert intel_step._attn_build_options(hd) == b"-DKINDI_NO_HALF8=1"
+    # the mirror is only useful while the kernel says the same two things
+    assert "vload_half8((base + j) >> 3" in intel_step.GATES_SOURCE
+    assert "vload_half(base + j, Kdev)" in intel_step.GATES_SOURCE
+
+    base = 0 + (1 * nkv + 1) * hd          # moff = 0 (an HD multiple), t = 1, kv = 1 -> 36
+    assert base == 36 and base % 8 == 4
+    # lane j reads the start of the 8-half block that holds it, so every lane whose own index is not
+    # 8-aligned comes from earlier in the block (32 instead of 33, 40 instead of 41, ...); only the
+    # one lane per block that lands on the boundary is right
+    wrong = 0
+    for j in range(0, 16):
+        want = base + j
+        got = _half8_lane(base, j)
+        assert got == 8 * (want // 8)
+        assert (got != want) == (want % 8 != 0)
+        wrong += got != want
+    assert wrong == 14                    # seven of each block's eight lanes; one boundary lane is exact
+
+    scalar = _kv_dot(K, q, hd, base, vector=False)
+    vector = _kv_dot(K, q, hd, base, vector=True)
+    assert vector != scalar
+    # not float noise: the disagreement is the four misread lanes, each a full half's worth of dot
+    assert abs(vector - scalar) > 1e-3
+
+
+def test_half8_kv_lanes_are_exact_when_head_dim_is_a_multiple_of_8():
+    """The same loop at HD % 8 == 0: every base is 8-aligned, so vector and scalar agree exactly."""
+    hd, nkv, ctx, n = 128, 2, 16, 4
+    rng = np.random.default_rng(5)
+    K = rng.standard_normal(hd * nkv * (ctx + n) * 3).astype(np.float16)
+    q = rng.standard_normal(hd).astype(np.float32)
+    assert intel_step._attn_build_options(hd) is None
+    for ai in range(3):
+        moff = ai * ctx * nkv * hd          # the host's moff, intel_step.py:1558
+        for t in range(n):
+            for kv in range(nkv):
+                base = moff + (t * nkv + kv) * hd
+                assert base % 8 == 0
+                for j in range(0, hd, 8):
+                    assert _half8_lane(base, j) == base + j
+                assert _kv_dot(K, q, hd, base, vector=True) == _kv_dot(K, q, hd, base, vector=False)
+
+
 def test_the_kernel_can_force_the_scalar_kv_path():
     src = intel_step.GATES_SOURCE
     assert "#ifdef KINDI_NO_HALF8" in src
