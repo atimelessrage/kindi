@@ -225,8 +225,8 @@ Git object database, not the index or the files on disk:
 
 | worktree | branch | HEAD | role |
 |---|---|---|---|
-| `T:/kindi` | `main` | `dfafdde` | main == this branch's tip after the FF (was b3a9f97, then 2 behind); the CPU-MTP per-position WIP (`stats["pos"]`, 15 lines over 3 files) is preserved uncommitted here, patch in `bench-logs/main-wip-mtp-pos-20261128.patch` |
-| `<worktree>` | `merge/upstream-0.8.0` | `dfafdde` | session branch; hash names this commit's parent per rule 5a (the tracked gate) |
+| `T:/kindi` | `main` | `13ad69a` | main == this branch's tip after the FF; the CPU-MTP per-position WIP (`stats["pos"]`, 15 lines over 3 files) is preserved uncommitted here, patch in `bench-logs/main-wip-mtp-pos-20261128.patch` |
+| `<worktree>` | `merge/upstream-0.8.0` | `13ad69a` | session branch; hash names this commit's parent per rule 5a (the q40 gap diagnosis) |
 
 Read its copy only while that worktree has uncommitted changes; otherwise this file is the source of truth.
 
