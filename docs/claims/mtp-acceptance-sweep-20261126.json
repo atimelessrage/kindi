@@ -2,7 +2,7 @@
  "gate": "mtp-acceptance-sweep-20261126",
  "title": "27B CPU MTP acceptance-vs-position sweep: k=2 misses the 25% bar, depth 1 carries the whole rate",
  "measured": "2026-11-26",
- "commit": "a4ab5d9",
+ "commit": "640a5e5",
  "command": "python docs/benchmarks/2026-11-26-i7-8086k-mtp-acceptance-sweep/assemble.py (reads out-<ctx>.jsonl, writes record.json)",
  "notes": "The run docs/MTP-ACCEPTANCE-SWEEP.md fixed, assembled from its tracked rows. Every setting is exact: true (scored tokens equal plain greedy decode), the drafter is the eh-normed-seeded blk.64 head (claim mtp-cpu-variants-20261125), and no speed claim is made: the scored row costs 12.3x a plain row because the CPU engine verifies one row per forward pass. Settings are ordered by (ctx, family, k): 512 A 1-4, 512 B 1-4, 8192 A 1 and 4, 8192 B 1 and 4, 24576 A 1 and 4, 24576 B 1 and 4.",
  "evidence": [

@@ -1946,13 +1946,13 @@ The walk's cost is the automaton, not the trie (8,303 `_step` calls per schema m
 |---|---|---|---|---|
 | Ruff gate remainder (2026-11-28) | `<worktree>` | `merge/upstream-0.7.0` | `tests/test_convert.py`, `tools/dory_reference.py` | **done at this commit.** B007 x3 (`_path`/`_end`/`_off`) + F401 (`KQUANT_BLOCK`); gate-config ruff 189 = baseline 189, zero new/increased; `test_convert` 16 + `test_dory_reference` 14 passed. |
 | Inkling 2 Mini: upstream 0.8.0 vs ours + roadmap update (2026-11-28) | `<worktree>` | `merge/upstream-0.7.0` | `docs/ROADMAP.md` (looped-model intake row, Inkling section, I1 row) | **done at this commit.** 0.8.0 delta is 5 files (cpu.c AArch64/SMMLA +647, py max-batch/i8mm, dspark SSSE3, gpu.cu host-copy skip, gen selftest) + root engine harness (pack-gated, absent here); ours-only kept (verify/bench dispatch, tie-gap, contract tests, looped map). Roadmap updated, I-phases unchanged. |
-
-## HEAD-line tail moved from AGENTS.md (2026-11-28)
-
-The v0.8.0 merge's HEAD parenthetical used to carry these two lines; the live file is kept under 450 lines,
-so the record lives here.
-
-Keeps main's K3 wired step, 27B-on-A770 runs, CPU batch arena + pair-LUT, mmproj tier, Inkling engine, F3 gated plan
+
+## HEAD-line tail moved from AGENTS.md (2026-11-28)
+
+The v0.8.0 merge's HEAD parenthetical used to carry these two lines; the live file is kept under 450 lines,
+so the record lives here.
+
+Keeps main's K3 wired step, 27B-on-A770 runs, CPU batch arena + pair-LUT, mmproj tier, Inkling engine, F3 gated plan
 and CPU-MTP work, and adds the session line's Bonsai 2.5 + Arc A770 report refresh (attn-online numbers, MTP baseline + scope).
 
 ### Lease row moved out of the live table (2026-11-28)
@@ -1978,3 +1978,44 @@ Verified at the 2026-11-29 full run; its table is
 `docs/development/AUDIT-TRIAGE-20261128.md`.
 
 | Cline audit triage (2026-11-28) | `<worktree>` | `merge/upstream-0.7.0` | `kindi/api/auth.py`, `kindi/server.py`, `kindi/sampling.py`, `kindi/engine.py`, `kindi/cpu.py`, `kindi/intel_mtp.py`, `tools/mtp_arc_extract.py`, `docs/CONFIGURATION-REFERENCE.md`, triage doc, 6 test files | open, **32 findings triaged with code evidence: 10 fixed + new CPU tests green, 10 closed as false positives, rest deferred (GPU/C-compiler/blast-radius).** Table in `docs/development/AUDIT-TRIAGE-20261128.md`. |
+
+## 2026-11-29 -- the 2026-11-17 second-pass verification block left the live handoff
+
+Moved verbatim from `AGENTS.md` (the live handoff was over its 450-line budget). The merge audit
+it records still holds: nothing was left to merge, and the CPUID idea taken from the interrupted
+snapshot is the Windows answer `kindi caps` prints.
+
+#### Verified again and finished where possible (2026-11-17, second pass)
+
+`main`, this session branch and both worktrees are the same commit and clean; `git stash list` is
+empty; `origin/main` (`dce89df`), `myfork/main` (`fd54148`) and
+`myfork/freebuff/tandem-cpu-recovery` (`437891e`) are all ancestors (423/366/367 behind). Nothing
+was left to merge: the session branch had no commit that `main` did not have.
+
+The one piece of the interrupted snapshot worth taking over was taken: its CPUID/feature detection
+idea (`kindi/kcpu_cpuid.c`, which is where the AVX-512/AMX reporting came from) now answers
+`kindi caps` on Windows through `kernel32.IsProcessorFeaturePresent` (39/40/41) with no compiler
+needed, merged only where the engine probe has no answer. Measured on the i7-8086K:
+`AVX=yes, AVX2=yes, AVX-512=no` instead of three `unknown`s. Its AVX-512 kernels
+(`fwht_block_avx512`, `rows16_avx512`) stay archived: no host here has AVX-512, so they cannot be
+compiled or verified, and shipping an unverifiable kernel would be a claim rather than a feature
+(recorded in [docs/AUTOTUNE.md](docs/AUTOTUNE.md)). `clean/kindi-0.5` remains the 0.5 baseline.
+Nothing was deleted, rebased or force-moved; both `wip/` branches stay as the audit-sized archive.
+
+### Current leases
+
+The full dated lease table (one row per task since 2026-11-08, with its evidence) is in
+[docs/development/AGENTS-HISTORY.md](docs/development/AGENTS-HISTORY.md) under "Leases moved out of the
+live table (2026-11-17)". **Keep this table to open work.** A new task adds one row here with its
+worktree, branch, shared files and state; when it finishes, update the state and move the row to that
+file. This file is capped at 450 lines by `tests/test_agents_handoff.py`, so a finished row left inline
+is what makes it trip.
+
+| task | worktree | branch | shared files | state |
+|---|---|---|---|---|
+| 2.5 MTP head acceptance (2026-11-25) | `T:/kindi` | `main` (`1009bfd`) | `docs/MTP.md`, `docs/ROADMAP.md`, `CHANGELOG.md` | **merged into `main`, unproven.** `kindi/mtp_cpu.py` normed hidden + `seed()`, `tools/mtp_cpu_probe.py`, one plumbing test; acceptance 8.3% -> 13.9% vs the 2B drafter's 30.6%, so no speedup claim, and CP1 builds against the 2B. Next measurement: seed the whole prompt and dump `u`/`out` per row, then re-run the probe. Evidence: tracked at `docs/benchmarks/2026-11-25-i7-8086k-27b-cpu-mtp-variants/` (claim `mtp-cpu-variants-20261125`), sanitized from `bench-logs/probe*.log`/`probe-out*.jsonl`; `docs/MTP.md` has the ladder. |
+| Bonsai 2.5 27B on Arc with/without MTP | `<worktree>` | `merge/upstream-0.7.0` | `kindi/intel_step.py`, `kindi/intel_mtp.py`, `tools/mtp_arc_extract.py`, `tests/test_intel_mtp.py`, `docs/MTP.md`, `docs/benchmarks/`, `docs/INTEL-ARC-KERNELS.md`, `tools/attn_4k_ab.py`, `tools/attn_identity.py`, `tools/attn_short_3way.sh`, `tools/mtp_same_rows.py` | open, **head forward landed; no loop.** without-MTP baseline at HEAD 588.681 ms/step (16/16 prime tokens, exit 0); blk.64 now extracts to `mtp_blk64.npz` (239.0 MB, 18 arrays) and `intel_mtp.Head` runs it over the trunk's own device fold + ternary head GEMV;   live gate (2026-11-27) picks the same token as `mtp_cpu.Head` on a real row. T-token verify measured at ~= T single steps, so no verify loop and no speed claim — acceptance 13/162 (8.0%) at k=4 on 3 prompts x 16 tokens, **re-derived 2026-11-28** (`tools/mtp_same_rows.py record|replay|rescore`: q40 45/45 identity, rowvec gap 2.1e-05, 11/162 for the int8 arm). **2026-11-28: half8 landed** (`vload_half8` left-to-right in `attn_decode`/`attn_fused`, `FP_CONTRACT OFF`, scalar fallback): n ~= 1050 K7 1088.319 vs split 1181.031 vs fused 1013.924 ms/step, token-identical, fused now beats K7 by 6.8% (was +66.0%); 4k plain baseline 4050-token prefill 5866.2 s (0.69 tok/s), decode 2379.972 ms/step (0.420 tok/s), same 16 prime tokens (`docs/benchmarks/2026-11-28-*-attn-half8/`, `docs/benchmarks/2026-11-28-*-attn-4k/`). Still open: 4k MTP arm (k=2, background) and a T-row GEMV kernel if a loop is ever wanted; 2026-11-28: all three attn_* harnesses tracked (4k_ab + identity join short_3way). 2026-11-28 audit grind: round-7 F1 (no 2.5 7B) and F6/M4 (3-behind explained) verified already closed; ruff gate +7 over baseline all pre-date half8, 3 of the 5 in these files now fixed. |
+| Arc half8 review + design currency (2026-11-28) | `<worktree>` | `merge/upstream-0.7.0` | `kindi/intel_step.py`, `docs/development/ARC-BACKEND-DESIGN-20261126.md` | open, **static review of the half8 offset math (exact: j in 8s, moff HD-multiple, vloadn unaligned-safe; HD>256 refused host-side) recorded as a kernel comment; K8-K10 design row updated with the half8 verdict and benchmark page refs.** |
+| Attn evidence harness (2026-11-28) | `<worktree>` | `merge/upstream-0.7.0` | `tests/test_attn_evidence.py` | open, **requirement-based, not implementation-based.** Pins the DEC-0001 gate as properties over committed evidence: checkable schema (consecutive positions, ms > 0), unbroken greedy chains, one prompt + one token sequence per page across all six attn pages, and the short page's 9-round outlier bound. Caught one over-strict assertion on the first run (custom 4k schema carries no prompt text). |
+| Arc 770 speed: 2.5 27B then Inkling 2 Mini (2026-11-29) | `<worktree>` | `merge/upstream-0.8.0` | `kindi/intel_step.py`, `kindi/intel_cl.py`, `tests/test_intel_step.py`, `docs/INTEL-ARC.md`, `docs/INTEL-ARC-KERNELS.md`, `docs/benchmarks/2026-11-29-i7-8086k-arc-a770-step-phase-split/`, `docs/claims/arc-a770-step-phase-split-20261129.json` | open, **27B 4.3 tok/s on the A770 (`intel-run`), 2B 15.9 tok/s, both token-exact.** The GEMV now takes the phase split; the remaining step time is launch count (~200 ms of 260 ms) and the small per-layer kernels. Next: persistent work-list GEMV + grouped reduce, then `_norm_fold`/`_gdn_delta`/`_attn`, then the MTP verify loop; Inkling 2 Mini needs an Arc MoE dispatch kernel and the host-RAM expert lane first. No M3, no support claim. |
+| Upstream v0.8.0 merge (2026-11-28) | `<worktree>` | `merge/upstream-0.8.0` | `docs/development/MERGE-PLAN-v0.8.0.md`, `docs/development/MERGE-PLAN-v0.8.0.html` | **phases 1-4 done (`cb8f779` merge, `79605dd` phase 4), CPU-only, device idle.** Trial (106 hunks / 36 files, 4 add/add) resolved file by file: `jsonio`/`lora` theirs, `vram`/`tc_turing` ours, `engine`/`server` keep-both; phase 4 joins the two MTP head homes behind one guard and one 2.5 reference, and fixes the in-pack default so it can load. Phase 4's Arc rows are the tracked 2026-11-28 gate; the in-pack default still needs an sm_80+ card. Phase 5 (close-out, push) open. |

@@ -467,6 +467,14 @@ Every row is absent from `v0.7.2` unless it says otherwise. The measurements wer
 > PR-footprint arithmetic below still re-derives (`refs/*/pr/*`). #76 stays: only its `tc_hp_for` default landed,
 > and the branch carries the unmerged #75 Turing tensor-core kernels.
 >
+> **2026-11-29: seven more branches retired locally.** The v0.8.0 merge made #75 an ancestor, so #76's branch
+> now has nothing unique left, and #47, #51, #63, #64 and #75 itself are all included by the release as §0a
+> records. Their local branches (`pr/01-windows-cuda-driver`, `pr/05-vram-peak`, `pr/17-server-admission`,
+> `pr/18-anthropic-messages`, `pr/29-tc-turing`, `pr/30-tc-hp`) and `pr/20-mtp-k1` (merged earlier) are
+> deleted, each tip kept as a `pr/<name>-merged` tag so the footprint arithmetic below still re-derives, and
+> their five worktrees are gone. That makes **twelve of the fork's PRs closeable as included**; the rest of
+> #47-#79 stay open proposals and external #37 is still open and dirty.
+>
 > **Status at the 0.7.0 merge:** **33 fork PRs (#47-#79) open, 0 merged, 7 drafts** (#67-#71, #74, #76); external #37
 > open and dirty. Upstream still has no CI check suites and no maintainer review. The union is **122 paths**, of which
 > **92 are in the 931-path 0.7.0 delta** and 30 are now identical to upstream after the merge. **#48, #49, #72 and #76
