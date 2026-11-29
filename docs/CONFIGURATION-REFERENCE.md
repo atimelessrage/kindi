@@ -125,7 +125,7 @@ direct sites.
 | `KINDI_CKPT_VRAM` | `0` | `kindi/spec.py:609` |
 | `KINDI_CONFIG` | (unset) | `kindi/config.py:134` (+1 more) |
 | `KINDI_CPU_CACHE` | (unset) | `kindi/cpu.py:269` (+8 more) |
-| `KINDI_CPU_ISA` | (empty) or `auto` | `kindi/__main__.py:723` (+1 more) |
+| `KINDI_CPU_ISA` | (empty) or `auto` | `kindi/__main__.py:727` (+1 more) |
 | `KINDI_CUDA_ARCH` | `sm_86` | `kindi/dsv41.py:50` |
 | `KINDI_D1` | `1` or `0` | `kindi/spec.py:767` (+1 more) |
 | `KINDI_DATA` | `/data` | `kindi/container.py:243` |
@@ -412,12 +412,12 @@ direct sites.
 | `KINDI_RESPONSE_FORMAT` | (empty) | `kindi/oai.py:35` |
 | `KINDI_ROWS_PREFETCH` | `1` | `kindi/qwen4exp_ref.py:30` |
 | `KINDI_SAMPLER_ORDER` | `llama` | `kindi/sampling.py:20` |
-| `KINDI_SLOTS` | `1` | `kindi/__main__.py:332` (+2 more) |
+| `KINDI_SLOTS` | `1` | `kindi/__main__.py:336` (+2 more) |
 | `KINDI_SLOTS_DEBUG` | (unset) | `kindi/slots.py:175` |
 | `KINDI_SLOTS_ROWS` | `1` | `kindi/spec.py:673` |
 | `KINDI_SLOTS_WAIT_MS` | `2` | `kindi/slots.py:170` |
 | `KINDI_SM2` | (empty) | `kindi/spec.py:787` |
-| `KINDI_SPEC` | `0` | `kindi/__main__.py:232` (+17 more) |
+| `KINDI_SPEC` | `0` | `kindi/__main__.py:236` (+17 more) |
 | `KINDI_SPEC_B0_K2_MAX` | `1024` | `kindi/spec.py:76` |
 | `KINDI_SPEC_B2_MAX` | `0` | `kindi/spec.py:77` |
 | `KINDI_SPEC_CTX` | (unset) | `kindi/spec.py:2098` |
@@ -460,7 +460,7 @@ direct sites.
 | `KINDI_THREADS` | (unset) | `kindi/inkling2.py:388` |
 | `KINDI_TP` | (empty) | `kindi/engine.py:1206` (+2 more) |
 | `KINDI_TP_SPLIT` | `equal` or `auto` | `kindi/tp.py:1062` (+1 more) |
-| `KINDI_TURBO` | (unset) | `kindi/__main__.py:326` (+3 more) |
+| `KINDI_TURBO` | (unset) | `kindi/__main__.py:330` (+3 more) |
 | `KINDI_VERIFY_ON_START` | (unset) | `kindi/container.py:245` |
 | `KINDI_XC_CAL` | `1` | `kindi/dsv41.py:699` |
 | `KINDI_XC_RECAL` | (unset) | `kindi/dsv41_xcal.py:118` |

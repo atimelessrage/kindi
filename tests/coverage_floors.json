@@ -22,7 +22,7 @@
   "kindi/expert_cache.py": 75,
   "kindi/expert_chunk.py": 88,
   "kindi/gbnf.py": 82,
-  "kindi/gen_common.py": 92,
+  "kindi/gen_common.py": 100,
   "kindi/gpudrv.py": 25,
   "kindi/hostram.py": 30,
   "kindi/io_probe.py": 67,
