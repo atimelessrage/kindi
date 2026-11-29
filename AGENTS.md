@@ -227,8 +227,8 @@ Git object database, not the index or the files on disk:
 
 | worktree | branch | HEAD | role |
 |---|---|---|---|
-| `T:/kindi` | `main` | `93590f6` | main == this branch's tip after the FF; the CPU-MTP per-position WIP (`stats["pos"]`, 15 lines over 3 files) is preserved uncommitted here, patch in `bench-logs/main-wip-mtp-pos-20261128.patch` |
-| `<worktree>` | `merge/upstream-0.8.0` | `fbded7d` | session branch; hash names this commit's parent per rule 5a (Arc phase split, 27B 233.70 ms/step) |
+| `T:/kindi` | `main` | `fb3d329` | main == this branch's tip after the FF; the CPU-MTP per-position WIP (`stats["pos"]`, 15 lines over 3 files) is preserved uncommitted here, patch in `bench-logs/main-wip-mtp-pos-20261128.patch` |
+| `<worktree>` | `merge/upstream-0.8.0` | `fb3d329` | session branch; hash names this commit's parent per rule 5a (Arc phase split, 27B 233.70 ms/step) |
 
 Read its copy only while that worktree has uncommitted changes; otherwise this file is the source of truth.
 
