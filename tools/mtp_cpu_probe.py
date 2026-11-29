@@ -153,6 +153,7 @@ def main():
                        "plain_tok_s": round(len(want) / plain_s, 3),
                        "scored_tok_s": round(len(scored) / scored_s, 3),
                        "accepted": stats["matched"], "offered": stats["offered"],
+                       "pos": stats["pos"],
                        "rate": round(stats["rate"], 4), "depth": stats["depth"],
                        "window": head.W, "seed_last": head.seed_last,
                        "draft_tokens": list(seen_drafts[:40]),

@@ -1,0 +1,97 @@
+{
+ "gate": "mtp-acceptance-sweep-20261126",
+ "title": "27B CPU MTP acceptance-vs-position sweep: k=2 misses the 25% bar, depth 1 carries the whole rate",
+ "measured": "2026-11-26",
+ "commit": "a4ab5d9",
+ "command": "python docs/benchmarks/2026-11-26-i7-8086k-mtp-acceptance-sweep/assemble.py (reads out-<ctx>.jsonl, writes record.json)",
+ "notes": "The run docs/MTP-ACCEPTANCE-SWEEP.md fixed, assembled from its tracked rows. Every setting is exact: true (scored tokens equal plain greedy decode), the drafter is the eh-normed-seeded blk.64 head (claim mtp-cpu-variants-20261125), and no speed claim is made: the scored row costs 12.3x a plain row because the CPU engine verifies one row per forward pass. Settings are ordered by (ctx, family, k): 512 A 1-4, 512 B 1-4, 8192 A 1 and 4, 8192 B 1 and 4, 24576 A 1 and 4, 24576 B 1 and 4.",
+ "evidence": [
+  "docs/benchmarks/2026-11-26-i7-8086k-mtp-acceptance-sweep/record.json",
+  "docs/benchmarks/2026-11-26-i7-8086k-mtp-acceptance-sweep/out-512.jsonl",
+  "docs/benchmarks/2026-11-26-i7-8086k-mtp-acceptance-sweep/out-8192.jsonl",
+  "docs/benchmarks/2026-11-26-i7-8086k-mtp-acceptance-sweep/out-24576.jsonl"
+ ],
+ "numbers": [
+  {
+   "id": "k1-512a-accepted",
+   "display": "5/60",
+   "quoted_in": ["docs/benchmarks/2026-11-26-i7-8086k-mtp-acceptance-sweep/README.md"],
+   "check": {"kind": "ratio",
+             "a": {"file": "docs/benchmarks/2026-11-26-i7-8086k-mtp-acceptance-sweep/record.json", "pointer": "/settings/0/accepted"},
+             "b": {"file": "docs/benchmarks/2026-11-26-i7-8086k-mtp-acceptance-sweep/record.json", "pointer": "/settings/0/offered"},
+             "expect": 0.08333333333333333}
+  },
+  {
+   "id": "k1-512b-rate",
+   "display": "11.7%",
+   "quoted_in": ["docs/benchmarks/2026-11-26-i7-8086k-mtp-acceptance-sweep/README.md"],
+   "check": {"kind": "json",
+             "file": "docs/benchmarks/2026-11-26-i7-8086k-mtp-acceptance-sweep/record.json",
+             "pointer": "/settings/4/rate",
+             "expect": 0.1167}
+  },
+  {
+   "id": "k2-512a-accepted",
+   "display": "8/116",
+   "quoted_in": ["docs/benchmarks/2026-11-26-i7-8086k-mtp-acceptance-sweep/README.md"],
+   "check": {"kind": "ratio",
+             "a": {"file": "docs/benchmarks/2026-11-26-i7-8086k-mtp-acceptance-sweep/record.json", "pointer": "/settings/1/accepted"},
+             "b": {"file": "docs/benchmarks/2026-11-26-i7-8086k-mtp-acceptance-sweep/record.json", "pointer": "/settings/1/offered"},
+             "expect": 0.06896551724137931}
+  },
+  {
+   "id": "k2-512a-rate",
+   "display": "6.9%",
+   "quoted_in": ["docs/benchmarks/2026-11-26-i7-8086k-mtp-acceptance-sweep/README.md"],
+   "check": {"kind": "json",
+             "file": "docs/benchmarks/2026-11-26-i7-8086k-mtp-acceptance-sweep/record.json",
+             "pointer": "/settings/1/rate",
+             "expect": 0.069}
+  },
+  {
+   "id": "k2-512b-rate",
+   "display": "8.6%",
+   "quoted_in": ["docs/benchmarks/2026-11-26-i7-8086k-mtp-acceptance-sweep/README.md"],
+   "check": {"kind": "json",
+             "file": "docs/benchmarks/2026-11-26-i7-8086k-mtp-acceptance-sweep/record.json",
+             "pointer": "/settings/5/rate",
+             "expect": 0.0862}
+  },
+  {
+   "id": "k4-512a-accepted",
+   "display": "12/216",
+   "quoted_in": ["docs/benchmarks/2026-11-26-i7-8086k-mtp-acceptance-sweep/README.md"],
+   "check": {"kind": "ratio",
+             "a": {"file": "docs/benchmarks/2026-11-26-i7-8086k-mtp-acceptance-sweep/record.json", "pointer": "/settings/3/accepted"},
+             "b": {"file": "docs/benchmarks/2026-11-26-i7-8086k-mtp-acceptance-sweep/record.json", "pointer": "/settings/3/offered"},
+             "expect": 0.05555555555555555}
+  },
+  {
+   "id": "k4-24576b-accepted",
+   "display": "13/216",
+   "quoted_in": ["docs/benchmarks/2026-11-26-i7-8086k-mtp-acceptance-sweep/README.md"],
+   "check": {"kind": "ratio",
+             "a": {"file": "docs/benchmarks/2026-11-26-i7-8086k-mtp-acceptance-sweep/record.json", "pointer": "/settings/15/accepted"},
+             "b": {"file": "docs/benchmarks/2026-11-26-i7-8086k-mtp-acceptance-sweep/record.json", "pointer": "/settings/15/offered"},
+             "expect": 0.06018518518518518}
+  },
+  {
+   "id": "scored-row-cost",
+   "display": "12.3x",
+   "quoted_in": ["docs/benchmarks/2026-11-26-i7-8086k-mtp-acceptance-sweep/README.md"],
+   "check": {"kind": "ratio",
+             "a": {"file": "docs/benchmarks/2026-11-26-i7-8086k-mtp-acceptance-sweep/record.json", "pointer": "/settings/0/verify_row_s"},
+             "b": {"file": "docs/benchmarks/2026-11-26-i7-8086k-mtp-acceptance-sweep/record.json", "pointer": "/settings/0/plain_row_s"},
+             "expect": 12.284782608695651}
+  },
+  {
+   "id": "exact-settings",
+   "display": "16 settings",
+   "quoted_in": ["docs/benchmarks/2026-11-26-i7-8086k-mtp-acceptance-sweep/README.md"],
+   "check": {"kind": "json",
+             "file": "docs/benchmarks/2026-11-26-i7-8086k-mtp-acceptance-sweep/record.json",
+             "pointer": "/exact_settings",
+             "expect": 16}
+  }
+ ]
+}

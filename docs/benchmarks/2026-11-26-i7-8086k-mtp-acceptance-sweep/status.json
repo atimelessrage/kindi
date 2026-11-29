@@ -1,0 +1,23 @@
+{
+ "512": {
+  "rc": 0,
+  "rows": 32,
+  "seconds": 5839.4,
+  "commands": "cmds.jsonl",
+  "log": "run-512.log"
+ },
+ "8192": {
+  "rc": 0,
+  "rows": 16,
+  "seconds": 2997.9,
+  "commands": "cmds-spot.jsonl",
+  "log": "run-8192.log"
+ },
+ "24576": {
+  "rc": 0,
+  "rows": 16,
+  "seconds": 2998.9,
+  "commands": "cmds-spot.jsonl",
+  "log": "run-24576.log"
+ }
+}

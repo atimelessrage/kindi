@@ -130,6 +130,21 @@ def test_score_drafts_keeps_the_model_tokens_and_counts_matches():
     assert stats["offered"] == offered
     assert stats["matched"] == want
     assert len(stats["depth"]) == 2            # every depth is recorded, including the last
+    # the per-position view the sweep's `pos` field reads: each draft counts at the position it was
+    # offered for and at its own depth, so the cells sum back to the totals and a position the run
+    # never decoded has no cell at all
+    ids = [1, 2]
+    want_pos = {}
+    for base, _ in drafter.calls:
+        for depth, cand in enumerate([11, 12]):
+            at = base + depth - len(ids)
+            if 0 <= at < len(out):
+                cell = want_pos.setdefault(len(ids) + at, {"offered": [0, 0], "matched": [0, 0]})
+                cell["offered"][depth] += 1
+                cell["matched"][depth] += out[at] == cand
+    assert stats["pos"] == want_pos
+    assert sum(sum(c["offered"]) for c in stats["pos"].values()) == stats["offered"]
+    assert sum(sum(c["matched"]) for c in stats["pos"].values()) == stats["matched"]
 
 
 def test_seed_last_seeds_the_whole_prompt():

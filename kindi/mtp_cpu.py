@@ -459,7 +459,9 @@ def score_drafts(eng, ids, n, drafter, k=4):
     :class:`Head`, or :class:`PackDrafter` with a second, smaller engine.  Returns
     ``(tokens, stats)``; ``tokens`` is exactly ``eng.generate(ids, n)``, because the drafts are
     scored, never substituted.  ``stats`` has ``steps``, ``offered``, ``matched``, the match count per
-    draft depth (``depth[i]`` = how often draft i + 1 matched) and ``rate`` = matched/offered.
+    draft depth (``depth[i]`` = how often draft i + 1 matched), ``pos`` = the same counts by token
+    position (``pos[p]["offered"][i]`` = drafts at depth i offered for position p) and
+    ``rate`` = matched/offered.
     """
     drafter.reset()
     eng.reset()
@@ -490,13 +492,21 @@ def score_drafts(eng, ids, n, drafter, k=4):
             seed([(base - 1, eng.get_hidden(), out[-1])])
     at = {len(ids) + i: t for i, t in enumerate(out)}
     stats = {"steps": len(out) - 1, "offered": 0, "matched": 0, "depth": [0] * max(0, int(k))}
+    by_pos = {}
     for pos, depth, cand in scored:
         if pos not in at:                           # a draft past the end of the run is not offered
             continue
         stats["offered"] += 1
+        if depth < len(stats["depth"]):
+            cell = by_pos.setdefault(pos, {"offered": [0] * len(stats["depth"]),
+                                           "matched": [0] * len(stats["depth"])})
+            cell["offered"][depth] += 1
+            if at[pos] == cand:
+                cell["matched"][depth] += 1
         if at[pos] == cand:
             stats["matched"] += 1
             if depth < len(stats["depth"]):
                 stats["depth"][depth] += 1
     stats["rate"] = (stats["matched"] / float(stats["offered"])) if stats["offered"] else 0.0
+    stats["pos"] = {p: by_pos[p] for p in sorted(by_pos)}
     return out, stats

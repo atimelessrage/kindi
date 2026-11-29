@@ -1,0 +1,474 @@
+{
+ "date": "2026-11-26",
+ "host": "i7-8086K (6 threads), CPU engine (avx2-fma-f16c)",
+ "tool": "tools/mtp_cpu_probe.py",
+ "tokens": 16,
+ "variant": "eh-normed-seeded",
+ "settings": [
+  {
+   "ctx": 512,
+   "family": "A",
+   "k": 1,
+   "prompts": [
+    "The sky is blue because",
+    "The capital of France is",
+    "Water boils at a lower temperature on mountains because",
+    "def add_two_numbers("
+   ],
+   "offered": 60,
+   "accepted": 5,
+   "exact": true,
+   "plain_row_s": 0.4601,
+   "verify_row_s": 5.6513,
+   "rate": 0.0833,
+   "pos": [
+    {
+     "offered": 60,
+     "accepted": 5
+    }
+   ]
+  },
+  {
+   "ctx": 512,
+   "family": "A",
+   "k": 2,
+   "prompts": [
+    "The sky is blue because",
+    "The capital of France is",
+    "Water boils at a lower temperature on mountains because",
+    "def add_two_numbers("
+   ],
+   "offered": 116,
+   "accepted": 8,
+   "exact": true,
+   "plain_row_s": 0.4601,
+   "verify_row_s": 7.9456,
+   "rate": 0.069,
+   "pos": [
+    {
+     "offered": 60,
+     "accepted": 5
+    },
+    {
+     "offered": 56,
+     "accepted": 3
+    }
+   ]
+  },
+  {
+   "ctx": 512,
+   "family": "A",
+   "k": 3,
+   "prompts": [
+    "The sky is blue because",
+    "The capital of France is",
+    "Water boils at a lower temperature on mountains because",
+    "def add_two_numbers("
+   ],
+   "offered": 168,
+   "accepted": 11,
+   "exact": true,
+   "plain_row_s": 0.4601,
+   "verify_row_s": 10.3682,
+   "rate": 0.0655,
+   "pos": [
+    {
+     "offered": 60,
+     "accepted": 5
+    },
+    {
+     "offered": 56,
+     "accepted": 3
+    },
+    {
+     "offered": 52,
+     "accepted": 3
+    }
+   ]
+  },
+  {
+   "ctx": 512,
+   "family": "A",
+   "k": 4,
+   "prompts": [
+    "The sky is blue because",
+    "The capital of France is",
+    "Water boils at a lower temperature on mountains because",
+    "def add_two_numbers("
+   ],
+   "offered": 216,
+   "accepted": 12,
+   "exact": true,
+   "plain_row_s": 0.4601,
+   "verify_row_s": 12.9236,
+   "rate": 0.0556,
+   "pos": [
+    {
+     "offered": 60,
+     "accepted": 5
+    },
+    {
+     "offered": 56,
+     "accepted": 3
+    },
+    {
+     "offered": 52,
+     "accepted": 3
+    },
+    {
+     "offered": 48,
+     "accepted": 1
+    }
+   ]
+  },
+  {
+   "ctx": 512,
+   "family": "B",
+   "k": 1,
+   "prompts": [
+    "Complete this Python function:\ndef factorial(n):\n    if n <= 1:\n        return 1\n    return",
+    "Complete this Python loop:\nfor i in range(3):\n    print(i)\nprint(\"done\")\nresult =",
+    "Translate to French: The sky is blue.",
+    "Repeat after me: The quick brown fox jumps over the"
+   ],
+   "offered": 60,
+   "accepted": 7,
+   "exact": true,
+   "plain_row_s": 0.7557,
+   "verify_row_s": 7.9831,
+   "rate": 0.1167,
+   "pos": [
+    {
+     "offered": 60,
+     "accepted": 7
+    }
+   ]
+  },
+  {
+   "ctx": 512,
+   "family": "B",
+   "k": 2,
+   "prompts": [
+    "Complete this Python function:\ndef factorial(n):\n    if n <= 1:\n        return 1\n    return",
+    "Complete this Python loop:\nfor i in range(3):\n    print(i)\nprint(\"done\")\nresult =",
+    "Translate to French: The sky is blue.",
+    "Repeat after me: The quick brown fox jumps over the"
+   ],
+   "offered": 116,
+   "accepted": 10,
+   "exact": true,
+   "plain_row_s": 0.7557,
+   "verify_row_s": 10.3057,
+   "rate": 0.0862,
+   "pos": [
+    {
+     "offered": 60,
+     "accepted": 7
+    },
+    {
+     "offered": 56,
+     "accepted": 3
+    }
+   ]
+  },
+  {
+   "ctx": 512,
+   "family": "B",
+   "k": 3,
+   "prompts": [
+    "Complete this Python function:\ndef factorial(n):\n    if n <= 1:\n        return 1\n    return",
+    "Complete this Python loop:\nfor i in range(3):\n    print(i)\nprint(\"done\")\nresult =",
+    "Translate to French: The sky is blue.",
+    "Repeat after me: The quick brown fox jumps over the"
+   ],
+   "offered": 168,
+   "accepted": 13,
+   "exact": true,
+   "plain_row_s": 0.7557,
+   "verify_row_s": 12.5928,
+   "rate": 0.0774,
+   "pos": [
+    {
+     "offered": 60,
+     "accepted": 7
+    },
+    {
+     "offered": 56,
+     "accepted": 3
+    },
+    {
+     "offered": 52,
+     "accepted": 3
+    }
+   ]
+  },
+  {
+   "ctx": 512,
+   "family": "B",
+   "k": 4,
+   "prompts": [
+    "Complete this Python function:\ndef factorial(n):\n    if n <= 1:\n        return 1\n    return",
+    "Complete this Python loop:\nfor i in range(3):\n    print(i)\nprint(\"done\")\nresult =",
+    "Translate to French: The sky is blue.",
+    "Repeat after me: The quick brown fox jumps over the"
+   ],
+   "offered": 216,
+   "accepted": 13,
+   "exact": true,
+   "plain_row_s": 0.7557,
+   "verify_row_s": 14.9687,
+   "rate": 0.0602,
+   "pos": [
+    {
+     "offered": 60,
+     "accepted": 7
+    },
+    {
+     "offered": 56,
+     "accepted": 3
+    },
+    {
+     "offered": 52,
+     "accepted": 3
+    },
+    {
+     "offered": 48,
+     "accepted": 0
+    }
+   ]
+  },
+  {
+   "ctx": 8192,
+   "family": "A",
+   "k": 1,
+   "prompts": [
+    "The sky is blue because",
+    "The capital of France is",
+    "Water boils at a lower temperature on mountains because",
+    "def add_two_numbers("
+   ],
+   "offered": 60,
+   "accepted": 5,
+   "exact": true,
+   "plain_row_s": 0.4749,
+   "verify_row_s": 5.7685,
+   "rate": 0.0833,
+   "pos": [
+    {
+     "offered": 60,
+     "accepted": 5
+    }
+   ]
+  },
+  {
+   "ctx": 8192,
+   "family": "A",
+   "k": 4,
+   "prompts": [
+    "The sky is blue because",
+    "The capital of France is",
+    "Water boils at a lower temperature on mountains because",
+    "def add_two_numbers("
+   ],
+   "offered": 216,
+   "accepted": 12,
+   "exact": true,
+   "plain_row_s": 0.4749,
+   "verify_row_s": 12.7215,
+   "rate": 0.0556,
+   "pos": [
+    {
+     "offered": 60,
+     "accepted": 5
+    },
+    {
+     "offered": 56,
+     "accepted": 3
+    },
+    {
+     "offered": 52,
+     "accepted": 3
+    },
+    {
+     "offered": 48,
+     "accepted": 1
+    }
+   ]
+  },
+  {
+   "ctx": 8192,
+   "family": "B",
+   "k": 1,
+   "prompts": [
+    "Complete this Python function:\ndef factorial(n):\n    if n <= 1:\n        return 1\n    return",
+    "Complete this Python loop:\nfor i in range(3):\n    print(i)\nprint(\"done\")\nresult =",
+    "Translate to French: The sky is blue.",
+    "Repeat after me: The quick brown fox jumps over the"
+   ],
+   "offered": 60,
+   "accepted": 7,
+   "exact": true,
+   "plain_row_s": 0.7751,
+   "verify_row_s": 8.0377,
+   "rate": 0.1167,
+   "pos": [
+    {
+     "offered": 60,
+     "accepted": 7
+    }
+   ]
+  },
+  {
+   "ctx": 8192,
+   "family": "B",
+   "k": 4,
+   "prompts": [
+    "Complete this Python function:\ndef factorial(n):\n    if n <= 1:\n        return 1\n    return",
+    "Complete this Python loop:\nfor i in range(3):\n    print(i)\nprint(\"done\")\nresult =",
+    "Translate to French: The sky is blue.",
+    "Repeat after me: The quick brown fox jumps over the"
+   ],
+   "offered": 216,
+   "accepted": 13,
+   "exact": true,
+   "plain_row_s": 0.7751,
+   "verify_row_s": 14.9294,
+   "rate": 0.0602,
+   "pos": [
+    {
+     "offered": 60,
+     "accepted": 7
+    },
+    {
+     "offered": 56,
+     "accepted": 3
+    },
+    {
+     "offered": 52,
+     "accepted": 3
+    },
+    {
+     "offered": 48,
+     "accepted": 0
+    }
+   ]
+  },
+  {
+   "ctx": 24576,
+   "family": "A",
+   "k": 1,
+   "prompts": [
+    "The sky is blue because",
+    "The capital of France is",
+    "Water boils at a lower temperature on mountains because",
+    "def add_two_numbers("
+   ],
+   "offered": 60,
+   "accepted": 5,
+   "exact": true,
+   "plain_row_s": 0.4794,
+   "verify_row_s": 5.6864,
+   "rate": 0.0833,
+   "pos": [
+    {
+     "offered": 60,
+     "accepted": 5
+    }
+   ]
+  },
+  {
+   "ctx": 24576,
+   "family": "A",
+   "k": 4,
+   "prompts": [
+    "The sky is blue because",
+    "The capital of France is",
+    "Water boils at a lower temperature on mountains because",
+    "def add_two_numbers("
+   ],
+   "offered": 216,
+   "accepted": 12,
+   "exact": true,
+   "plain_row_s": 0.4794,
+   "verify_row_s": 12.6346,
+   "rate": 0.0556,
+   "pos": [
+    {
+     "offered": 60,
+     "accepted": 5
+    },
+    {
+     "offered": 56,
+     "accepted": 3
+    },
+    {
+     "offered": 52,
+     "accepted": 3
+    },
+    {
+     "offered": 48,
+     "accepted": 1
+    }
+   ]
+  },
+  {
+   "ctx": 24576,
+   "family": "B",
+   "k": 1,
+   "prompts": [
+    "Complete this Python function:\ndef factorial(n):\n    if n <= 1:\n        return 1\n    return",
+    "Complete this Python loop:\nfor i in range(3):\n    print(i)\nprint(\"done\")\nresult =",
+    "Translate to French: The sky is blue.",
+    "Repeat after me: The quick brown fox jumps over the"
+   ],
+   "offered": 60,
+   "accepted": 7,
+   "exact": true,
+   "plain_row_s": 0.7769,
+   "verify_row_s": 8.0224,
+   "rate": 0.1167,
+   "pos": [
+    {
+     "offered": 60,
+     "accepted": 7
+    }
+   ]
+  },
+  {
+   "ctx": 24576,
+   "family": "B",
+   "k": 4,
+   "prompts": [
+    "Complete this Python function:\ndef factorial(n):\n    if n <= 1:\n        return 1\n    return",
+    "Complete this Python loop:\nfor i in range(3):\n    print(i)\nprint(\"done\")\nresult =",
+    "Translate to French: The sky is blue.",
+    "Repeat after me: The quick brown fox jumps over the"
+   ],
+   "offered": 216,
+   "accepted": 13,
+   "exact": true,
+   "plain_row_s": 0.7769,
+   "verify_row_s": 15.199,
+   "rate": 0.0602,
+   "pos": [
+    {
+     "offered": 60,
+     "accepted": 7
+    },
+    {
+     "offered": 56,
+     "accepted": 3
+    },
+    {
+     "offered": 52,
+     "accepted": 3
+    },
+    {
+     "offered": 48,
+     "accepted": 0
+    }
+   ]
+  }
+ ],
+ "exact_settings": 16
+}
