@@ -1,5 +1,5 @@
 Arc decode step (K3 wiring): device folds + GEMVs + gates/conv, host delta/attention; compared against the CPU engine, teacher-forced
-  pack: C:/Users/ICH/.kindi/packs/bonsai-2b
+  pack: ~/.kindi/packs/bonsai-2b
   device: Intel(R) Arc(TM) A770 Graphics; 512 CU(s), 15932 MiB
   pos 3: tok 31823 -> ref 9624 / arc 9624  max|dlogit| nan (nan rel)  69.95 ms, 739 enqueues
   pos 4: tok 9624 -> ref 198 / arc 198  max|dlogit| nan (nan rel)  69.76 ms, 739 enqueues

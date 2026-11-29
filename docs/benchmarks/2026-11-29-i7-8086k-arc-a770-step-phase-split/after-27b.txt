@@ -1,5 +1,5 @@
 Arc generation: greedy decode on the device (no CPU engine, so packs larger than RAM can run)
-  pack: C:/Users/ICH/.kindi/packs/bonsai-2.5-27b
+  pack: ~/.kindi/packs/bonsai-2.5-27b
   device: Intel(R) Arc(TM) A770 Graphics; 512 CU(s), 15932 MiB
   prompt tokens: 5 -> [760, 6511, 314, 9338, 369]
   3 tokens at 233.70 ms/step, 1959.0 enqueues/step
