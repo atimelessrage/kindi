@@ -152,6 +152,39 @@ def test_the_refusal_names_the_family_the_map_and_the_requirement(arch, name, co
     assert "REQ-0031" in message
 
 
+@pytest.mark.parametrize("arch,name,counts", [
+    ("sensenova_loop", "SenseNova-Loop-9B", "33 stored blocks serve 57"),
+    ("inkling2", "Inkling 2 Mini", "24 stored blocks serve 48"),
+])
+def test_convert_routes_a_looped_gguf_to_the_refusal_before_the_destination_check(
+        tmp_path, monkeypatch, arch, name, counts):
+    """The file type decides for looped GGUFs too, not the destination.
+
+    The Dory CLI test pins the same ordering for its family; without the early check in
+    `cmd_convert` this file would answer "already holds a pack" and the looped refusal in
+    `kindi/looped.py` would never get to name the family and its map.
+    """
+    from types import SimpleNamespace
+
+    from kindi import __main__ as cli
+
+    out = tmp_path / "pack"
+    out.mkdir()
+    (out / "kindi_pack.json").write_text("{}", encoding="utf-8")
+    model = tmp_path / "looped.gguf"
+    model.write_bytes(b"GGUF")                    # `convert.GGUF` is patched: the bytes do not matter
+    kv = {"general.architecture": arch,
+          arch + ".block_count": 57 if arch == "sensenova_loop" else 48}
+    monkeypatch.setattr(convert, "GGUF", lambda _path: FakeGGUF(kv))
+    args = SimpleNamespace(gguf=str(model), out=None, force=False)
+    with pytest.raises(SystemExit) as excinfo:
+        cli.cmd_convert({"pack": str(out)}, args)
+    message = str(excinfo.value)
+    assert "already holds a pack" not in message
+    assert name in message and counts in message
+    assert "REQ-0031" in message
+
+
 @pytest.mark.parametrize("arch", ["sensenova_loop", "inkling2"])
 def test_convert_refuses_a_looped_gguf_before_its_generic_arch_error(tmp_path, monkeypatch, arch):
     kv = {"general.architecture": arch, arch + ".block_count": 57 if arch == "sensenova_loop" else 48}
