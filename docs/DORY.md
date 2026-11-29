@@ -201,6 +201,8 @@ Each phase produces evidence for the next; no phase is skipped because a later o
 **Gate:** a tensor manifest, a reproducible golden command and a recorded greedy baseline at k=1, 2
 and 4. No model code is merged before this exists.
 
+**D0 reference run (2026-11-29):** the pinned reference now runs the released file. Built from llama.cpp PR 30306 head `8481bd0fd` (CPU; LLVM 23.1.6 + MSVC) it accepts the file, needs an explicit small context - the file's own default is a 25.7 GB KV allocation that fails - and generates text; `llama-tokenize` supplies the prompt ids the D1 comparison needs. The commands and measured rates are in the `AGENTS.md` handoff; D1's token-exactness gate stays open.
+
 **D0 result (2026-11-11):** reference audit complete; the numeric performance gate remains
 provisional. The Q5_K_M file is 3,673,288,864 B with SHA-256
 `96080be49ffd67b916018b7bdef8c484762576fb52780e10ab98ac4978a660e0`; the BF16 metadata and its
