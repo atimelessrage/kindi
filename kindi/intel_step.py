@@ -1105,6 +1105,10 @@ class ArcStep(object):
         W = max(self.D, self.NFF, self.NV * self.HK, self.NH * self.HD)
         self.W = W
         z = np.zeros(W, dtype=np.float32)
+        # Only the buffers a kernel both writes and reads are READ_WRITE. On this driver a
+        # READ_WRITE allocation is measurably slower for the hot small buffers (a blanket change
+        # cost 220 -> 566 ms/step on the 27B), so the one-sided flags stay where the kernels
+        # honour them: h/xp/... are written by the host or one kernel and only read by others.
         self.h = dev.buffer(z, CL_MEM_WRITE_ONLY, "clCreateBufferH")
         self.res = dev.buffer(z, CL_MEM_WRITE_ONLY, "clCreateBufferRes")
         self.xn = dev.buffer(z, CL_MEM_WRITE_ONLY, "clCreateBufferXn")
@@ -1166,6 +1170,9 @@ class ArcStep(object):
         self.gate_rows = gate_rows.pop()
         # COPY_HOST_PTR alone is CL_MEM_READ_WRITE plus the initial copy.
         rwcopy = CL_MEM_COPY_HOST_PTR
+        # conv1d_silu writes cs, then l2norm_heads/gdn_delta read it; ssm_gates writes gb/gg,
+        # then gdn_delta reads them. WRITE_ONLY is what the kernels were written against and
+        # what the driver runs fastest; READ_WRITE here cost 2.5x on the whole step.
         self.cs = dev.buffer(np.zeros(self.CC, dtype=np.float32),
                              CL_MEM_WRITE_ONLY, "clCreateBufferCs")
         self.gb = dev.buffer(np.zeros(self.NV, dtype=np.float32),
@@ -1189,15 +1196,21 @@ class ArcStep(object):
         # start unwritten, but every slot is written before it is read within a run (runs
         # start at pos 0), so no zeroing is needed. cosall/sinall and the per-layer q/k norm
         # weights are pack constants, uploaded once.
+        # qk_norm_rope writes qr/kro and attn_decode reads them, and attention appends K/V at
+        # [pos] before reading [0..pos], so the device-attention path needs READ_WRITE: reading
+        # a WRITE_ONLY object is undefined and aborted the driver (27B, ~400 tokens, fused).
+        # The default host-attention path never runs a kernel over K/V, so WRITE_ONLY stays
+        # there and the opt-in device path pays for the allocation whose reads are defined.
+        kvflags = CL_MEM_READ_WRITE if self.use_attn else CL_MEM_WRITE_ONLY
         self.qr = dev.buffer(np.zeros(self.NH * self.HD, dtype=np.float32),
                              CL_MEM_WRITE_ONLY, "clCreateBufferQr")
         self.kro = dev.buffer(np.zeros(self.NKV * self.HD, dtype=np.float32),
                               CL_MEM_WRITE_ONLY, "clCreateBufferKro")
         self.kv_cells = len(self.attn_layers) * self.ctx * self.NKV * self.HD
         self.Kdev = dev.buffer(np.zeros(self.kv_cells, dtype=np.uint16),
-                               CL_MEM_WRITE_ONLY, "clCreateBufferKAttn")
+                               kvflags, "clCreateBufferKAttn")
         self.Vdev = dev.buffer(np.zeros(self.kv_cells, dtype=np.uint16),
-                               CL_MEM_WRITE_ONLY, "clCreateBufferVAttn")
+                               kvflags, "clCreateBufferVAttn")
         roflags = CL_MEM_READ_ONLY | CL_MEM_COPY_HOST_PTR
         self.cosall = dev.buffer(np.ascontiguousarray(self.cos), roflags,
                                  "clCreateBufferCosAll")

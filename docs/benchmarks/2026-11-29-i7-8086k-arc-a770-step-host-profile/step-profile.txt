@@ -1,0 +1,28 @@
+Arc 27B decode step: exclusive host time per phase
+pack ~/.kindi/packs/bonsai-2.5-27b, ctx 2048, greedy, head on, 3 timed steps
+method: nesting-aware wrappers around the module's leaves (a local scratch script, not
+tracked); a wrapped call's time is measured minus its wrapped children, so the rows sum
+to the wall time.
+
+load+upload: 6.7 s
+step 0: 222.1 ms, enqueues 7815
+step 1: 227.9 ms, enqueues 1959
+step 2: 224.0 ms, enqueues 1959
+
+exclusive host time per step (224.6 ms/step wall):
+  read                96.9 ms/step    192 calls/step   0.5049 ms/call
+  write               23.1 ms/step    193 calls/step   0.1196 ms/call
+  _attn               22.5 ms/step     16 calls/step   1.4070 ms/call
+  launch_submit       22.4 ms/step   1525 calls/step   0.0147 ms/call
+  _gemv_queue         19.7 ms/step    401 calls/step   0.0492 ms/call
+  _gdn                11.5 ms/step     48 calls/step   0.2401 ms/call
+  _norm_fold           9.0 ms/step    129 calls/step   0.0696 ms/call
+  _gdn_delta           5.2 ms/step     48 calls/step   0.1088 ms/call
+  _ffn                 3.8 ms/step     64 calls/step   0.0599 ms/call
+  _gemv_multi          2.9 ms/step     80 calls/step   0.0356 ms/call
+  _argmax_device       2.6 ms/step      1 calls/step   2.6154 ms/call
+  _gdn_device          2.5 ms/step     48 calls/step   0.0517 ms/call
+  step                 1.2 ms/step      1 calls/step   1.1618 ms/call
+  _embed               1.1 ms/step      1 calls/step   1.0784 ms/call
+  _gemv_launch         0.2 ms/step     49 calls/step   0.0042 ms/call
+  sum                224.6 ms/step

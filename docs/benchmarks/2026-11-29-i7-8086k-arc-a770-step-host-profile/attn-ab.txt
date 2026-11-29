@@ -1,0 +1,17 @@
+Arc 27B: attention path A/B at three context lengths
+pack ~/.kindi/packs/bonsai-2.5-27b, greedy, `python -m kindi intel-run --device-name Arc`
+short prompt "The capital of France is" (pos 5), 8 tokens:
+  default (host attention)     221.343 ms/step  tokens [11751, 13, 248046]
+  KINDI_INTEL_ATTN=1           209.066 ms/step  tokens [11751, 13, 248046]
+  KINDI_INTEL_ATTN=1 FUSED=1   201.916 ms/step  tokens [11751, 13, 248046]
+150-token prompt, 3 tokens:
+  default                      301.104 ms/step
+  KINDI_INTEL_ATTN=1           309.031 ms/step
+  KINDI_INTEL_ATTN=1 FUSED=1   290.630 ms/step
+400-token prompt, 3 tokens:
+  default                      328.501 ms/step  tokens [248046]
+  KINDI_INTEL_ATTN=1 FUSED=1   391.117 ms/step  tokens [248046]
+
+Before the K/V access-flag fix, the fused 400-token run ended with the Intel driver's
+"Abort was called at 58 line in file:" and no report; after Kdev/Vdev became READ_WRITE
+the same command completed. The split device path read the same WRITE_ONLY buffers.

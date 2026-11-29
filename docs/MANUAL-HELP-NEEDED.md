@@ -87,7 +87,7 @@ anything it holds is folded in here, and a stray one is now visible to
   T4.4 llama.cpp proxy's live gate (its only unrun check is a real `llama-server` behind it, which would
   also prove the proxy's `/completion` request shape on a live server).
 - **Dory reference (in progress, not owner-blocked):** the pinned PR 30306 CPU build at
-  `C:/Users/ICH/llama.cpp/.pr30306/build-cpu/bin/` (`llama-cli.exe`, `llama-tokenize.exe`,
+  `<llama.cpp>/.pr30306/build-cpu/bin/` (`llama-cli.exe`, `llama-tokenize.exe`,
   `llama-eval-callback.exe`) now supplies the D1 headless reference capture
   (`docs/benchmarks/dory-d1-reference/`, commit `7652bea`) and the per-node dump the forward comparison
   needs (`llama-eval-callback`). `llama-server.exe` itself was **not** built (only `llama-server-impl.dll`

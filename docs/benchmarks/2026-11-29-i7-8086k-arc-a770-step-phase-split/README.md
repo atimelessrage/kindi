@@ -77,11 +77,15 @@ Phase profile of one 27B token after the change (host-side timers around each ph
 
 The ternary stream is now **41.6 ms against the 49.88 ms weight-streaming floor** this card measured
 on the same bytes ([pack page](../2026-11-25-i7-8086k-arc-a770-pack/README.md)), so the GEMV is no
-longer the wall. What is left is launch count: 1959 enqueues/step at ~0.1 ms of host cost each is
-~200 ms, and the small per-layer kernels (`_norm_fold` is 129 calls at 0.45 ms, `_gdn_delta` 61.5 ms
-across 48 layers, `_attn` 46.4 ms across 16) are the next lever. Cutting the launch count needs the
-persistent work-list GEMV (`pack_gemv_persist`) plus one reduce across a group, or the Phase B move
-of conv/delta/attention's host half onto the device; neither is in this change.
+longer the wall.
+
+**Correction (2026-11-29, later the same day):** the "1959 enqueues at ~0.1 ms each is ~200 ms"
+line this page first published was an assumption, and it is wrong. Measured on the same card, a
+kernel submit costs 0.0183 ms, so 1959 enqueues are ~36 ms; a nesting-aware profile of the step
+puts 22.4 ms in submits, 19.7 ms in GEMV argument setup, 23.1 ms in host uploads and 96.9 ms in
+blocking reads that carry the device work. The phase rows above therefore overlap (they sum past
+the step), and `pack_gemv_persist` cannot merge a whole step because each layer's GEMV has its own
+folded input. Details and the attention A/B: [step host profile](../2026-11-29-i7-8086k-arc-a770-step-host-profile/README.md).
 
 ## What this is not
 

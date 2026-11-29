@@ -1,0 +1,10 @@
+Arc A770: per-enqueue and per-blocking-read host cost
+host i7-8086K, Windows 10, driver 32.0.101.9175, OpenCL C 1.2, 2026-11-29
+device: Intel(R) Arc(TM) A770 Graphics
+probe: one trivial kernel (256 work-items) in one in-order queue, no pack
+
+submit   500 launches:   8.466 ms total, 0.0169 ms/launch (finish 0.947 ms)
+submit  2000 launches:  36.519 ms total, 0.0183 ms/launch (finish 2.727 ms)
+blocking read   200:  60.462 ms total, 0.3023 ms/read
+blocking read  1000: 708.872 ms total, 0.7089 ms/read
+single launch + finish: 0.1624 ms

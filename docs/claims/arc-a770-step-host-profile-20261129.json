@@ -1,0 +1,112 @@
+{
+  "gate": "arc-a770-step-host-profile-20261129",
+  "title": "Arc A770: where a 27B decode step's 225 ms actually goes",
+  "measured": "2026-11-29",
+  "commit": "unreleased",
+  "command": "python (one trivial kernel, 2000 submits / 1000 blocking reads); a nesting-aware wrapper profile of three 27B steps on ~/.kindi/packs/bonsai-2.5-27b (ctx 2048); python -m kindi intel-run --device-name Arc on that pack at pos 5, 150 and 400 with {none, KINDI_INTEL_ATTN=1, KINDI_INTEL_ATTN=1 KINDI_INTEL_ATTN_FUSED=1}",
+  "notes": "The 2026-11-29 phase-split page priced an enqueue at ~0.1 ms and derived ~200 ms of launch overhead. This page measures it: 0.0183 ms/launch submit (2000 launches on one queue) and 22.4 ms/step of submits in a 224.6 ms step, with 23.1 ms in host uploads and 96.9 ms blocked in reads that carry the device work. The 27B default step stays 221-226 ms/step. Device attention is 9% faster at pos 5 but 19% slower at pos 400, so the host path stays the default. The K/V cache is READ_WRITE only on the device-attention path: reading the WRITE_ONLY allocation aborted the Intel driver on a 400-token fused run, and the same command completes after the change. Not a support claim (Windows, OpenCL C, no libksycl.so, no KINDI_DEVICE=intel); the phase profile is a local scratch script, not tracked.",
+  "evidence": [
+    "docs/benchmarks/2026-11-29-i7-8086k-arc-a770-step-host-profile/enqueue-probe.txt",
+    "docs/benchmarks/2026-11-29-i7-8086k-arc-a770-step-host-profile/step-profile.txt",
+    "docs/benchmarks/2026-11-29-i7-8086k-arc-a770-step-host-profile/attn-ab.txt",
+    "docs/benchmarks/2026-11-29-i7-8086k-arc-a770-step-host-profile/README.md"
+  ],
+  "numbers": [
+    {
+      "id": "submit-ms",
+      "display": "0.0183 ms/launch",
+      "quoted_in": [
+        "docs/benchmarks/2026-11-29-i7-8086k-arc-a770-step-host-profile/README.md"
+      ],
+      "check": {
+        "kind": "text",
+        "file": "docs/benchmarks/2026-11-29-i7-8086k-arc-a770-step-host-profile/enqueue-probe.txt",
+        "needle": "0.0183 ms/launch"
+      }
+    },
+    {
+      "id": "step-wall",
+      "display": "224.6 ms/step",
+      "quoted_in": [
+        "docs/benchmarks/2026-11-29-i7-8086k-arc-a770-step-host-profile/README.md"
+      ],
+      "check": {
+        "kind": "text",
+        "file": "docs/benchmarks/2026-11-29-i7-8086k-arc-a770-step-host-profile/step-profile.txt",
+        "needle": "224.6 ms/step"
+      }
+    },
+    {
+      "id": "read-leaf",
+      "display": "96.9 ms/step",
+      "quoted_in": [
+        "docs/benchmarks/2026-11-29-i7-8086k-arc-a770-step-host-profile/README.md"
+      ],
+      "check": {
+        "kind": "text",
+        "file": "docs/benchmarks/2026-11-29-i7-8086k-arc-a770-step-host-profile/step-profile.txt",
+        "needle": "read                96.9 ms/step"
+      }
+    },
+    {
+      "id": "write-leaf",
+      "display": "23.1 ms/step",
+      "quoted_in": [
+        "docs/benchmarks/2026-11-29-i7-8086k-arc-a770-step-host-profile/README.md"
+      ],
+      "check": {
+        "kind": "text",
+        "file": "docs/benchmarks/2026-11-29-i7-8086k-arc-a770-step-host-profile/step-profile.txt",
+        "needle": "write               23.1 ms/step"
+      }
+    },
+    {
+      "id": "submit-leaf",
+      "display": "22.4 ms/step",
+      "quoted_in": [
+        "docs/benchmarks/2026-11-29-i7-8086k-arc-a770-step-host-profile/README.md"
+      ],
+      "check": {
+        "kind": "text",
+        "file": "docs/benchmarks/2026-11-29-i7-8086k-arc-a770-step-host-profile/step-profile.txt",
+        "needle": "launch_submit       22.4 ms/step"
+      }
+    },
+    {
+      "id": "fused-short",
+      "display": "201.916 ms/step",
+      "quoted_in": [
+        "docs/benchmarks/2026-11-29-i7-8086k-arc-a770-step-host-profile/README.md"
+      ],
+      "check": {
+        "kind": "text",
+        "file": "docs/benchmarks/2026-11-29-i7-8086k-arc-a770-step-host-profile/attn-ab.txt",
+        "needle": "201.916 ms/step"
+      }
+    },
+    {
+      "id": "default-400",
+      "display": "328.501 ms/step",
+      "quoted_in": [
+        "docs/benchmarks/2026-11-29-i7-8086k-arc-a770-step-host-profile/README.md"
+      ],
+      "check": {
+        "kind": "text",
+        "file": "docs/benchmarks/2026-11-29-i7-8086k-arc-a770-step-host-profile/attn-ab.txt",
+        "needle": "328.501 ms/step"
+      }
+    },
+    {
+      "id": "fused-400",
+      "display": "391.117 ms/step",
+      "quoted_in": [
+        "docs/benchmarks/2026-11-29-i7-8086k-arc-a770-step-host-profile/README.md"
+      ],
+      "check": {
+        "kind": "text",
+        "file": "docs/benchmarks/2026-11-29-i7-8086k-arc-a770-step-host-profile/attn-ab.txt",
+        "needle": "391.117 ms/step"
+      }
+    }
+  ]
+}
