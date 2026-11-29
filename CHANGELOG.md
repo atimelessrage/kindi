@@ -1,7 +1,11 @@
 # Changelog
 
-## Saved turns survive a restart, and the decode helpers left the server (2026-11-29)
+## 0.8.1-fork (2026-11-29)
 
+- Upstream 0.8.1 is merged in. Its only code change fixes `kindi serve` failing to start in the CUDA
+  image (upstream issue #88: starlette 0.19 builds a middleware as `cls(app=app, ...)`). This tree has
+  no `Admission` middleware - `Gate` replaced it - so no code changed for it; the version bump and the
+  upstream README/installer text are what this release carries.
 - Every finished turn is now written, not just the last one. `Turns` had a single job slot: a capture
   that arrived while a write was in flight replaced the previous turn, so back-to-back requests - an
   agent loop - lost the turn a restart most wants to resume. The queue is a bounded deque of four

@@ -4,7 +4,7 @@ language modelling.
 """
 import os
 
-VERSION = "0.8.0-fork"
+VERSION = "0.8.1-fork"
 
 
 def _commit():
