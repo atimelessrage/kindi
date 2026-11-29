@@ -156,9 +156,16 @@ class JsonGrammar(object):
             return False
         if st[0] == "trail":
             return not st[1]
+        if st[1]:
+            return False                      # inside an open object or array
+        # A root-level scalar has no delimiter to end it, so once its buffer is a whole
+        # number the document is complete: without this a schema of `type: number` could
+        # never answer `done()`, and the server never sees the reply finish (2026-11-29).
+        if st[0] in ("num", "int"):
+            return bool((_NUM if st[0] == "num" else _INT).match(st[2]))
         # A root-level enum literal that also prefixes a longer one (``[1, 12]``) is a
         # complete document while its buffer is one of the literals.
-        return st[0] == "kw" and not st[1] and st[2] in (st[3] or ())
+        return st[0] == "kw" and st[2] in (st[3] or ())
 
     def advance(self, st, text):
         for ch in (text or ""):

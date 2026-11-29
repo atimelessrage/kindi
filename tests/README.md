@@ -53,6 +53,35 @@ the AVX2/FMA/F16C tier and runs `test_cpu_build.py`, `test_cpu_threads.py` and `
 test loads the library and checks the ctypes ABI without a model pack. The manual
 self-hosted GPU lane is described in [docs/CI.md](../docs/CI.md); it is not run by hosted CI.
 
+### Property harness (2026-11-29)
+
+`tests/test_property_*.py` check the public contracts with Hypothesis 6, and
+`tests/property_models.py` holds the reference models - it imports nothing from `kindi`, so a
+failure is a disagreement between two independent implementations:
+
+- `test_property_json_schema.py` (REQ-0018): an accepted document parses and validates
+  against an independent validator (also after inserted/deleted/replaced characters); every
+  generated schema-ordered instance is accepted; every prefix stays live; `advance` is a
+  monoid action and leaves its input state unchanged; `vocab_allowed` equals the texts
+  `advance` accepts.
+- `test_property_gbnf.py`: a random regular grammar is rendered *and* its language is
+  enumerated independently; acceptance, prefix-liveness (the dead-end rule) and a
+  character-by-character model of the abstract state are checked word for word, plus the
+  token mask. Unbounded repetition only wraps one-character atoms (the model can decide a
+  truncated language exactly only there).
+- `test_property_lookup.py`: a draft is a prefix of what followed the last earlier occurrence
+  of the longest matching suffix (brute-force scan, not the index); extending an index equals
+  a fresh one; a changed prefix is refused; acceptance feedback never moves the draft length
+  the wrong way.
+- `test_property_sampling.py`: the distribution is a probability distribution over the
+  candidates with a top-k bound and nested top-p/min-p supports; greedy is the offered
+  argmax; a pick never leaves the mask; NaN is an `EngineFault`; `spec_accept` is checked
+  structurally and its exactness law as a fixed-seed frequency check.
+
+Every suite sets `derandomize=True` and `database=None`: a commit reproduces its own
+examples and a failing case still shrinks to a minimum and prints its reproduction blob.
+The module-level `settings` also sets `deadline=None`, so a slow host cannot flake it.
+
 ### Skipped-test inventory (2026-11-24 full CPU run)
 
 `python -m pytest -q -rs` with the Anthropic endpoint (REQ-0028), the block-size contract

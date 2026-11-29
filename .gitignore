@@ -59,3 +59,4 @@ dist/
 
 # local preview of the manual-help review (owner-facing, not tracked)
 manual_help_needed_preview.html
+.hypothesis/

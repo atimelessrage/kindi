@@ -224,3 +224,16 @@ def test_a_union_of_disjoint_types_still_rejects_the_others():
     assert g.done(walk(g, '{"x": true}'))
     assert g.done(walk(g, '{"x": null}'))
     assert walk(g, '{"x": 2}') is None
+def test_a_root_level_number_schema_completes_without_a_delimiter():
+    """A root scalar has no `}` to end it: the finished number must itself be a complete
+    document, or EOS is never allowed and a `type: number` reply can only stop at
+    max_tokens (found by the property harness, 2026-11-29)."""
+    for schema, docs in (({"type": "integer"}, ["0", "42", "-7"]),
+                         ({"type": "number"}, ["0", "1.5", "-2.5e3"]),
+                         ({"type": ["integer", "number"]}, ["7", "0.25"])):
+        grammar = grammar_from_schema(schema)
+        for doc in docs:
+            state = walk(grammar, doc)
+            assert state is not None and grammar.done(state), (schema, doc)
+    assert walk(grammar_from_schema({"type": "integer"}), "1.5") is None
+    assert walk(grammar_from_schema({"type": "number"}), "1.2.3") is None

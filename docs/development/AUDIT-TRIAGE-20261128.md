@@ -444,3 +444,59 @@ partial branches, so the round closes 106 lines and 19 partial branches. Module 
 `gbnf.py` 92 -> 95, `config.py` 88 -> 89. Function coverage is not measured (coverage.py reports
 statements and branches; no function-coverage tool is configured), and the total stays low because
 the GPU, backend and vendored modules cannot be imported or run on this CPU host by design.
+## Round 17: a property-based harness over the public contracts (2026-11-29)
+
+Asked for black-box, requirement-driven property tests with reference models, generators
+that shrink, and a model-based suite for a stateful subsystem. Hypothesis 6 is now a pinned
+test dependency (`tests/requirements-test.txt`); every suite runs derandomized with no
+example database, so a commit reproduces its own examples and a failure still shrinks to a
+minimal counterexample and prints its reproduction blob. `tests/property_models.py` holds
+the reference models and imports nothing from `kindi`.
+
+| requirement / invariant | property | suite |
+|---|---|---|
+| REQ-0018 schema soundness | an accepted text parses as JSON and validates against the schema, with canonical-literal enum matching | `test_property_json_schema.py::test_p1_p2_*` |
+| REQ-0018 schema completeness | every schema-ordered instance the generator builds is accepted and `done` | `test_p3_*` |
+| no dead ends | every prefix of an accepted document stays live | `test_p4_*` |
+| state-machine law | `advance(advance(s, a), b) == advance(s, a + b)`, and a state is immutable under `advance` | `test_p5_*` |
+| mask contract | `vocab_allowed(state, texts)` is exactly the texts `advance` accepts | `test_p6_*`, `test_g4*` |
+| GBNF language | acceptance equals an independently computed language for a random regular grammar | `test_g1_*` |
+| GBNF liveness | live iff some word of the language extends the prefix (the dead-end rule) | `test_g2_*` |
+| GBNF state machine | character-by-character commands against an abstract (buffer, extendable, complete) model | `test_g3_*` |
+| lookup drafting | a draft is a prefix of what followed the last earlier occurrence of the longest matching suffix, never longer than `kmax`; no repeat, no draft | `test_l1_*` |
+| lookup incrementality | extending an index token by token equals a fresh index | `test_l2_*` |
+| lookup refusal | a changed prefix is refused and changes nothing | `test_l3_*` |
+| lookup monotonicity | a perfect accept pass never shortens the draft, a zero-accept pass never lengthens it | `test_l4_*` |
+| sampler distribution | probabilities sum to 1, ids unique and ordered by logit, top-k bound, nested top-p and min-p supports | `test_s1..s4` |
+| mask contract | greedy is the argmax of the offered set, a sampled pick never leaves it, an empty offer is not a pick | `test_s5..s7` |
+| engine fault | NaN logits raise `EngineFault`, never a request-shaped error | `test_s8` |
+| speculative exactness | the emitted token is distributed as the target, as a fixed-seed frequency check | `test_s9` |
+| speculative shape | kept drafts verbatim then one target token; length in [1, len(draft) + 1] | `test_s10`, `test_s11` |
+| reproducibility | the same seed replays the same pass | `test_s12` |
+
+### Found by the harness: a root-level number schema could never finish
+
+`done()` looked only for the trail state, and a root-level scalar never reaches it because
+no delimiter ends the document there. So `grammar_from_schema({"type": "number"})` accepted
+`1.5` and still reported it incomplete, and the server adds EOS to the allowed set only
+when `done(state)` (`server.py:748` and `:1153`) - a `response_format: json_schema` of
+`{"type": "number"}` could only stop at `max_tokens`. `done()` now treats a complete
+number buffer at the root as a finished document; a nested number is unchanged because its
+delimiter still routes through `_after_value`. Pinned by
+`test_jsongrammar.py::test_a_root_level_number_schema_completes_without_a_delimiter`, and
+P3/P4 above shrank the failure to `({"type": "integer"}, 0, "0")`.
+
+**Checks.** `tests/test_property_*.py` 28 passed in 5.3 s (json 6, gbnf 5, lookup 5,
+sampling 12); `tests/test_jsongrammar.py` 35 passed; full CPU gate **2,105 passed / 53
+skipped / 0 failed in 336.28 s**; `ruff check` clean on the new files; no device run.
+
+### Ambiguities recorded with the assumption used
+
+- `*`/`+` over a multi-character body: deciding prefix-liveness for a truncated language
+  needs an automaton of its own, so the generator wraps only one-character atoms in an
+  unbounded repetition. Finite languages and single-character repetition are exact.
+- The draft-length policy's cost table is measured for one model (Nanbeige, two 3080s);
+  the property asserts direction (more acceptance never shortens), not a specific `k`.
+- `spec_accept` with an explicit draft distribution (`qdists`) has no requirement text
+  beyond its docstring, so it is checked structurally (drafts then one token) and for the
+  target distribution only in the deterministic-draft case, which is the live path.
