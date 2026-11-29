@@ -151,6 +151,13 @@ def test_greedy_decode_returns_valid_ids_and_stops_at_eog():
     assert cut == []
 
 
+def test_detokenize_is_the_gpt2_inverse_and_reads_byte_fallback():
+    # the released file's tokenizer.ggml.model is "gpt2": space is "Ġ" (U+0120), newline "Ċ"
+    tokens = ["<unk>", "The", "\u0120capital", "\u0120is", "\u010a", "<0x41>"]
+    assert ref.detokenize([1, 2, 3], tokens) == "The capital is"
+    assert ref.detokenize([1, 4, 5, 3], tokens) == "The\nA is"
+
+
 def test_find_tensor_fails_loudly_with_the_block_listing():
     tensors = [("blk.0.attn_q.weight", [64, 16], 13, 0)]
     with pytest.raises(ValueError, match="blk.0.attn_k"):

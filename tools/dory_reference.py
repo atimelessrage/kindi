@@ -94,6 +94,53 @@ def tensor_nbytes(gguf_type, n):
     return kquant_nbytes(gguf_type, int(n))
 
 
+def _gpt2_byte_decoder():
+    """The inverse of GPT-2's bytes-to-unicode table (``Ġ`` -> space, ``Ċ`` -> newline)."""
+    bs = list(range(33, 127)) + list(range(161, 173)) + list(range(174, 256))
+    cs = bs[:]
+    n = 0
+    for b in range(256):
+        if b not in bs:
+            bs.append(b)
+            cs.append(256 + n)
+            n += 1
+    return {chr(c): b for b, c in zip(bs, cs)}
+
+
+BYTE_DECODER = _gpt2_byte_decoder()
+
+
+def gguf_vocab(gguf_path):
+    """The GGUF's own token strings and tokenizer model (a header read, no weights)."""
+    g = _open_gguf(gguf_path)
+    tokens = g.kv.get("tokenizer.ggml.tokens")
+    if not tokens:
+        raise ValueError("dory reference: %s has no tokenizer.ggml.tokens" % gguf_path)
+    return list(tokens), str(g.kv.get("tokenizer.ggml.model", ""))
+
+
+def detokenize(ids, tokens):
+    """Text for generated ids from the file's own vocabulary (GPT-2 byte-level BPE).
+
+    llama.cpp prints the reference as text and this build has no ``--logits-file``, so the D1
+    comparison is text: the model's ids run back through the same vocabulary. ``<0xNN>``
+    byte-fallback pieces are emitted as that byte, every other piece through the GPT-2 table.
+    """
+    out = bytearray()
+    for tid in ids:
+        piece = tokens[int(tid)]
+        if len(piece) == 6 and piece.startswith("<0x") and piece.endswith(">"):
+            out.append(int(piece[3:5], 16))
+            continue
+        for ch in piece:
+            byte = BYTE_DECODER.get(ch)
+            if byte is None:
+                out.extend(ch.encode("utf-8"))
+            else:
+                out.append(byte)
+    return bytes(out).decode("utf-8", errors="replace")
+
+
 def l2_norm(x, eps=L2_EPS):
     """The nGPT ``justnorm``: ``x / sqrt(sum(x^2) + eps)`` over the last axis.
 
@@ -556,6 +603,9 @@ def main(argv=None):
     ap.add_argument("--card-sampling", action="store_true",
                     help="NVIDIA's published sampler: temp 1.0, top_p 0.95, top_k 0, min_p 0, repeat 1")
     ap.add_argument("--eager", action="store_true", help="dequantize the whole model up front (~16 GiB)")
+    ap.add_argument("--text", action="store_true", help="detokenize the continuation with the file's vocabulary")
+    ap.add_argument("--expect", default=None,
+                    help="reference continuation text to compare (implies --text)")
     ap.add_argument("--logits-out", default=None, help="write the last position's logits as .npy")
     args = ap.parse_args(argv)
 
@@ -585,16 +635,34 @@ def main(argv=None):
     top = []
     t2 = time.time()
     for step in range(max(1, args.n_new)):
+        t_step = time.time()
         logits = forward(seq, w, spec, args.loops)
         if step == 0:
             top = [int(i) for i in np.argsort(logits[-1])[-5:][::-1]]
         seq.append(sample_token(logits[-1], args.temp, args.top_p, args.top_k, args.min_p,
                                 args.repeat_penalty, seq, rng))
+        print("step %d/%d: token %d over %d ids in %.1f s"
+              % (step + 1, max(1, args.n_new), seq[-1], len(seq) - 1, time.time() - t_step),
+              flush=True)
     t3 = time.time()
-    print("forward: %d ids in %.1f s; first token %d; top5 %s"
-          % (len(ids), t3 - t2, seq[len(ids)], top), flush=True)
+    print("decode: %d prompt ids + %d new in %.1f s; first token %d; top5 %s"
+          % (len(ids), max(1, args.n_new), t3 - t2, seq[len(ids)], top), flush=True)
     if args.n_new > 1:
         print("continuation: %s" % (seq[len(ids):],), flush=True)
+    if args.text or args.expect is not None:
+        tokens, tok_model = gguf_vocab(args.model)
+        text = detokenize(seq[len(ids):], tokens)
+        print("prompt text (%s vocab): %r" % (tok_model or "?", detokenize(ids, tokens)), flush=True)
+        print("continuation text: %r" % (text,), flush=True)
+        if args.expect is not None:
+            ok = text.strip() == args.expect.strip()
+            print("reference: %r -> %s" % (args.expect, "MATCH" if ok else "MISMATCH"), flush=True)
+            if not ok:
+                got, want = text.strip(), args.expect.strip()
+                at = next((i for i, (a, b) in enumerate(zip(got, want)) if a != b),
+                          min(len(got), len(want)))
+                print("first difference at char %d: %r vs %r"
+                      % (at, got[max(0, at - 20):at + 20], want[max(0, at - 20):at + 20]), flush=True)
     if args.logits_out:
         np.save(args.logits_out, logits[-1])
         print("last logits written to %s" % args.logits_out)
@@ -646,7 +714,8 @@ def synthetic_weights(rng, spec):
 
 __all__ = [
     "Q5_K", "Q6_K", "BF16", "F32", "F16", "SUPPORTED_TYPES", "L2_EPS",
-    "dequantize", "tensor_nbytes", "l2_norm", "silu", "sigmoid", "softmax",
+    "dequantize", "tensor_nbytes", "detokenize", "gguf_vocab", "BYTE_DECODER",
+    "l2_norm", "silu", "sigmoid", "softmax",
     "rope_apply", "residual_blend", "forward", "greedy_decode",
     "load_gguf_weights", "open_gguf_weights", "StreamingWeights", "synthetic_weights",
     "CARD_SAMPLING", "sample_token",

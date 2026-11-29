@@ -1,0 +1,10 @@
+loaded one block at a time in 9.0 s
+sampler: temp 0 top_p 1 top_k 0 min_p 0 repeat 1 seed 0; loops 4
+forward: 5 ids in 3093.2 s; first token 1395; top5 [1395, 1278, 5498, 8689, 1317]
+continuation: [1395, 1395, 1395, 1395, 1395, 1395, 1395, 1395]
+prompt text (gpt2 vocab): 'The capital of France is'
+continuation text: ' is is is is is is is is'
+reference: 'The user is asking a simple factual question' -> MISMATCH
+first difference at char 0: 'is is is is is is is' vs 'The user is asking a'
+blocks dequantized: 1536
+peak RSS: 4543 MiB

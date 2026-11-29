@@ -230,7 +230,7 @@ envelope; no runtime disk reads.
 and the capture records the exact command, the prompt token ids (`[1784, 8961, 1307, 5498, 1395]`), the
 8-token continuation and its two timings: [benchmarks/dory-d1-reference/README.md](benchmarks/dory-d1-reference/README.md).
 The continuation is text, not sampled ids (this build prints no logits), so the k=1 comparison is made on
-the text until Kindi can detokenise a GGUF vocabulary; that comparison is still open.
+the text; Kindi's reference detokenises the file's own `gpt2` vocabulary now (next paragraph).
 
 **D1 measurement (2026-11-29): the reference now decodes one block at a time, and its first token disagrees with the binary.**
 `tools/dory_reference.py --model dory-q5_k_m.gguf --ids 1784,8961,1307,5498,1395 --n-new 1` (the capture's
@@ -246,6 +246,16 @@ The result is **not** the gate: both runs put id **1395 (" is")** first, with to
 is a forward-pass disagreement, not noise: the open D1 points below (L2 eps placement, RoPE mode, the
 provisional tensor-name map, per-channel scales) are where it has to be found. The gate's "no runtime disk
 reads" describes the shipping runtime; this loader reads per block on purpose, as evidence gathering.
+
+**D1 text comparison (2026-11-29, later): the reference detokenises its own ids, and the 8-token continuation is degenerate.**
+`tools/dory_reference.py` gained `--text`/`--expect`, which read the file's `tokenizer.ggml.tokens`
+(`gpt2`, 131,072 pieces) through the GPT-2 byte table; the round trip is checked on the capture's prompt
+(`[1784, 8961, 1307, 5498, 1395]` -> `'The capital of France is'`). Eight greedy tokens from those ids are
+`[1395]*8` = `' is is is is is is is is'`, against the captured `'The user is asking a simple factual question'`:
+**MISMATCH at char 0**, and greedy repeats the token rather than drifting (top-5 unchanged). Cost: 8
+re-prefills in 3,093 s, 1,536 block loads (192/forward), peak RSS 4,543 MiB. The loader is pinned equal to
+the eager path on synthetic weights, so the open points remain the forward-pass choices. Artifact:
+[benchmarks/dory-d1-reference/kindi-reference-greedy-8.txt](benchmarks/dory-d1-reference/kindi-reference-greedy-8.txt).
 
 **Dory 1.0 generation settings (2026-11-29): one published sampler, and a corrected comparison target.**
 The model card and `generation_config.json` (`nvidia/NVIDIA-Nemotron-Labs-Dory1.0-4B-BF16`) give one sampler,

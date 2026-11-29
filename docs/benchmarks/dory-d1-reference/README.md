@@ -53,8 +53,9 @@ vocabulary, and they are the inputs the Python reference (`tools/dory_reference.
 
 - the gate compares **the visible continuation** (byte text) at k=1, and
 - a per-step token comparison needs either a build that dumps logits/ids, or a detokeniser for the GGUF
-  vocabulary on the Kindi side. The Kindi reference already produces ids; only the id → text direction is
-  missing.
+  vocabulary on the Kindi side. **Closed later on 2026-11-29:** `tools/dory_reference.py --text/--expect`
+  detokenises the file's own `gpt2` vocabulary, so the comparison below is made in text; see the 8-token
+  section at the end of this page.
 
 ## Determinism notes
 
@@ -94,3 +95,33 @@ recommends two loops over the file's four; thinking and fast differ only in the 
 | Python reference, raw capture prompt | loops 4, greedy | 1395 (` is`) - mismatch |
 | binary, rendered thinking prompt | loops 2, temp 0 | `The` (1784) |
 | Python reference, same 20 ids | loops 2, greedy | 1073 (`I`) - mismatch |
+
+## 8-token text comparison (2026-11-29, later)
+
+`tools/dory_reference.py` now detokenises its own ids with the GGUF's vocabulary
+(`tokenizer.ggml.model = gpt2`, 131,072 pieces, the GPT-2 byte table), so the D1 comparison is made in the
+reference's own medium instead of ids only. The round trip is checked on the capture's prompt ids:
+`[1784, 8961, 1307, 5498, 1395]` -> `'The capital of France is'`.
+
+```
+python tools/dory_reference.py --model <MODELS>/dory-q5_k_m.gguf \
+  --ids 1784,8961,1307,5498,1395 --n-new 8 --loops 4 --text \
+  --expect "The user is asking a simple factual question"
+```
+
+Artifact: [`kindi-reference-greedy-8.txt`](kindi-reference-greedy-8.txt).
+
+| field | value |
+|---|---|
+| continuation ids | `[1395, 1395, 1395, 1395, 1395, 1395, 1395, 1395]` |
+| continuation text | `' is is is is is is is is'` |
+| reference text | `'The user is asking a simple factual question'` |
+| verdict | **MISMATCH at char 0** |
+| cost | 8 re-prefills in 3,093 s (387 s each), 1,536 block loads, peak RSS **4,543 MiB** |
+
+The first token is the documented forward-pass disagreement (1395 `" is"` against the binary's 1784
+`"The"`), and greedy then repeats it: the top-5 is still `[1395, 1278, 5498, 8689, 1317]`, so this is not
+sampling noise. It is not the loader either - streaming and eager are pinned equal on synthetic weights in
+`tests/test_dory_reference.py`, and 1,536 = 192 loads x 8 is exactly the one-block revisiting the holder
+documents. The open points that can produce it are the ones `docs/DORY.md` lists: L2 eps placement, RoPE
+mode, the provisional tensor-name map and the per-channel scales. The gate stays open.
