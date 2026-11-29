@@ -66,6 +66,15 @@ the band even at round 0. Three offline checks (CPU only, no device) localised i
 Regression: `tests/test_mtp_same_rows.py` asserts the replay stub's head is reset exactly once for
 a one-prompt artifact (`made["resets"] == 1`); removing the reset fails that test.
 
+Confirmed again on 2026-11-29 with `tools/mtp_gap_probe.py` (CPU only, no device): the embedding row,
+`_hin`, `rms(hin) * h_norm`, all 7 norms and all 8 matrices are 0.000e+00 apart between the GGUF and
+sidecar heads, and the only difference the two loops produce is the ring. First-round gaps per
+prompt are 1.335e-05 / 1.969e+00 / 1.240e-05 without a per-prompt reset (worst 3.398 at **prompt 1
+round 2**) and 1.335e-05 / 1.144e-05 / 1.240e-05 with it (worst 2.098e-05). The same probe re-scored
+the 2026-11-27 page's stored rows (69/162; its third prompt's lists are verbatim future tokens) and
+found no CPU drafts in that file to check its 45/45 against: see
+[MTP-Q40-GAP-DIAGNOSIS-20261129.md](MTP-Q40-GAP-DIAGNOSIS-20261129.md).
+
 ## Second tool defect: `rescore` scored the CPU arm
 
 `rescore` read `prompts[r]["drafts"]` (the CPU head's, written by `record`) and ignored

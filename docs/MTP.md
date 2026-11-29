@@ -152,7 +152,9 @@ prompts reproduce the ladder's `eh` 9/108 exactly. **Re-derived (2026-11-28):** 
 same three prompts) reports 45/45 identical rounds, rowvec gap 2.1e-05, and the same 13/162 at k=4
 with depth [3, 2, 5, 3] from the replayed drafts. The page's **own** stored `arc_drafts` still
 re-score 69/162 under the same rules and its prompt 3 lists are future tokens rather than head
-drafts, so the tracked page cannot reproduce either figure by itself; the tool run can. The int8
+drafts, so the tracked page cannot reproduce either figure by itself; the tool run can. The
+head-input comparison and that page's per-row re-score are in
+[the gap diagnosis](development/MTP-Q40-GAP-DIAGNOSIS-20261129.md). The int8
 arm of the same artifact is 16/45 identical with a 3.0 rowvec gap and 11/162 accepted, and it is
 judged on its own terms rather than against this band: requantising each row to int8 codes plus
 one per-row scale costs at most half a step of that scale per weight (3.94e-03 of the row's max,
