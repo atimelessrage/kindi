@@ -61,7 +61,8 @@ draft cost inside verify_row_s as measured. Two gates, in order:
    measured `speculative_decode` tok/s at every mandatory cell. A miss means the model
    is wrong, not the kernel.
 2. **Speedup bar (a kernel passes it, later):** k=2 acceptance >= 25% with predicted
-   spec decode >= 1.1x plain. Below that, F4 wiring stays parked.
+   spec decode >= 1.1x plain. Below that, F4 wiring stays parked. **Measured 2026-11-26: 6.9% /
+   8.6%, so the bar is missed and F4 stays parked.**
 
 ## Artifact and future claim
 
@@ -69,6 +70,13 @@ draft cost inside verify_row_s as measured. Two gates, in order:
 (schema above) and a README naming the max ctx actually run. The claim follows the run
 (`docs/claims/mtp-acceptance-sweep-<date>.json`, per-setting acceptance + the k=2 bar);
 no claim is recorded from this plan alone.
+
+**The run exists (2026-11-26):** `docs/benchmarks/2026-11-26-i7-8086k-mtp-acceptance-sweep/` holds
+the four `cmds*.jsonl` setting files, `out-512/8192/24576.jsonl`, the logs and `assemble.py`, which
+rebuilds `record.json` (per-setting acceptance, `pos` by draft offset, row seconds). The claim is
+`mtp-acceptance-sweep-20261126`. Gate 2 is **missed**: k=2 acceptance is 6.9% (family A) and 8.6%
+(B) against the 25% bar, and the whole rate sits at depth 1 - see the page's Result section for the
+per-offset table. F4 wiring stays parked.
 
 ## Open on purpose
 

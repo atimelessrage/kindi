@@ -42,7 +42,8 @@
   {
    "id": "k2-512a-rate",
    "display": "6.9%",
-   "quoted_in": ["docs/benchmarks/2026-11-26-i7-8086k-mtp-acceptance-sweep/README.md"],
+   "quoted_in": ["docs/benchmarks/2026-11-26-i7-8086k-mtp-acceptance-sweep/README.md",
+                 "docs/MTP-ACCEPTANCE-SWEEP.md"],
    "check": {"kind": "json",
              "file": "docs/benchmarks/2026-11-26-i7-8086k-mtp-acceptance-sweep/record.json",
              "pointer": "/settings/1/rate",
@@ -51,7 +52,8 @@
   {
    "id": "k2-512b-rate",
    "display": "8.6%",
-   "quoted_in": ["docs/benchmarks/2026-11-26-i7-8086k-mtp-acceptance-sweep/README.md"],
+   "quoted_in": ["docs/benchmarks/2026-11-26-i7-8086k-mtp-acceptance-sweep/README.md",
+                 "docs/MTP-ACCEPTANCE-SWEEP.md"],
    "check": {"kind": "json",
              "file": "docs/benchmarks/2026-11-26-i7-8086k-mtp-acceptance-sweep/record.json",
              "pointer": "/settings/5/rate",
