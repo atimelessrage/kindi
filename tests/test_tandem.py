@@ -861,3 +861,13 @@ def test_a_ffn_down_split_needs_a_proper_row_subset_and_matching_gpu_rows():
     eng.w["blk.0.ffn_down.weight"] = (None, None, np.int32(64), np.int32(128))
     with pytest.raises(ValueError, match="must hold 16 rows"):
         eng._ffn_down_split("blk.0.")
+
+    # The other two refusals: a split the engine never configured, and a weight the pack does not
+    # carry (no shape to compare against). Both must stop before the launch, not at the first token.
+    bare = Engine.__new__(Engine)
+    bare.D, bare.w, bare._down_split = 64, {}, None
+    with pytest.raises(RuntimeError, match="no FFN-down row split"):
+        bare._ffn_down_split("blk.0.")
+    eng.w.pop("blk.0.ffn_down.weight")
+    with pytest.raises(ValueError, match="holds None"):
+        eng._ffn_down_split("blk.0.")

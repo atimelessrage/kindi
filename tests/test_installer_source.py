@@ -216,3 +216,62 @@ def test_source_archive_mismatch_is_not_extracted():
     assert "STOP:" in err and "source archive sha256" in err
     assert not tar_called
     assert not part_left
+def run_local_archive(fake_hash, pin):
+    """src_fetch on a local archive (a --source tarball already on disk): hash it, then extract.
+
+    The URL path is covered below; this branch is the one a `--source` tarball takes, and a wrong pin
+    must leave it unextracted. curl exits 9 if the local path ever downloads instead."""
+    bash = shutil.which("bash")
+    if bash is None:
+        return None
+    d = tempfile.mkdtemp(prefix="kindi-local-")
+    try:
+        marker = Path(d) / "tar-called"
+        script = """#!/usr/bin/env bash
+set -euo pipefail
+exec 3>&1
+DRY=0
+SOURCE_URL="https://example.invalid/kindi-v0.5.0.tar.gz"
+SOURCE_SHA256="{expected}"
+KINDI_SOURCE_SHA256="{pin}"
+DIR={dir}
+TAR_MARKER={marker}
+export TAR_MARKER
+printf 'archive' > "$DIR/local.tar.gz"
+curl() {{ echo "curl must not run for a local archive" >&2; exit 9; }}
+sha256sum() {{ printf '%s  %s\n' "$FAKE_HASH" "$1"; }}
+tar() {{ : > "$TAR_MARKER"; }}
+run() {{ "$@"; }}
+die() {{ echo "STOP: $*" >&2; exit 1; }}
+{helpers}
+src_fetch "$DIR/local.tar.gz" "$DIR/out" 0
+""".format(expected="a" * 64, pin=pin, dir=shlex.quote(d), marker=shlex.quote(str(marker)),
+           helpers=installer_function("src_do") + installer_function("src_fetch"))
+        path = Path(d) / "case.sh"
+        path.write_text(script, encoding="utf-8", newline="\n")
+        proc = subprocess.run([bash, str(path)], env=dict(os.environ, FAKE_HASH=fake_hash),
+                              stdout=subprocess.PIPE, stderr=subprocess.PIPE, timeout=60)
+        return (proc.returncode, proc.stdout.decode("utf-8", "replace"),
+                proc.stderr.decode("utf-8", "replace"), marker.exists())
+    finally:
+        shutil.rmtree(d, ignore_errors=True)
+
+
+def test_a_local_archive_is_not_extracted_before_its_pin_matches():
+    got = run_local_archive("b" * 64, "a" * 64)
+    if got is None:
+        return
+    code, _out, err, tar_called = got
+    assert code != 0, "a local archive with the wrong sha256 was accepted"
+    assert "STOP:" in err and "sha256" in err
+    assert not tar_called, "the archive was extracted before the pin was checked"
+
+
+def test_a_local_archive_with_a_matching_pin_is_extracted_without_a_download():
+    got = run_local_archive("a" * 64, "a" * 64)
+    if got is None:
+        return
+    code, _out, err, tar_called = got
+    assert code == 0, err
+    assert tar_called
+    assert "curl must not run" not in err

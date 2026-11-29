@@ -660,6 +660,7 @@ typedef struct {
   int MW, QW, KW, AW;              /* MM and XP / QN / KR|KRO|VV / ATT row widths */
   int RT;                          /* replay scratch slots: omp_get_max_threads() at prepare time */
   size_t tabp;                     /* pair tables per row (the widest matrix input) */
+  size_t r1n, r2n, r3n;            /* replay scratch floats: one slot per thread, per width */
   size_t snap_len, *soff;          /* SNAP: the GDN state of every layer, one block each */
   float *H, *Y, *XN, *XP, *QKV, *ZV, *CS, *QK, *GOUT, *OUTN, *MM, *QN, *KR, *VV, *QR, *KRO, *ATT,
         *SC, *FFG, *FFU, *TAB, *LOG, *GB, *GG, *SCL, *R1, *R2, *R3, *STQ, *STX;
@@ -755,8 +756,9 @@ static int batch_prepare(Model* m, int nt){
   B.GB = b_rows(n * NV); B.GG = b_rows(n * NV); B.SCL = b_rows(n);
   /* per-thread replay scratch: the layer replay runs one layer per thread */
   const size_t RT = (size_t)B.RT;
-  B.R1 = b_rows(RT * (CC > 2 * NK * HK ? (size_t)CC : (size_t)2 * NK * HK));
-  B.R2 = b_rows(RT * (size_t)2 * NK * HK); B.R3 = b_rows(RT * (size_t)2 * NV);
+  B.r1n = RT * (CC > 2 * NK * HK ? (size_t)CC : (size_t)2 * NK * HK);
+  B.r2n = RT * (size_t)2 * NK * HK; B.r3n = RT * (size_t)2 * NV;
+  B.R1 = b_rows(B.r1n); B.R2 = b_rows(B.r2n); B.R3 = b_rows(B.r3n);
   B.STQ = b_rows(n * m->NL * CC); B.STX = b_rows(n * m->NL * D);
   B.soff = (size_t*)calloc((size_t)m->NL + 1, sizeof(size_t));
   size_t len = 0;
@@ -1234,7 +1236,11 @@ static int batch_check(Model* m){
 /* T rows at consecutive positions: toks[t] is the token at pos0 + t, out[t] the greedy token that
    row predicts (the token plain decode would produce at pos0 + t + 1).  Model state advances through
    all T rows; kc_batch_rollback(keep) undoes the rows past `keep`.  Returns T, or < 0 on an error
-   (nothing has been advanced in that case). */
+   (nothing has been advanced in that case).
+
+   Every bound is checked before the arena or the weights are touched: 2 <= nt <= KC_MAXB, pos0 >= 0,
+   pos0 + nt <= ctx, and every token id inside the embedding rows (embed_b reads its W/S). A refused
+   call leaves the model state exactly as it was (tests/test_cpu_batch_arena.py pins each bound). */
 KC_API int kc_step_batch(Model* m, const int* toks, int nt, int pos0, int* out){
   if(!toks || !out || nt < 2 || nt > KC_MAXB || pos0 < 0) return -1;
   if(!m || pos0 + nt > m->ctx) return -1;
@@ -1327,6 +1333,20 @@ KC_API int kc_batch_release_owned(Model* m){
    Returns 1 for "prepared"/"would reuse", 0 otherwise, -1 on a bad argument. */
 KC_API int kc_batch_prepare(Model* m, int nt){ if(!m || nt < 2) return -1; return batch_prepare(m, nt); }
 KC_API int kc_batch_reuse_ok(Model* m, int nt){ if(!m || nt < 2) return -1; return batch_fits(m, nt); }
+
+/* The arena's own sizing, read back from what batch_prepare() allocated rather than recomputed from
+   the model (tests/test_cpu_batch_arena.py): the pair-table row stride must cover the widest GEMV
+   input, and the replay scratch must hold one slot per thread omp.c can start. */
+KC_API int kc_batch_pair_rows(Model* m){ return (m && B.owner == m) ? (int)B.tabp : -1; }
+KC_API int kc_batch_replay_slots(Model* m, int* rt, int* r1, int* r2, int* r3){
+  if(!m || B.owner != m) return -1;
+  if(rt) *rt = B.RT;
+  if(r1) *r1 = (int)B.r1n;
+  if(r2) *r2 = (int)B.r2n;
+  if(r3) *r3 = (int)B.r3n;
+  return 0;
+}
+KC_API int kc_omp_threads(void){ return omp_get_max_threads() > 0 ? omp_get_max_threads() : 1; }
 
 /* ------------------------------------------------------------------------------------- model state */
 /* The GDN state (conv taps and the SSM matrix of every GDN layer) as one flat float block.  A
