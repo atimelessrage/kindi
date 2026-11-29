@@ -697,7 +697,8 @@ class Kindi(GrammarPrewarm):
     def head_mode(self):
         """exact | fast: the state file (written by `kindi head`) wins over the config."""
         try:
-            v = open(os.path.join(self.cfg["state_dir"], "head_mode")).read().strip().lower()
+            with open(os.path.join(self.cfg["state_dir"], "head_mode"), encoding="utf-8") as f:
+                v = f.read().strip().lower()
             if v in ("exact", "fast"):
                 return v
         except OSError:

@@ -603,3 +603,44 @@ def test_every_gemv_takes_the_phase_split(monkeypatch):
     assert launched == [("2d", "clEnqueueGemv", (1024 + 3) // 4, 1)]
     assert seen["reduce"] == []
     assert dev.enqueues == 3
+def test_a_pack_whose_columns_are_not_whole_phases_is_refused():
+    """The GEMV walks `cols >> 7` phases, so a tail column or a sub-phase width would be dropped
+
+    silently: 200 columns would compute 128 of them, and 64 would compute nothing and leave the
+    output buffer unwritten. Both give plausible but wrong logits, so the pack is refused at load
+    with the tensor named (2026-11-29 audit).
+    """
+    ok = {"blk.0.ffn_down.weight": {"rows": 5120, "ne0": 17408, "bc_off": 0},
+          "token_embd.weight": {"rows": 248320, "ne0": 128, "bc_off": 4000}}
+    intel_step._validate_codes(ok, 9000)
+    with pytest.raises(ValueError, match="blk.0.ffn_down.weight has ne0=200"):
+        intel_step._validate_codes({"blk.0.ffn_down.weight": {"rows": 5120, "ne0": 200, "bc_off": 0}})
+    with pytest.raises(ValueError, match="blk.0.ffn_down.weight has ne0=64"):
+        intel_step._validate_codes({"blk.0.ffn_down.weight": {"rows": 5120, "ne0": 64, "bc_off": 0}})
+    with pytest.raises(ValueError, match="rows=0"):
+        intel_step._validate_codes({"blk.0.ffn_down.weight": {"rows": 0, "ne0": 128, "bc_off": 0}})
+    # a code index that is not strictly increasing would hand a tensor its neighbour's bytes
+    with pytest.raises(ValueError, match="strictly increasing"):
+        intel_step._validate_codes({"a.weight": {"rows": 8, "ne0": 128, "bc_off": 512},
+                                    "b.weight": {"rows": 8, "ne0": 128, "bc_off": 512}})
+    # a byte offset past the end of bcodes.bin is a truncated pack, not a short read to absorb
+    with pytest.raises(ValueError, match="truncated pack"):
+        intel_step._validate_codes({"a.weight": {"rows": 8, "ne0": 128, "bc_off": 4096}}, 4096)
+
+
+def test_the_render_says_the_logit_comparison_was_skipped():
+    """A None diff is the argmax path's normal mode, not a NaN in the logits.
+
+    The line used to print `max|dlogit| nan (nan rel)` for every step of a healthy argmax run,
+    which reads exactly like a numerical failure in the model (2026-11-29 audit).
+    """
+    report = {"pack": {"dir": "pack"}, "ok": True, "ms_per_step": 233.7, "enqueues_per_step": 1959.0,
+              "steps": [{"pos": 3, "tok": 31823, "ref_tok": 9624, "got_tok": 9624, "match": True,
+                         "max_abs_diff": None, "max_rel_diff": None, "ms": 220.4, "enqueues": 1959},
+                        {"pos": 4, "tok": 9624, "ref_tok": 198, "got_tok": 198, "match": True,
+                         "max_abs_diff": 2.63e-04, "max_rel_diff": 1.1e-05, "ms": 219.1,
+                         "enqueues": 1959}]}
+    text = intel_step.render(report)
+    assert "skipped (argmax: no logits row)" in text
+    assert "nan" not in text                      # a real NaN still prints as nan, a skip does not
+    assert "max|dlogit| 0.000263" in text          # the step that did compare keeps its number

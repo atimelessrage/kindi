@@ -192,7 +192,7 @@ direct sites.
 | `KINDI_G4_PAD` | `1` | `kindi/gemma4.py:611` |
 | `KINDI_G4_PARK_MAX` | `4` | `kindi/gemma4_cache.py:33` |
 | `KINDI_G4_PLE_HOST` | `auto` | `kindi/gemma4.py:493` |
-| `KINDI_G4_PREFILL_BATCH` | `512` | `kindi/server.py:797` |
+| `KINDI_G4_PREFILL_BATCH` | `512` | `kindi/server.py:798` |
 | `KINDI_G4_PROMPT_CACHE` | `1` | `kindi/gemma4_cache.py:31` |
 | `KINDI_G4_Q5_DP4A` | `1` | `kindi/gemma4.py:85` |
 | `KINDI_G4_RESERVE_MB` | `1024` | `kindi/gemma4.py:555` |
@@ -217,11 +217,11 @@ direct sites.
 | `KINDI_INKLING2_MODE` | (empty) | `kindi/inkling2.py:315` (+1 more) |
 | `KINDI_INKLING_EFFORT` | (unset) | `kindi/inkling2_gen.py:149` |
 | `KINDI_INKLING_SELFCHECK` | `1` | `kindi/inkling2_gen.py:140` |
-| `KINDI_INTEL_ARGMAX` | `1` | `kindi/intel_step.py:952` |
-| `KINDI_INTEL_ATTN` | `0` | `kindi/intel_step.py:943` |
-| `KINDI_INTEL_ATTN_FUSED` | `0` | `kindi/intel_step.py:949` |
-| `KINDI_INTEL_DELTA` | `1` | `kindi/intel_step.py:939` |
-| `KINDI_INTEL_GATES` | `1` | `kindi/intel_step.py:938` |
+| `KINDI_INTEL_ARGMAX` | `1` | `kindi/intel_step.py:985` |
+| `KINDI_INTEL_ATTN` | `0` | `kindi/intel_step.py:976` |
+| `KINDI_INTEL_ATTN_FUSED` | `0` | `kindi/intel_step.py:982` |
+| `KINDI_INTEL_DELTA` | `1` | `kindi/intel_step.py:972` |
+| `KINDI_INTEL_GATES` | `1` | `kindi/intel_step.py:971` |
 | `KINDI_IO_REPORT` | (unset) | `kindi/autotune.py:40` (+1 more) |
 | `KINDI_K420_MAX_EXPS` | `64` | `kindi/inkling2_gpu.py:252` |
 | `KINDI_K420_SPLIT` | `0.10` | `kindi/inkling2_gpu.py:239` |

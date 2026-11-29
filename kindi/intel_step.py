@@ -82,6 +82,39 @@ from .intel_ternary import MAX_PARTS, PHASE, _launch_2d
 CODES_CHUNK = 2 << 30
 
 DEFAULT_STEPS = 4
+
+
+def _validate_codes(bc, nbytes=None):
+    """Refuse a pack whose ternary tensors the device GEMV cannot index exactly.
+
+    `pack_gemv4`/`pack_gemv_persist` walk `cols >> 7` whole 128-weight phases, and `dpm_view`
+    carries one scale per phase. A tensor whose `ne0` is not a multiple of 128 therefore loses its
+    tail columns without a word, and one with `ne0 < 128` computes no phase at all and leaves the
+    output buffer unwritten -- both produce plausible-looking but wrong logits, which is the worst
+    failure mode a correctness probe can have. The converter writes 128-multiple shapes, so this
+    is a boundary check on a hand-made or truncated pack, not a supported-kind filter.
+    """
+    for name, entry in bc.items():
+        rows, cols = int(entry["rows"]), int(entry["ne0"])
+        if rows <= 0:
+            raise ValueError("pack: %s has rows=%d; a ternary tensor needs at least one row"
+                             % (name, rows))
+        if cols < PHASE or cols % PHASE:
+            raise ValueError("pack: %s has ne0=%d; the GEMV indexes whole %d-weight phases, so the "
+                             "columns must be a positive multiple of %d" % (name, cols, PHASE, PHASE))
+    # `_codes_buffers` derives each tensor's byte extent from the next tensor's offset, so an
+    # unordered index silently hands one tensor another's bytes and a truncated bcodes.bin ends
+    # mid-slice (a short buffer that fails much later, or zero-fills). Both are checked here.
+    names = sorted(bc, key=lambda n: int(bc[n]["bc_off"]))
+    for i, name in enumerate(names):
+        off = int(bc[name]["bc_off"])
+        if nbytes is not None and off >= nbytes:
+            raise ValueError("pack: %s starts at byte %d but bcodes.bin holds %d bytes (truncated pack)"
+                             % (name, off, nbytes))
+        end = int(bc[names[i + 1]]["bc_off"]) if i + 1 < len(names) else nbytes
+        if end is not None and end <= off:
+            raise ValueError("pack: %s starts at byte %d and the next tensor at %d; the code index "
+                             "must be strictly increasing" % (name, off, end))
 MAX_STEPS = 32
 
 
@@ -984,11 +1017,15 @@ class ArcStep(object):
     # -- pack and device setup --
     def _load_pack(self):
         pack_dir = self.pack_dir
-        bc = json.load(open(os.path.join(pack_dir, "bcodes_index.json"), encoding="utf-8"))
+        with open(os.path.join(pack_dir, "bcodes_index.json"), encoding="utf-8") as f:
+            bc = json.load(f)
         with open(os.path.join(pack_dir, "kindi_pack.json"), encoding="utf-8") as f:
             self.manifest = json.load(f)
-        idx = json.load(open(os.path.join(pack_dir, "index.json"), encoding="utf-8"))
+        with open(os.path.join(pack_dir, "index.json"), encoding="utf-8") as f:
+            idx = json.load(f)
         self.bc = bc["tensors"]
+        size = os.path.getsize(os.path.join(pack_dir, "bcodes.bin"))
+        _validate_codes(self.bc, size)
         self.f32_index = idx["tensors"]
         # memory-mapped, not read: the 27B pack is ~7.1 GB of codes and the embedding row is the
         # only part read back per token, so residency belongs to the page cache, not to this process.
@@ -1121,7 +1158,9 @@ class ArcStep(object):
                 "nw": dev.buffer(np.ascontiguousarray(self._f32(gp + "ssm_norm.weight")), flags,
                                  "clCreateBufferDeltaNw%d" % il),
             }
-        assert len(gate_rows) == 1, gate_rows
+        if len(gate_rows) != 1:
+            raise ValueError("pack: the GDN layers disagree on attn_gate rows %s; the gates group read "
+                             "sizes one slice for every layer" % sorted(gate_rows))
         self.gate_rows = gate_rows.pop()
         # COPY_HOST_PTR alone is CL_MEM_READ_WRITE plus the initial copy.
         rwcopy = CL_MEM_COPY_HOST_PTR
@@ -1974,13 +2013,18 @@ def render(report):
         lines.append("  error: %s" % report["error"])
         return "\n".join(lines)
     for s in report["steps"]:
-        # a step that never ran (an early error) carries no diff: print it as nan, not a crash
-        mad = s["max_abs_diff"] if s["max_abs_diff"] is not None else float("nan")
-        rel = s["max_rel_diff"] if s["max_rel_diff"] is not None else float("nan")
-        lines.append("  pos %d: tok %d -> ref %d / arc %d%s  max|dlogit| %.4g (%.3g rel)  %.2f ms, %d enqueues"
-                     % (s["pos"], s["tok"], s["ref_tok"], s["got_tok"],
-                        "" if s["match"] else "  MISMATCH", mad, rel,
-                        s["ms"], s["enqueues"]))
+        head = "  pos %d: tok %d -> ref %d / arc %d%s" % (
+            s["pos"], s["tok"], s["ref_tok"], s["got_tok"], "" if s["match"] else "  MISMATCH")
+        if s["max_abs_diff"] is None:
+            # None means the device-argmax (K11) path returned no logits row to compare, which is
+            # its normal mode. Printing "nan" here read like a NaN in the logits, so the line says
+            # what actually happened; the JSON keeps null, where a number is expected only when
+            # the comparison ran.
+            lines.append(head + "  max|dlogit| skipped (argmax: no logits row)  %.2f ms, %d enqueues"
+                         % (s["ms"], s["enqueues"]))
+        else:
+            lines.append(head + "  max|dlogit| %.4g (%.3g rel)  %.2f ms, %d enqueues"
+                         % (s["max_abs_diff"], s["max_rel_diff"], s["ms"], s["enqueues"]))
     lines.append("  verdict: %s; %.2f ms/step, %.1f enqueues/step" % (
         "token-exact" if report["ok"] else "DIVERGED", report["ms_per_step"],
         report["enqueues_per_step"]))
