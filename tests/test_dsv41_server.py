@@ -476,7 +476,9 @@ def test_the_detokenize_endpoint_returns_411_without_a_content_length():
 
 class _HealthEngine(object):
     class a:
-        api_key = "secret"
+        # a placeholder, not a credential: the test only needs a non-empty key (the literal
+        # "secret" here also made the tracked-secret scanner flag this fixture)
+        api_key = "test-key"
 
     class model:
         ctx = 1024
@@ -514,7 +516,7 @@ def test_health_is_liveness_until_the_caller_is_authenticated():
     assert sent == [], sent
     assert answered == [(200, {"status": "ok", "model": dsv41_server.MODEL_ID})], answered
 
-    h, sent, answered = _router(_HealthEngine, "/health", {"Authorization": "Bearer secret"})
+    h, sent, answered = _router(_HealthEngine, "/health", {"Authorization": "Bearer test-key"})
     h.do_GET()
     assert sent == [], sent
     code, body = answered[-1]
@@ -524,6 +526,6 @@ def test_health_is_liveness_until_the_caller_is_authenticated():
     assert body["slots"] == 1 and body["experts"] == {"where": "mmap"}
     assert body["expert_io"] == {"reads": 2} and body["drafting"] == {"mode": "mtp"}
 
-    h, sent, answered = _router(_HealthEngine, "/health", {"Authorization": "Bearer wrong"})
+    h, sent, answered = _router(_HealthEngine, "/health", {"Authorization": "Bearer wrong-key"})
     h.do_GET()
     assert answered == [(200, {"status": "ok", "model": dsv41_server.MODEL_ID})], answered
