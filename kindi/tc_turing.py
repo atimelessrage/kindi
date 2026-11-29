@@ -20,6 +20,11 @@ HERE = os.path.dirname(os.path.abspath(__file__))
 PTX_MIN = (6, 5)          # mma.m8n8k16 needs PTX ISA 6.5; CUDA 10.2's NVRTC already emits it
 
 # Same external kernel names as kindi.tc (same signatures and geometry).
+TURING = True                     # the fork's sibling kernels, no define; compute_75 via load_module
+B2 = False                        # tc_turing.cu has no B2 kernels (b2() is false on Turing)
+TC_SOURCE = "tc_turing.cu"
+TCA_SOURCE = "tca_turing.cu"
+TC_PREFIX = TCA_PREFIX = ""
 NAMES = ("k_tc_pack", "k_tc_q8", "k_tc_mv2", "k_tc_mv4", "k_tc_mv8", "k_tc_sum", "k_tc_mm4", "k_tc_mm8", "k_tc_mm16",
          "k_tc_mv3_2", "k_tc_mv3_4", "k_tc_mv3_8", "k_tc_mm2")
 

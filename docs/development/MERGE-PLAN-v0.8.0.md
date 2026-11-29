@@ -339,6 +339,11 @@ and the registry exemption, the single reference, the extractor's refusal) plus
 the full CPU gate on this tree is **1985 passed, 53 skipped, 0 failed in 351.04 s** (`79605dd`),
 `check_claims` OK 67 gates / 726 numbers, `config_reference --check` clean.
 
+The selectors D1-D3 leave behind - `KINDI_TURING_BACKEND`, `KINDI_ADMISSION`, `KINDI_MTP_MODE` and
+the head homes - are collected with their defaults and measured evidence in
+[MERGE-ALTERNATIVES.md](MERGE-ALTERNATIVES.md); `python tools/alternatives_ab.py` runs the comparisons
+this host can run.
+
 ### Open
 
 - The fused attention path and the restored kernels need one GPU smoke run before any speed or

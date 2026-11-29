@@ -169,7 +169,9 @@ tokens) and is removed. `verify.reference_for` routes a 2.5 pack to the one file
 `KINDI_DEVICE=cpu kindi verify` is ALL PASS.
 
 The in-pack speed row (RTX 3090, greedy write 85-87 -> 135-167 tok/s) stays upstream's and was not
-re-run here: this host has no NVIDIA card. The Arc row is the tracked 2026-11-28 gate below.
+re-run here: this host has no NVIDIA card. The Arc row is the tracked 2026-11-28 gate below. The
+selector table for both homes and the merge's other alternatives is
+[MERGE-ALTERNATIVES.md](development/MERGE-ALTERNATIVES.md).
 
 ### The Arc head's acceptance (2026-11-27)
 

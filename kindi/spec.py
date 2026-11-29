@@ -33,6 +33,7 @@ import time
 import cupy as cp
 import numpy as np
 
+from . import alternatives as _alternatives
 from . import chunk as _chunk
 from . import dspine as _dsp
 from . import mtp as _mtp
@@ -161,8 +162,8 @@ class SpecKernels(object):
         wr, _ = _chunk._wrappers(re.sub(r"__launch_bounds__\(\d+\) (k_\w+)\(", r"\1(", base), WRAP)
         own = open(os.path.join(HERE, "spec.cu"), encoding="utf-8").read()
         hip = cp.cuda.runtime.is_hip
-        tc_name = "tc_hip.cu" if hip else ("tc_turing.cu" if backend is _tc_turing else "tc.cu")
-        tcs = open(os.path.join(HERE, tc_name), encoding="utf-8").read()
+        tc_name = "tc_hip.cu" if hip else backend.TC_SOURCE
+        tcs = backend.TC_PREFIX + open(os.path.join(HERE, tc_name), encoding="utf-8").read()
         tcf = open(os.path.join(HERE, "tcf.cu"), encoding="utf-8").read()
         # drafting on the tensor-core path (KINDI_SPEC set, KINDI_TC=1) with KINDI_FD unset: use the split flash-decode
         # attention. With KINDI_FD=0 the one-token step and the verify pass take different attention kernels, so a draft
@@ -183,7 +184,7 @@ class SpecKernels(object):
         tcs = "#define TC_INC %d" % (inc == "1" or (inc != "0" and known)) + chr(10) + tcs   # tc.cu tc_dig (bit-identical)
         pas = not hip and _tc.pascal()
         names = _tc.NAMES_PASCAL if pas else backend.NAMES + (
-            () if hip or backend is _tc_turing else _tc.NAMES_B2)
+            () if hip or not backend.B2 else _tc.NAMES_B2)
         if pas:
             # Pascal (sm_61): tcp.cu, the same products with dp4a on the pl layout; tca.cu (k_att_tc_T) is mma.sync
             # only. Compiled for the card itself (no PTX patch).
@@ -201,11 +202,11 @@ class SpecKernels(object):
                 tcf = tcf.replace(old, new)
             mod = cp.RawModule(code=base + "\n" + tcs + "\n" + wr + "\n" + own + "\n" + tcf)
         else:
-            tca_name = "tca_turing.cu" if backend is _tc_turing else "tca.cu"
-            tcf += chr(10) + open(os.path.join(HERE, tca_name), encoding="utf-8").read()
-            if backend is _tc_turing:
+            tca_name = backend.TCA_SOURCE
+            tcf += chr(10) + backend.TCA_PREFIX + open(os.path.join(HERE, tca_name), encoding="utf-8").read()
+            if backend.TURING:
                 # Turing: compute_75 PTX as NVRTC produces it (no header patching; Turing has no cp.async)
-                mod = _tc_turing.load_module(base + "\n" + wr + "\n" + own + "\n" + tcs + "\n" + tcf)
+                mod = backend.load_module(base + "\n" + wr + "\n" + own + "\n" + tcs + "\n" + tcf)
             else:
                 p = cp.cuda.runtime.getDeviceProperties(cp.cuda.Device().id)
                 mod = _tc._patched_module(base + "\n" + wr + "\n" + own + "\n" + tcs + "\n" + tcf,
@@ -223,7 +224,7 @@ class SpecKernels(object):
             setattr(self, k, w)
         self.mv = {2: self.k_tc_mv2, 4: self.k_tc_mv4, 8: self.k_tc_mv8}
         self.mv3 = {2: self.k_tc_mv3_2, 4: self.k_tc_mv3_4, 8: self.k_tc_mv3_8}
-        if not (hip or pas) and backend is _tc:       # tc.cu's b2 layout; tc_turing.cu has no B2 kernels (b2() is false on Turing)
+        if not (hip or pas) and backend.B2:          # tc.cu's b2 layout; tc_turing.cu has no B2 kernels (b2() is false on Turing)
             self.mvb = {2: self.k_tc_mv2b, 4: self.k_tc_mv4b, 8: self.k_tc_mv8b}
             self.mv3b = {2: self.k_tc_mv3b_2, 4: self.k_tc_mv3b_4, 8: self.k_tc_mv3b_8}
 
@@ -1846,12 +1847,21 @@ def load_stream(self):
     return True
 
 
+def _turing_module():
+    """The selected Turing backend: the fork's tc_turing.cu (default) or upstream 0.8.0's tc.cu + KINDI_TURING."""
+    if _alternatives.choose("turing") == "upstream":
+        from . import tc_turing_upstream
+        return tc_turing_upstream
+    return _tc_turing
+
+
 def _tc_backend(card):
     """Return the tensor-core backend module for this card, or None."""
     if _tc.supported(card):
         return _tc
-    if _tc_turing.supported(card):
-        return _tc_turing
+    turing = _turing_module()
+    if turing.supported(card):
+        return turing
     return None
 
 
@@ -1966,7 +1976,7 @@ def install(log=print):
             o_load(self)
             return None
         # two cards are tensor parallel on the Ampere and Pascal kernels; the Turing backend is one card
-        w_ok = self.tp.W == 1 if backend is _tc_turing else self.tp.W in (1, 2)
+        w_ok = self.tp.W == 1 if getattr(backend, "TURING", False) else self.tp.W in (1, 2)
         if not (w_ok and self.g5l and backend is not None and load_stream(self)):
             o_load(self)
         if w_ok and self.g5l and backend is not None:
