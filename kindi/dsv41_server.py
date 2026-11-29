@@ -1350,6 +1350,9 @@ def make_handler(E):
             except BodyTooLarge as e:
                 self.close_connection = True
                 return self._err(413, str(e), "request_too_large")
+            except MissingLength as e:
+                self.close_connection = True
+                return self._err(411, str(e), "length_required")
             except Exception:
                 self.close_connection = True
                 return self._err(400, "send tokens: a list of token ids")
@@ -1394,6 +1397,9 @@ def make_handler(E):
                 except BodyTooLarge as e:
                     self.close_connection = True
                     return self._err(413, str(e), "request_too_large")
+                except MissingLength as e:
+                    self.close_connection = True
+                    return self._err(411, str(e), "length_required")
                 except Exception:
                     self.close_connection = True
                     return self._err(400, "invalid JSON")

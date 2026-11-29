@@ -388,3 +388,142 @@ def test_valid_message_tool_stream_and_stop_shapes_are_accepted():
         "stop": ["END"],
     }
     assert dsv41_server.validate_request(req) is req
+
+
+def _router(engine, path, headers, body=b""):
+    """A handler with a path; _err and _json record instead of writing to a socket."""
+    h = object.__new__(dsv41_server.make_handler(engine))
+    h.path = path
+    h.headers = headers
+    h.rfile = io.BytesIO(body)
+    h.close_connection = False
+    sent, answered = [], []
+    h._err = lambda code, msg, typ="invalid_request_error": sent.append((code, msg, typ))
+    h._json = lambda code, payload: answered.append((code, payload))
+    return h, sent, answered
+
+
+class _WarmEngine(object):
+    """Records warm()/warm_fresh() and lock entry; either call for an unsafe name fails the test."""
+
+    class a:
+        api_key = ""
+
+    class model:
+        ctx = 1024
+
+    def __init__(self):
+        self.state = {}
+        self.calls = []
+        self.lock_entries = 0
+        outer = self
+
+        class _Lock(object):
+            def __enter__(self):
+                outer.lock_entries += 1
+                return self
+
+            def __exit__(self, *exc):
+                return False
+
+        self.lock = _Lock()
+
+    def warm(self, platform):
+        self.calls.append(("warm", platform))
+        return {"warm": platform, "status": "warmed"}
+
+    def warm_fresh(self, platform, system=None, tools=None):
+        self.calls.append(("fresh", platform, system, tools))
+        return {"fresh": platform, "status": "warmed"}
+
+
+def test_a_platform_name_is_a_file_stem_and_nothing_else():
+    """The name becomes <platform>.json under reqdir, so a separator or a dot is a traversal."""
+    for good in ("telegram", "claude-code", "agent_1", "A" * 64):
+        assert dsv41_server.platform_ok(good), good
+    # chr() keeps the backslash, the newline and the non-ASCII byte visible without escape soup
+    for bad in ("", "a/b", "../etc/passwd", "a..b", ".hidden", "a.b", "a" + chr(92) + "b",
+                "a b", "a" + chr(10) + "b", "a" * 65, "na" + chr(0xEF) + "ve"):        assert not dsv41_server.platform_ok(bad), bad
+
+
+def test_the_warm_endpoint_refuses_a_platform_that_is_a_path():
+    for name in ("../../etc/passwd", "a/b", ".secret", "x" * 65):
+        body = json.dumps({"platform": name, "fresh": True}).encode()
+        eng = _WarmEngine()
+        h, sent, _answered = _router(eng, "/v1/kindi/warm", {"Content-Length": str(len(body))}, body)
+        h.do_POST()
+        assert sent and sent[0][0] == 400, (name, sent)
+        assert sent[0][1].startswith("platform:"), (name, sent)
+        assert eng.calls == [], (name, eng.calls)
+
+
+def test_the_warm_endpoint_returns_411_without_a_content_length():
+    """A body with no declared length used to be read as {}; the engine must not be touched."""
+    eng = _WarmEngine()
+    h, sent, _answered = _router(eng, "/v1/kindi/warm", {}, b'{"platform": "telegram"}')
+    h.do_POST()
+    assert sent and sent[0][0] == 411 and sent[0][2] == "length_required", sent
+    assert h.close_connection is True
+    assert eng.lock_entries == 0 and eng.calls == []
+
+
+def test_the_detokenize_endpoint_returns_411_without_a_content_length():
+    h, sent, _answered = _router(_WarmEngine(), "/v1/detokenize", {}, b'{"tokens": [1]}')
+    h._detokenize()
+    assert sent and sent[0][0] == 411 and sent[0][2] == "length_required", sent
+    assert h.close_connection is True
+
+
+class _HealthEngine(object):
+    class a:
+        api_key = "secret"
+
+    class model:
+        ctx = 1024
+        dspark = False
+
+    state = {}
+    last = {}
+    slot_keys = ["k1"]
+    yields = 2
+
+    class lock:
+        wait = {dsv41_server.PRIO_CHAT: 3, dsv41_server.PRIO_BACKGROUND: 1}
+        @staticmethod
+        def waiting():
+            return 0
+
+    @staticmethod
+    def drafting():
+        return {"mode": "mtp"}
+
+    @staticmethod
+    def experts_info():
+        return {"where": "mmap"}
+
+    @staticmethod
+    def expert_io():
+        return {"reads": 2}
+
+
+def test_health_is_liveness_until_the_caller_is_authenticated():
+    """Queue depth, slots and the expert I/O table describe the host and the model, so an
+    unauthenticated probe gets status and model id only; a bearer key gets the inventory."""
+    h, sent, answered = _router(_HealthEngine, "/health", {})
+    h.do_GET()
+    assert sent == [], sent
+    assert answered == [(200, {"status": "ok", "model": dsv41_server.MODEL_ID})], answered
+
+    h, sent, answered = _router(_HealthEngine, "/health", {"Authorization": "Bearer secret"})
+    h.do_GET()
+    assert sent == [], sent
+    code, body = answered[-1]
+    assert code == 200
+    assert body["status"] == "ok" and body["model"] == dsv41_server.MODEL_ID
+    assert body["queue"]["chat"] == 3 and body["queue"]["background"] == 1
+    assert body["slots"] == 1 and body["experts"] == {"where": "mmap"}
+    assert body["expert_io"] == {"reads": 2} and body["drafting"] == {"mode": "mtp"}
+
+    h, sent, answered = _router(_HealthEngine, "/health", {"Authorization": "Bearer wrong"})
+    h.do_GET()
+    assert answered == [(200, {"status": "ok", "model": dsv41_server.MODEL_ID})], answered

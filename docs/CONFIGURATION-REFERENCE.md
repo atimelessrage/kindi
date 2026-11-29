@@ -102,7 +102,7 @@ direct sites.
 
 | variable | default | read in |
 |---|---|---|
-| `KINDI_API_KEY` | (unset) | `kindi/dsv41_server.py:1642` (+2 more) |
+| `KINDI_API_KEY` | (unset) | `kindi/dsv41_server.py:1648` (+2 more) |
 | `KINDI_ATT_TC` | `0` | `kindi/chunk.py:515` (+1 more) |
 | `KINDI_BACKEND_MODULES` | (empty) | `kindi/backends/__init__.py:58` (+1 more) |
 | `KINDI_BATCH` | `4` | `kindi/spec.py:2053` (+1 more) |
