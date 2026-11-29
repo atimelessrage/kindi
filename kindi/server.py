@@ -1438,6 +1438,49 @@ def _make_engine(cfg, log):
     return Kindi(cfg, log)
 
 
+async def relay_sse(produce, prio, progress_note, cancel, gate, keepalive_s=None, wait_s=30.0, sched=None):
+    """Relay an SSE producer running on a scheduler thread to the client.
+
+    Shared by the OpenAI and Anthropic streaming routes: a keepalive comment every ``keepalive_s``
+    (``KINDI_KEEPALIVE_S``) while nothing else goes out (waiting in the queue, reading a long prompt),
+    and a disconnect cancels the engine at its next token.
+
+    The engine slot belongs to the worker, not to the waiter. ``gate.release()`` runs in the pump's
+    ``finally``, so it happens exactly once and only after ``produce()`` has stopped: releasing it in
+    the async ``finally`` below skipped the release when the waiter was cancelled during the
+    ``wait_s`` await (a client disconnect mid-pump), and released it while the pump was still using
+    the engine when that await timed out. ``wait_s`` is the production 30 s; the tests lower it to
+    simulate the timeout instead of waiting.
+    """
+    loop = asyncio.get_running_loop()
+    q = asyncio.Queue()
+    END = object()
+    sched = SCHED if sched is None else sched
+    keepalive_s = KEEPALIVE_S if keepalive_s is None else float(keepalive_s)
+
+    def pump():
+        try:
+            for item in produce():
+                loop.call_soon_threadsafe(q.put_nowait, item)
+        finally:
+            loop.call_soon_threadsafe(q.put_nowait, END)
+            gate.release()
+    fut = asyncio.wrap_future(sched.submit(pump, prio))
+    try:
+        while True:
+            try:
+                item = await asyncio.wait_for(q.get(), timeout=keepalive_s)
+            except asyncio.TimeoutError:
+                yield ": kindi progress " + json.dumps(progress_note()) + "\n\n"
+                continue
+            if item is END:
+                break
+            yield item
+    finally:
+        cancel.set()
+        await asyncio.wait([fut], timeout=wait_s)
+
+
 def create_app(cfg, log=print):
     from fastapi import FastAPI, Request
     from fastapi.responses import JSONResponse, Response, StreamingResponse
@@ -1588,42 +1631,9 @@ def create_app(cfg, log=print):
     def _auth(request):
         return bearer_matches(request.headers.get("authorization", ""), cfg["api_key"])
 
-    async def _relay(produce, prio, progress_note, cancel):
-        """Relay an SSE producer running on a scheduler thread to the client.
+    def _relay(produce, prio, progress_note, cancel):
+        return relay_sse(produce, prio, progress_note, cancel, gate)
 
-        Shared by the OpenAI and Anthropic streaming routes: a keepalive comment every KEEPALIVE_S while
-        nothing else goes out (waiting in the queue, reading a long prompt), and a disconnect cancels the
-        engine at its next token.
-        """
-        loop = asyncio.get_event_loop()
-        q = asyncio.Queue()
-        END = object()
-
-        def pump():
-            try:
-                for item in produce():
-                    loop.call_soon_threadsafe(q.put_nowait, item)
-            finally:
-                loop.call_soon_threadsafe(q.put_nowait, END)
-                # The engine slot belongs to the worker, not to the waiter: releasing it in the
-                # async finally (below) skipped the release when the waiter was cancelled during
-                # the 30 s await, and released it while the pump was still using the engine when
-                # that await timed out.
-                gate.release()
-        fut = asyncio.wrap_future(SCHED.submit(pump, prio))
-        try:
-            while True:
-                try:
-                    item = await asyncio.wait_for(q.get(), timeout=KEEPALIVE_S)
-                except asyncio.TimeoutError:
-                    yield ": kindi progress " + json.dumps(progress_note()) + "\n\n"
-                    continue
-                if item is END:
-                    break
-                yield item
-        finally:
-            cancel.set()
-            await asyncio.wait([fut], timeout=30)   # the pump's finally releases the slot
 
     def _rate_limited(request):
         """A 429 response when this source address exhausted its generation budget, else None."""

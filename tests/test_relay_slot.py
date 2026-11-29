@@ -1,0 +1,169 @@
+"""The streaming relay's engine slot: released once, by the pump, only after the pump has stopped.
+
+`kindi.server.relay_sse` runs an SSE producer on the scheduler thread and releases the `Gate` slot in
+the pump's `finally`. The bug this pins: the release used to live in the relay's async `finally`,
+which (a) never ran when the waiting coroutine was cancelled by a client disconnect during the 30 s
+await, leaking the slot, and (b) ran while the pump was still using the engine when that await timed
+out, letting the next request start on a busy engine.
+
+CPU only: a fake gate counts releases, a one-thread executor stands in for the scheduler, and the
+producer blocks on an Event so the pump is provably still running at each assertion. `wait_s` is a
+parameter so the 30 s timeout is simulated at 50 ms instead of waited for.
+"""
+import asyncio
+import concurrent.futures
+import inspect
+import threading
+
+from kindi import server
+
+
+class _Gate(object):
+    """Counts releases; the relay calls nothing else on a gate."""
+
+    def __init__(self):
+        self.releases = 0
+        self._lock = threading.Lock()
+
+    def release(self):
+        with self._lock:
+            self.releases += 1
+
+
+class _Sched(object):
+    """The scheduler's contract as the relay uses it: submit(fn, prio) -> concurrent.futures.Future."""
+
+    def __init__(self):
+        self.pool = concurrent.futures.ThreadPoolExecutor(max_workers=1)
+
+    def submit(self, fn, prio=None):
+        return self.pool.submit(fn)
+
+
+def _run(coro):
+    """A private event loop: asyncio.run() clears the process's current loop, which breaks later tests."""
+    loop = asyncio.new_event_loop()
+    try:
+        return loop.run_until_complete(coro)
+    finally:
+        loop.close()
+
+
+async def _wait_event(event, timeout=2.0):
+    for _ in range(int(timeout / 0.01)):
+        if event.is_set():
+            return True
+        await asyncio.sleep(0.01)
+    return event.is_set()
+
+
+async def _wait_release(gate, timeout=2.0):
+    for _ in range(int(timeout / 0.01)):
+        if gate.releases:
+            return
+        await asyncio.sleep(0.01)
+
+
+def test_the_production_await_is_thirty_seconds():
+    assert inspect.signature(server.relay_sse).parameters["wait_s"].default == 30.0
+
+
+def test_a_cancelled_stream_releases_the_slot_exactly_once_after_the_pump_stops():
+    gate, sched = _Gate(), _Sched()
+    cancel, inside, stop, stopped = threading.Event(), threading.Event(), threading.Event(), threading.Event()
+
+    def produce():
+        try:
+            yield "data: a\n\n"
+            inside.set()                  # the pump is inside produce() from here
+            stop.wait(5)
+        finally:
+            stopped.set()
+
+    async def scenario():
+        gen = server.relay_sse(produce, 0, lambda: {"n": 1}, cancel, gate,
+                              keepalive_s=0.01, wait_s=0.05, sched=sched)
+        assert await gen.__anext__() == "data: a\n\n"
+        assert await _wait_event(inside), "the pump never reached the producer"
+        await gen.aclose()                # the client disconnects mid-pump
+        assert cancel.is_set(), "a disconnect must cancel the engine at its next token"
+        assert gate.releases == 0, "the slot was released while the pump still held the engine"
+        stop.set()
+        assert await _wait_event(stopped)
+        await _wait_release(gate)
+        assert gate.releases == 1
+        await gen.aclose()                # closing an already closed generator must not release again
+        assert gate.releases == 1
+
+    _run(scenario())
+    sched.pool.shutdown(wait=True)
+
+
+def test_the_thirty_second_timeout_does_not_release_the_slot_while_the_pump_runs():
+    """The simulated 30 s await: the waiter gives up, the pump keeps going, the slot stays held."""
+    gate, sched = _Gate(), _Sched()
+    cancel, inside, stop, stopped = threading.Event(), threading.Event(), threading.Event(), threading.Event()
+
+    def produce():
+        try:
+            yield "data: a\n\n"
+            inside.set()
+            stop.wait(5)
+        finally:
+            stopped.set()
+
+    async def scenario():
+        gen = server.relay_sse(produce, 0, lambda: {"n": 1}, cancel, gate,
+                              keepalive_s=0.01, wait_s=0.05, sched=sched)
+        assert await gen.__anext__() == "data: a\n\n"
+        assert await _wait_event(inside)
+        await gen.aclose()
+        await asyncio.sleep(0.15)         # three times wait_s: the await has timed out by now
+        assert gate.releases == 0, "the slot was released while the pump was still running"
+        stop.set()
+        assert await _wait_event(stopped)
+        await _wait_release(gate)
+        assert gate.releases == 1, "the pump must release its own slot when it finally stops"
+
+    _run(scenario())
+    sched.pool.shutdown(wait=True)
+
+
+def test_a_producer_error_still_releases_the_slot_once():
+    gate, sched = _Gate(), _Sched()
+
+    def produce():
+        yield "data: a\n\n"
+        raise RuntimeError("engine died")
+
+    async def scenario():
+        gen = server.relay_sse(produce, 0, lambda: {"n": 1}, threading.Event(), gate,
+                              keepalive_s=0.01, wait_s=0.05, sched=sched)
+        assert await gen.__anext__() == "data: a\n\n"
+        try:
+            await gen.__anext__()
+        except StopAsyncIteration:
+            pass
+        assert gate.releases == 1
+
+    _run(scenario())
+    sched.pool.shutdown(wait=True)
+
+
+def test_a_finished_stream_releases_the_slot_once():
+    gate, sched = _Gate(), _Sched()
+
+    def produce():
+        yield "data: a\n\n"
+        yield "data: b\n\n"
+
+    async def scenario():
+        out = []
+        async for chunk in server.relay_sse(produce, 0, lambda: {"n": 1}, threading.Event(), gate,
+                                            keepalive_s=0.01, wait_s=0.05, sched=sched):
+            out.append(chunk)
+        assert out == ["data: a\n\n", "data: b\n\n"]
+        assert gate.releases == 1
+
+    _run(scenario())
+    sched.pool.shutdown(wait=True)
