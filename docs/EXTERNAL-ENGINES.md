@@ -1,8 +1,9 @@
 # Prior art: what llama.cpp v1.0.0, Strata 0.2.13 and tandem.cpp (2026-11-11) change for Kindi
 
-Reviewed 2026-11-14. Three external engines moved in one week; this page records what each one
-changed, what we take from it, and what we deliberately leave. The work items it creates are in
-[ROADMAP.md](ROADMAP.md) under "Prior-art follow-ups (2026-11-14)"; this page is the evidence.
+Reviewed 2026-11-14, with ik_llama.cpp added 2026-11-29. Three external engines moved in one week;
+this page records what each one changed, what we take from it, and what we deliberately leave. The
+work items it creates are in [ROADMAP.md](ROADMAP.md) under "Prior-art follow-ups (2026-11-14)" and
+"ik_llama.cpp follow-ups (2026-11-29)"; this page is the evidence.
 
 Sources, as read on 2026-11-14 (numbers in this page are **theirs**, not ours):
 
@@ -27,6 +28,26 @@ Sources, as read on 2026-11-14 (numbers in this page are **theirs**, not ours):
 | 9 | Thread defaults count **physical cores inside the process's CPU set**, not `os.cpu_count()` (a 6c/12t CPU or an E-core host otherwise gets ~half or double) | tandem.cpp | **adopt** — our CPU half defaults to `os.cpu_count()` |
 | 10 | Host-side copies use **huge pages when RAM allows** (a fragmented host lost up to 30%) | tandem.cpp | **note for the MoE/expert-cache work** — nothing in the dense tandem copies weights per token |
 | 11 | Windows gets an **unbuffered model load** mirroring the Linux DirectIO path | llama.cpp v1.0.0 | **measure later** — we already drop the page cache per chunk on Linux (`posix_fadvise`), nothing on Windows |
+
+## ik_llama.cpp (2026-11-29)
+
+A user-supplied summary of [ik_llama.cpp](https://github.com/ikawrakow/ik_llama.cpp) proposed nine
+mechanisms. Each was checked against this tree and against the upstream README, `docs/parameters.md`,
+`examples/quantize/quantize.cpp` and `examples/imatrix/README.md`, read on 2026-11-29. Three are
+worth work, two are already present in a different form, and the rest do not fit Kindi's formats or
+placement model. The follow-ups are in [ROADMAP.md](ROADMAP.md#ik_llamacpp-follow-ups-2026-11-29).
+
+| # | ik_llama.cpp mechanism | what Kindi already has | verdict |
+|---|---|---|---|
+| 1 | `--custom-q "regex=type,..."` ordered regex rules plus `--dry-run` to print the resolved per-tensor types and sizes | `kindi/inkling2_quant.py` has three fixed presets (`nvfp4`, `iq2_m`, `iq2_xxs`) and assigns IQ2_XS to two gate-up ranges, IQ2_XXS elsewhere, Q4_0 to attention/output and Q8_0 to loop control. There is no declarative rule list, no dry-run report and no generic mixed-quant path; `kindi convert` is ternary-pack-only. | **adopt as a profile layer** - keep the format-specific encoders, add ordered rules with a default and record the resolved type per tensor in the output. |
+| 2 | `--imatrix` with real or `--estimate-imatrix`/`--analytical-imatrix` importance data | `inkling2_quant.py` already loads an IKIMAT1 matrix and uses it for the IQ2 encoders; the engine can collect one (`ik_imatrix_start`/`stop_and_save`). There is no generic imatrix input and no analytical estimator. | **adopt for the same profile layer** - calibrate which tensors the rules keep high; do not add a second estimator until a real imatrix shows the gate. |
+| 3 | Trellis `IQ1_KT`-`IQ4_KT` and Gyro Trellis `TQ2_T`/`TQK6`/`TQK7`/`TQP5`-`TQP7` | No trellis codec. The tree ships IQ2_XXS/IQ2_S/IQ3_XXS/IQ3_S/IQ4_NL/IQ4_XS grid formats for specific engines, and Bonsai is its own 4-trit pack. | **leave for now** - a trellis needs a new encoder and CPU/CUDA kernels, while the formats we ship already sit at the low-bit end; revisit only if an Inkling IQ2 pack misses a quality gate at fixed bytes. |
+| 4 | Hadamard transforms on the K-cache and V-cache before quantization | We quantize K/V directly: q8_0 (token-exact so far), FP8 (lossy, experimental) and `k8v4` (quarantined; 4-bit V, 1.29e-04/2.27e-04 nats at 2K/8K on the 2B). No rotation. | **measure** - a V-only Walsh-Hadamard rotation before the 4-bit encoder is the cheapest candidate to cut `k8v4`'s error; it is orthogonal, so attention needs no new approximation beyond the quantizer. |
+| 5 | MLA and FlashMLA on CPU and CUDA, fusing latent decompression with attention | No MLA attention path: `kindi/moe_compat.py` names it as the missing piece for GLM-4.7-Flash, and Raon-1 mini's gated-MLA layers have no backend. | **park behind the first MLA backend** - when one lands, fuse decompression into the attention pass from the start; materializing latent K/V first would give the right tokens and the wrong memory result. |
+| 6 | Fused DeltaNet for Qwen3-Next / Qwen3.5-MoE | The GDN path is already fused and wired (K3-K7; `_gdn_delta` is one of the four largest phases of the 27B Arc step at 61.5 ms inclusive). | **already have** - no item. |
+| 7 | `-rtr` warning: a row-interleaved repack makes quant types without a CUDA kernel run on the CPU; `-cuda graphs=0` when split-mode graph and partial offload produce garbage | No runtime repack selector: the ternary GEMV layout is fixed at load, and unsupported packs are refused by name. Graphs are per-engine; `qwen4exp`'s GraphDecoder keeps CPU experts behind a mapped-mailbox and restricts one-pass graph mode to one card with in-process experts, and `spec.py` names the failing graph node. | **already covered** - no silent fallback to guard; add a preflight only if a future partial-offload graph mode appears. |
+| 8 | `--moe-cache-cpu-share`, LRFU/ClassLRU slots, `--prefetch-experts`, `--defer-experts`, auto-fit offloaded tensors | `moe.py` placement, `moe_tandem.py` card/copy/cpu lanes, `lightning.py`'s pinned expert cache and cold-reader prefetch, `kindi plan`/`autotune` auto-fit. The CPU expert lane lost its measured gate (3.06x slower than the copy lane), and the missing part is a Lightning pack/backend, not cache semantics. | **already have the pieces** - no generic cache to port; the existing MoE roadmap row stays blocked on a backend. |
+| 9 | Split mode graph (graph-parallel multi-GPU) | `tp.py` is tensor-parallel with per-card graphs; mixed-card asymmetric splits are planned, not graph-parallel. | **leave** - our path is TP, and the upstream warning is about exactly the implicit graph/partial-offload interaction we avoid by explicit placement. |
 
 ## What we leave
 
