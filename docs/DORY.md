@@ -225,6 +225,13 @@ token-for-token. This is reference evidence, not Kindi support; D1 is still pend
 **Gate:** 4/4 greedy prompts token-exact at k=1, 1K-2K context; peak RSS within the BF16 or Q5_K_M
 envelope; no runtime disk reads.
 
+**D1 reference capture (2026-11-29): the gate's reference output is stable now.** The pinned llama.cpp build
+(PR 30306, `b12641-8481bd0fd`, CPU) runs the released file headlessly - one turn, no chat input, exit 0 -
+and the capture records the exact command, the prompt token ids (`[1784, 8961, 1307, 5498, 1395]`), the
+8-token continuation and its two timings: [benchmarks/dory-d1-reference/README.md](benchmarks/dory-d1-reference/README.md).
+The continuation is text, not sampled ids (this build prints no logits), so the k=1 comparison is made on
+the text until Kindi can detokenise a GGUF vocabulary; that comparison is still open.
+
 **D1 progress (2026-11-26): the intake half has landed; the reference forward is next.**
 
 - `kindi/dory.py` recognizes `general.architecture = dory`, checks every recurrence key against the
