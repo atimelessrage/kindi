@@ -218,8 +218,9 @@ def g5_tuned(s, name, R, NG, rowpar):
                     f((gx, sp), (nt,), (W5, s.gpart, i32(R), i32(NG), x))
                     if sp > 1 and not rowpar:
                         K.k_sumparts(((R + 255) // 256,), (256,), (s.gpart, s.y if R <= s.y.size else s.gpart, i32(R), i32(sp)))
-                for _ in range(3):
-                    run()
+                for _ in range(3):                # warm every tensor that gets timed, not just the first
+                    for W5 in Wt:  # noqa: B007 - run() reads W5 through its closure
+                        run()
                 ev0.record()
                 for W5 in Wt:  # noqa: B007 - run() reads W5 through its closure
                     run()
@@ -240,8 +241,9 @@ def g5_tuned(s, name, R, NG, rowpar):
                         continue
                     f = ffn[rpt]
                     out = s.y if R <= s.y.size else s.qkv
-                    for _ in range(3):
-                        f((gx, sp), (nt,), (W5, s.gpart, i32(R), i32(NG), x, out, s.g5cnt))
+                    for _ in range(3):            # warm the timed set: the outer W5 was the last loop's last tensor
+                        for W5 in Wt:
+                            f((gx, sp), (nt,), (W5, s.gpart, i32(R), i32(NG), x, out, s.g5cnt))
                     ev0.record()
                     for W5 in Wt:
                         f((gx, sp), (nt,), (W5, s.gpart, i32(R), i32(NG), x, out, s.g5cnt))
@@ -267,10 +269,11 @@ def g5_tuned(s, name, R, NG, rowpar):
                         if sp > 1 and not rowpar:
                             K.k_sumparts(((R + 255) // 256,), (256,), (s.gpart, s.y if R <= s.y.size else s.gpart, i32(R), i32(sp)))
                     for _ in range(3):
-                        run_ab()
+                        for W5 in Wt:  # noqa: B007 - run_ab() reads W5 through its closure
+                            run_ab()
                     ev0.record()
-                    for W5 in Wt:  # noqa: B007 - run() reads W5 through its closure
-                        run()
+                    for W5 in Wt:  # noqa: B007 - run_ab() reads W5 through its closure
+                        run_ab()                  # was run(): the timed arm measured the block-1 kernel
                     ev1.record()
                     ev1.synchronize()
                     ms = cp.cuda.get_elapsed_time(ev0, ev1) / len(Wt) + (0.00002 * sp if rowpar else 0.0)
@@ -280,8 +283,9 @@ def g5_tuned(s, name, R, NG, rowpar):
                         # the same with the parts added by the last block (k_g5a*s: no k_sumparts launch)
                         fs = {1: K.k_g5a1s, 2: K.k_g5a2s, 4: K.k_g5a4s, 8: K.k_g5a8s}[rpt]
                         out = s.y if R <= s.y.size else s.qkv
-                        for _ in range(3):
-                            fs((gx, sp), (nt,), (W5, s.gpart, i32(R), i32(NG), x, out, s.g5cnt))
+                        for _ in range(3):        # warm the timed set, as above
+                            for W5 in Wt:
+                                fs((gx, sp), (nt,), (W5, s.gpart, i32(R), i32(NG), x, out, s.g5cnt))
                         ev0.record()
                         for W5 in Wt:
                             fs((gx, sp), (nt,), (W5, s.gpart, i32(R), i32(NG), x, out, s.g5cnt))

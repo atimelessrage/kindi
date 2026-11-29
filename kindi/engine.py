@@ -364,15 +364,17 @@ class Engine(object):
         per_pos = (kv_per_pos + self.NH * 4 + (self.NH * self.HD * 4) // 256
                    + self.dims["rope_dim"] * 4)
         free = cp.cuda.runtime.memGetInfo()[0] + cp.get_default_memory_pool().free_bytes()
-        budget = free - int(os.environ.get("KINDI_MEM_RESERVE_MB", "96")) * 2 ** 20
+        reserve = int(os.environ.get("KINDI_MEM_RESERVE_MB", "96"))
+        budget = free - reserve * 2 ** 20
         fit = max(0, budget) // per_pos // 256 * 256
         if fit < self.ctx:
             if fit < 1024:
                 raise SystemExit("kindi: not enough GPU memory for this model: %d MiB free after the weights"
-                                 " and the %d MiB reserve"
-                                 % (max(0, budget) // 2 ** 20,
-                                    int(os.environ.get("KINDI_MEM_RESERVE_MB", "96"))))
-            log("context reduced from %d to %d tokens to fit %d MiB of free GPU memory" % (self.ctx, fit, free // 2 ** 20))
+                                 " and the %d MiB reserve" % (max(0, budget) // 2 ** 20, reserve))
+            # the fit came out of `budget`, not out of `free`: the line names the reserve so the two
+            # MiB numbers cannot be read as one available pool
+            log("context reduced from %d to %d tokens: %d MiB available after a %d MiB reserve (%d MiB free)"
+                % (self.ctx, fit, max(0, budget) // 2 ** 20, reserve, free // 2 ** 20))
             self.ctx = fit
         self.sbuf = z(self.NH * self.ctx)
         self.apart = z(((self.ctx + 255) // 256) * self.NH * self.HD)   # attention partials: NH x HD per 256-position chunk

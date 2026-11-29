@@ -191,6 +191,11 @@ class Batcher(object):
 
     def _step(self, k, tok, pos):
         with self.cv:
+            # A thread that died between a pass and its own pop leaves its result in `results[k]`, and
+            # the slot index is reused by the next request on that slot - which would then take the
+            # dead request's token as its own. One thread per slot means no live waiter can own an
+            # entry here, so anything left is stale and goes before this token waits.
+            self.results.pop(k, None)
             self.pending[k] = (tok, pos)
             self.writing.add(k)
             self.cv.notify_all()
@@ -224,6 +229,7 @@ class Batcher(object):
         with self.cv:
             self.writing.discard(k)
             self.pending.pop(k, None)
+            self.results.pop(k, None)          # a result the dead request never collected
             self.cv.notify_all()
             if self.debug is not None and k in self.debug:
                 n, t = self.debug.pop(k)

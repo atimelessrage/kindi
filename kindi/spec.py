@@ -45,6 +45,22 @@ from .jsonio import load_json
 
 HERE = os.path.dirname(os.path.abspath(__file__))
 i32, f32t = np.int32, np.float32
+def _env_int(name, default):
+    """An integer env value, or `default` when the variable is unset or empty.
+
+    A bad value used to surface as a bare `ValueError: invalid literal for int()` raised inside a
+    request, naming neither the variable nor anything a user could act on; this names both, in the
+    CLI's own words (`kindi: NAME must be an integer (got 'x')`).
+    """
+    raw = os.environ.get(name)
+    if raw is None or raw == "":
+        return default
+    try:
+        return int(raw)
+    except ValueError:
+        raise SystemExit("kindi: %s must be an integer (got %r)" % (name, raw)) from None
+
+
 TMAX = max(2, min(8, int(os.environ.get("KINDI_TC_TMAX", "8"))))   # the largest T-token pass (verify needs k + 1)
 WRAP = _chunk.WRAP + ("k_argmax", "k_softmax_rows", "k_attn_vq8w", "k_attn_vq4w", "k_attn_combn", "k_deq_emb4")
 FUSED = ("k_rmsfold_qT", "k_smfold_qT", "k_fold_fwht_qT", "k_softmax_m", "k_attn_vq8w_m", "k_attn_vq4w_m", "k_attn_combn_m", "k_attn_sq8m",
@@ -1453,12 +1469,12 @@ def spec_begin(self, greedy, temperature=0.0, top_p=1.0, top_k=0, rng=None, min_
     self.spec_mode = mode
     # mode A's measured best on the 2B is k=1 (1.12-1.13x at 512/24K; k=4 was 0.66-0.89x), so the
     # head's default follows that row. An explicit KINDI_SPEC_K still wins; the other modes keep 4.
-    self.spec_k = int(os.environ.get("KINDI_SPEC_K", "1" if mode == "mtp" else "4")) \
+    self.spec_k = _env_int("KINDI_SPEC_K", 1 if mode == "mtp" else 4) \
         if mode in ("ngram", "draft2b", "both", "mtp") else 0
     if self.spec_auto and mode == "draft2b":
         self.spec_k = 3
     if mode == "dspine":                         # a whole block: the current token + BLOCK - 1 drafts (KINDI_SPEC_K is the 2B's)
-        self.spec_k = int(os.environ.get("KINDI_DSPINE_K", str(_dsp.BLOCK - 1)))
+        self.spec_k = _env_int("KINDI_DSPINE_K", _dsp.BLOCK - 1)
     self.spec_b2 = greedy                        # B2 (the 2B's head extends the draft): greedy requests only
     self.spec_k = max(0, min(self.spec_k, TMAX - 1))
     self.spec_sp = None
@@ -1618,7 +1634,7 @@ class NgramDraft(object):
 
 def generate_spec(eng, ids, n, k=None, drafter=None, stats=None):
     """greedy generation with speculative verify: the same tokens as eng.generate(ids, n)"""
-    k = int(os.environ.get("KINDI_SPEC_K", "4")) if k is None else k
+    k = _env_int("KINDI_SPEC_K", 4) if k is None else k
     k = max(0, min(k, TMAX - 1))
     dr = drafter or NgramDraft()
     eng.reset()
