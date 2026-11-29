@@ -67,6 +67,13 @@ def _node(schema, path):
     bad = sorted(set(schema) - set(_SUPPORTED_KEYS))
     if bad:
         raise ValueError("%s: unsupported schema keys %s" % (path, ", ".join(bad)))
+    # Checked here, not only in _object_node: a schema with no "properties" returned before the
+    # object branch's own check, so `{"type": "object", "required": "a"}` was accepted and then
+    # compiled as "any object" - a constraint the caller asked for silently dropped.
+    required = schema.get("required")
+    if required is not None and (not isinstance(required, list)
+                                 or any(not isinstance(r, str) for r in required)):
+        raise ValueError("%s: required must be an array of property names" % path)
     enum = schema.get("enum")
     enum = enum if enum is not None else ([schema["const"]] if "const" in schema else None)
     if enum is not None:
@@ -102,7 +109,9 @@ def _node(schema, path):
     if kind == "array":
         items = schema.get("items")
         if items is None:
-            return ("any_arr",)
+            # `{"type": "array"}` has no bounded language, and the completion helpers cannot
+            # finish an element they know nothing about: the caller must say what the items are.
+            raise ValueError('%s: an array schema needs an "items" schema' % path)
         if not isinstance(items, dict):
             raise ValueError("%s: items must be a schema object" % path)
         return ("array", _node(items, path + ".items"))

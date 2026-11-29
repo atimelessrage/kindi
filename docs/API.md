@@ -133,9 +133,9 @@ full allowed set for constrained decoding. `n = 1` and
 `response_format: {"type": "text"}` are accepted along with all three
 structured types above, and purely cosmetic fields keep being ignored. The grammar is schema-ordered
 (`kindi/jsongrammar.py`): properties are emitted in schema order, `required`
-must be present, `additionalProperties` behaves like OpenAI strict mode
-(only schema properties), `integer` is canonical decimal, and `enum`/`const`
-accept primitives only.
+must be an array of property names and is emitted, `additionalProperties` behaves like OpenAI
+strict mode (only schema properties), every `array` needs an `items` schema, `integer` is
+canonical decimal, and `enum`/`const` accept primitives only.
 
 ## Anthropic Messages (REQ-0028)
 

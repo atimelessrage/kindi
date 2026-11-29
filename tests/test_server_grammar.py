@@ -149,6 +149,8 @@ def test_invalid_response_formats_are_400_and_never_reach_the_engine(app_client)
         {"type": "json_schema"},
         {"type": "json_schema", "json_schema": {"schema": "x"}},
         {"type": "json_schema", "json_schema": {"schema": {"type": "frob"}}},
+        {"type": "json_schema", "json_schema": {"schema": {"type": "array"}}},
+        {"type": "json_schema", "json_schema": {"schema": {"required": "a"}}},
     )
     for rf in cases:
         r = _post(client, rf)

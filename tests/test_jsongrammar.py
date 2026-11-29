@@ -237,3 +237,25 @@ def test_a_root_level_number_schema_completes_without_a_delimiter():
             assert state is not None and grammar.done(state), (schema, doc)
     assert walk(grammar_from_schema({"type": "integer"}), "1.5") is None
     assert walk(grammar_from_schema({"type": "number"}), "1.2.3") is None
+
+
+def test_an_array_schema_must_say_what_its_items_are():
+    """`{"type": "array"}` used to compile to an unbounded array (the "any_arr" node), so the reply
+    could not be finished to a delimiter and the constraint named nothing. It is a 400 now."""
+    for schema in ({"type": "array"},
+                   {"type": "object", "properties": {"a": {"type": "array"}}},
+                   {"type": ["array", "null"], "items": None}):
+        with pytest.raises(ValueError, match='an array schema needs an "items" schema'):
+            grammar_from_schema(schema)
+
+
+def test_required_must_be_an_array_of_property_names():
+    """A `required` that is a string (or holds non-strings) was accepted whenever the schema had no
+    `properties` block, because the object branch returned "any object" before checking it."""
+    for schema in ({"required": "a"},
+                   {"type": "object", "required": "a"},
+                   {"type": "object", "required": {"a": 1}},
+                   {"type": "object", "properties": {"a": {"type": "string"}}, "required": [1]}):
+        with pytest.raises(ValueError, match="required must be an array of property names"):
+            grammar_from_schema(schema)
+    grammar_from_schema({"type": "object", "required": []})        # an empty list is legal
