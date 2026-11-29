@@ -59,4 +59,6 @@ dist/
 
 # local preview of the manual-help review (owner-facing, not tracked)
 manual_help_needed_preview.html
+# exact machine roots for the local toolchain registry (non-system drive paths are machine data)
+docs/WINDOWS-TOOLCHAIN.local.md
 .hypothesis/

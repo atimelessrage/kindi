@@ -255,13 +255,14 @@ reads" describes the shipping runtime; this loader reads per block on purpose, a
 **MISMATCH at char 0**, and greedy repeats the token rather than drifting (top-5 unchanged). Cost: 8
 re-prefills in 3,093 s, 1,536 block loads (192/forward), peak RSS 4,543 MiB. The loader is pinned equal to
 the eager path on synthetic weights, so the open points remain the forward-pass choices. Artifact:
-[benchmarks/dory-d1-reference/kindi-reference-greedy-8.txt](benchmarks/dory-d1-reference/kindi-reference-greedy-8.txt).
+[kindi-reference-greedy-8.txt](benchmarks/dory-d1-reference/kindi-reference-greedy-8.txt).
 The first-token logits price the divergence: our top-1 `1395 ' is'` is **14.5688**, while the binary's
 `The` (1784) is **rank 548, logit 3.7862** - a 10.78 gap, not a near-tie, and greedy then repeats `' is'`.
-Token-for-token ids against the pinned build remain unavailable: that build was a removed throwaway
-worktree, llama-cli has no `--logits-file`, and this host has no C/C++ toolchain to rebuild a patched one;
-the PR ref still resolves to `8481bd0fd` elsewhere. Logits:
-[benchmarks/dory-d1-reference/first-token-logits.txt](benchmarks/dory-d1-reference/first-token-logits.txt).
+Token-for-token ids against the pinned build remain unavailable for now: that build was a removed
+throwaway worktree and llama-cli has no `--logits-file`; the host's MSVC 14.51 and LLVM 23.1.6 are
+recorded in [WINDOWS-TOOLCHAIN.md](WINDOWS-TOOLCHAIN.md), so a patched id-dumping build is the next step,
+and the PR ref still resolves to `8481bd0fd`. Logits:
+[first-token-logits.txt](benchmarks/dory-d1-reference/first-token-logits.txt).
 
 **Dory 1.0 generation settings (2026-11-29): one published sampler, and a corrected comparison target.**
 The model card and `generation_config.json` (`nvidia/NVIDIA-Nemotron-Labs-Dory1.0-4B-BF16`) give one sampler,

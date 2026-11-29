@@ -15,6 +15,9 @@ The source tree also runs natively: the CPU engine is verified on the 2B/4B/9B, 
 measured the 2B GPU path on an RTX 4060 Ti. See the [native CPU quickstart](#native-windows-cpu-quickstart-without-wsl2)
 and [Native Windows GPU validation](#native-windows-gpu-validation-2026-11-19).
 
+The compilers, SDKs and build tools on this host - LLVM, MSVC, CMake, Ninja, oneAPI, CUDA and Cppcheck,
+with versions and known issues - are recorded in [WINDOWS-TOOLCHAIN.md](WINDOWS-TOOLCHAIN.md).
+
 ## Install
 
 Open PowerShell (you do not need "Run as administrator") and run:

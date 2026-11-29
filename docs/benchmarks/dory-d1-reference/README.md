@@ -85,7 +85,7 @@ Mismatch, so the k=1 gate is **not** met. See [DORY.md](../../DORY.md) for the o
 ## Correction and settings (2026-11-29)
 
 `[Start thinking]` is printed by llama-cli itself (`tools/cli/cli-ui.h`), not emitted by the model, so the
-earlier reading that the binary's first token was `[` (1091) was a UI marker mistaken for a token. NVIDIA
+earlier reading that the binary's first token was an open bracket (1091) was a UI marker mistaken for a token. NVIDIA
 publishes one sampler for both modes (temperature 1.0, top_p 0.95, top_k 0, min_p 0, repeat_penalty 1) and
 recommends two loops over the file's four; thinking and fast differ only in the template's generation prompt.
 
@@ -136,7 +136,7 @@ back ([`kindi-first-token-logits.txt`](kindi-first-token-logits.txt),
 |---|---:|---|---:|---:|
 | reference top-1 | 1395 | `' is'` | **14.5688** | 1 |
 | binary's first token | 1784 | `'The'` | 3.7862 | **548** |
-| earlier `1091` reading (a CLI marker) | 1091 | `'['` | 1.9700 | 2,338 |
+| earlier `1091` reading (a CLI marker) | 1091 | the open bracket | 1.9700 | 2,338 |
 
 The binary's `The` is not a near-tie: 548th at 0.26 of the top logit, a 10.78 gap, and greedy decoding
 from this state repeats `' is'` eight times. So the reference's prompt conditioning is wrong
@@ -146,9 +146,10 @@ this prompt.
 
 ### Why the binary's ids are not available here
 
-The pinned build was a throwaway worktree (`.pr30306`) and has been removed, and this host has no C/C++
-toolchain now (Visual Studio is only its Installer directory; `clang-cl.exe` exists without MSVC headers or
-libs; no clang/gcc in PATH). The pinned PR ref still resolves to `8481bd0fd`, so the build is
-reconstructible elsewhere, but llama-cli prints text only and has no `--logits-file`, so this capture
-cannot yield the binary's sampled ids. Token-for-token needs a patched build that dumps the id at the
-sampling site; until then the comparison is the text above plus this logit gap.
+The pinned build was a throwaway worktree (`.pr30306`) and has been removed, and llama-cli prints text
+only and has no `--logits-file`, so this capture cannot yield the binary's sampled ids. Token-for-token
+needs a patched build that dumps the id at the sampling site. That build was blocked only by a missing
+toolchain in the session that wrote this section: the host's MSVC 14.51 and LLVM 23.1.6 are recorded in
+the [toolchain registry](../../WINDOWS-TOOLCHAIN.md), and the pinned PR ref still resolves to
+`8481bd0fd`, so the patched build is reproducible from the repo's own notes. Until it runs, the
+comparison is the text above plus this logit gap.

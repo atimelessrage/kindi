@@ -191,6 +191,28 @@ quarantine and the CPU-side selection, so only the card run is missing.
 - **Unblocks:** `kindi verify --spec dspine` (REQ-0025 A3), the one shippable speculation mode with
   no exactness cell; `ngram`, `mtp`, `draft2b` and `both` are measured on the 2B (`docs/MTP.md`).
 
+## 8. Keep the Windows toolchain registry current (and fix CUDA)
+
+- **State:** recorded 2026-11-29 from measured versions; one item needs an owner decision (CUDA).
+- **Registry:** [WINDOWS-TOOLCHAIN.md](WINDOWS-TOOLCHAIN.md) lists every compiler/SDK root, version and
+  what it is used for: LLVM 23.1.6 in `%ProgramFiles%\LLVM\bin` (a stale 18.1.8 copy beside it),
+  MSVC 14.51 / VS 18 Community (found with `vswhere`), CMake 4.4.2, Ninja 1.13.2, oneAPI 2026.2
+  (`%ONEAPI_ROOT%`), Cppcheck 2.22.0. The exact non-system roots for this host are in the git-ignored
+  `docs/WINDOWS-TOOLCHAIN.local.md` (the secret policy treats non-system drive paths as machine-local).
+- **What the owner needs to do:**
+  1. **CUDA is dangling.** `%CUDA_PATH%` points at a directory that does not exist, the Program Files
+     toolkit has only `extras`, and there is no `nvcc` or `nvidia-smi` on this host. Either reinstall
+     from the CUDA 12.9.2 installer extraction on the tools volume (path in the local registry) and fix
+     `CUDA_PATH`, or clear the variable if no NVIDIA card remains here. Until then no CUDA build or GPU
+     verify can run.
+  2. **Decide on the second LLVM:** `C:\Program Files\clang+llvm-18.1.8-x86_64-pc-windows-msvc` is
+     unused; keep it only if a build pins 18, otherwise remove it.
+  3. **Optional PATH:** LLVM and oneAPI are not on `PATH`; the agent uses absolute paths, so this is
+     only for interactive use.
+- **No action needed:** MSVC + LLVM + CMake + Ninja are sufficient to build the pinned llama.cpp
+  reference again (with an id dump), which the Dory D1 token-for-token comparison needs; and oneAPI
+  builds the SYCL probe. Tell the agent when a path or version changes, or add it to the table.
+
 ## Done
 
 - **MTP head acceptance on the Arc A770** (2026-11-28, `docs/benchmarks/2026-11-28-i7-8086k-arc-a770-mtp-gate/`):
