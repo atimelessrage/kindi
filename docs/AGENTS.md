@@ -37,7 +37,9 @@ Besides `/v1`, Kindi serves what an agent host needs to observe and to connect a
   `none` when off), `kindi_queue_depth`, `kindi_queue_max`, `kindi_rate_limit_per_min`,
   `kindi_rate_limited_total`, `kindi_uptime_seconds`, `kindi_model_info{model,ctx,head}`,
   `kindi_opening_save_failures_total` and `kindi_turn_save_failures_total` (cache writes skipped on a
-  full disk; a rising value means the next restart resumes less than this one did). The two
+  full disk; a rising value means the next restart resumes less than this one did),
+  `kindi_ckpt_pinned_fallback_total` (checkpoint copies that had to be pageable, so the pinned-memory
+  fast path is not in use). The two
   spec token counters are global; pair their ratio with the effective-mode gauge. It is protected by
   the API key when one is set.
 - `log_json = 1` (`KINDI_LOG_JSON=1`) writes one JSON line per inference request on stdout: `request_id`

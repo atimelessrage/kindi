@@ -93,7 +93,8 @@ the harness shortens the conversation. Note: harnesses that use litellm (terminu
 assume a much larger one.
 
 While a stream waits for the engine or reads a long prompt, Kindi sends an SSE comment every 10 s
-(`KINDI_KEEPALIVE_S`): `: kindi progress {"phase": "queued"}`, then `{"phase": "reading prompt", "read": ...,
+(`KINDI_KEEPALIVE_S`, a positive number of seconds; `serve` refuses a zero, a negative or a
+non-numeric value naming the variable): `: kindi progress {"phase": "queued"}`, then `{"phase": "reading prompt", "read": ...,
 "to_read": ..., ...}`. SSE clients ignore comments. A non-streaming request can send `"kindi_keepalive": true` (or
 the header `X-Kindi-Keepalive: 1`) to get a space every 10 s before its JSON answer. JSON allows the spaces, but
 the status is then 200 before the answer is known, so an error comes as an `{"error": ...}` body with status 200.
@@ -155,7 +156,7 @@ and the rest).
 | `KINDI_TC_HP` | `0` | `1` = the `KINDI_TC=1` products take two int8 rows per token (about 14 bits of activation precision instead of 8), at most 4 tokens per pass. The 8-bit products move the logits by up to about 0.15 from the default path, which changes the token at near-ties (#31) |
 | `KINDI_ATT_TC` | `0` | `1` = the attention of the prompt chunks on the tensor cores (sm_80 and later, with `KINDI_TC=1`) |
 | `KINDI_CKPT_VRAM` | `0` | `1` = checkpoints in card memory; the copy to the host waits until the server is idle (one card). A saved turn takes its boundary checkpoint from the slot, finishing that copy when it is queued |
-| `KINDI_CKPT_PINNED` | `1` under WSL2, else `0` | `1` = the host copies of the checkpoints are in pinned memory. Under Windows (WDDM), this makes the first token faster |
+| `KINDI_CKPT_PINNED` | `1` under WSL2, else `0` | `1` = the host copies of the checkpoints are in pinned memory. Under Windows (WDDM), this makes the first token faster. A copy that cannot get pinned memory falls back to a pageable one and is counted by `kindi_ckpt_pinned_fallback_total` in `/metrics` |
 | `KINDI_HOST_RAM_CHECK` | `1` | before the weights of a card load, the plan engine stops when the free host RAM is too small. `0` = no check |
 | `KINDI_BLOCKING_SYNC` | `1` | the host thread sleeps while it waits for the card, and does not use a CPU core. `0` = it waits in a loop (the driver default) |
 | `KINDI_PREWARM_GRAMMAR` | `1` | `kindi serve` builds the served structured-output vocabulary index and trie (dense, Gemma 4, Lightning, Nanbeige) in a background thread after the engine loads, so the first `json_schema` or `grammar` request does not pay the cold build. `0` = lazy build on the first constrained request |

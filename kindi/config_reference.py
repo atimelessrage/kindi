@@ -158,12 +158,14 @@ def env_vars(paths=None):
         site_file = rel if not rel.startswith("..") else os.path.basename(path)
         for node in ast.walk(ast.parse(src)):
             name = default = None
-            if (isinstance(node, ast.Call) and isinstance(node.func, ast.Name)
-                    and node.func.id == "_env_int" and node.args
-                    and isinstance(node.args[0], ast.Constant) and isinstance(node.args[0].value, str)):
-                # a module's own typed reader, `_env_int("NAME", default)`: the name is a literal at the
-                # call site, so the knob is still a read here even though `os.environ` is touched once
-                # inside the helper under a variable name
+            helper = (isinstance(node, ast.Call) and node.args
+                      and isinstance(node.args[0], ast.Constant) and isinstance(node.args[0].value, str)
+                      and ((isinstance(node.func, ast.Name) and node.func.id in ("_env_int", "env_seconds"))
+                           or (isinstance(node.func, ast.Attribute) and node.func.attr == "env_seconds")))
+            if helper:
+                # a typed reader, `_env_int("NAME", default)` or `config.env_seconds("NAME", default)`:
+                # the name is a literal at the call site, so the knob is still a read here even though
+                # `os.environ` is touched once inside the helper under a variable name
                 name = node.args[0].value
                 if len(node.args) > 1:
                     default = _default_text(node.args[1], src)

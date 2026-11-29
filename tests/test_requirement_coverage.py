@@ -185,6 +185,20 @@ def test_metrics_exposes_saved_opening_save_failures(monkeypatch):
     assert "kindi_turn_save_failures_total 2" in body          # the same visibility for saved turns
 
 
+def test_metrics_exposes_checkpoint_pinned_fallbacks(monkeypatch):
+    """A copy that could not get pinned memory kept serving on the pageable path in silence; the
+    count is the only sign a host's checkpoints are all pageable (2026-11-29 17:36 review)."""
+    from kindi import cache
+
+    monkeypatch.setattr(cache, "PINNED_FALLBACKS", 7)
+    K = _MetricsKindi()
+    monkeypatch.setattr(server, "_make_engine", lambda cfg, log: K)
+    app = server.create_app({"model_name": "bonsai2-2b", "api_key": ""}, log=lambda *a: None)
+    with TestClient(app) as client:
+        body = client.get("/metrics").text
+    assert "kindi_ckpt_pinned_fallback_total 7" in body
+
+
 # --- Host-RAM preflight (REQ-0005: the serving boundary is bounded) -----------
 
 def test_host_ram_refusal_names_the_load_and_the_remedy(monkeypatch):

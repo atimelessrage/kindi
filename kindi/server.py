@@ -48,11 +48,12 @@ from typing import Any, NoReturn
 import numpy as np
 
 from . import COMMIT, __version__, chat
+from . import config
 from . import runtime as runtime_view
 from .api import anthropic
 from .api import errors as api_errors
 from .api.auth import bearer_matches
-from .cache import Cancelled, Runner
+from .cache import Cancelled, Runner, pinned_fallbacks
 from .constrained import STRUCTURED_TYPES, is_structured
 from .engine import EOS
 
@@ -68,7 +69,7 @@ from .sampling import Sampler
 
 # while a long prompt is read nothing else is sent: an SSE comment this often keeps the stream alive and tells the
 # client how far the read is (Node's fetch, which pi uses, drops a body that is silent for 300 s)
-KEEPALIVE_S = float(os.environ.get("KINDI_KEEPALIVE_S", "10"))
+KEEPALIVE_S = config.env_seconds("KINDI_KEEPALIVE_S", 10.0)
 
 class RequestError(ValueError):
     """A malformed client request. It is a 400 and must never touch the prompt cache."""
@@ -2012,6 +2013,9 @@ def create_app(cfg, log=print):
         turn_save_failures = getattr(getattr(getattr(K, "runner", None), "turns", None), "save_failures", 0)
         metric("kindi_turn_save_failures_total", "counter", "saved-turn writes that failed and were skipped",
                "kindi_turn_save_failures_total %d" % turn_save_failures)
+        metric("kindi_ckpt_pinned_fallback_total", "counter",
+               "checkpoint copies that fell back to pageable host memory (pinned pool full or absent)",
+               "kindi_ckpt_pinned_fallback_total %d" % pinned_fallbacks())
         run_metrics = getattr(getattr(K, "runner", None), "metrics", None)
         if callable(run_metrics):
             m = run_metrics()

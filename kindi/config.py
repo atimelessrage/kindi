@@ -72,6 +72,26 @@ FLOAT_KEYS = {"temperature", "top_p", "min_p", "repeat_penalty", "presence_penal
 PATH_KEYS = {"pack", "state_dir"}
 
 
+
+def env_seconds(name, default):
+    """A positive number of seconds from the environment, or `default` when unset or empty.
+
+    `float(os.environ.get(name, "10"))` died with a bare `could not convert string to float: 'abc'`
+    (naming neither the variable nor a fix) and accepted `0`, which is not a period at all: a server
+    that reads it as a keepalive interval then loops on its own timeout.
+    """
+    raw = os.environ.get(name)
+    if raw is None or raw.strip() == "":
+        return float(default)
+    try:
+        value = float(raw)
+    except ValueError:
+        raise ValueError("kindi: %s must be a number of seconds (got %r)" % (name, raw)) from None
+    if not value > 0:
+        raise ValueError("kindi: %s must be greater than 0 seconds (got %r)" % (name, raw))
+    return value
+
+
 def _validate(cfg):
     """Reject impossible values before a backend or socket touches them.
 

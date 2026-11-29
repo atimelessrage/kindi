@@ -57,6 +57,7 @@ import numpy as np
 
 from . import dsv41
 from .api.auth import bearer_matches
+from . import config
 from .jsonio import load_json
 
 MODEL_ID = "deepseek-v4.1-flash"
@@ -70,7 +71,7 @@ SYSTEM_TAIL_MAX = 4000                                  # only a short tail at t
 EFFORT = {"minimal": "low", "low": "low", "medium": "high", "high": "high", "xhigh": "max", "max": "max"}
 RESERVE = 8                                             # positions kept free after the prompt
 # while nothing else is sent (waiting for the engine, reading a long prompt), a stream gets an SSE comment this often
-KEEPALIVE_S = float(os.environ.get("KINDI_KEEPALIVE_S", "10"))
+KEEPALIVE_S = config.env_seconds("KINDI_KEEPALIVE_S", 10.0)
 
 # the same body cap as kindi/server.py: this server can be bound to 0.0.0.0, so an
 # unbounded `rfile.read(Content-Length)` is a memory-pressure bug, not just a slow request
