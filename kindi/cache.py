@@ -651,9 +651,28 @@ class Turns(object):
             e = self.entries[key]
         d = os.path.join(self.root, "turns", key)
         p = e["p"]
-        parts = [np.load(os.path.join(self.root, "blocks", b + ".npz"), allow_pickle=False) for b in e["blocks"]]
-        tail = np.load(os.path.join(d, "tail.npz"), allow_pickle=False) if p > len(e["blocks"]) * self.B else None
-        z = np.load(os.path.join(d, "state.npz"), allow_pickle=False)
+        if not isinstance(p, int) or isinstance(p, bool) or not 0 < p < eng.ctx:
+            raise ValueError("saved turn %s has invalid length %r" % (key, p))
+        meta = load_json(os.path.join(d, "meta.json"))
+        if not isinstance(meta, dict):
+            raise ValueError("saved turn %s has invalid metadata" % key)
+        if self.fp is not None and meta.get("engine") != self.fp[0]:
+            raise ValueError("saved turn %s was made by another engine" % key)
+        if meta.get("p") != p:
+            raise ValueError("saved turn %s metadata length does not match its entry" % key)
+        if list(meta.get("blocks") or []) != list(e["blocks"]):
+            raise ValueError("saved turn %s metadata blocks do not match its entry" % key)
+        parts = []
+        for b in e["blocks"]:
+            with np.load(os.path.join(self.root, "blocks", b + ".npz"), allow_pickle=False) as f:
+                parts.append({name: f[name] for name in f.files})
+        tail = None
+        if p > len(e["blocks"]) * self.B:
+            with np.load(os.path.join(d, "tail.npz"), allow_pickle=False) as f:
+                tail = {name: f[name] for name in f.files}
+        with np.load(os.path.join(d, "state.npz"), allow_pickle=False) as f:
+            z = {name: f[name] for name in f.files}
+        self._check_turn(key, p, parts, tail, z)
         Ms = [z["M%d" % i] for i in range(len(eng.M))]
         Cs = [z["C%d" % i] for i in range(len(eng.conv))]
         for name, dst in (("K", eng.Kc), ("V", eng.Vc)):
@@ -667,13 +686,71 @@ class Turns(object):
         with self.cv:                  # stamped after the state is in place: a failed load keeps its old age
             e["used"] = used
         try:   # and on disk: without the stamp there, a restart evicts the turn it just resumed
-            meta = load_json(os.path.join(d, "meta.json"))
             meta["used"] = used
             _dump_json(os.path.join(d, "meta.json"), meta)
         except Exception:  # noqa: BLE001 - the stamp is best-effort; the entry is already usable
             pass
         self.log("loaded a saved turn of %d tokens (%.1fs)" % (p, time.time() - t0))
         return p, Ms, Cs
+
+    def _check_turn(self, key, p, parts, tail, z):
+        """Refuse a saved turn whose parts do not fit this engine, before any of it reaches the device.
+
+        `_to_dev` copies `src[:p]`, so metadata that claims more rows than the blocks hold used to
+        leave the engine believing it had restored `p` tokens over stale K/V.  The checks mirror
+        `Openings.load`: exact key sets, the engine's shapes and dtypes, and the row arithmetic that
+        says where the tail starts.
+        """
+        eng = self.eng
+        want = {"M%d" % i for i in range(len(eng.M))} | {"C%d" % i for i in range(len(eng.conv))}
+        if set(z) != want:
+            raise ValueError("saved turn %s has state keys %s, expected %s" % (key, sorted(z), sorted(want)))
+        for label, dsts in (("M", eng.M), ("C", eng.conv)):
+            for i, a in enumerate(dsts):
+                h = z["%s%d" % (label, i)]
+                shape = Openings._expected_host_shape(a)
+                if tuple(h.shape) != shape:
+                    raise ValueError("saved turn %s %s%d shape %s does not match engine shape %s"
+                                     % (key, label, i, tuple(h.shape), shape))
+                dst_dtype = getattr(a, "dtype", None)
+                if dst_dtype is not None and not hasattr(a, "parts") and h.dtype != np.dtype(dst_dtype):
+                    raise ValueError("saved turn %s %s%d dtype %s does not match engine dtype %s"
+                                     % (key, label, i, h.dtype, np.dtype(dst_dtype)))
+        want_part = {"%s%d" % (name, i) for name, dsts in (("K", eng.Kc), ("V", eng.Vc))
+                     for i in range(len(dsts))}
+        per_part_rows = []
+        for where, part in [("block", b) for b in parts] + ([("tail", tail)] if tail is not None else []):
+            if set(part) != want_part:
+                raise ValueError("saved turn %s %s has keys %s, expected %s"
+                                 % (key, where, sorted(part), sorted(want_part)))
+            rows_here = None
+            for name, dsts in (("K", eng.Kc), ("V", eng.Vc)):
+                for i, a in enumerate(dsts):
+                    h = part["%s%d" % (name, i)]
+                    shape = Openings._expected_host_shape(a)
+                    if tuple(h.shape[1:]) != tuple(shape[1:]):
+                        raise ValueError("saved turn %s %s %s%d has rows of shape %s, engine rows are %s"
+                                         % (key, where, name, i, tuple(h.shape), shape))
+                    dst_dtype = getattr(a, "dtype", None)
+                    if dst_dtype is not None and not hasattr(a, "parts") and h.dtype != np.dtype(dst_dtype):
+                        raise ValueError("saved turn %s %s %s%d dtype %s does not match engine dtype %s"
+                                         % (key, where, name, i, h.dtype, np.dtype(dst_dtype)))
+                    if rows_here is None:
+                        rows_here = h.shape[0]
+                    elif h.shape[0] != rows_here:
+                        raise ValueError("saved turn %s %s holds %d and %d rows"
+                                         % (key, where, rows_here, h.shape[0]))
+            if where == "block" and not 0 < rows_here <= self.B:
+                raise ValueError("saved turn %s block holds %d rows, not 1..%d" % (key, rows_here, self.B))
+            per_part_rows.append(rows_here)
+        if tail is not None:
+            want_tail = p - len(parts) * self.B
+            if not 0 < want_tail <= self.B or per_part_rows[-1] != want_tail:
+                raise ValueError("saved turn %s is %d tokens, so its tail must hold %d rows, not %d"
+                                 % (key, p, want_tail, per_part_rows[-1]))
+        if sum(per_part_rows) < p:
+            raise ValueError("saved turn %s holds %d K/V rows but claims %d tokens"
+                             % (key, sum(per_part_rows), p))
 
     def drop(self, key):
         with self.cv:

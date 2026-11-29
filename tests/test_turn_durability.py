@@ -296,3 +296,68 @@ def test_a_failed_turn_save_is_counted(tmp_path, monkeypatch):
     assert turns.capture([1, 2, 3]) is True
     assert turns.wait(20.0) is True
     assert turns.save_failures == 1
+
+
+def test_a_turn_whose_files_do_not_fit_its_metadata_is_refused(tmp_path):
+    """`_to_dev` copies `src[:p]`, so a turn claiming more rows than its blocks hold used to leave the
+    engine believing `p` tokens were restored over stale K/V - silently wrong output, not an error."""
+    import json
+    import os
+
+    import numpy as np
+
+    from kindi.cache import Turns
+
+    eng = SimpleNamespace(ctx=4096,
+                          Kc=[np.zeros((4096, 4), np.float32)], Vc=[np.zeros((4096, 4), np.float32)],
+                          M=[np.zeros((2, 4), np.float32)], conv=[np.zeros((2, 4), np.float32)])
+    turns = Turns(eng, str(tmp_path / "turns"), keep=4, disk_mb=64, log=lambda *a, **k: None)
+    tokens = list(range(1500))                     # one full block plus a 476-row tail
+    assert turns.capture(tokens) is True
+    assert turns.wait(20.0) is True
+    key = turns.key_of(tokens)
+    path = os.path.join(str(tmp_path / "turns" / "turns"), key)
+    assert os.path.exists(os.path.join(path, "tail.npz"))
+    eng.Kc[0][:] = 7.0                             # a marker: a refused load must not write over it
+    before = eng.Kc[0].copy()
+
+    with open(os.path.join(path, "tail.npz"), "rb") as f:
+        tail = dict(np.load(f, allow_pickle=False))
+    short = {name: a[:10] for name, a in tail.items()}
+    np.savez(os.path.join(path, "tail.npz"), **short)
+    with pytest.raises(ValueError, match="tail must hold|K/V rows"):
+        turns.load(key)
+    assert np.array_equal(eng.Kc[0], before)
+
+    np.savez(os.path.join(path, "tail.npz"), **tail)          # restore, then break the metadata
+    with open(os.path.join(path, "meta.json"), encoding="utf-8") as f:
+        meta = json.load(f)
+    with open(os.path.join(path, "meta.json"), "w", encoding="utf-8") as f:
+        json.dump(dict(meta, p=meta["p"] + 1), f)
+    with pytest.raises(ValueError, match="metadata length"):
+        turns.load(key)
+    assert np.array_equal(eng.Kc[0], before)
+
+
+def test_a_turn_with_the_wrong_state_keys_or_past_its_context_is_refused(tmp_path):
+    import os
+
+    import numpy as np
+
+    from kindi.cache import Turns
+
+    turns = _small_turns(tmp_path)
+    assert turns.capture([1, 2, 3]) is True
+    assert turns.wait(20.0) is True
+    key = turns.key_of([1, 2, 3])
+    path = os.path.join(str(tmp_path / "turns" / "turns"), key)
+    with np.load(os.path.join(path, "state.npz"), allow_pickle=False) as f:
+        state = dict(f)
+    broken = {name: a for name, a in state.items() if name != "M0"}
+    np.savez(os.path.join(path, "state.npz"), **broken)
+    with pytest.raises(ValueError, match="state keys"):
+        turns.load(key)
+    np.savez(os.path.join(path, "state.npz"), **state)
+    turns.entries[key]["p"] = 10 ** 9                        # a corrupt index row, not a file
+    with pytest.raises(ValueError, match="invalid length"):
+        turns.load(key)
