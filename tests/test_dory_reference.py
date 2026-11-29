@@ -136,6 +136,33 @@ def test_forward_is_deterministic_and_loop_count_changes_the_function():
     assert not np.allclose(once, other_k)
 
 
+class _FakeQ5(object):
+    """The device seam without OpenCL: records keys and runs the same host matmul."""
+
+    def __init__(self, weights, keys):
+        self.weights, self.keys, self.calls = weights, set(keys), []
+
+    def has(self, key):
+        return key in self.keys
+
+    def matmul(self, key, x):
+        self.calls.append(key)
+        return x @ self.weights[key].T
+
+
+def test_forward_routes_only_q5_matrices_through_the_device():
+    spec = tiny_spec()
+    weights = ref.synthetic_weights(np.random.RandomState(31), spec)
+    q5_keys = {key for key, value in weights.items()
+               if value.ndim == 2 and not key.endswith("ffn_down")}
+    device = _FakeQ5(weights, q5_keys)
+    want = ref.forward([1, 5, 9], weights, spec, loops=1)
+    got = ref.forward([1, 5, 9], weights, spec, loops=1, device=device)
+    assert np.array_equal(got, want)
+    assert device.calls and set(device.calls) <= q5_keys
+    assert not any(key.endswith("ffn_down") for key in device.calls)
+
+
 def test_forward_covers_the_virtual_plan_from_kindi_dory():
     spec = tiny_spec()
     weights = ref.synthetic_weights(np.random.RandomState(23), spec)

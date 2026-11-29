@@ -1,0 +1,88 @@
+{
+  "gate": "dory-q5k-device-20261129",
+  "title": "Dory Q5_K dequantizing GEMV on the Arc A770, checked against the CPU reference",
+  "measured": "2026-11-29",
+  "commit": "6f0d71c",
+  "command": "python tools/dory_reference.py --model dory-q5_k_m.gguf --device Arc --ids 1784,8961,1307,5498,1395 --n-new 1 [--loops 1]",
+  "notes": "Measured device-backend path for the released file, not a D1 exactness result: the reference still disagrees with the pinned binary at token 0. The two step numbers compare the same command with and without --device Arc on one host; the kernel itself is checked against reference_gemv by tests/test_intel_q5k.py. The logits comparison uses the k=1 runs with --logits-out.",
+  "evidence": [
+    "docs/benchmarks/2026-11-29-i7-8086k-arc-a770-dory-q5k/README.md",
+    "docs/benchmarks/2026-11-29-i7-8086k-arc-a770-dory-q5k/device-loops1.txt",
+    "docs/benchmarks/2026-11-29-i7-8086k-arc-a770-dory-q5k/device-loops4.txt",
+    "docs/benchmarks/2026-11-29-i7-8086k-arc-a770-dory-q5k/cpu-loops1.txt",
+    "docs/benchmarks/2026-11-29-i7-8086k-arc-a770-dory-q5k/cpu-loops4.txt",
+    "docs/benchmarks/2026-11-29-i7-8086k-arc-a770-dory-q5k/logits-compare.txt"
+  ],
+  "numbers": [
+    {
+      "id": "device-k1-step",
+      "display": "8.6",
+      "quoted_in": ["docs/DORY.md"],
+      "check": {
+        "kind": "text",
+        "file": "docs/benchmarks/2026-11-29-i7-8086k-arc-a770-dory-q5k/device-loops1.txt",
+        "needle": "in 8.6 s"
+      }
+    },
+    {
+      "id": "host-k1-step",
+      "display": "60.6",
+      "quoted_in": ["docs/DORY.md"],
+      "check": {
+        "kind": "text",
+        "file": "docs/benchmarks/2026-11-29-i7-8086k-arc-a770-dory-q5k/cpu-loops1.txt",
+        "needle": "in 60.6 s"
+      }
+    },
+    {
+      "id": "device-k4-step",
+      "display": "18.6",
+      "quoted_in": ["docs/DORY.md", "docs/ROADMAP.md", "docs/INTEL-ARC.md"],
+      "check": {
+        "kind": "text",
+        "file": "docs/benchmarks/2026-11-29-i7-8086k-arc-a770-dory-q5k/device-loops4.txt",
+        "needle": "in 18.6 s"
+      }
+    },
+    {
+      "id": "host-k4-step",
+      "display": "163.0",
+      "quoted_in": ["docs/DORY.md", "docs/ROADMAP.md", "docs/INTEL-ARC.md"],
+      "check": {
+        "kind": "text",
+        "file": "docs/benchmarks/2026-11-29-i7-8086k-arc-a770-dory-q5k/cpu-loops4.txt",
+        "needle": "in 163.0 s"
+      }
+    },
+    {
+      "id": "q5-resident",
+      "display": "1,918.1",
+      "quoted_in": ["docs/DORY.md", "docs/ROADMAP.md"],
+      "check": {
+        "kind": "text",
+        "file": "docs/benchmarks/2026-11-29-i7-8086k-arc-a770-dory-q5k/device-loops4.txt",
+        "needle": "1918.1 MiB"
+      }
+    },
+    {
+      "id": "max-logit-gap",
+      "display": "3.48e-05",
+      "quoted_in": ["docs/DORY.md"],
+      "check": {
+        "kind": "text",
+        "file": "docs/benchmarks/2026-11-29-i7-8086k-arc-a770-dory-q5k/logits-compare.txt",
+        "needle": "max |dlogit|: 3.48091125e-05"
+      }
+    },
+    {
+      "id": "mean-logit-gap",
+      "display": "5.92e-06",
+      "quoted_in": ["docs/DORY.md"],
+      "check": {
+        "kind": "text",
+        "file": "docs/benchmarks/2026-11-29-i7-8086k-arc-a770-dory-q5k/logits-compare.txt",
+        "needle": "mean |dlogit|: 5.92367087e-06"
+      }
+    }
+  ]
+}

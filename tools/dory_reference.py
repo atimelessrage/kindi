@@ -2,12 +2,14 @@
 # SPDX-License-Identifier: AGPL-3.0-only
 """Dory1.0-4B K-quant reference forward (the D1 engine step after intake).
 
-Pure-NumPy transcription of the pinned reference - llama.cpp PR 30306,
+NumPy transcription of the pinned reference - llama.cpp PR 30306,
 ``src/models/dory.cpp`` at ``1c3cdd2`` - for validation, not serving. It
 dequantizes the released Q5_K_M file's own GGUF types (Q5_K and Q6_K weights,
 BF16 scales/embeddings/head) exactly and runs the nGPT sublayer arithmetic,
 the loop schedule and greedy decode the reference defines, so the future
-engine's 4/4 k=1 exactness gate has a host-side target before GPU kernels exist.
+engine's 4/4 k=1 exactness gate has a host-side target before its full device graph exists.
+``--device Arc`` moves the 252 Q5_K projections to ``kindi.intel_q5k``'s
+dequantizing OpenCL GEMV; the rest of the graph stays on the host.
 
 Scope and provisional points (pinned by ``tests/test_dory_reference.py``;
 all synthetic until 2026-11-29, when the released ``dory-q5_k_m.gguf``
@@ -59,6 +61,22 @@ SUPPORTED_TYPES = (F32, F16, BF16, Q5_K, Q6_K)
 L2_EPS = 1e-6
 
 
+def _blas_limits():
+    """Keep OpenBLAS from oversubscribing this host's physical cores during the skinny matmuls.
+
+    With the default 12 threads on the 6c/12t host, a 5x7168x2560 matmul intermittently takes
+    ~1.1-1.7 s instead of ~5 ms; six threads are stable. ``threadpoolctl`` is optional, so a
+    checkout without it keeps NumPy's default rather than failing.
+    """
+    try:
+        from threadpoolctl import threadpool_limits
+    except ImportError:
+        from contextlib import nullcontext
+        return nullcontext()
+    threads = max(1, min(8, (os.cpu_count() or 8) // 2))
+    return threadpool_limits(limits=threads)
+
+
 def dequantize(raw, gguf_type, n):
     """Exactly dequantize ``n`` values of one GGUF tensor to float32.
 
@@ -104,7 +122,7 @@ def _gpt2_byte_decoder():
             bs.append(b)
             cs.append(256 + n)
             n += 1
-    return {chr(c): b for b, c in zip(bs, cs)}
+    return {chr(c): b for b, c in zip(bs, cs, strict=True)}
 
 
 BYTE_DECODER = _gpt2_byte_decoder()
@@ -216,26 +234,31 @@ def residual_blend(resid, out, alpha_vec, alpha_init, init_std):
     return l2_norm(a + (b - a) * alpha)
 
 
-def _mlp(h, weights, phys, spec):
+def _mm(weights, key, h, device=None):
+    """One logical projection: the device Q5_K matvec when it owns ``key``, else the host matmul."""
+    if device is not None and device.has(key):
+        return device.matmul(key, h)
+    return h @ weights[key].T
+
+
+def _mlp(h, weights, phys, spec, device=None):
     """One MLP sublayer (pattern ``-``) over ``(T, E)`` rows."""
-    gate_w, up_w = weights["blk.%d.ffn_gate" % phys], weights["blk.%d.ffn_up" % phys]
-    down_w = weights["blk.%d.ffn_down" % phys]
     suv_gate = weights["blk.%d.ffn_gate_scale" % phys].astype(np.float32)
     suv_up = weights["blk.%d.ffn_up_scale" % phys].astype(np.float32)
     root = np.sqrt(np.float32(spec.embd))
-    g = h @ gate_w.T * (suv_gate * root)[None, :]
-    u = h @ up_w.T * (suv_up * root)[None, :]
-    return l2_norm(silu(g) * u) @ down_w.T
+    g = _mm(weights, "blk.%d.ffn_gate" % phys, h, device) * (suv_gate * root)[None, :]
+    u = _mm(weights, "blk.%d.ffn_up" % phys, h, device) * (suv_up * root)[None, :]
+    return _mm(weights, "blk.%d.ffn_down" % phys, l2_norm(silu(g) * u), device)
 
 
-def _attn(h, weights, phys, spec, positions):
+def _attn(h, weights, phys, spec, positions, device=None):
     """One attention sublayer (pattern ``S``/``*``) over ``(T, E)`` rows."""
     hd, nh, nkv = spec.key_len, spec.heads, spec.heads_kv
     nq = nh * hd
     t = h.shape[0]
-    q = (h @ weights["blk.%d.attn_q" % phys].T).reshape(t, nh, hd)
-    k = (h @ weights["blk.%d.attn_k" % phys].T).reshape(t, nkv, hd)
-    v = (h @ weights["blk.%d.attn_v" % phys].T).reshape(t, nkv, hd)
+    q = _mm(weights, "blk.%d.attn_q" % phys, h, device).reshape(t, nh, hd)
+    k = _mm(weights, "blk.%d.attn_k" % phys, h, device).reshape(t, nkv, hd)
+    v = _mm(weights, "blk.%d.attn_v" % phys, h, device).reshape(t, nkv, hd)
     theta = spec.theta_2 if dory_map.rope_slot(spec, phys) == 2 else spec.theta_1
     q = rope_apply(q, positions, theta)
     k = rope_apply(k, positions, theta)
@@ -243,10 +266,9 @@ def _attn(h, weights, phys, spec, positions):
     sq = (sqk * (np.sqrt(np.float32(hd)) / np.float32(spec.init_std))) ** 2
     q = l2_norm(q) * sq.reshape(1, nh, hd)
     k = l2_norm(k)
-    gate_w = weights["blk.%d.attn_gate" % phys]
     gate_scale = weights["blk.%d.attn_gate_scale" % phys].astype(np.float32)
     sg = gate_scale * (np.sqrt(np.float32(spec.gate_init)) / np.float32(spec.init_std))
-    gate = sigmoid((h @ gate_w.T) * (sg ** 2)[None, :])
+    gate = sigmoid(_mm(weights, "blk.%d.attn_gate" % phys, h, device) * (sg ** 2)[None, :])
     groups = nh // nkv
     qh = np.swapaxes(q, 0, 1)  # (nh, T, hd): one score matrix per head
     kh = np.swapaxes(np.repeat(k, groups, axis=1), 0, 1)
@@ -259,7 +281,7 @@ def _attn(h, weights, phys, spec, positions):
         raise ValueError("dory reference: non-finite attention weights at block %d" % phys)
     out = np.swapaxes(np.matmul(attn, vh), 0, 1).reshape(t, nq)
     cur = l2_norm(out * gate)
-    return cur @ weights["blk.%d.attn_output" % phys].T
+    return _mm(weights, "blk.%d.attn_output" % phys, cur, device)
 
 
 # NVIDIA's published sampler for Dory 1.0 (generation_config.json plus the model card's llama-server
@@ -305,7 +327,7 @@ def sample_token(logits, temp=1.0, top_p=1.0, top_k=0, min_p=0.0, repeat_penalty
     return int(order[int(rng.choice(kept.size, p=kept))])
 
 
-def forward(token_ids, weights, spec, loops=None):
+def forward(token_ids, weights, spec, loops=None, device=None):
     """Reference logits for one prompt: ``(T, vocab)`` float32.
 
     Runs the ``dory.cpp`` graph: embedding lookup, the
@@ -335,9 +357,9 @@ def forward(token_ids, weights, spec, loops=None):
             h = l2_norm(h + input_h)
         resid = h
         if dory_map.step_kind(spec, phys) == dory_map.MLP:
-            h = _mlp(h, weights, phys, spec)
+            h = _mlp(h, weights, phys, spec, device)
         else:
-            h = _attn(h, weights, phys, spec, positions)
+            h = _attn(h, weights, phys, spec, positions, device)
         h = residual_blend(resid, h, weights["blk.%d.residual_alpha" % phys],
                            spec.alpha_init, spec.init_std)
         if il >= ni and il < rec_end and (il + 1 - ni) % nr == 0:
@@ -347,7 +369,7 @@ def forward(token_ids, weights, spec, loops=None):
     return np.ascontiguousarray(logits * scale, dtype=np.float32)
 
 
-def greedy_decode(prefix_ids, n_new, weights, spec, loops=None, eog=None):
+def greedy_decode(prefix_ids, n_new, weights, spec, loops=None, eog=None, device=None):
     """Greedy continuation of a prompt: ``n_new`` token ids (exact, slow).
 
     Re-runs :func:`forward` over the growing prefix per token (no KV cache),
@@ -357,7 +379,7 @@ def greedy_decode(prefix_ids, n_new, weights, spec, loops=None, eog=None):
     stop = set(int(t) for t in (eog or ()))
     out = []
     for _ in range(int(n_new)):
-        logits = forward(ids, weights, spec, loops)
+        logits = forward(ids, weights, spec, loops, device)
         nxt = int(np.argmax(logits[-1]))
         if nxt in stop:
             break
@@ -418,7 +440,7 @@ def golden_cases(goldens_path, k=1):
     return cases
 
 
-def compare_goldens(gguf_path, goldens_path, k=1, eager=False, log=print):
+def compare_goldens(gguf_path, goldens_path, k=1, eager=False, log=print, device_name=None):
     """Run every tracked prompt at one loop count and report match or first miss."""
     import time
 
@@ -427,8 +449,14 @@ def compare_goldens(gguf_path, goldens_path, k=1, eager=False, log=print):
         raise ValueError("dory reference: %s does not satisfy the Dory metadata contract"
                          % gguf_path)
     cases = golden_cases(goldens_path, k)
+    device = DoryQ5Device(gguf_path, spec, device_name) if device_name else None
     t0 = time.time()
-    weights = load_gguf_weights(gguf_path, spec) if eager else open_gguf_weights(gguf_path, spec)
+    weights = (load_gguf_weights(gguf_path, spec) if eager else
+               open_gguf_weights(gguf_path, spec, skip=device.keys if device else ()))
+    if device is not None:
+        log("q5 device: %s, %d Q5_K tensors, %.1f MiB, upload %.1f s"
+            % (device.device_name, len(device.keys), device.q5.bytes / 1048576.0,
+               device.upload_seconds))
     tokens, tokenizer = gguf_vocab(gguf_path)
     log("goldens: %s, k=%d, %d prompt(s), tokenizer %s, model loaded in %.1f s"
         % (goldens_path, k, len(cases), tokenizer or "?", time.time() - t0))
@@ -443,8 +471,9 @@ def compare_goldens(gguf_path, goldens_path, k=1, eager=False, log=print):
     rows = []
     for case in cases:
         start = time.time()
-        result = greedy_match(case["prompt_ids"], case["generated_ids"],
-                              lambda ids, w=weights: forward(ids, w, spec, k))
+        with _blas_limits():
+            result = greedy_match(case["prompt_ids"], case["generated_ids"],
+                                  lambda ids, w=weights: forward(ids, w, spec, k, device))
         result.update(name=case["name"], prompt=case["prompt"],
                       seconds=time.time() - start, n_golden=len(case["generated_ids"]))
         rows.append(result)
@@ -463,6 +492,8 @@ def compare_goldens(gguf_path, goldens_path, k=1, eager=False, log=print):
     matched = sum(1 for r in rows if r["first_mismatch"] is None)
     log("summary: %d/%d prompts matched all reference tokens at k=%d"
         % (matched, len(rows), k))
+    if device is not None:
+        device.close()
     sys.stdout.flush()
     return rows
 
@@ -498,15 +529,24 @@ def _find_tensor(tensors, wanted):
                         ", ".join(sorted(n for n, _ne, _ty, _off in tensors)[:12])))
 
 
+def _read_raw(gguf_path, g, info):
+    """Read one tensor's stored bytes (no dequantization)."""
+    name, ne, ty, off = info
+    n = int(np.prod(np.asarray(ne, dtype=np.int64)))
+    want = tensor_nbytes(int(ty), n)
+    with open(gguf_path, "rb") as f:
+        f.seek(g.data_start + int(off))
+        raw = f.read(want)
+    if len(raw) != want:
+        raise ValueError("dory reference: short read on %s" % name)
+    return raw
+
+
 def _read_typed(gguf_path, g, info):
     """Read and dequantize one tensor to a float32 vector."""
     name, ne, ty, off = info
     n = int(np.prod(np.asarray(ne, dtype=np.int64)))
-    with open(gguf_path, "rb") as f:
-        f.seek(g.data_start + int(off))
-        raw = f.read(tensor_nbytes(int(ty), n))
-    if len(raw) != tensor_nbytes(int(ty), n):
-        raise ValueError("dory reference: short read on %s" % name)
+    raw = _read_raw(gguf_path, g, (name, ne, ty, off))
     return dequantize(raw, int(ty), n)
 
 
@@ -615,8 +655,9 @@ class StreamingWeights(object):
     One thread of control only: reads share a file handle and one block cache.
     """
 
-    def __init__(self, gguf_path, spec):
+    def __init__(self, gguf_path, spec, skip=()):
         self.path, self.spec = gguf_path, spec
+        self._skip = set(skip)
         self.g = _open_gguf(gguf_path)
         self._wide = {logical: _read_typed(gguf_path, self.g, info)
                       for logical, info in _global_infos(self.g).items()}
@@ -631,6 +672,8 @@ class StreamingWeights(object):
         if self._phys != phys:
             self._block = {}
             for key, (info, shape) in _block_infos(self.g, self.spec, phys).items():
+                if key in self._skip:
+                    continue
                 vec = _read_typed(self.path, self.g, info)
                 if vec.size != int(np.prod(shape)):
                     raise ValueError("dory reference: %s has %d values, expected %s for %s"
@@ -643,12 +686,60 @@ class StreamingWeights(object):
     def __getitem__(self, key):
         if key in self._wide:
             return self._wide[key]
+        if key in self._skip:
+            raise KeyError("dory reference: %s is on the device; use its matmul" % key)
         return self.block(int(key.split(".")[1]))[key]      # "blk.<phys>.<logical>"
 
 
-def open_gguf_weights(gguf_path, spec):
+def open_gguf_weights(gguf_path, spec, skip=()):
     """``forward`` weights read one physical block at a time (see :class:`StreamingWeights`)."""
-    return StreamingWeights(gguf_path, spec)
+    return StreamingWeights(gguf_path, spec, skip)
+
+
+class DoryQ5Device(object):
+    """The released file's Q5_K matrices resident on an Intel GPU.
+
+    Q5_K is 252 of the 288 2-D tensors in the released file; the 36 Q6_K ``ffn_down`` matrices and
+    the BF16 embeddings/head stay on the host.  Uploading the Q5_K bytes once keeps the GGUF block
+    layout on the device, so :func:`forward` never materializes their float32 copies.
+    """
+
+    def __init__(self, gguf_path, spec, device_name=None):
+        import time
+
+        from kindi.intel_q5k import Q5KMatVec
+
+        start = time.time()
+        self.g = _open_gguf(gguf_path)
+        self.q5 = Q5KMatVec(device_name=device_name)
+        self.device_name = self.q5.device_name
+        self.keys = set()
+        seen = set()
+        for phys in range(spec.n_input + spec.n_recurrent + spec.n_output):
+            for key, (info, shape) in _block_infos(self.g, spec, phys).items():
+                if int(info[2]) != Q5_K or len(shape) != 2 or key in seen:
+                    continue
+                raw = _read_raw(gguf_path, self.g, info)
+                self.q5.add(key, raw, shape[0], shape[1])
+                seen.add(key)
+                self.keys.add(key)
+        self.upload_seconds = time.time() - start
+
+    def has(self, key):
+        return key in self.keys
+
+    def matmul(self, key, x):
+        return self.q5.matmul(key, x)
+
+    def close(self):
+        self.q5.close()
+
+    def __enter__(self):
+        return self
+
+    def __exit__(self, exc_type, exc, tb):
+        self.close()
+        return False
 
 
 def peak_rss_mb():
@@ -707,6 +798,8 @@ def main(argv=None):
     ap.add_argument("--card-sampling", action="store_true",
                     help="NVIDIA's published sampler: temp 1.0, top_p 0.95, top_k 0, min_p 0, repeat 1")
     ap.add_argument("--eager", action="store_true", help="dequantize the whole model up front (~16 GiB)")
+    ap.add_argument("--device", default=None,
+                    help="Intel GPU name (e.g. Arc) for the Q5_K matvecs; other tensors stay host")
     ap.add_argument("--text", action="store_true", help="detokenize the continuation with the file's vocabulary")
     ap.add_argument("--expect", default=None,
                     help="reference continuation text to compare (implies --text)")
@@ -720,10 +813,14 @@ def main(argv=None):
         args.min_p = CARD_SAMPLING["min_p"]
         args.repeat_penalty = CARD_SAMPLING["repeat_penalty"]
 
+    if args.device and args.eager:
+        raise SystemExit("kindi: --device keeps the Q5_K weights in GGUF blocks on the device; "
+                         "it cannot be combined with --eager")
     if args.goldens:
         if args.ids:
             raise SystemExit("kindi: give --ids or --goldens, not both")
-        rows = compare_goldens(args.model, args.goldens, k=args.k, eager=args.eager)
+        rows = compare_goldens(args.model, args.goldens, k=args.k, eager=args.eager,
+                               device_name=args.device)
         return 1 if any(r["first_mismatch"] is not None for r in rows) else 0
     if not args.ids:
         raise SystemExit("kindi: give --ids or --goldens")
@@ -732,10 +829,17 @@ def main(argv=None):
     if spec is None:
         raise SystemExit("kindi: %s does not satisfy the Dory metadata contract; run `kindi loop-info %s`"
                          % (args.model, args.model))
+    device = DoryQ5Device(args.model, spec, args.device) if args.device else None
     t0 = time.time()
-    w = load_gguf_weights(args.model, spec) if args.eager else open_gguf_weights(args.model, spec)
+    w = (load_gguf_weights(args.model, spec) if args.eager else
+         open_gguf_weights(args.model, spec, skip=device.keys if device else ()))
     t1 = time.time()
-    print("loaded %s in %.1f s" % ("eagerly" if args.eager else "one block at a time", t1 - t0), flush=True)
+    print("loaded %s in %.1f s" % ("eagerly" if args.eager else "one block at a time", t1 - t0),
+          flush=True)
+    if device is not None:
+        print("q5 device: %s, %d Q5_K tensors, %.1f MiB, upload %.1f s"
+              % (device.device_name, len(device.keys), device.q5.bytes / 1048576.0,
+                 device.upload_seconds), flush=True)
     print("sampler: temp %g top_p %g top_k %d min_p %g repeat %g seed %d; loops %s"
           % (args.temp, args.top_p, args.top_k, args.min_p, args.repeat_penalty, args.seed,
              args.loops if args.loops is not None else spec.loops), flush=True)
@@ -747,7 +851,8 @@ def main(argv=None):
     t2 = time.time()
     for step in range(max(1, args.n_new)):
         t_step = time.time()
-        logits = forward(seq, w, spec, args.loops)
+        with _blas_limits():
+            logits = forward(seq, w, spec, args.loops, device)
         if step == 0:
             top = [int(i) for i in np.argsort(logits[-1])[-5:][::-1]]
         seq.append(sample_token(logits[-1], args.temp, args.top_p, args.top_k, args.min_p,
@@ -770,15 +875,18 @@ def main(argv=None):
             print("reference: %r -> %s" % (args.expect, "MATCH" if ok else "MISMATCH"), flush=True)
             if not ok:
                 got, want = text.strip(), args.expect.strip()
-                at = next((i for i, (a, b) in enumerate(zip(got, want)) if a != b),
+                at = next((i for i, (a, b) in enumerate(zip(got, want, strict=False)) if a != b),
                           min(len(got), len(want)))
                 print("first difference at char %d: %r vs %r"
                       % (at, got[max(0, at - 20):at + 20], want[max(0, at - 20):at + 20]), flush=True)
-    if args.logits_out:
+    if args.logits_out and logits is not None:
         np.save(args.logits_out, logits[-1])
         print("last logits written to %s" % args.logits_out)
     if isinstance(w, StreamingWeights):
         print("blocks dequantized: %d" % w.loads)
+    if device is not None:
+        print("q5 device calls: %d" % device.q5.calls)
+        device.close()
     rss = peak_rss_mb()
     if rss is not None:
         print("peak RSS: %.0f MiB" % rss)
@@ -829,7 +937,8 @@ __all__ = [
     "l2_norm", "silu", "sigmoid", "softmax",
     "rope_apply", "residual_blend", "forward", "greedy_decode", "greedy_match",
     "golden_cases", "compare_goldens",
-    "load_gguf_weights", "open_gguf_weights", "StreamingWeights", "synthetic_weights",
+    "load_gguf_weights", "open_gguf_weights", "StreamingWeights", "DoryQ5Device",
+    "synthetic_weights",
     "CARD_SAMPLING", "sample_token",
     "peak_rss_mb", "spec_of", "main",
 ]

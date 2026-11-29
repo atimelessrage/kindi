@@ -1,0 +1,7 @@
+shape (131072,) dtype float32
+max |dlogit|: 3.48091125e-05
+mean |dlogit|: 5.92367087e-06
+bit-identical: False
+host top5: [1395, 1278, 8689, 5498, 1317]
+device top5: [1395, 1278, 8689, 5498, 1317]
+host top1 14.295227, device top1 14.295224

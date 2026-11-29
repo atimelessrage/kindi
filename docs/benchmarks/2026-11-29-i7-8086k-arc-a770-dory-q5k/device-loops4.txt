@@ -1,0 +1,8 @@
+loaded one block at a time in 8.2 s
+q5 device: Intel(R) Arc(TM) A770 Graphics, 252 Q5_K tensors, 1918.1 MiB, upload 7.2 s
+sampler: temp 0 top_p 1 top_k 0 min_p 0 repeat 1 seed 0; loops 4
+step 1/1: token 1395 over 5 ids in 18.6 s
+decode: 5 prompt ids + 1 new in 18.6 s; first token 1395; top5 [1395, 1278, 5498, 8689, 1317]
+blocks dequantized: 192
+q5 device calls: 690
+peak RSS: 4617 MiB

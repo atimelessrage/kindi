@@ -247,6 +247,8 @@ is a forward-pass disagreement, not noise: the open D1 points below (L2 eps plac
 provisional tensor-name map, per-channel scales) are where it has to be found. The gate's "no runtime disk
 reads" describes the shipping runtime; this loader reads per block on purpose, as evidence gathering.
 
+**Q5_K device path (2026-11-29): the verified file's Q5_K projections run on the A770.** `tools/dory_reference.py --device Arc` uploads the 252 Q5_K tensors (1,918.1 MiB) in their GGUF block layout and runs one dequantizing OpenCL GEMV per projection; the other 36 Q6_K matrices, the BF16 embeddings/head and the nGPT arithmetic stay on the host. On the five-id "The capital of France is" prompt plus one greedy token, the step is **8.6 s vs 60.6 s** at loops=1 and **18.6 s vs 163.0 s** at the file's loops=4, with the same first token (1395) and top-5 `[1395, 1278, 5498, 8689, 1317]` as the host path in both cases; at k=1 the full 131,072-value logits differ by at most 3.48e-05 (mean 5.92e-06). Setup is separate (8.2 s load, 7.2 s upload). This is a device-backend measurement, not a D1 exactness change: the reference still disagrees with the pinned binary at token 0. Kernel and CPU-reference tests: [benchmarks/2026-11-29-i7-8086k-arc-a770-dory-q5k/README.md](benchmarks/2026-11-29-i7-8086k-arc-a770-dory-q5k/README.md).
+
 **D1 text comparison (2026-11-29, later): the reference detokenises its own ids, and the 8-token continuation is degenerate.**
 `tools/dory_reference.py` gained `--text`/`--expect`, which read the file's `tokenizer.ggml.tokens`
 (`gpt2`, 131,072 pieces) through the GPT-2 byte table; the round trip is checked on the capture's prompt

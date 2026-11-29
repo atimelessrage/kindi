@@ -1,0 +1,6 @@
+loaded one block at a time in 8.2 s
+sampler: temp 0 top_p 1 top_k 0 min_p 0 repeat 1 seed 0; loops 4
+step 1/1: token 1395 over 5 ids in 163.0 s
+decode: 5 prompt ids + 1 new in 163.0 s; first token 1395; top5 [1395, 1278, 5498, 8689, 1317]
+blocks dequantized: 192
+peak RSS: 4544 MiB
