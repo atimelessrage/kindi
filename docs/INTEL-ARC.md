@@ -31,7 +31,11 @@ path, not Kindi support (tracked as [REQ-0020](development/requirements/REQ-0020
 llama.cpp PR 30306 does now build and run on the card through oneAPI/Level Zero: Dory Q5_K_M with
 73/73 layers on the A770 measures 8.84 t/s prompt and 11.06 t/s generation at 512 context
 ([run](benchmarks/2026-11-29-i7-8086k-arc-a770-sycl-llamacpp/README.md)) - an external baseline, not
-a Kindi backend.
+a Kindi backend. The Arc step's host-attention K/V cache also takes a q8_0 mode now
+(`KINDI_KV=q8_0`, int8 plus one fp16 scale per 32 values): the 27B keeps the same 16 tokens
+with 272 MiB instead of 512 MiB at 8,192 context at ~3% more ms/step, while the ARC-1 device
+path stays f16 and refuses the combination
+([run](benchmarks/2026-11-29-i7-8086k-arc-a770-q8-kv/README.md)).
 
 The kernel inventory - every op one 27B decode step needs, what the Arc code has of it, and the
 cheapest-first build order - is kept separately in [INTEL-ARC-KERNELS.md](INTEL-ARC-KERNELS.md).

@@ -209,6 +209,59 @@ def _qk_norm_rope_numpy(src, w, cs, sn, HD, rh):
     return out
 
 
+Q8_BLOCK = 32
+
+
+def q8_0_encode(x):
+    """Quantize rows of head values to q8_0: int8 + one fp16 scale per 32 values.
+
+    The layout the CUDA cache uses (`KINDI_KV=q8_0`) and llama.cpp's `Q8_0`: per block,
+    `d = amax / 127` and values round to nearest (ties to even) into [-127, 127]. An
+    all-zero block stores `d = 0` and zeros, so it decodes exactly. Returns
+    ``(int8 q, float16 d)`` with `d` shaped ``x.shape[:-1] + (x.shape[-1] // 32,)``.
+    """
+    v = np.ascontiguousarray(x, dtype=np.float32)
+    if v.shape[-1] % Q8_BLOCK:
+        raise ValueError("kindi: q8_0 needs a multiple of %d values per row, not %d"
+                         % (Q8_BLOCK, v.shape[-1]))
+    blocks = v.reshape(v.shape[:-1] + (-1, Q8_BLOCK))
+    d = (np.max(np.abs(blocks), axis=-1) / np.float32(127.0)).astype(np.float16)
+    inv = np.where(d > 0, np.float32(1.0) / d.astype(np.float32), np.float32(0.0))
+    q = np.rint(blocks * inv[..., None]).clip(-127, 127).astype(np.int8)
+    return q.reshape(v.shape), d
+
+
+def q8_0_decode(q, d):
+    """Inverse of `q8_0_encode`: int8 + fp16 scales -> float32, the stored scale applied."""
+    q = np.asarray(q)
+    d = np.asarray(d, dtype=np.float16)
+    if q.shape[-1] != d.shape[-1] * Q8_BLOCK:
+        raise ValueError("kindi: %r values cannot come from %r scales" % (q.shape, d.shape))
+    out = q.astype(np.float32) * np.repeat(d.astype(np.float32), Q8_BLOCK, axis=-1)
+    return out.astype(np.float32)
+
+
+def _kv_mode(kv, use_attn, head_dim):
+    """The host K/V cache mode, refusing a combination that cannot be exact.
+
+    `q8_0` is the host-attention path's cache; the ARC-1 device kernels read f16 K/V only,
+    so asking for both is a configuration error, not a silent fallback.  The codec needs
+    whole 32-value blocks (HD is 128 or 256 in this family).
+    """
+    mode = (kv or "f16").strip().lower()
+    if mode in ("", "fp16"):
+        mode = "f16"
+    if mode not in ("f16", "q8_0"):
+        raise SystemExit("kindi: KINDI_KV must be f16 or q8_0 on the Arc step (got %r)" % mode)
+    if mode == "q8_0" and use_attn:
+        raise SystemExit("kindi: KINDI_KV=q8_0 needs host attention; unset KINDI_INTEL_ATTN "
+                         "(the ARC-1 device kernels read f16 K/V)")
+    if mode == "q8_0" and int(head_dim) % Q8_BLOCK:
+        raise SystemExit("kindi: KINDI_KV=q8_0 needs a head dim that is a multiple of 32, not %d"
+                         % int(head_dim))
+    return mode
+
+
 def _attn_decode_numpy(q, K, V, gate):
     """One attn_decode head: scores, max-shift softmax, gated weighted V.
 
@@ -966,7 +1019,8 @@ class _Device(object):
 class ArcStep(object):
     """One decode token on the Arc: device folds + GEMVs + gates/conv, host delta/attention state."""
 
-    def __init__(self, pack_dir, loader=None, opener=None, device=0, device_name=None, ctx=2048):
+    def __init__(self, pack_dir, loader=None, opener=None, device=0, device_name=None, ctx=2048,
+                 kv=None):
         self.report = {"returncodes": {}, "warnings": [], "platforms": [], "pack": {"dir": pack_dir},
                        "loader": {"available": True}, "ok": False}
         self.pack_dir = pack_dir
@@ -1004,6 +1058,11 @@ class ArcStep(object):
             raise ValueError("K10 attn_decode / attn_fused stage at most 256 head channels, not %d" % self.HD)
         self.vocab = int(manifest["vocab"])
         self.ctx = ctx
+        # The host attention path's K/V cache: f16 (default) or q8_0 (int8 + one fp16
+        # scale per 32 values, the CUDA cache's layout).  q8_0 halves the cache's memory;
+        # it is lossy against the f16 reference, so the step reports the divergence rather
+        # than claiming exactness.  The ARC-1 device path is f16-only (see `_kv_mode`).
+        self.kv = _kv_mode(kv or os.environ.get("KINDI_KV", ""), self.use_attn, self.HD)
         # HD % 8 == 0 keeps the half8 K/V loads (the fast path on any fp16 driver); otherwise the attn program
         # is built with KINDI_NO_HALF8 and reads K/V through the scalar tail, which is exact at every head
         # dim. HD > 256 is still refused above: the private accumulator is ATTN_HD_MAX entries.
@@ -1233,8 +1292,27 @@ class ArcStep(object):
         self.M = {il: np.zeros((self.NV, self.HK, self.HK), dtype=np.float32) for il in range(self.NL)}
         self._xn_cache = None
         self.conv = {il: np.zeros(3 * self.CC, dtype=np.float32) for il in range(self.NL)}
-        self.Kc = {il: np.zeros((self.ctx, self.NKV, self.HD), dtype=np.float16) for il in self.attn_layers}
-        self.Vc = {il: np.zeros((self.ctx, self.NKV, self.HD), dtype=np.float16) for il in self.attn_layers}
+        if self.kv == "q8_0":
+            self.Kc = {il: np.zeros((self.ctx, self.NKV, self.HD), dtype=np.int8)
+                       for il in self.attn_layers}
+            self.Vc = {il: np.zeros((self.ctx, self.NKV, self.HD), dtype=np.int8)
+                       for il in self.attn_layers}
+            self.Ks = {il: np.zeros((self.ctx, self.NKV, self.HD // Q8_BLOCK), dtype=np.float16)
+                       for il in self.attn_layers}
+            self.Vs = {il: np.zeros((self.ctx, self.NKV, self.HD // Q8_BLOCK), dtype=np.float16)
+                       for il in self.attn_layers}
+        else:
+            self.Kc = {il: np.zeros((self.ctx, self.NKV, self.HD), dtype=np.float16)
+                       for il in self.attn_layers}
+            self.Vc = {il: np.zeros((self.ctx, self.NKV, self.HD), dtype=np.float16)
+                       for il in self.attn_layers}
+            self.Ks = self.Vs = {}
+        # The cache's own footprint (both tensors over every attention layer), so a run can
+        # show what the mode buys instead of asserting it: f16 = 2 bytes/value, q8_0 = one
+        # int8 plus one fp16 scale per 32 values (17/16 bytes/value).
+        cells = self.ctx * self.NKV * self.HD * len(self.attn_layers)
+        self.kv_bytes = (2 * cells + 4 * (cells // Q8_BLOCK)) if self.kv == "q8_0" else 4 * cells
+        self.report["kv"] = {"mode": self.kv, "bytes": int(self.kv_bytes), "cells": int(cells)}
         # The device conv state persists across tokens like the host dict; reset() re-zeroes it.
         # _conv_zeros is kept alive because the write is non-blocking.
         self.dev.write(self.conv_state, self._conv_zeros, "clEnqueueWriteConvState")
@@ -1673,21 +1751,31 @@ class ArcStep(object):
             dst[2 * rh:] = tmp[2 * rh:]
             if r >= NH:
                 kv = r - NH
-                self.Kc[il][pos, kv] = dst.astype(np.float16)
-                self.Vc[il][pos, kv] = vv[kv * HD:(kv + 1) * HD].astype(np.float16)
+                if self.kv == "q8_0":
+                    q8, d8 = q8_0_encode(dst)
+                    self.Kc[il][pos, kv], self.Ks[il][pos, kv] = q8, d8
+                    q8, d8 = q8_0_encode(vv[kv * HD:(kv + 1) * HD])
+                    self.Vc[il][pos, kv], self.Vs[il][pos, kv] = q8, d8
+                else:
+                    self.Kc[il][pos, kv] = dst.astype(np.float16)
+                    self.Vc[il][pos, kv] = vv[kv * HD:(kv + 1) * HD].astype(np.float16)
         n = pos + 1
-        K = self.Kc[il][:n].astype(np.float32)     # (n, NKV, HD)
-        V = self.Vc[il][:n].astype(np.float32)
         att = np.empty((NH, HD), dtype=np.float32)
-        for hh in range(NH):
-            kv = hh // G
-            q = qr[hh]
-            sc = np.sum(K[:, kv, :] * q[None, :], axis=1).astype(np.float32) * np.float32(0.0625)
-            mx = np.max(sc)
-            ex = np.exp(sc - mx)
-            pr = (ex / np.sum(ex)).astype(np.float32)
-            acc = np.sum(V[:, kv, :] * pr[:, None], axis=0).astype(np.float32)
-            att[hh] = acc * _sigm(qn[hh * 2 * HD + HD:hh * 2 * HD + 2 * HD])
+        for kv in range(NKV):
+            if self.kv == "q8_0":
+                K = q8_0_decode(self.Kc[il][:n, kv], self.Ks[il][:n, kv])
+                V = q8_0_decode(self.Vc[il][:n, kv], self.Vs[il][:n, kv])
+            else:
+                K = self.Kc[il][:n, kv].astype(np.float32)
+                V = self.Vc[il][:n, kv].astype(np.float32)
+            for hh in range(kv * G, (kv + 1) * G):
+                q = qr[hh]
+                sc = np.sum(K * q[None, :], axis=1).astype(np.float32) * np.float32(0.0625)
+                mx = np.max(sc)
+                ex = np.exp(sc - mx)
+                pr = (ex / np.sum(ex)).astype(np.float32)
+                acc = np.sum(V * pr[:, None], axis=0).astype(np.float32)
+                att[hh] = acc * _sigm(qn[hh * 2 * HD + HD:hh * 2 * HD + 2 * HD])
         self._fold_only(att.reshape(-1), NH * HD, NH * HD)
         y = self._gemv(p + "attn_output.weight")
         return h, y

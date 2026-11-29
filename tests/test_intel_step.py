@@ -334,6 +334,48 @@ def test_attn_decode_helper_matches_host_math():
     assert np.all(np.isfinite(got))
 
 
+def test_q8_0_cache_round_trips_within_half_a_step():
+    """The host q8_0 cache is int8 + one fp16 scale per 32 values, like the CUDA layout.
+
+    Error is bounded by half a quantization step (plus the fp16 scale's own rounding); an
+    all-zero block stores a zero scale and decodes exactly, so an untouched cache is not NaN.
+    """
+    rng = np.random.RandomState(63)
+    x = rng.randn(6, 128).astype(np.float32) * np.linspace(0.5, 4.0, 6, dtype=np.float32)[:, None]
+    q, d = intel_step.q8_0_encode(x)
+    assert q.shape == x.shape and q.dtype == np.int8
+    assert d.shape == (6, 4) and d.dtype == np.float16
+    got = intel_step.q8_0_decode(q, d)
+    step = np.repeat(d.astype(np.float32), 32, axis=-1)
+    assert (np.abs(got - x) <= step / 2 + np.abs(x) * 1e-3).all()
+    z = np.zeros((3, 32), dtype=np.float32)
+    qz, dz = intel_step.q8_0_encode(z)
+    assert not qz.any() and not dz.any()
+    np.testing.assert_array_equal(intel_step.q8_0_decode(qz, dz), z)
+    with pytest.raises(ValueError, match="multiple of 32"):
+        intel_step.q8_0_encode(np.zeros(100, dtype=np.float32))
+    with pytest.raises(ValueError, match="cannot come from"):
+        intel_step.q8_0_decode(np.zeros(32, dtype=np.int8), np.zeros(2, dtype=np.float16))
+
+
+def test_q8_0_kv_mode_refuses_what_it_cannot_serve():
+    """The Arc step's cache mode: f16 by default, q8_0 only for host attention.
+
+    The ARC-1 device kernels read f16 K/V, so KINDI_KV=q8_0 with KINDI_INTEL_ATTN=1 is a
+    configuration error rather than a silent fallback; the codec's 32-value block also rules
+    out a head dim that is not a multiple of it.
+    """
+    assert intel_step._kv_mode("", False, 128) == "f16"
+    assert intel_step._kv_mode(None, False, 256) == "f16"
+    assert intel_step._kv_mode("Q8_0", False, 128) == "q8_0"
+    with pytest.raises(SystemExit, match="host attention"):
+        intel_step._kv_mode("q8_0", True, 128)
+    with pytest.raises(SystemExit, match="multiple of 32"):
+        intel_step._kv_mode("q8_0", False, 100)
+    with pytest.raises(SystemExit, match="f16 or q8_0"):
+        intel_step._kv_mode("k8v4", False, 128)
+
+
 def test_attn_decode_online_matches_batch():
     """The online twin is the batch twin's math: same result up to rescale rounding.
 
