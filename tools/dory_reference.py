@@ -9,9 +9,12 @@ BF16 scales/embeddings/head) exactly and runs the nGPT sublayer arithmetic,
 the loop schedule and greedy decode the reference defines, so the future
 engine's 4/4 k=1 exactness gate has a host-side target before GPU kernels exist.
 
-Scope and provisional points (pinned by ``tests/test_dory_reference.py``; all
-synthetic - no GGUF or llama.cpp binary is on this host, so nothing here has
-run against the released file yet):
+Scope and provisional points (pinned by ``tests/test_dory_reference.py``;
+all synthetic until 2026-11-29, when the released ``dory-q5_k_m.gguf``
+(sha256 96080be4...) was read on this host: the tensor-name map below matched
+with 0 misses and a 4-token ``forward`` returned finite ``(4, 131072)`` logits
+(load 67.0 s, forward 253.1 s in NumPy). Exactness against the pinned binary
+and the points listed below stay open):
 
 - ``dequantize`` delegates to the exact decoders this repo already verifies
   (``kindi.qwen4exp_quant.decode`` for Q5_K/Q6_K, ``kindi.dtypes.bf16_to_f32``
@@ -25,8 +28,9 @@ run against the released file yet):
   calls ``ggml_rope_ext`` with default mode, which the real-file gate must
   confirm.
 - ``load_gguf_weights`` maps GGUF tensor names to logical weights by candidate
-  lists; the lists are best guesses until the released file is on disk, and a
-  miss fails loudly by naming the logical tensor and the block's actual names.
+  lists; checked against the released file on 2026-11-29 (every global and
+  per-block tensor found, shapes consistent), and a miss still fails loudly by
+  naming the logical tensor and the block's actual names.
 - ``greedy_decode`` re-runs the full prefix per token (no KV cache yet): exact
   but slow. A per-loop KV cache is D3 work in ``docs/DORY.md``.
 

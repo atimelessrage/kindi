@@ -1,8 +1,9 @@
 # SPDX-License-Identifier: AGPL-3.0-only
 """The Dory K-quant reference forward: exact dequant wiring plus the nGPT math.
 
-All synthetic - no GGUF or llama.cpp binary is on this host, so the
-released-file 4/4 k=1 gate stays open and is not claimed here. These tests pin
+All synthetic here; the released file was read on 2026-11-29 (tensor map
+matched, one 4-token forward ran), so the 4/4 k=1 gate against the pinned
+binary stays open and is not claimed. These tests pin
 the transcription of ``src/models/dory.cpp`` at ``1c3cdd2``
 (``tools/dory_reference.py``) so the real-file run can only fail on a listed
 provisional point (L2 eps placement, RoPE mode, GGUF tensor-name map), never
