@@ -516,6 +516,7 @@ class Turns(object):
         self.blocks = {}                   # block key -> bytes on disk
         self.cv = threading.Condition()
         self.jobs, self.busy = collections.deque(), False    # oldest first; see _enqueue
+        self.save_failures = 0               # a full disk skips the turn; /metrics must show how often
         if not self.on:
             return
         try:
@@ -645,9 +646,9 @@ class Turns(object):
     def load(self, key):
         t0 = time.time()
         eng = self.eng
+        used = time.time()             # a load counts as a use only once it has succeeded
         with self.cv:
             e = self.entries[key]
-            e["used"] = time.time()
         d = os.path.join(self.root, "turns", key)
         p = e["p"]
         parts = [np.load(os.path.join(self.root, "blocks", b + ".npz"), allow_pickle=False) for b in e["blocks"]]
@@ -663,9 +664,11 @@ class Turns(object):
             _set_host(a, h)
         for a, h in zip(eng.conv, Cs, strict=False):
             _set_host(a, h)
-        try:   # a load is a use: without the stamp on disk, a restart evicts the turn it just resumed
+        with self.cv:                  # stamped after the state is in place: a failed load keeps its old age
+            e["used"] = used
+        try:   # and on disk: without the stamp there, a restart evicts the turn it just resumed
             meta = load_json(os.path.join(d, "meta.json"))
-            meta["used"] = e["used"]
+            meta["used"] = used
             _dump_json(os.path.join(d, "meta.json"), meta)
         except Exception:  # noqa: BLE001 - the stamp is best-effort; the entry is already usable
             pass
@@ -695,6 +698,7 @@ class Turns(object):
             try:
                 self._write(job)
             except Exception as e:  # noqa: BLE001 - a full disk must not break serving
+                self.save_failures += 1
                 self.log("could not save the turn: %s" % e)
             finally:
                 with self.cv:

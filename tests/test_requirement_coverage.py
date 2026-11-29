@@ -148,6 +148,7 @@ class _MetricsRunner(object):
         self.ckpt = {}
         self.cache_errors = 0
         self.openings = type("Openings", (), {"save_failures": 3})()
+        self.turns = type("Turns", (), {"save_failures": 2})()
 
 
 class _MetricsKindi(object):
@@ -181,6 +182,7 @@ def test_metrics_exposes_saved_opening_save_failures(monkeypatch):
     with TestClient(app) as client:
         body = client.get("/metrics").text
     assert "kindi_opening_save_failures_total 3" in body
+    assert "kindi_turn_save_failures_total 2" in body          # the same visibility for saved turns
 
 
 # --- Host-RAM preflight (REQ-0005: the serving boundary is bounded) -----------

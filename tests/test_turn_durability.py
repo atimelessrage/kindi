@@ -13,6 +13,8 @@ import threading
 import time
 from types import SimpleNamespace
 
+import pytest
+
 from kindi import server
 from kindi.cache import Turns
 
@@ -243,3 +245,54 @@ def test_a_restart_keeps_the_recency_of_a_loaded_turn(tmp_path):
     assert restarted.wait(20.0) is True
     kept = sorted(tuple(int(x) for x in e["tokens"]) for e in restarted.entries.values())
     assert kept == [(1,), (3,)], kept                      # [2], not the turned just loaded, went
+
+
+def _small_turns(tmp_path):
+    import numpy as np
+
+    from kindi.cache import Turns
+
+    eng = SimpleNamespace(ctx=64,
+                          Kc=[np.zeros((64, 2), np.float32)], Vc=[np.zeros((64, 2), np.float32)],
+                          M=[np.zeros(2, np.float32)], conv=[np.zeros(2, np.float32)])
+    return Turns(eng, str(tmp_path / "turns"), keep=2, disk_mb=8, log=lambda *a, **k: None)
+
+
+def test_a_failed_load_does_not_mark_the_turn_used(tmp_path):
+    """The 2026-11-29 review: `load` stamped recency before the disk read, so a resume that raised left the
+    turn looking freshly used in memory while `meta.json` still held its old age - the two disagreed and the
+    LRU order after a restart depended on which one you read."""
+    import json
+    import os
+
+    turns = _small_turns(tmp_path)
+    assert turns.capture([1, 2, 3]) is True
+    assert turns.wait(20.0) is True
+    key = turns.key_of([1, 2, 3])
+    before_mem = turns.entries[key]["used"]
+    path = os.path.join(str(tmp_path / "turns" / "turns"), key)
+    with open(os.path.join(path, "meta.json"), encoding="utf-8") as f:
+        before_disk = json.load(f)["used"]
+    os.remove(os.path.join(path, "state.npz"))           # what a partial eviction or a killed writer leaves
+    with pytest.raises(Exception):
+        turns.load(key)
+    assert turns.entries[key]["used"] == before_mem
+    with open(os.path.join(path, "meta.json"), encoding="utf-8") as f:
+        assert json.load(f)["used"] == before_disk
+
+
+def test_a_failed_turn_save_is_counted(tmp_path, monkeypatch):
+    """A full disk skipped the write and only logged it; `Openings` counted the same failure, so /metrics could
+    not tell a serving cache from one that had stopped persisting turns."""
+    import numpy as np
+
+    turns = _small_turns(tmp_path)
+
+    def full(*a, **k):
+        raise OSError(28, "No space left on device")
+
+    monkeypatch.setattr(np, "savez", full)
+    assert turns.save_failures == 0
+    assert turns.capture([1, 2, 3]) is True
+    assert turns.wait(20.0) is True
+    assert turns.save_failures == 1

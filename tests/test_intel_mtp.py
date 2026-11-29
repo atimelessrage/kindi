@@ -524,3 +524,11 @@ def test_both_constructors_set_the_same_shared_state(tmp_path):
     assert f32h.dims == i8h.dims and (f32h.k, f32h.W) == (i8h.k, i8h.W)
     assert f32h.K.shape == i8h.K.shape and f32h.kp.dtype == i8h.kp.dtype
     assert f32h.stats == i8h.stats == {"rows": 0, "drafts": 0}
+
+
+def test_the_i8_gemv_local_size_is_read_from_its_kernel():
+    """The kernel's `part[256]` and 128-strided tree are only correct at local size 256; the host size used to
+    live in a comment, so a launch with any other size would quietly compute a wrong answer."""
+    assert intel_mtp.I8GEMV_LOCAL == 256
+    assert "__local float part[%d]" % intel_mtp.I8GEMV_LOCAL in intel_mtp.I8GEMV_SRC
+    assert "get_local_size(0) != %d" % intel_mtp.I8GEMV_LOCAL in intel_mtp.I8GEMV_SRC

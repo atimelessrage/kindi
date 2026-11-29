@@ -30,6 +30,7 @@ speed claim.  The gate is greedy token identity against ``mtp_cpu.Head`` on the 
 import hashlib
 import json
 import os
+import re
 
 import numpy as np
 
@@ -272,6 +273,11 @@ __kernel void i8gemv(__global const char *W, __global const float *sc,
   if(lid == 0) y[r] = part[0] * sc[r];
 }
 """
+
+# The size the host must launch this kernel with.  Read out of the kernel text instead of
+# written twice: the part[] array and the 128-strided tree are only correct at this size, and a
+# host launch that disagrees is a wrong answer, not a slow one.
+I8GEMV_LOCAL = int(re.search(r"__local float part\[(\d+)\]", I8GEMV_SRC).group(1))
 
 
 def requant_int8(raw, rows, cols):

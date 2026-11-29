@@ -2009,6 +2009,9 @@ def create_app(cfg, log=print):
         opening_save_failures = getattr(getattr(getattr(K, "runner", None), "openings", None), "save_failures", 0)
         metric("kindi_opening_save_failures_total", "counter", "saved-opening writes that failed and were skipped",
                "kindi_opening_save_failures_total %d" % opening_save_failures)
+        turn_save_failures = getattr(getattr(getattr(K, "runner", None), "turns", None), "save_failures", 0)
+        metric("kindi_turn_save_failures_total", "counter", "saved-turn writes that failed and were skipped",
+               "kindi_turn_save_failures_total %d" % turn_save_failures)
         run_metrics = getattr(getattr(K, "runner", None), "metrics", None)
         if callable(run_metrics):
             m = run_metrics()
