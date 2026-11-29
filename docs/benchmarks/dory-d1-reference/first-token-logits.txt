@@ -1,0 +1,14 @@
+prompt ids [1784, 8961, 1307, 5498, 1395]; last position logits, 131072 values
+rank  id      piece        logit
+   1   1395  ' is'        14.5688
+   2   1278  ' the'       11.7937
+   3   5498  ' France'    11.4754
+   4   8689  ' French'    11.3664
+   5   1317  ' to'        10.3914
+   6  11560  ' Great'     9.5547
+   7   1584  ' are'       9.3596
+   8  23749  ' Franc'     9.2433
+   9   1562  ' from'      9.2405
+  10   1261  ' a'         9.2319
+REF    1784  'The'        rank 548 logit 3.7862 gap-to-top 10.7827 ratio 0.260
+REF    1091  '['          rank 2338 logit 1.9700 gap-to-top 12.5988 ratio 0.135

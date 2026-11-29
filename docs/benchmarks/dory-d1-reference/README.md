@@ -125,3 +125,30 @@ sampling noise. It is not the loader either - streaming and eager are pinned equ
 `tests/test_dory_reference.py`, and 1,536 = 192 loads x 8 is exactly the one-block revisiting the holder
 documents. The open points that can produce it are the ones `docs/DORY.md` lists: L2 eps placement, RoPE
 mode, the provisional tensor-name map and the per-channel scales. The gate stays open.
+
+### First divergence, with magnitudes
+
+One forward on the capture's ids was re-run with `--logits-out` and the last position's 131,072 logits read
+back ([`kindi-first-token-logits.txt`](kindi-first-token-logits.txt),
+[`first-token-logits.txt`](first-token-logits.txt)):
+
+| | id | text | logit | rank |
+|---|---:|---|---:|---:|
+| reference top-1 | 1395 | `' is'` | **14.5688** | 1 |
+| binary's first token | 1784 | `'The'` | 3.7862 | **548** |
+| earlier `1091` reading (a CLI marker) | 1091 | `'['` | 1.9700 | 2,338 |
+
+The binary's `The` is not a near-tie: 548th at 0.26 of the top logit, a 10.78 gap, and greedy decoding
+from this state repeats `' is'` eight times. So the reference's prompt conditioning is wrong
+systematically, not by one ulp - consistent with an attention/RoPE, norm or loop-wiring error rather than
+the Q5_K decoder, since the rest of the top-5 (`' the'`, `' France'`, `' French'`, `' to'`) is plausible for
+this prompt.
+
+### Why the binary's ids are not available here
+
+The pinned build was a throwaway worktree (`.pr30306`) and has been removed, and this host has no C/C++
+toolchain now (Visual Studio is only its Installer directory; `clang-cl.exe` exists without MSVC headers or
+libs; no clang/gcc in PATH). The pinned PR ref still resolves to `8481bd0fd`, so the build is
+reconstructible elsewhere, but llama-cli prints text only and has no `--logits-file`, so this capture
+cannot yield the binary's sampled ids. Token-for-token needs a patched build that dumps the id at the
+sampling site; until then the comparison is the text above plus this logit gap.
