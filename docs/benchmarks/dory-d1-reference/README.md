@@ -66,3 +66,17 @@ vocabulary, and they are the inputs the Python reference (`tools/dory_reference.
 
 D1's gate in [`../../DORY.md`](../../DORY.md) stays open until the Kindi reference reproduces this
 continuation at k=1 (4/4 prompts, 1K–2K context).
+
+## Python reference against this capture (2026-11-29)
+
+`tools/dory_reference.py --model <MODELS>/dory-q5_k_m.gguf --ids 1784,8961,1307,5498,1395 --n-new 1`
+streams the weights one physical block at a time (peak RSS **4,543 MiB** on a host with 16.7 GiB free)
+and is deterministic across two runs:
+
+| field | value |
+|---|---|
+| first greedy token | **1395** (`" is"`), top-5 `[1395, 1278, 5498, 8689, 1317]` |
+| capture's first generated token | **1091**, the opening-bracket token; rank 2,338 here, logit 1.97 against a top of 14.57 |
+| timing | 192 block loads; forward 179.6 s and 189.5 s; load 8.7-9.1 s |
+
+Mismatch, so the k=1 gate is **not** met. See [DORY.md](../../DORY.md) for the open points this narrows.

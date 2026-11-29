@@ -338,45 +338,208 @@ def _logical_shape(logical, p, spec, is_attn):
     return shapes_1d[logical]
 
 
-def load_gguf_weights(gguf_path, spec):
-    """Dequantize the released GGUF into logical ``forward`` weights.
-
-    PROVISIONAL tensor-name map (best guesses from ``dory.cpp``'s tensor
-    slots): every miss raises ``ValueError`` naming the logical tensor, the
-    candidates tried and the block's actual on-disk names, so the first run
-    against the released file corrects the map instead of guessing silently.
-    """
+def _open_gguf(gguf_path):
+    """The GGUF index, after checking that it declares the architecture this file models."""
     from kindi.gguf import GGUF  # deferred: keeps module import light for tests
 
     g = GGUF(gguf_path)
     if (g.kv.get("general.architecture") or "") != "dory":
         raise ValueError("dory reference: %s declares architecture %r, not dory"
                          % (gguf_path, g.kv.get("general.architecture")))
+    return g
+
+
+def _global_infos(g):
+    """logical -> tensor info for the three file-wide tensors (embedding, head, logit scale)."""
+    return {logical: _find_tensor(g.tensors, wanted) for logical, wanted in _CANDIDATES.items()}
+
+
+def _block_infos(g, spec, phys):
+    """``{key: (info, shape)}`` for one physical block's tensors, in the order ``forward`` applies them."""
+    is_attn = dory_map.step_kind(spec, phys) != dory_map.MLP
+    block = [t for t in g.tensors if t[0].startswith("blk.%d." % phys)]
+    names = ["residual_alpha"] + [
+        logical for logical in list(_LOGICAL_2D) + list(_LOGICAL_1D)
+        if logical != "residual_alpha" and logical.startswith("attn") == is_attn
+    ]
+    return {"blk.%d.%s" % (phys, logical):
+            (_find_tensor(block, _block_candidates(phys, logical)),
+             _logical_shape(logical, phys, spec, is_attn))
+            for logical in names}
+
+
+def _reshape_wide(vec, embd, what):
+    """Reshape an embedding/head vector to ``(rows, embd)``, refusing a width the spec cannot explain."""
+    if embd <= 0 or vec.size % embd:
+        raise ValueError("dory reference: %s has %d values, not a multiple of embd=%d"
+                         % (what, vec.size, embd))
+    return vec.reshape(-1, embd)
+
+
+def load_gguf_weights(gguf_path, spec):
+    """Dequantize the released GGUF into logical ``forward`` weights, all at once.
+
+    Eager: on the released 4B file the f32 copy is about 16 GiB and does not fit
+    next to everything else on this host, which is why :func:`open_gguf_weights`
+    (one physical block at a time) exists. This function stays for small packs,
+    synthetic fixtures and comparisons that can afford the whole model.
+
+    PROVISIONAL tensor-name map (best guesses from ``dory.cpp``'s tensor
+    slots): every miss raises ``ValueError`` naming the logical tensor, the
+    candidates tried and the block's actual on-disk names, so the first run
+    against the released file corrects the map instead of guessing silently.
+    """
+    g = _open_gguf(gguf_path)
     weights = {}
-    for logical, wanted in _CANDIDATES.items():
-        weights[logical] = _read_typed(gguf_path, g, _find_tensor(g.tensors, wanted))
+    for logical, info in _global_infos(g).items():
+        weights[logical] = _read_typed(gguf_path, g, info)
+    for logical in ("token_embd", "output"):
+        weights[logical] = _reshape_wide(weights[logical], spec.embd, logical)
     n_phys = spec.n_input + spec.n_recurrent + spec.n_output
-    for p in range(n_phys):
-        is_attn = dory_map.step_kind(spec, p) != dory_map.MLP
-        names = ["residual_alpha"] + [
-            logical for logical in list(_LOGICAL_2D) + list(_LOGICAL_1D)
-            if logical != "residual_alpha" and logical.startswith("attn") == is_attn
-        ]
-        for logical in names:
-            info = _find_tensor([t for t in g.tensors if t[0].startswith("blk.%d." % p)],
-                                _block_candidates(p, logical))
+    for phys in range(n_phys):
+        for key, (info, shape) in _block_infos(g, spec, phys).items():
             vec = _read_typed(gguf_path, g, info)
-            shape = _logical_shape(logical, p, spec, is_attn)
             if vec.size != int(np.prod(shape)):
                 raise ValueError("dory reference: %s has %d values, expected %s for %s"
-                                 % (info[0], vec.size, shape, logical))
-            weights["blk.%d.%s" % (p, logical)] = vec.reshape(shape)
-    e = spec.embd
-    weights["token_embd"] = weights["token_embd"].reshape(-1, e)
-    weights["output"] = weights["output"].reshape(-1, e)
-    if weights["token_embd"].shape[1] != e or weights["output"].shape[1] != e:
-        raise ValueError("dory reference: embedding/head width does not match the spec")
+                                 % (info[0], vec.size, shape, key))
+            weights[key] = vec.reshape(shape)
     return weights
+
+
+class StreamingWeights(object):
+    """The logical weights of the released GGUF, one physical block in float32 at a time.
+
+    ``forward`` applies one physical block at a time - its attention or MLP
+    sublayer, then that block's residual blend - so only that block has to be
+    dequantized to be used. This holder keeps the three file-wide tensors (token
+    embedding, output head and logit scale, about 2.7 GiB together on the
+    released file) and loads a block on first access, dropping the previous one
+    when the next is asked for. The resident set is therefore the wide tensors
+    plus one block, instead of the whole 4B model in f32 (~16 GiB).
+
+    A block revisited by another loop pass is read and dequantized again: the
+    result is identical to the eager path, at the cost of repeating that block's
+    read. That is why a short decode is the target here; a long one wants the
+    eager path on a host that fits it, or a real engine (D3 in docs/DORY.md).
+    One thread of control only: reads share a file handle and one block cache.
+    """
+
+    def __init__(self, gguf_path, spec):
+        self.path, self.spec = gguf_path, spec
+        self.g = _open_gguf(gguf_path)
+        self._wide = {logical: _read_typed(gguf_path, self.g, info)
+                      for logical, info in _global_infos(self.g).items()}
+        for logical in ("token_embd", "output"):
+            self._wide[logical] = _reshape_wide(self._wide[logical], spec.embd, logical)
+        self._phys = None
+        self._block = {}
+        self.loads = 0            # blocks dequantized so far; a revisit counts again
+
+    def block(self, phys):
+        """The tensors of one physical block, dequantized if it is not the resident one."""
+        if self._phys != phys:
+            self._block = {}
+            for key, (info, shape) in _block_infos(self.g, self.spec, phys).items():
+                vec = _read_typed(self.path, self.g, info)
+                if vec.size != int(np.prod(shape)):
+                    raise ValueError("dory reference: %s has %d values, expected %s for %s"
+                                     % (info[0], vec.size, shape, key))
+                self._block[key] = vec.reshape(shape)
+            self._phys = phys
+            self.loads += 1
+        return self._block
+
+    def __getitem__(self, key):
+        if key in self._wide:
+            return self._wide[key]
+        return self.block(int(key.split(".")[1]))[key]      # "blk.<phys>.<logical>"
+
+
+def open_gguf_weights(gguf_path, spec):
+    """``forward`` weights read one physical block at a time (see :class:`StreamingWeights`)."""
+    return StreamingWeights(gguf_path, spec)
+
+
+def peak_rss_mb():
+    """Peak resident set size of this process, MiB, or None where the platform gives no cheap read."""
+    if os.name == "nt":
+        import ctypes
+        from ctypes import wintypes
+
+        class _PMC(ctypes.Structure):
+            _fields_ = [("cb", wintypes.DWORD), ("PageFaultCount", wintypes.DWORD),
+                        ("PeakWorkingSetSize", ctypes.c_size_t), ("WorkingSetSize", ctypes.c_size_t),
+                        ("QuotaPeakPagedPoolUsage", ctypes.c_size_t), ("QuotaPagedPoolUsage", ctypes.c_size_t),
+                        ("QuotaPeakNonPagedPoolUsage", ctypes.c_size_t),
+                        ("QuotaNonPagedPoolUsage", ctypes.c_size_t),
+                        ("PagefileUsage", ctypes.c_size_t), ("PeakPagefileUsage", ctypes.c_size_t)]
+
+        kernel32 = ctypes.WinDLL("kernel32", use_last_error=True)
+        # handle widths matter here: with default int argtypes the 64-bit pseudo-handle is
+        # truncated and the call fails, so give the prototypes explicitly
+        read = getattr(kernel32, "K32GetProcessMemoryInfo", None) or ctypes.WinDLL(
+            "psapi").GetProcessMemoryInfo
+        read.argtypes = [ctypes.c_void_p, ctypes.POINTER(_PMC), wintypes.DWORD]
+        read.restype = wintypes.BOOL
+        kernel32.GetCurrentProcess.restype = ctypes.c_void_p
+        info = _PMC()
+        info.cb = ctypes.sizeof(_PMC)
+        ok = read(kernel32.GetCurrentProcess(), ctypes.byref(info), info.cb)
+        return info.PeakWorkingSetSize / 1048576.0 if ok else None
+    try:
+        import resource
+        return resource.getrusage(resource.RUSAGE_SELF).ru_maxrss / 1024.0
+    except (ImportError, AttributeError, OSError):
+        return None
+
+
+def main(argv=None):
+    """CLI for the D1 comparison: decode a prompt's ids with either loader and print the first token."""
+    import argparse
+    import time
+
+    ap = argparse.ArgumentParser(description="Dory 1.0 reference forward (streaming loader by default)")
+    ap.add_argument("--model", required=True, help="the released dory GGUF")
+    ap.add_argument("--ids", required=True, help='prompt token ids, e.g. "1784, 8961, 1307"')
+    ap.add_argument("--n-new", type=int, default=1, help="greedy tokens to continue (default 1)")
+    ap.add_argument("--loops", type=int, default=None, help="recurrent loops (default: the file's own)")
+    ap.add_argument("--eager", action="store_true", help="dequantize the whole model up front (~16 GiB)")
+    ap.add_argument("--logits-out", default=None, help="write the last position's logits as .npy")
+    args = ap.parse_args(argv)
+
+    ids = [int(x) for x in args.ids.replace(",", " ").split()]
+    spec = spec_of(args.model)
+    if spec is None:
+        raise SystemExit("kindi: %s does not satisfy the Dory metadata contract; run `kindi loop-info %s`"
+                         % (args.model, args.model))
+    t0 = time.time()
+    w = load_gguf_weights(args.model, spec) if args.eager else open_gguf_weights(args.model, spec)
+    t1 = time.time()
+    print("loaded %s in %.1f s" % ("eagerly" if args.eager else "one block at a time", t1 - t0), flush=True)
+    t2 = time.time()
+    logits = forward(ids, w, spec, args.loops)
+    t3 = time.time()
+    top = [int(i) for i in np.argsort(logits[-1])[-5:][::-1]]
+    print("forward: %d ids in %.1f s; greedy argmax %d; top5 %s"
+          % (len(ids), t3 - t2, top[0], top), flush=True)
+    if args.n_new > 1:
+        print("continuation: %s" % (greedy_decode(ids, args.n_new, w, spec, args.loops),))
+    if args.logits_out:
+        np.save(args.logits_out, logits[-1])
+        print("last logits written to %s" % args.logits_out)
+    if isinstance(w, StreamingWeights):
+        print("blocks dequantized: %d" % w.loads)
+    rss = peak_rss_mb()
+    if rss is not None:
+        print("peak RSS: %.0f MiB" % rss)
+    return 0
+
+
+def spec_of(gguf_path):
+    """The ``DorySpec`` a GGUF file declares (one read, shared by the CLI's two loaders)."""
+    from kindi.gguf import GGUF
+
+    return dory_map.spec_from_gguf(GGUF(gguf_path))
 
 
 def synthetic_weights(rng, spec):
@@ -414,5 +577,10 @@ __all__ = [
     "Q5_K", "Q6_K", "BF16", "F32", "F16", "SUPPORTED_TYPES", "L2_EPS",
     "dequantize", "tensor_nbytes", "l2_norm", "silu", "sigmoid", "softmax",
     "rope_apply", "residual_blend", "forward", "greedy_decode",
-    "load_gguf_weights", "synthetic_weights",
+    "load_gguf_weights", "open_gguf_weights", "StreamingWeights", "synthetic_weights",
+    "peak_rss_mb", "spec_of", "main",
 ]
+
+
+if __name__ == "__main__":
+    raise SystemExit(main())

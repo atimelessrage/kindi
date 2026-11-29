@@ -157,3 +157,91 @@ def test_find_tensor_fails_loudly_with_the_block_listing():
         ref._find_tensor(tensors, ref._block_candidates(0, "attn_k"))
     info = ref._find_tensor(tensors, ref._block_candidates(0, "attn_q"))
     assert info[0] == "blk.0.attn_q.weight"
+
+
+def _tiny_dory_gguf(path, spec, vocab=32, seed=0):
+    """Write a tiny dory GGUF (F32 tensors) carrying the names the loader looks for.
+
+    No writer exists in the repo, and the streaming loader's whole point is which
+    tensors are read from where, so the test needs a real file: a header, the
+    logical names, and the offset table the loader seeks through.
+    """
+    import struct
+
+    rnd = np.random.default_rng(seed)
+    tensors = []
+
+    def add(name, shape):
+        arr = (0.05 * rnd.standard_normal(shape)).astype(np.float32)
+        tensors.append((name, shape, arr))
+
+    add("token_embd.weight", (vocab, spec.embd))
+    add("output.weight", (vocab, spec.embd))
+    add("output_scale.weight", (vocab,))
+    for phys in range(spec.n_input + spec.n_recurrent + spec.n_output):
+        is_attn = dory_map.step_kind(spec, phys) != dory_map.MLP
+        for logical in ("residual_alpha",) + tuple(
+                name for name in ref._LOGICAL_2D + ref._LOGICAL_1D
+                if name != "residual_alpha" and name.startswith("attn") == is_attn):
+            add("blk.%d.%s.weight" % (phys, logical),
+                ref._logical_shape(logical, phys, spec, is_attn))
+
+    def text(value):
+        raw = value.encode("utf-8")
+        return struct.pack("<Q", len(raw)) + raw
+
+    head = b"GGUF" + struct.pack("<I", 3) + struct.pack("<Q", len(tensors)) + struct.pack("<Q", 2)
+    for key, value in (("general.architecture", "dory"), ("general.alignment", 32)):
+        head += text(key)
+        if isinstance(value, str):
+            head += struct.pack("<I", 8) + text(value)          # STRING
+        else:
+            head += struct.pack("<I", 4) + struct.pack("<I", value)   # UINT32
+    blobs, offset = [], 0
+    for name, shape, arr in tensors:
+        head += text(name) + struct.pack("<I", len(shape))
+        head += b"".join(struct.pack("<Q", n) for n in shape)
+        head += struct.pack("<I", 0) + struct.pack("<Q", offset)      # F32
+        raw = arr.tobytes()
+        pad = (-len(raw)) % 32
+        blobs.append(raw + b"\0" * pad)
+        offset += len(raw) + pad
+    head += b"\0" * ((-len(head)) % 32)
+    with open(path, "wb") as f:
+        f.write(head + b"".join(blobs))
+
+
+def test_the_streaming_loader_gives_the_same_forward_as_the_eager_one(tmp_path):
+    """One block at a time must be the same arithmetic, not an approximation of it."""
+    spec = tiny_spec()
+    path = str(tmp_path / "tiny-dory.gguf")
+    _tiny_dory_gguf(path, spec)
+    eager = ref.load_gguf_weights(path, spec)
+    stream = ref.open_gguf_weights(path, spec)
+    want = ref.forward([1, 2, 3], eager, spec)
+    got = ref.forward([1, 2, 3], stream, spec)
+    assert np.array_equal(want, got)
+    assert stream.loads >= spec.n_input + spec.n_recurrent + spec.n_output
+
+
+def test_only_one_block_is_resident_and_a_revisit_is_read_again(tmp_path):
+    """The holder drops the previous block on a switch, and a loop pass re-reads what it revisits."""
+    spec = tiny_spec()
+    path = str(tmp_path / "tiny-dory.gguf")
+    _tiny_dory_gguf(path, spec)
+    one = ref.open_gguf_weights(path, spec)
+    ref.forward([1, 2], one, spec, loops=1)
+    two = ref.open_gguf_weights(path, spec)
+    ref.forward([1, 2], two, spec, loops=2)
+    assert two.loads > one.loads, (one.loads, two.loads)   # the recurrent block came back
+    resident = {key.split(".")[1] for key in two._block}   # blk.<phys>.<logical>
+    assert resident == {str(two._phys)}, resident          # one physical block, not a cache of all
+    assert "token_embd" in two._wide and "output" in two._wide
+
+
+def test_the_cli_refuses_a_file_without_the_dory_contract(tmp_path):
+    """The CLI reads the spec from the file; a header that only names the architecture is not enough."""
+    path = str(tmp_path / "tiny-dory.gguf")
+    _tiny_dory_gguf(path, tiny_spec())
+    with pytest.raises(SystemExit, match="Dory metadata contract"):
+        ref.main(["--model", path, "--ids", "1, 2, 3"])

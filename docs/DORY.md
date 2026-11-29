@@ -232,6 +232,21 @@ and the capture records the exact command, the prompt token ids (`[1784, 8961, 1
 The continuation is text, not sampled ids (this build prints no logits), so the k=1 comparison is made on
 the text until Kindi can detokenise a GGUF vocabulary; that comparison is still open.
 
+**D1 measurement (2026-11-29): the reference now decodes one block at a time, and its first token disagrees with the binary.**
+`tools/dory_reference.py --model dory-q5_k_m.gguf --ids 1784,8961,1307,5498,1395 --n-new 1` (the capture's
+prompt ids, "The capital of France is") runs in **4,543 MiB peak RSS** with the file's own 16.7 GiB free:
+`StreamingWeights` keeps `token_embd`, `output` and `logit_scale` (about 2.7 GiB of f32) and dequantizes the
+physical block `forward` is applying, dropping the last one - 192 block loads for this pass, since the 40
+recurrent blocks are revisited. Load 8.7-9.1 s; forward 179.6 s and 189.5 s on two runs. The eager
+`load_gguf_weights` (about 16 GiB, one OOM on this host before the change) stays for tests and small packs.
+
+The result is **not** the gate: both runs put id **1395 (" is")** first, with top-5
+`[1395, 1278, 5498, 8689, 1317]`, while the binary's first generated token is **1091** (the opening bracket), which ranks
+2,338th here (logit 1.97 against 14.57 for the top). The reference is deterministic and reproducible, so this
+is a forward-pass disagreement, not noise: the open D1 points below (L2 eps placement, RoPE mode, the
+provisional tensor-name map, per-channel scales) are where it has to be found. The gate's "no runtime disk
+reads" describes the shipping runtime; this loader reads per block on purpose, as evidence gathering.
+
 **D1 progress (2026-11-26): the intake half has landed; the reference forward is next.**
 
 - `kindi/dory.py` recognizes `general.architecture = dory`, checks every recurrence key against the
