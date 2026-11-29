@@ -200,8 +200,12 @@ def _setup_gpu_env(cfg):
 def cmd_convert(cfg, a):
     if not a.gguf:
         raise SystemExit("kindi convert: give the model GGUF")
-    from .convert import convert
+    from .convert import convert, file_refusal
     out = a.out or cfg["pack"]
+    if os.path.isfile(a.gguf):
+        reason = file_refusal(a.gguf)      # the file type decides, not the destination
+        if reason:
+            raise SystemExit("kindi convert: " + reason)
     if os.path.exists(os.path.join(out, "kindi_pack.json")) and not a.force:
         raise SystemExit("kindi: %s already holds a pack (use --force to rebuild)" % out)
     manifest = convert(a.gguf, out, log=log)

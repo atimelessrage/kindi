@@ -131,19 +131,34 @@ def sha256(path, bufsize=1 << 22):
     return h.hexdigest()
 
 
+def _refusal_for(g):
+    """The refusal a recognized-but-unconvertible file gets, else None (looped first)."""
+    from .looped import refusal as looped_refusal
+    reason = looped_refusal(g)
+    if reason:
+        return reason
+    from .dory import refusal as dory_refusal
+    return dory_refusal(g)
+
+
+def file_refusal(gguf_path):
+    """The file type decides: what this GGUF is worth a refusal, else None.
+
+    `kindi convert` asked the destination for permission first, so a Dory file pointed at a
+    directory that already held a pack answered "already holds a pack" and never reached the
+    Dory refusal in `kindi/dory.py`. The caller runs this before any destination check.
+    """
+    return _refusal_for(GGUF(gguf_path))
+
+
 def convert(gguf_path, out_dir, log=print):
     t0 = time.time()
     selftest()
     g = GGUF(gguf_path)
     arch = g.kv.get("general.architecture")
-    from .looped import refusal as looped_refusal
-    loop_reason = looped_refusal(g)
-    if loop_reason:
-        raise SystemExit("kindi convert: " + loop_reason)
-    from .dory import refusal as dory_refusal
-    dory_reason = dory_refusal(g)
-    if dory_reason:
-        raise SystemExit("kindi convert: " + dory_reason)
+    reason = _refusal_for(g)
+    if reason:
+        raise SystemExit("kindi convert: " + reason)
     from .moe_compat import unsupported_reason
     if arch == "gemma4":
         from .gemma4 import inspect_model

@@ -245,3 +245,47 @@ def test_the_released_file_satisfies_the_contract_and_its_blocks_are_all_present
         if name.startswith("blk."):
             blocks.add(int(name.split(".")[1]))
     assert blocks == set(range(72))
+
+def test_convert_routes_a_dory_gguf_to_the_refusal_before_the_destination_check(tmp_path, monkeypatch):
+    """The file type decides: a Dory file in a directory that holds a pack still gets the Dory refusal.
+
+    `cmd_convert` checked the destination first, so `kindi convert dory-q5_k_m.gguf` answered
+    "already holds a pack" and the refusal in `kindi/dory.py` was never reached - the released
+    file's own metadata never got a say.
+    """
+    from types import SimpleNamespace
+
+    from kindi import __main__ as cli
+
+    out = tmp_path / "pack"
+    out.mkdir()
+    (out / "kindi_pack.json").write_text("{}", encoding="utf-8")
+    model = tmp_path / "dory.gguf"
+    model.write_bytes(b"GGUF")                    # `convert.GGUF` is patched: the bytes do not matter
+    monkeypatch.setattr(convert, "GGUF", lambda _path: fake())
+    args = SimpleNamespace(gguf=str(model), out=None, force=False)
+    with pytest.raises(SystemExit) as excinfo:
+        cli.cmd_convert({"pack": str(out)}, args)
+    message = str(excinfo.value)
+    assert "already holds a pack" not in message
+    assert "recognized looped normalized-GPT" in message
+    assert "192 layer applications" in message
+    assert "docs/DORY.md" in message and "kindi loop-info" in message
+
+
+def test_convert_still_names_the_destination_for_a_file_it_does_not_refuse(tmp_path, monkeypatch):
+    """The routing moved one check earlier, not away: a convertible file still meets the pack guard."""
+    from types import SimpleNamespace
+
+    from kindi import __main__ as cli
+
+    out = tmp_path / "pack"
+    out.mkdir()
+    (out / "kindi_pack.json").write_text("{}", encoding="utf-8")
+    model = tmp_path / "other.gguf"
+    model.write_bytes(b"GGUF")
+    monkeypatch.setattr(convert, "GGUF", lambda _path: FakeGGUF({"general.architecture": "llama"}))
+    args = SimpleNamespace(gguf=str(model), out=None, force=False)
+    with pytest.raises(SystemExit) as excinfo:
+        cli.cmd_convert({"pack": str(out)}, args)
+    assert "already holds a pack" in str(excinfo.value)

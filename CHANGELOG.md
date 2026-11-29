@@ -2,6 +2,9 @@
 
 ## 0.8.1-fork (2026-11-29)
 
+- `kindi convert` now decides from the file's own metadata before it looks at the destination. A Dory GGUF
+  pointed at a directory that already held a pack answered "already holds a pack" and never reached the
+  refusal `kindi/dory.py` writes, so the one file the tool most needs to explain was the one it did not.
 - Upstream 0.8.1 is merged in. Its only code change fixes `kindi serve` failing to start in the CUDA
   image (upstream issue #88: starlette 0.19 builds a middleware as `cls(app=app, ...)`). This tree has
   no `Admission` middleware - `Gate` replaced it - so no code changed for it; the version bump and the
