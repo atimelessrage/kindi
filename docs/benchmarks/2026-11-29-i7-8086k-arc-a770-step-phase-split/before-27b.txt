@@ -1,0 +1,8 @@
+Arc generation: greedy decode on the device (no CPU engine, so packs larger than RAM can run)
+  pack: C:/Users/ICH/.kindi/packs/bonsai-2.5-27b
+  device: Intel(R) Arc(TM) A770 Graphics; 512 CU(s), 15932 MiB
+  prompt tokens: 5 -> [760, 6511, 314, 9338, 369]
+  3 tokens at 579.90 ms/step, 1558.0 enqueues/step
+  output tokens: [11751, 13, 248046]
+  text: ' Paris.<|im_end|>'
+EXIT=0

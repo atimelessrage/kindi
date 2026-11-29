@@ -847,6 +847,8 @@ is **1.3 tokens/s**, because the step still pays one blocking read per GEMV grou
 rule, conv, attention and softmax on the host for all 64 layers. The cell stays open.
 `docs/benchmarks/2026-11-26-i7-8086k-arc-a770-bonsai25-27b/` has the runs.
 
+**2026-11-29 update: the GEMV stream now takes its phase split.** Every ternary GEMV was launched as one work-item per four rows (`parts=1`); at one work-group per 128-weight phase plus a `pack_gemv_reduce` the same kernel is 2.307 -> 0.475 ms on a 4096 x 5120 tensor (0 mismatches both, `kindi intel-ternary --parts 1` vs `--parts 40`). The 27B step is **233.70 ms/step (4.3 tokens/s) and still token-exact** (teacher-forced 3/3 vs `cpu.Engine`), the 2B **62.97 ms/step** (4/4 exact). The ternary stream now runs at 41.6 ms against this card's 49.88 ms weight floor, so what remains is launch count and the small per-layer kernels (`_norm_fold` 129 calls, `_gdn_delta`, `_attn`), not the matvec; the P5 gate (5 tokens/s at 2K) is still open and this is one prompt at 5 tokens of context. Evidence: [page](benchmarks/2026-11-29-i7-8086k-arc-a770-step-phase-split/README.md).
+
 The **`-mtp` release file runs too**, and means what it means elsewhere: `blk.64` is the draft head
 and stays out of the pack (`mtp_head` in the manifest), so what loads on the card is the 64-layer
 language model. Its teacher-forced step is 4/4 tokens exact at 869.65 ms/step and its greedy tokens

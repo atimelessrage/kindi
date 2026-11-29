@@ -56,6 +56,7 @@ from .intel_cl import (
     CL_CONTEXT_PLATFORM,
     CL_MEM_COPY_HOST_PTR,
     CL_MEM_READ_ONLY,
+    CL_MEM_READ_WRITE,
     CL_MEM_WRITE_ONLY,
     CL_SUCCESS,
     DEFAULT_LOADER,
@@ -74,7 +75,7 @@ from .intel_layer import SOURCE as NORM_SOURCE
 from .intel_pack import SOURCE as GEMV_SOURCE
 from .intel_pack import _set_args as _set_gemv_args
 from .intel_pack import dpm_view
-from .intel_ternary import _launch_2d
+from .intel_ternary import MAX_PARTS, PHASE, _launch_2d
 
 # The Arc driver (32.0.101.9175) refuses a single 6.7 GB allocation, so a 27B pack's codes are
 # grouped into device buffers of at most this many bytes, on tensor boundaries.
@@ -811,6 +812,7 @@ class _Device(object):
         self.fold = self._kernel(self.rms_program, b"fold_sign")
         gemv_program = self._build(GEMV_SOURCE, "pack_gemv4")
         self.gemv = self._kernel(gemv_program, b"pack_gemv4")
+        self.reduce = self._kernel(gemv_program, b"pack_gemv_reduce")
         concat_program = self._build(CONCAT_SOURCE, "concat3")
         self.concat = self._kernel(concat_program, b"concat3")
         self.silu_mul = self._kernel(concat_program, b"silu_mul")
@@ -1056,6 +1058,11 @@ class ArcStep(object):
                 np.ascontiguousarray(dpm_view(self.dpm16, tensor).astype(np.float32).reshape(-1)),
                 CL_MEM_READ_ONLY | CL_MEM_COPY_HOST_PTR, "clCreateBufferScales")
             entry["_phases"] = phases
+        # Phase-split partials (see _gemv_queue): one row per (part, row), sized for the largest
+        # rows x parts pair in the pack (the 27B head, 248320 x 40 = 39.7 MB).
+        cells = max(int(entry["rows"]) * self._parts(entry["ne0"]) for entry in self.bc.values())
+        self.partial = dev.buffer(np.zeros(cells, dtype=np.float32), CL_MEM_READ_WRITE,
+                                  "clCreateBufferPartial")
         W = max(self.D, self.NFF, self.NV * self.HK, self.NH * self.HD)
         self.W = W
         z = np.zeros(W, dtype=np.float32)
@@ -1257,21 +1264,46 @@ class ArcStep(object):
         """One ternary GEMV with the folded input in xp; returns the output row."""
         return self._gemv_multi([name])[0]
 
-    def _gemv_launch(self, names):
-        """Launch one ternary GEMV per name into ybuf/ybuf2/ybuf3; the caller reads later."""
+    @staticmethod
+    def _parts(cols):
+        """Parts per GEMV: one work-group per 128-weight phase, capped (the measured best shape)."""
+        return max(1, min(MAX_PARTS, int(cols) // PHASE))
+
+    def _gemv_queue(self, name, out):
+        """Queue one ternary GEMV into `out`, split over its 128-weight phases.
+
+        Every GEMV here used the 2026-11-26 shape (one work-item per four rows, parts=1), which
+        leaves the card with ~4.3K row walkers that each step through all 40 phases of a 32-slot
+        stride themselves: on a 4096 x 5120 tensor that is 2.310 ms against 0.470 ms at one part
+        per phase (`kindi intel-ternary --parts 1` vs `--parts 40` on the A770). The split writes
+        one partial per (part, row) and `pack_gemv_reduce` sums the parts in order, so a decode
+        step streams the pack near the pack benchmark's rate instead of a fifth of it. The row
+        sum order differs from the serial walk (part-major instead of phase-major), which the
+        token-exact comparison absorbs; parts=1 keeps the single partial and skips the reduce.
+        """
         dev = self.dev
         lib = dev.lib
-        bufs = (self.ybuf, self.ybuf2, self.ybuf3)
-        rows_list = []
-        for i, name in enumerate(names):
-            entry = self.bc[name]
-            rows, cols = int(entry["rows"]), int(entry["ne0"])
-            rows_list.append(rows)
-            codes, coff = self._codes_args(name)
-            _set_gemv_args(lib, dev.gemv, int(codes), int(self.scales[name]),
-                           int(self.xp), int(bufs[i]), rows, cols, 1, coff, 0)
-            _launch_2d(lib, dev.queue, dev.gemv, (rows + 3) // 4, 1, self.report, "clEnqueueGemv")
+        entry = self.bc[name]
+        rows, cols = int(entry["rows"]), int(entry["ne0"])
+        parts = self._parts(cols)
+        codes, coff = self._codes_args(name)
+        _set_gemv_args(lib, dev.gemv, int(codes), int(self.scales[name]), int(self.xp),
+                       int(self.partial if parts > 1 else out), rows, cols, parts, coff, 0)
+        _launch_2d(lib, dev.queue, dev.gemv, (rows + 3) // 4, parts, self.report, "clEnqueueGemv")
+        dev.enqueues += 1
+        if parts > 1:
+            _set_arg(lib, dev.reduce, 0, ctypes.c_void_p(int(self.partial)))
+            _set_arg(lib, dev.reduce, 1, ctypes.c_void_p(int(out)))
+            _set_arg(lib, dev.reduce, 2, ctypes.c_uint32(rows))
+            _set_arg(lib, dev.reduce, 3, ctypes.c_uint32(parts))
+            _launch(lib, dev.queue, dev.reduce, rows, 1, self.report, "clEnqueueReduce")
             dev.enqueues += 1
+        return rows
+
+    def _gemv_launch(self, names):
+        """Launch one ternary GEMV per name into ybuf/ybuf2/ybuf3; the caller reads later."""
+        bufs = (self.ybuf, self.ybuf2, self.ybuf3)
+        rows_list = [self._gemv_queue(name, bufs[i]) for i, name in enumerate(names)]
         return bufs, rows_list
 
     def _gemv_multi_xn(self, names):
@@ -1312,16 +1344,7 @@ class ArcStep(object):
         dev = self.dev
         lib = dev.lib
         bufs = (self.ybuf, self.ybuf2, self.ybuf3)
-        rows_list = []
-        for i, name in enumerate(names):
-            entry = self.bc[name]
-            rows, cols = int(entry["rows"]), int(entry["ne0"])
-            rows_list.append(rows)
-            codes, coff = self._codes_args(name)
-            _set_gemv_args(lib, dev.gemv, int(codes), int(self.scales[name]),
-                           int(self.xp), int(bufs[i]), rows, cols, 1, coff, 0)
-            _launch_2d(lib, dev.queue, dev.gemv, (rows + 3) // 4, 1, self.report, "clEnqueueGemv")
-            dev.enqueues += 1
+        rows_list = [self._gemv_queue(name, bufs[i]) for i, name in enumerate(names)]
         counts = (rows_list + [0, 0, 0])[:3]
         _set_arg(lib, dev.concat, 0, ctypes.c_void_p(int(bufs[0])))
         _set_arg(lib, dev.concat, 1, ctypes.c_void_p(int(bufs[1])))
@@ -1625,13 +1648,7 @@ class ArcStep(object):
         lib = dev.lib
         self._norm_fold(h, p + "post_attention_norm.weight")
         for i, name in enumerate((p + "ffn_gate.weight", p + "ffn_up.weight")):
-            entry = self.bc[name]
-            rows, cols = int(entry["rows"]), int(entry["ne0"])
-            codes, coff = self._codes_args(name)
-            _set_gemv_args(lib, dev.gemv, int(codes), int(self.scales[name]),
-                           int(self.xp), int((self.ybuf, self.ybuf2)[i]), rows, cols, 1, coff, 0)
-            _launch_2d(lib, dev.queue, dev.gemv, (rows + 3) // 4, 1, self.report, "clEnqueueGemv")
-            dev.enqueues += 1
+            self._gemv_queue(name, (self.ybuf, self.ybuf2)[i])
         NFF = self.NFF
         _set_arg(lib, dev.silu_mul, 0, ctypes.c_void_p(int(self.ybuf)))
         _set_arg(lib, dev.silu_mul, 1, ctypes.c_void_p(int(self.ybuf2)))
@@ -1640,13 +1657,7 @@ class ArcStep(object):
         _launch(lib, dev.queue, dev.silu_mul, NFF, 1, self.report, "clEnqueueSiluMul")
         dev.enqueues += 1
         self._fold_in_place(NFF)
-        entry = self.bc[p + "ffn_down.weight"]
-        rows, cols = int(entry["rows"]), int(entry["ne0"])
-        codes, coff = self._codes_args(p + "ffn_down.weight")
-        _set_gemv_args(lib, dev.gemv, int(codes), int(self.scales[p + "ffn_down.weight"]),
-                       int(self.xp), int(self.ybuf), rows, cols, 1, coff, 0)
-        _launch_2d(lib, dev.queue, dev.gemv, (rows + 3) // 4, 1, self.report, "clEnqueueGemv")
-        dev.enqueues += 1
+        rows = self._gemv_queue(p + "ffn_down.weight", self.ybuf)
         return dev.read(self.ybuf, rows, "clEnqueueReadY")[:rows]
 
     def _embed(self, tok):

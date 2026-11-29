@@ -1,0 +1,8 @@
+OpenCL packed-ternary GEMV probe (4 trits/byte, no backend, model or support claim)
+  loader: OpenCL.dll
+  device: Intel(R) Arc(TM) A770 Graphics; 512 CU(s), 15932 MiB, OpenCL C OpenCL C 1.2 
+  build: ok (4656 source bytes)
+  shape: 4096 rows x 5120 cols (40 phases in 40 part(s), 5242880 packed bytes, 327680 scale bytes)
+  kernel: rows4
+  gemv: mismatches: 0; warmup 3.534 ms; 5 launches 0.475 ms; 441.413 GFLOP/s
+  result: pass

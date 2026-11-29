@@ -1,0 +1,133 @@
+{
+  "gate": "arc-a770-step-phase-split-20261129",
+  "title": "Arc A770: the decode step takes the GEMV's phase split (27B 579.90 -> 233.70 ms/step)",
+  "measured": "2026-11-29",
+  "commit": "unreleased",
+  "command": "python -m kindi intel-ternary --device-name Arc --rows 4096 --cols 5120 --parts {1,40} --repeats 5; python -m kindi intel-run --pack ~/.kindi/packs/bonsai-2.5-27b --device-name Arc --prompt 'The capital of France is' --tokens 8; python -m kindi intel-step --pack ~/.kindi/packs/bonsai-2.5-27b --device-name Arc --steps 3",
+  "notes": "One Arc A770 16 GB on Windows through the OpenCL C path, plain greedy decode (no MTP). `kindi/intel_step.py` now launches every ternary GEMV at one work-group per 128-weight phase with a pack_gemv_reduce, instead of the 2026-11-26 parts=1 shape. The before/after step numbers are the same command on the parent commit and on the change, the teacher-forced runs compare against cpu.Engine token for token, and the ternary pair is the same kernel and shape at both part counts. Not a support claim: Windows only, no libksycl.so, no KINDI_DEVICE=intel, no kindi serve and no kindi verify on the card; one prompt, five tokens of context, so the P5 gate (5 tokens/s at 2K) stays open. The phase table in the page is host-side timers from a local profile run whose script is not tracked.",
+  "evidence": [
+    "docs/benchmarks/2026-11-29-i7-8086k-arc-a770-step-phase-split/before-27b.txt",
+    "docs/benchmarks/2026-11-29-i7-8086k-arc-a770-step-phase-split/after-27b.txt",
+    "docs/benchmarks/2026-11-29-i7-8086k-arc-a770-step-phase-split/after-2b.txt",
+    "docs/benchmarks/2026-11-29-i7-8086k-arc-a770-step-phase-split/step-27b-teacher-forced.txt",
+    "docs/benchmarks/2026-11-29-i7-8086k-arc-a770-step-phase-split/step-2b-teacher-forced.txt",
+    "docs/benchmarks/2026-11-29-i7-8086k-arc-a770-step-phase-split/ternary-parts1.txt",
+    "docs/benchmarks/2026-11-29-i7-8086k-arc-a770-step-phase-split/ternary-parts40.txt",
+    "docs/benchmarks/2026-11-29-i7-8086k-arc-a770-step-phase-split/README.md"
+  ],
+  "numbers": [
+    {
+      "id": "before-27b",
+      "display": "579.90 ms/step",
+      "quoted_in": [
+        "docs/benchmarks/2026-11-29-i7-8086k-arc-a770-step-phase-split/README.md"
+      ],
+      "check": {
+        "kind": "text",
+        "file": "docs/benchmarks/2026-11-29-i7-8086k-arc-a770-step-phase-split/before-27b.txt",
+        "needle": "3 tokens at 579.90 ms/step"
+      }
+    },
+    {
+      "id": "after-27b",
+      "display": "233.70 ms/step",
+      "quoted_in": [
+        "docs/benchmarks/2026-11-29-i7-8086k-arc-a770-step-phase-split/README.md",
+        "docs/INTEL-ARC.md",
+        "docs/INTEL-ARC-KERNELS.md"
+      ],
+      "check": {
+        "kind": "text",
+        "file": "docs/benchmarks/2026-11-29-i7-8086k-arc-a770-step-phase-split/after-27b.txt",
+        "needle": "3 tokens at 233.70 ms/step"
+      }
+    },
+    {
+      "id": "step-27b-exact",
+      "display": "3/3 tokens exact",
+      "quoted_in": [
+        "docs/benchmarks/2026-11-29-i7-8086k-arc-a770-step-phase-split/README.md"
+      ],
+      "check": {
+        "kind": "text",
+        "file": "docs/benchmarks/2026-11-29-i7-8086k-arc-a770-step-phase-split/step-27b-teacher-forced.txt",
+        "needle": "verdict: token-exact"
+      }
+    },
+    {
+      "id": "step-27b-ms",
+      "display": "239.86 ms/step",
+      "quoted_in": [
+        "docs/benchmarks/2026-11-29-i7-8086k-arc-a770-step-phase-split/README.md"
+      ],
+      "check": {
+        "kind": "text",
+        "file": "docs/benchmarks/2026-11-29-i7-8086k-arc-a770-step-phase-split/step-27b-teacher-forced.txt",
+        "needle": "239.86 ms/step"
+      }
+    },
+    {
+      "id": "after-2b",
+      "display": "62.97 ms/step",
+      "quoted_in": [
+        "docs/benchmarks/2026-11-29-i7-8086k-arc-a770-step-phase-split/README.md",
+        "docs/INTEL-ARC.md"
+      ],
+      "check": {
+        "kind": "text",
+        "file": "docs/benchmarks/2026-11-29-i7-8086k-arc-a770-step-phase-split/after-2b.txt",
+        "needle": "8 tokens at 62.97 ms/step"
+      }
+    },
+    {
+      "id": "step-2b-exact",
+      "display": "4/4 tokens exact",
+      "quoted_in": [
+        "docs/benchmarks/2026-11-29-i7-8086k-arc-a770-step-phase-split/README.md"
+      ],
+      "check": {
+        "kind": "text",
+        "file": "docs/benchmarks/2026-11-29-i7-8086k-arc-a770-step-phase-split/step-2b-teacher-forced.txt",
+        "needle": "verdict: token-exact"
+      }
+    },
+    {
+      "id": "step-2b-ms",
+      "display": "68.22 ms/step",
+      "quoted_in": [
+        "docs/benchmarks/2026-11-29-i7-8086k-arc-a770-step-phase-split/README.md"
+      ],
+      "check": {
+        "kind": "text",
+        "file": "docs/benchmarks/2026-11-29-i7-8086k-arc-a770-step-phase-split/step-2b-teacher-forced.txt",
+        "needle": "68.22 ms/step"
+      }
+    },
+    {
+      "id": "ternary-parts1",
+      "display": "2.307",
+      "quoted_in": [
+        "docs/benchmarks/2026-11-29-i7-8086k-arc-a770-step-phase-split/README.md",
+        "docs/INTEL-ARC.md"
+      ],
+      "check": {
+        "kind": "text",
+        "file": "docs/benchmarks/2026-11-29-i7-8086k-arc-a770-step-phase-split/ternary-parts1.txt",
+        "needle": "5 launches 2.307 ms"
+      }
+    },
+    {
+      "id": "ternary-parts40",
+      "display": "0.475",
+      "quoted_in": [
+        "docs/benchmarks/2026-11-29-i7-8086k-arc-a770-step-phase-split/README.md",
+        "docs/INTEL-ARC.md"
+      ],
+      "check": {
+        "kind": "text",
+        "file": "docs/benchmarks/2026-11-29-i7-8086k-arc-a770-step-phase-split/ternary-parts40.txt",
+        "needle": "5 launches 0.475 ms"
+      }
+    }
+  ]
+}

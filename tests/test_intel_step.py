@@ -542,3 +542,64 @@ def test_the_device_initialises_its_counters_before_setup():
     with pytest.raises(RuntimeError, match="stop before OpenCL"):
         _Probe(None, None, 0, None, lambda *a: None, attn_options=b"-DKINDI_NO_HALF8=1")
     assert seen == {"enqueues": 0, "attn_options": b"-DKINDI_NO_HALF8=1"}
+
+def test_every_gemv_takes_the_phase_split(monkeypatch):
+    """A GEMV is one work-group per 128-weight phase, and its parts are summed by the reduce.
+
+    The 2026-11-26 wiring launched `pack_gemv4` with parts=1, one work-item per four rows that
+    walked all 40 phases of a 4096 x 5120 row itself: 2.310 ms against 0.470 ms at one part per
+    phase (`kindi intel-ternary --parts 1` vs `--parts 40` on the A770, 0 mismatches both). A
+    decode step then streams the 27B pack at 227.45 ms/step instead of 579.90, and the 2B at
+    63.81 instead of 118.79 (token-exact on both). This pins the split and the reduce, not a
+    number: a fallback to parts=1 would still be a valid kernel, just a fifth of the speed.
+    """
+    shapes = {"wide": (17408, 5120), "thin": (1024, 128)}
+    seen = {"gemv": [], "reduce": []}
+    launched = []
+
+    class _Dev(object):
+        lib, queue = object(), 77
+        gemv, reduce = object(), object()
+        enqueues = 0
+
+    def fake_set_gemv_args(_lib, _kernel, codes, scales, x, partial, rows, cols, parts, coff, soff):
+        seen["gemv"].append({"partial": partial, "rows": rows, "cols": cols, "parts": parts,
+                             "coff": coff, "soff": soff})
+
+    def fake_set_arg(_lib, _kernel, index, value):
+        seen["reduce"].append((index, value.value))
+
+    def fake_launch_2d(_lib, _queue, _kernel, dim0, dim1, _report, key):
+        launched.append(("2d", key, dim0, dim1))
+
+    def fake_launch(_lib, _queue, _kernel, total, dim1, _report, key):
+        launched.append(("1d", key, total, dim1))
+
+    monkeypatch.setattr(intel_step, "_set_gemv_args", fake_set_gemv_args)
+    monkeypatch.setattr(intel_step, "_set_arg", fake_set_arg)
+    monkeypatch.setattr(intel_step, "_launch_2d", fake_launch_2d)
+    monkeypatch.setattr(intel_step, "_launch", fake_launch)
+
+    step = intel_step.ArcStep.__new__(intel_step.ArcStep)
+    step.dev = _Dev()
+    step.report = {"returncodes": {}}
+    step.xp, step.partial = 1000, 2000
+    step.bc = {name: {"rows": rows, "ne0": cols} for name, (rows, cols) in shapes.items()}
+    step.scales = {name: 3000 + i for i, name in enumerate(shapes)}
+    step._codes_args = lambda name: (4000 + list(shapes).index(name), 16)
+    dev = step.dev
+
+    assert step._gemv_queue("wide", 5000) == 17408
+    assert seen["gemv"][-1]["parts"] == 40 and seen["gemv"][-1]["partial"] == 2000
+    assert launched == [("2d", "clEnqueueGemv", (17408 + 3) // 4, 40),
+                        ("1d", "clEnqueueReduce", 17408, 1)]
+    # the reduce reads the partials in part order and writes the caller buffer
+    assert seen["reduce"][:4] == [(0, 2000), (1, 5000), (2, 17408), (3, 40)]
+
+    seen["gemv"].clear(), seen["reduce"].clear(), launched.clear()
+    assert step._gemv_queue("thin", 6000) == 1024
+    # 128 columns is one phase: the GEMV writes the output row directly, no reduce launch
+    assert seen["gemv"][-1]["parts"] == 1 and seen["gemv"][-1]["partial"] == 6000
+    assert launched == [("2d", "clEnqueueGemv", (1024 + 3) // 4, 1)]
+    assert seen["reduce"] == []
+    assert dev.enqueues == 3
