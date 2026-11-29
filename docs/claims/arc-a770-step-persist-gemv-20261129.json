@@ -1,0 +1,89 @@
+{
+  "gate": "arc-a770-step-persist-gemv-20261129",
+  "title": "Arc A770: the grouped persistent work-list GEMV is 36.8% slower per decode step, so it stays out",
+  "measured": "2026-11-29",
+  "commit": "unreleased",
+  "command": "python -m kindi intel-step --pack ~/.kindi/packs/bonsai-2.5-27b --device-name Arc --steps 3; python -m kindi intel-step --pack ~/.kindi/packs/bonsai-2b --device-name Arc --steps 3",
+  "notes": "One Arc A770 16 GB on Windows through the OpenCL C path, plain greedy decode (no MTP). Each model is the same teacher-forced command on the parent commit (baseline) and with the per-phase grouped pack_gemv_persist launch (persist); both compare against cpu.Engine token for token. The patch was reverted, so the committed step is the baseline; the persist logs are the A/B artifact. The host profile's 0.0147 ms/launch is quoted for the submit saving, not re-measured here. Not a support claim: Windows only, no libksycl.so, no KINDI_DEVICE=intel, no kindi serve and no kindi verify on the card.",
+  "evidence": [
+    "docs/benchmarks/2026-11-29-i7-8086k-arc-a770-step-persist-gemv/27b-baseline-step.txt",
+    "docs/benchmarks/2026-11-29-i7-8086k-arc-a770-step-persist-gemv/27b-persist-step.txt",
+    "docs/benchmarks/2026-11-29-i7-8086k-arc-a770-step-persist-gemv/2b-baseline-step.txt",
+    "docs/benchmarks/2026-11-29-i7-8086k-arc-a770-step-persist-gemv/2b-persist-step.txt",
+    "docs/benchmarks/2026-11-29-i7-8086k-arc-a770-step-persist-gemv/README.md"
+  ],
+  "numbers": [
+    {
+      "id": "27b-baseline",
+      "display": "241.70 ms/step",
+      "quoted_in": [
+        "docs/benchmarks/2026-11-29-i7-8086k-arc-a770-step-persist-gemv/README.md"
+      ],
+      "check": {
+        "kind": "text",
+        "file": "docs/benchmarks/2026-11-29-i7-8086k-arc-a770-step-persist-gemv/27b-baseline-step.txt",
+        "needle": "241.70 ms/step, 1959"
+      }
+    },
+    {
+      "id": "27b-persist",
+      "display": "330.63 ms/step",
+      "quoted_in": [
+        "docs/benchmarks/2026-11-29-i7-8086k-arc-a770-step-persist-gemv/README.md"
+      ],
+      "check": {
+        "kind": "text",
+        "file": "docs/benchmarks/2026-11-29-i7-8086k-arc-a770-step-persist-gemv/27b-persist-step.txt",
+        "needle": "330.63 ms/step, 1530"
+      }
+    },
+    {
+      "id": "2b-baseline",
+      "display": "65.82 ms/step",
+      "quoted_in": [
+        "docs/benchmarks/2026-11-29-i7-8086k-arc-a770-step-persist-gemv/README.md"
+      ],
+      "check": {
+        "kind": "text",
+        "file": "docs/benchmarks/2026-11-29-i7-8086k-arc-a770-step-persist-gemv/2b-baseline-step.txt",
+        "needle": "65.82 ms/step, 739"
+      }
+    },
+    {
+      "id": "2b-persist",
+      "display": "75.96 ms/step",
+      "quoted_in": [
+        "docs/benchmarks/2026-11-29-i7-8086k-arc-a770-step-persist-gemv/README.md"
+      ],
+      "check": {
+        "kind": "text",
+        "file": "docs/benchmarks/2026-11-29-i7-8086k-arc-a770-step-persist-gemv/2b-persist-step.txt",
+        "needle": "75.96 ms/step, 577"
+      }
+    },
+    {
+      "id": "27b-exact",
+      "display": "token-exact 3/3",
+      "quoted_in": [
+        "docs/benchmarks/2026-11-29-i7-8086k-arc-a770-step-persist-gemv/README.md"
+      ],
+      "check": {
+        "kind": "text",
+        "file": "docs/benchmarks/2026-11-29-i7-8086k-arc-a770-step-persist-gemv/27b-persist-step.txt",
+        "needle": "verdict: token-exact"
+      }
+    },
+    {
+      "id": "2b-exact",
+      "display": "token-exact 3/3",
+      "quoted_in": [
+        "docs/benchmarks/2026-11-29-i7-8086k-arc-a770-step-persist-gemv/README.md"
+      ],
+      "check": {
+        "kind": "text",
+        "file": "docs/benchmarks/2026-11-29-i7-8086k-arc-a770-step-persist-gemv/2b-persist-step.txt",
+        "needle": "verdict: token-exact"
+      }
+    }
+  ]
+}

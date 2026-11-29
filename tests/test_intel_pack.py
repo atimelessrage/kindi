@@ -83,7 +83,8 @@ def test_work_lists_index_every_row_of_every_tensor(tmp_path):
     assert lists["rows"] == 8 + 16 + 9
     assert list(lists["coffs"])[0] == 0 and list(lists["soffs"])[0] == 0
     assert list(lists["coffs"])[1] == tensors[0]["codes_bytes"]
-    assert list(lists["soffs"])[1] == tensors[0]["rows"] * tensors[0]["phases"] * 4
+    # Element offsets: the kernel indexes its float* scales with soff + ph*rows + r0.
+    assert list(lists["soffs"])[1] == tensors[0]["rows"] * tensors[0]["phases"]
 
 
 def test_chunks_stay_under_one_allocation(tmp_path):

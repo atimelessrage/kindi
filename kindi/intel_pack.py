@@ -129,9 +129,10 @@ __kernel void pack_gemv4(__global const uchar *codes,
    simply summed into the row's accumulator in order, which is the same order `pack_gemv4` uses
    at parts=1, so the values are bit-identical to the per-shape path.
 
-   `pref[mi]` is where matrix mi's work items start, `ce = ceil(rows/8)` items each; `coffs` and
-   `soffs` are the matrix's byte offsets into the two shared pack buffers; `ppref[mi]` is where its
-   rows start in `partial`.  Both pack buffers are 8-byte aligned in a Kindi pack, so the vload8
+   `pref[mi]` is where matrix mi's work items start, `ce = ceil(rows/8)` items each; `coffs` is the
+   matrix's byte offset into the shared codes buffer and `soffs` its **element** offset into the
+   shared float scales array (the kernel indexes scales[soff + ph*rows + r0]); `ppref[mi]` is where
+   its rows start in `partial`.  Both pack buffers are 8-byte aligned in a Kindi pack, so the vload8
    on the row axis is safe. */
 __kernel void pack_gemv_persist(__global const uchar *codes,
                                 __global const float *scales,
@@ -332,13 +333,17 @@ def work_lists(chunk):
     """The persistent kernel's argument arrays for a chunk of tensors, offsets rebased to the chunk.
 
     `pref[mi]` is where matrix mi's work items start (ceil(rows/8) per matrix), `ppref[mi]` where its
-    rows start in the partial buffer, and coffs/soffs are its byte offsets in the two chunk buffers.
+    rows start in the partial buffer, `coffs` is its byte offset in the codes buffer and `soffs` its
+    element offset in the float scales array.
     """
     rows = np.array([t["rows"] for t in chunk], dtype=np.uint32)
     cols = np.array([t["cols"] for t in chunk], dtype=np.uint32)
     each = (rows.astype(np.uint64) + (ROWS_PER_ITEM - 1)) // ROWS_PER_ITEM
     codes = np.array([t["codes_bytes"] for t in chunk], dtype=np.uint64)
-    scales = np.array([t["rows"] * t["phases"] * 4 for t in chunk], dtype=np.uint64)
+    # Element offsets, not bytes: `pack_gemv_persist` declares `scales` as float* and indexes it
+    # with `soff + ph*rows + r0` directly. The *4 here made every matrix after the first read
+    # its scales four times too far into the buffer; one-tensor validation hid it.
+    scales = np.array([t["rows"] * t["phases"] for t in chunk], dtype=np.uint64)
     return {
         "mrows": rows, "mcols": cols,
         "pref": _prefix(each, np.uint32),

@@ -45,6 +45,13 @@ folded input from that layer's norm, so a whole-step work list cannot exist. It 
 a layer's same-input group (qkv+gate, q/k/v, FFN gate+up), which removes about 4 launches per
 layer - 0.06 ms at the measured submit cost.
 
+**Measured since, and rejected:** grouping those matrices into one `pack_gemv_persist` launch per
+phase is token-exact but takes the 27B from 241.70 to 330.63 ms/step (+36.8%) and the 2B from
+65.82 to 75.96 (+15.4%): the persistent kernel is `parts=1`, so a group gets `rows/8` work-items
+that each walk all 40 phases, against the phase split's `(rows/4) x 40` grid. The launch saving is
+~6 ms; the device cost is ~95 ms. Details:
+[priced and reverted](../2026-11-29-i7-8086k-arc-a770-step-persist-gemv/README.md).
+
 ## Device attention, re-tested
 
 The device attention path was rejected as a wash in the 2026-11-27 page, before the
