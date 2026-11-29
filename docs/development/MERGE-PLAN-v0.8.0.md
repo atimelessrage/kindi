@@ -335,7 +335,9 @@ D1 resolved as "both", and the two homes now share what the merge would otherwis
 
 Evidence: `tests/test_bonsai25_mtp.py` (6 tests: the guard's three verdicts, the config default's env
 and the registry exemption, the single reference, the extractor's refusal) plus
-`test_mtp_head`/`test_intel_mtp` (26 passed, 1 skipped - the live Arc test without `KINDI_INTEL_LIVE`).
+`test_mtp_head`/`test_intel_mtp` (26 passed, 1 skipped - the live Arc test without `KINDI_INTEL_LIVE`);
+the full CPU gate on this tree is **1985 passed, 53 skipped, 0 failed in 351.04 s** (`79605dd`),
+`check_claims` OK 67 gates / 726 numbers, `config_reference --check` clean.
 
 ### Open
 
