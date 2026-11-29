@@ -6,12 +6,21 @@ and deleted afterwards is still found. The patterns live here so the two cannot 
 both report only the file, line and detector name - never the matched text.
 
 Categories, on purpose:
-  * credentials: key material and provider token shapes;
+  * credentials: key material and provider token shapes (AWS, GitHub, OpenAI, Anthropic, Slack,
+    Google, Hugging Face, Stripe, npm, GitLab, SendGrid, JWT), a credential embedded in a URL, a
+    bearer header, and an incoming webhook URL;
   * machine data: a Windows home path, a Unix home path, a backslash drive path, a forward-slash
     drive root, a cloud storage folder (a synced Dropbox or OneDrive account: the account name
-    and the folder tree are personal even when no file inside is sensitive);
+    and the folder tree are personal even when no file inside is sensitive), and a private
+    network address (a host on someone's LAN);
   * identifiers: an email address, unless it is a documented placeholder or a no-reply
     address of a hosting forge.
+
+`tests/test_no_secrets.py` pins each family against a synthetic shape, so a rule that has never
+matched cannot pass for coverage. The ten families added on 2026-11-29 (Hugging Face, Stripe,
+npm, GitLab, SendGrid, the two webhook URLs, a credential URL, a bearer header and a private
+address) matched nothing in the repository's history when they were added, so the reviewed
+history baseline needed no new rows.
 """
 import re
 
@@ -36,7 +45,22 @@ PATTERNS = [
     ("Anthropic key", re.compile(r"\bsk-ant-[A-Za-z0-9_-]{20,}\b")),
     ("Slack token", re.compile(r"\bxox[baprs]-[A-Za-z0-9-]{10,}\b")),
     ("Google API key", re.compile(r"\bAIza[0-9A-Za-z_-]{35}\b")),
+    ("Hugging Face token", re.compile(r"\bhf_[A-Za-z0-9]{30,}\b")),
+    ("Stripe key", re.compile(r"\b(?:sk|rk)_(?:live|test)_[A-Za-z0-9]{16,}\b")),
+    ("npm token", re.compile(r"\bnpm_[A-Za-z0-9]{36}\b")),
+    ("GitLab token", re.compile(r"\bglpat-[A-Za-z0-9_-]{20,}\b")),
+    ("SendGrid key", re.compile(r"\bSG\.[A-Za-z0-9_-]{16,}\.[A-Za-z0-9_-]{16,}\b")),
     ("JWT", re.compile(r"\beyJ[A-Za-z0-9_-]{10,}\.[A-Za-z0-9_-]{10,}\.[A-Za-z0-9_-]{10,}\b")),
+    # An incoming webhook URL is a bearer credential in the path: anyone holding it can post.
+    ("Discord webhook", re.compile(r"discord(?:app)?\.com/api/webhooks/\d+/[A-Za-z0-9_-]+")),
+    ("Slack webhook", re.compile(r"hooks\.slack\.com/services/[A-Za-z0-9/]+")),
+    # A password embedded in a URL (scheme, user, secret, host) and an Authorization header are both
+    # credentials that a provider-prefix rule cannot see.
+    ("credential URL", re.compile(r"\b[a-z][a-z0-9+.-]*://[^\s:/@]{1,}:\S{2,}@")),
+    ("bearer token", re.compile(r"(?i)\bbearer\s+[A-Za-z0-9._~+/-]{20,}=*")),
+    # A private address names a host on a LAN, which is where a personal network's devices live.
+    ("private network address",
+     re.compile(r"\b(?:10\.\d{1,3}|192\.168|172\.(?:1[6-9]|2\d|3[01]))\.\d{1,3}\.\d{1,3}\b")),
     # /home/kindi is the fixed non-root container user the Dockerfiles create, not a person's home directory
     ("local home path", re.compile(r"(?i)(?:[A-Z]:[\\/]Users[\\/][^\\/\s\"'<>]+|/home/(?![\[(]|kindi\b)[^/\s\"'<>]+)")),
     # A backslash-form drive path is machine-local data (a pack dir, a model cache): the docs write

@@ -162,6 +162,36 @@ def test_the_cloud_storage_rule_is_not_vacuous():
     assert not cloud.search("Dropbox and OneDrive are synced by the OS")
 
 
+def test_provider_webhook_url_and_lan_shapes_are_recognised():
+    """Families a provider-prefix scan cannot see, pinned so the rule is not vacuous.
+
+    The 2026-11-29 audit's independent scanner covered ten shapes this guard lacked: provider
+    tokens newer than the pattern set (Hugging Face, Stripe, npm, GitLab, SendGrid), an incoming
+    webhook URL (a bearer credential in its path), a password inside a URL, an Authorization
+    header, and a private network address (a LAN host is where a person's devices are). Each
+    shape is assembled from pieces so this file stays clean; each near-miss must stay quiet.
+    """
+    cases = [
+        ("Hugging Face token", "token=hf_" + "a" * 34),
+        ("Stripe key", "key sk_" + "live_" + "b" * 24),
+        ("npm token", "//registry.npmjs.org/:_auth=" + "npm_" + "c" * 36),
+        ("GitLab token", "glpat-" + "d" * 20),
+        ("SendGrid key", "SG." + "e" * 22 + "." + "f" * 22),
+        ("Discord webhook", "discord.com/api" + "/webhooks/" + "1" * 18 + "/" + "g" * 32),
+        ("Slack webhook", "hooks.slack.com" + "/services/T0/B0/" + "h" * 24),
+        ("credential URL", "redis://kindi:" + "i" * 12 + "@host:6379/0"),
+        ("bearer token", "Authorization: Bearer " + "j" * 30),
+        ("private network address", "peer at 192.168." + "1.20"),
+    ]
+    for name, line in cases:
+        assert name in hits_in_line(line), (name, hits_in_line(line))
+    # near-misses: a public address, a bare word, an ordinary link, a short prefix
+    assert hits_in_line("public resolver 8.8.8.8 and host 172.32.0.1") == ()
+    assert hits_in_line("Bearer authentication is documented") == ()
+    assert hits_in_line("https://github.com/ahtx/kindi") == ()
+    assert hits_in_line("the token prefix hf_ alone is not a token") == ()
+
+
 def test_untracked_files_are_scanned(tmp_path, monkeypatch):
     """A credential pasted into a brand-new file used to be invisible until `git add`: the guard
     said ALL PASS while the secret sat in the working tree. `findings()` must list it with no
