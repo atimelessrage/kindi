@@ -1,0 +1,24 @@
+0.00.340.950 I cmn  common_param: device_info:
+0.03.086.276 I cmn  common_param:   - SYCL0   : Intel(R) Arc(TM) A770 Graphics (16258 MiB, 15779 MiB free)
+0.03.153.886 I llama_prepare_model_devices: using device SYCL0 (Intel(R) Arc(TM) A770 Graphics) (unknown id) - 15779 MiB free
+0.03.328.686 I load_tensors: offloading output layer to GPU
+0.03.328.687 I load_tensors: offloading 71 repeating layers to GPU
+0.03.328.687 I load_tensors: offloaded 73/73 layers to GPU
+0.03.328.689 I load_tensors:        SYCL0 model buffer size =     0.00 MiB
+0.03.328.690 I load_tensors:    SYCL_Host model buffer size =     0.00 MiB
+0.03.382.223 I common_memory_breakdown_print: |   - SYCL0 (Intel(R) Arc(TM) A770 Graphics) | 16258 = 15779 + (3101 =  2855 +     192 +      54) +       -2622 |
+0.03.491.089 I llama_prepare_model_devices: using device SYCL0 (Intel(R) Arc(TM) A770 Graphics) (unknown id) - 15779 MiB free
+0.03.974.682 I load_tensors: offloading output layer to GPU
+0.03.974.686 I load_tensors: offloading 71 repeating layers to GPU
+0.03.974.686 I load_tensors: offloaded 73/73 layers to GPU
+0.03.974.691 I load_tensors:   CPU_Mapped model buffer size =   640.00 MiB
+0.03.974.692 I load_tensors:        SYCL0 model buffer size =  2855.59 MiB
+[Start thinking]
+0.17.659.844 I slot print_timing: id  0 | task 0 | prompt eval time =    2375.45 ms /    21 tokens (  113.12 ms per token,     8.84 tokens per second)
+0.17.659.846 I slot print_timing: id  0 | task 0 |        eval time =    2803.89 ms /    32 tokens (   90.45 ms per token,    11.06 tokens per second)
+0.17.659.847 I slot print_timing: id  0 | task 0 |       total time =    5179.34 ms /    53 tokens
+0.17.659.848 I slot print_timing: id  0 | task 0 |    graphs reused =         30
+0.17.659.848 I slot print_timing: id  0 | task 0 |   graph reallocs =          0    /     0        (same size) / (changed size)
+0.17.660.006 D Parsed message: {"role":"assistant","content":"","reasoning_content":"The user is asking a simple factual question: \"The capital of France is\". I need to provide the correct answer.\n\nThe capital of France is Paris.\n\nI"}
+0.17.661.577 I common_memory_breakdown_print: |   - SYCL0 (Intel(R) Arc(TM) A770 Graphics) | 16258 = 12421 + (3101 =  2855 +     192 +      54) +         734 |
+[ Prompt: 8.8 t/s | Generation: 11.1 t/s ]

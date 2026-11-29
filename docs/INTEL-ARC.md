@@ -27,7 +27,11 @@ at max |Δlogit| 2.63e-04 ([run](benchmarks/2026-11-26-i7-8086k-arc-a770-step/RE
 they and the host model now accumulate in float32 - same page.)
 There is still no SYCL backend, Kindi engine path or model run. The plan's first support
 target remains Linux; the Windows run qualifies the hardware, the memory path and the device kernel
-path, not Kindi support (tracked as [REQ-0020](development/requirements/REQ-0020.md)).
+path, not Kindi support (tracked as [REQ-0020](development/requirements/REQ-0020.md)). The pinned
+llama.cpp PR 30306 does now build and run on the card through oneAPI/Level Zero: Dory Q5_K_M with
+73/73 layers on the A770 measures 8.84 t/s prompt and 11.06 t/s generation at 512 context
+([run](benchmarks/2026-11-29-i7-8086k-arc-a770-sycl-llamacpp/README.md)) - an external baseline, not
+a Kindi backend.
 
 The kernel inventory - every op one 27B decode step needs, what the Arc code has of it, and the
 cheapest-first build order - is kept separately in [INTEL-ARC-KERNELS.md](INTEL-ARC-KERNELS.md).

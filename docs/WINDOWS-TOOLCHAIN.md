@@ -60,10 +60,16 @@ oneAPI (for `kindi intel-sycl`):
 call "%ONEAPI_ROOT%\setvars.bat"
 ```
 
-Known issue from the 2026-11-24 SYCL run: `setvars.bat` left `LIB` empty here, so a native C++
-configure with icpx needs a hand-set `PATH`/`LIB` and
-`-DCMAKE_CXX_COMPILER_FRONTEND_VARIANT=GNU`. The Level Zero path itself works (0 mismatches at
-1,048,576 elements; `docs/benchmarks/2026-11-24-i7-8086k-arc-a770-sycl/`).
+Known issues, all measured on 2026-11-29 while building llama.cpp against the A770: `setvars.bat`
+leaves `LIB` empty here, and redirecting `vcvars64.bat`'s output loses the environment entirely, so
+call it unredirected and set `PATH`/`LIB`/`INCLUDE` by hand. Build with `icx` for **both** C and C++:
+CMake's `Platform/Windows-IntelLLVM.cmake` always includes the MSVC platform module, so
+`-DCMAKE_CXX_COMPILER_FRONTEND_VARIANT=GNU` is not honored for IntelLLVM and `icpx` is handed
+`/nologo /EHsc /MDd`. At run time `dnnl.dll`, the oneMKL SYCL DLLs, TBB and `sycl9.dll` must be on
+`PATH` or the binary exits `0xC0000135` before printing. Working recipe and rates:
+[the SYCL baseline](benchmarks/2026-11-29-i7-8086k-arc-a770-sycl-llamacpp/README.md). The Level Zero
+path itself works (0 mismatches at 1,048,576 elements;
+`docs/benchmarks/2026-11-24-i7-8086k-arc-a770-sycl/`).
 
 ## When to update or install
 
