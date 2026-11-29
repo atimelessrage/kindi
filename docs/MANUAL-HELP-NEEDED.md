@@ -70,75 +70,29 @@ anything it holds is folded in here, and a stray one is now visible to
 - **What:** a working `llama-server` binary pinned to a known llama.cpp
   version, so reference-token generation (the thing `kindi verify` compares
   against) can be regenerated on demand.
-- **Why:** several pending gates need fresh references: the bartowski Nanbeige
-  quant (§1b), the Gemma 26B G0 reference, the Cascade 2 pinned reference,
-  the Dory D1 goldens, and now the REQ-0019 T4.4 llama.cpp proxy's live gate
-  (the backend landed 2026-11-24 and is CPU-tested with a fake opener; its
-  only unrun check is a real `llama-server` behind it, which would also prove
-  the proxy's `/completion` request shape on a live server). Today `~/llama.cpp`
-  has source and a build tree but no `llama-server` on PATH. A pinned binary (or a
-  short build command + version pin committed to `docs/development/KNOWLEDGE.md`)
-  unblocks all of them; right now each of those gates is stuck on "no reference".
+- **Why:** the REQ-0019 T4.4 llama.cpp proxy's live gate needs fresh references: the backend landed
+  2026-11-24 and is CPU-tested with a fake opener; its only unrun check is a real `llama-server` behind
+  it, which would also prove the proxy's `/completion` request shape on a live server. Today
+  `~/llama.cpp` has source and a build tree but no `llama-server` on PATH (the Dory build at
+  `.pr30306/build-cpu/bin/` ships `llama-cli.exe`/`llama-tokenize.exe`/`llama-eval-callback.exe` and
+  `llama-server-impl.dll`, but no `llama-server.exe`). A pinned binary (or a short build command +
+  version pin committed to `docs/development/KNOWLEDGE.md`) unblocks it; until then that gate stays
+  on "no live server".
 - **When done, tell the agent:** the binary path (or that `llama-server` is
   on PATH), and the version.
-- **Resolved 2026-11-26 for the 2.5 27B (was: also open).** The PrismML fork's win-cpu build generated the greedy reference on this host; `kindi/reference-2.5-27b.json` is tracked, `verify` routes 2.5 packs to it, and `KINDI_DEVICE=cpu kindi verify` is ALL PASS. No pinned `llama-server` was needed for this one (the fork writes the JSON `load_reference` accepts); the main ask above still stands for the Nanbeige/Gemma/Cascade/Dory/proxy gates. `kindi verify
-  --reference FILE` can verify the 2.5 pack with no bundled reference, but nothing in the tree can
-  produce that file (the bundled references are the old 27B's), so every 2.5 claim stays
-  "load, generate, deterministic" rather than token-exact. Once a pinned `llama-server` exists:
-  one greedy run on the same GGUF (the `verify` prompts, temperature 0) plus a small writer for the
-  JSON `load_reference` accepts. Blocked on the same binary as above and on the 2.5 GGUF being on a
-  host with ~32 GiB RAM; neither is here today.
-
-## 3b. Put the installed C compiler on `PATH` for the CPU engine (Windows host)
-
-- **State:** resolved in code on 2026-11-24; the owner action is now optional tidying.
-- **What:** clang+LLVM 18.1.8 (with libomp) is installed under Program Files, but `clang` is not on
-  `PATH`. Either add its `bin` to `PATH`, or set `KINDI_CC` to the `clang.exe` and `KINDI_LLVM` to
-  the install root; the engine now also finds a standard LLVM install on its own.
-- **Why this was open:** `kindi/kcpu.c` is compiled at first use into a content-keyed cache
-  (`~/.cache/kindi/libkcpu-<key>.dll`). The engine only looked for the literal name `clang`, so
-  every live CPU-engine run failed with `kindi: could not run clang` and the CPU path looked
-  unavailable although the compiler was installed. `kindi/cpu.py:_find_cc` now resolves `KINDI_CC`,
-  then `PATH`, then `Program Files/clang+llvm-*` or `LLVM*` (newest first), and `kindi caps` uses the
-  same resolver.
-- **Measured after the fix on this host:** a library builds from the current `kcpu.c` in 6.3 s;
-  `KINDI_DEVICE=cpu kindi verify` is 4/4 token-exact on the 2B (24.6-29.6 tok/s) and on the 27B
-  (3.7 tok/s, 340 s load); `kindi info` reports `AVX=yes, AVX2=yes, FMA3=yes, F16C=yes`.
-- **Ran after the fix:** the live half of REQ-0028 A4 on the 2B pack (`kindi selftest`: `dialects agree`,
-  exit 0, 23.5 s).
-- **Still unrun here:** `kindi selftest` on the 27B pack (its two dialect requests pay the same 7-minute
-  load) and native-hardware CPU rows on other machines.
-
-## 3c. Decide four unbaselined history rows on `pr/07-intel-probe`
-
-- **State:** open; a maintainer decision, not a code change.
-- **What:** `python tools/check_secret_history.py` (its default range is `--all`, so it covers every ref) fails on
-  `tests/test_intel.py: local drive path +8 (baseline 4)`. The eight rows come from three 2026-11-22 commits on
-  `pr/07-intel-probe` (`b8d8b70`, `e7270c8`, `658a885`) that no other ref contains; this branch adds none
-  (`--range 0d3c474..HEAD` is clean).
-- **Why it is open:** either review those rows and re-record them with `--update-baseline` (endorsing them as
-  examples, the way earlier rows were), or rewrite that branch before it is pushed or merged.
-- **When done, tell the agent:** which of the two, and the baseline count afterwards.
-
-## 3b. Put the installed C compiler on `PATH` for the CPU engine (Windows host)
-
-- **State:** resolved in code on 2026-11-24; the owner action is now optional tidying.
-- **What:** clang+LLVM 18.1.8 (with libomp) is installed under Program Files, but `clang` is not on
-  `PATH`. Either add its `bin` to `PATH`, or set `KINDI_CC` to the `clang.exe` and `KINDI_LLVM` to
-  the install root; the engine now also finds a standard LLVM install on its own.
-- **Why this was open:** `kindi/kcpu.c` is compiled at first use into a content-keyed cache
-  (`~/.cache/kindi/libkcpu-<key>.dll`). The engine only looked for the literal name `clang`, so
-  every live CPU-engine run failed with `kindi: could not run clang` and the CPU path looked
-  unavailable although the compiler was installed. `kindi/cpu.py:_find_cc` now resolves `KINDI_CC`,
-  then `PATH`, then `Program Files/clang+llvm-*` or `LLVM*` (newest first), and `kindi caps` uses the
-  same resolver.
-- **Measured after the fix on this host:** a library builds from the current `kcpu.c` in 6.3 s;
-  `KINDI_DEVICE=cpu kindi verify` is 4/4 token-exact on the 2B (24.6-29.6 tok/s) and on the 27B
-  (3.7 tok/s, 340 s load); `kindi info` reports `AVX=yes, AVX2=yes, FMA3=yes, F16C=yes`.
-- **Ran after the fix:** the live half of REQ-0028 A4 on the 2B pack (`kindi selftest`: `dialects agree`,
-  exit 0, 23.5 s).
-- **Still unrun here:** `kindi selftest` on the 27B pack (its two dialect requests pay the same 7-minute
-  load) and native-hardware CPU rows on other machines.
+- **Resolved 2026-11-26 for the 2.5 27B (was: also open).** The PrismML fork's win-cpu build generated the greedy
+  reference on this host; `kindi/reference-2.5-27b.json` is tracked, `verify` routes 2.5 packs to it, and
+  `KINDI_DEVICE=cpu kindi verify` is ALL PASS. No pinned `llama-server` was needed for this one (the fork
+  writes the JSON `load_reference` accepts), so the main ask above now stands **only** for the REQ-0019
+  T4.4 llama.cpp proxy's live gate (its only unrun check is a real `llama-server` behind it, which would
+  also prove the proxy's `/completion` request shape on a live server).
+- **Dory reference (in progress, not owner-blocked):** the pinned PR 30306 CPU build at
+  `C:/Users/ICH/llama.cpp/.pr30306/build-cpu/bin/` (`llama-cli.exe`, `llama-tokenize.exe`,
+  `llama-eval-callback.exe`) now supplies the D1 headless reference capture
+  (`docs/benchmarks/dory-d1-reference/`, commit `7652bea`) and the per-node dump the forward comparison
+  needs (`llama-eval-callback`). `llama-server.exe` itself was **not** built (only `llama-server-impl.dll`
+  is in `build-cpu/bin/`), which is the live proxy gate above. The reference's own detokeniser (needed to
+  compare sampled token ids, not text) is agent work in `tools/dory_reference.py`, not an owner action.
 
 ## 3c. Decide four unbaselined history rows on `pr/07-intel-probe`
 
@@ -182,31 +136,32 @@ quarantine and the CPU-side selection, so only the card run is missing.
 - **Push the tree:** `git push origin` is 403 from this environment (house
   rule is also never-push). Write access to `ahtx/kindi` is **not** needed and
   should not be chased: this is a fork (`myfork` = `atimelessrage/kindi`), so
-  contributions go upstream as pull requests. The fork (`myfork/main`) is
-  behind; the owner must push. This is the single easiest owner action with the
-  biggest unblock value (CI, installer refresh, ever). Read
-  [SECURITY.md](SECURITY.md) first: the remotes still hold pre-redaction
-  objects, so a plain fast-forward can republish what the 2026-11-17 rewrite
-  removed.
+  contributions go upstream as pull requests. **The fork is current:** `myfork/main` is
+  fast-forwarded and pushed on every commit (tip `7b25a95`, 2026-11-29); nothing is
+  waiting on a push. (Upstream `origin` pushes were 403 then and remain owner-only.)
+  Read [SECURITY.md](SECURITY.md) first if that ever changes: the remotes still hold
+  pre-redaction objects, so a plain fast-forward can republish what the 2026-11-17
+  rewrite removed.
 - **Run the offsite backup:** the repository and its evidence are on one
   volume, and pushing has never succeeded. Run
   `python tools/backup_bundle.py --out <second-medium>/kindi-backups`, then
   copy the bundle and its `.sha256` off this machine. See
   [BACKUP.md](BACKUP.md).
-- **Publish the 0.7.2-fork release bundle** (see `docs/RELEASE-CHECKLIST.md`): the tree
-  now names **0.7.2-fork** in the package, both installers and the Docker tags; the local
-  source archive and its hash exist in `dist/`. The source URL and checksum in
-  `install.sh` point at the not-yet-created `v0.7.2-fork` release asset, so publication
-  and the hosted checksum pair are still owner-only steps. Publishing/tagging needs the
-  owner's explicit authorization (the checklist says so).
+- **Publish the 0.8.1-fork release bundle** (see `docs/RELEASE-CHECKLIST.md`, updated
+  2026-11-29): the tree now names **0.8.1-fork** (`install.sh` `KINDI_VERSION="0.8.1-fork"`,
+  `install.ps1` `$KindiWinVersion = '0.8.1-fork'`; v0.8.1 merged 2026-11-29,
+  `VERSION` is `0.8.1-fork`). The local source archive in `dist/` is still the 0.7.0-fork tarball -
+  regenerate it for 0.8.1-fork before upload. The source URL and checksum in `install.sh` point at
+  the not-yet-created `v0.8.1-fork` release asset, so publication and the hosted checksum pair are
+  still owner-only steps. Publishing/tagging needs the owner's explicit authorization (the checklist says so).
 - **Retire the stale `v0.5.0-installer` one-liners** (2026-11-16 audit, F9): the docs
-  and both installers now point at `v0.7.2-fork`; the old tag's asset predates this tree.
+  and both installers now point at `v0.8.1-fork`; the old tag's asset predates this tree.
   Do not publish or link it as the current installer.
 - **Publish the Windows and Linux installer pair together** (2026-11-17 real run, see
-  [WINDOWS.md](WINDOWS.md#verified-installer-run-2026-11-17)): `install.ps1`
-  (`$KindiWinVersion`) and `install.sh` now both say **0.7.2-fork**, so Settings > Apps
-  and the installed tree will agree. The hosted pair is still unverified until the
-  release owner uploads these exact assets.
+  [WINDOWS.md](WINDOWS.md#verified-installer-run-2026-11-17)): `install.ps1` and `install.sh` now
+  both say **0.8.1-fork** (updated 2026-11-29 with the v0.8.1 merge; the 0.7.2-fork text here was
+  stale), so Settings > Apps and the installed tree will agree. The hosted pair is still unverified
+  until the release owner uploads these exact assets.
 - **Report the corrupt ahtx upload (§1) to the repo author** (or file/feedback
   on the HF repo) so a fixed file exists upstream; the agent cannot file
   it for you.
@@ -218,11 +173,10 @@ quarantine and the CPU-side selection, so only the card run is missing.
 
 ## 6. Decide (maintainer calls, no hardware or downloads needed)
 
-- **T4.4/T4.5 positioning (REQ-0019):** llama.cpp proxy (recommended) vs
-  native generic backend (design only). There is no format-coverage claim
-  until one of them lands and passes `kindi verify` or the proxy gate. Only
-  the maintainer can make this call; the agent will not invent the product
-  decision.
+- **D3/D5 product calls** (Python floor D3, queue default D5 — `docs/ROADMAP.md`
+  Agent API bullet): these are product calls recorded in the same place.
+  (T4.4/T4.5 positioning was decided by landing the proxy 2026-11-24; the
+  native generic backend stays design-only. Moved to Done 2026-11-29.)
 - **Whether to add old runtimes** (Python floor D3, queue default D5 —
   `docs/ROADMAP.md` Agent API bullet): these are product calls recorded in
   the same place.
@@ -239,6 +193,12 @@ quarantine and the CPU-side selection, so only the card run is missing.
 
 ## Done
 
+- **MTP head acceptance on the Arc A770** (2026-11-28, `docs/benchmarks/2026-11-28-i7-8086k-arc-a770-mtp-gate/`):
+  q40 45/45 identical at 2.098e-05, k=4 acceptance 13/162 (8.0%); i8 16/45 at 3.020. No owner action
+  was ever needed — the GGUF and sidecar artifacts were already on host, the replay is tracked, and
+  `docs/claims/arc-a770-mtp-gate-20261128.json` re-derives the numbers (`check_claims` 69 gates /
+  757 numbers). Moved to Done 2026-11-29.
+- **C compiler on `PATH`** (moved from 3b, 2026-11-29: resolved in code 2026-11-24 and verified — `clang` builds from the tree, `KINDI_DEVICE=cpu kindi verify` 4/4 token-exact on 2B/27B, `kindi info` reports AVX/AVX2/FMA3/F16C; owner tidying of PATH is optional).
 - **Nanbeige corrupt-file deletion** (2026-11-16): the 13.1 GB corrupt GGUF
   and `<kindi-model-root>/kindi-nb` were removed at the owner's request; the adapter port and
   the gate are recorded so the download (§1) resumes cleanly.
