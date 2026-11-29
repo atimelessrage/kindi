@@ -71,7 +71,7 @@ Notes:
 | `prefix_min` | `512` | the shortest opening that Kindi saves |
 | `park_max` | `3` | other conversations kept in host RAM (each: its checkpoints + its K/V cache) |
 | `checkpoint_budget_mb` | `0` | host RAM for the checkpoints and the parked conversations; `0` = 20 % of the RAM. When the cache is full, Kindi drops copies in this order: the checkpoints that only a parked conversation holds, the oldest checkpoints of the active conversation, then whole parked conversations (the oldest first) |
-| `turn_save` | `1` | save the state at the end of each turn to disk, in the background, so that after a restart a conversation resumes where its last turn ended. `0` = off |
+| `turn_save` | `1` | save the state at the end of each turn to disk, in the background, so that after a restart a conversation resumes where its last turn ended. `0` = off. A save that fails removes its temporary copy, and a restart removes one that a stopped process left |
 | `turn_keep` | `4` | saved turns: the number of conversations kept on disk (the newest turn of each) |
 | `turn_disk_mb` | `4096` | saved turns: the disk space that they can use. The K/V rows are in blocks of 1,024 tokens that the turns of one conversation share, so a new turn writes only its new rows and its recurrent state |
 | `turn_min` | `64` | saved turns: the shortest conversation that Kindi saves (tokens) |
@@ -154,7 +154,7 @@ and the rest).
 | `KINDI_D1` | `0` (`1` on Pascal) | `1` = the one-pass RMS fold (Hadamard block 512 or 1024, with `KINDI_TC=1`) |
 | `KINDI_TC_HP` | `0` | `1` = the `KINDI_TC=1` products take two int8 rows per token (about 14 bits of activation precision instead of 8), at most 4 tokens per pass. The 8-bit products move the logits by up to about 0.15 from the default path, which changes the token at near-ties (#31) |
 | `KINDI_ATT_TC` | `0` | `1` = the attention of the prompt chunks on the tensor cores (sm_80 and later, with `KINDI_TC=1`) |
-| `KINDI_CKPT_VRAM` | `0` | `1` = checkpoints in card memory; the copy to the host waits until the server is idle (one card) |
+| `KINDI_CKPT_VRAM` | `0` | `1` = checkpoints in card memory; the copy to the host waits until the server is idle (one card). A saved turn takes its boundary checkpoint from the slot, finishing that copy when it is queued |
 | `KINDI_CKPT_PINNED` | `1` under WSL2, else `0` | `1` = the host copies of the checkpoints are in pinned memory. Under Windows (WDDM), this makes the first token faster |
 | `KINDI_HOST_RAM_CHECK` | `1` | before the weights of a card load, the plan engine stops when the free host RAM is too small. `0` = no check |
 | `KINDI_BLOCKING_SYNC` | `1` | the host thread sleeps while it waits for the card, and does not use a CPU core. `0` = it waits in a loop (the driver default) |

@@ -15,6 +15,14 @@
   `kindi/api/errors.py` with no importer.
 - `kindi/__init__.py` no longer imports `subprocess` at module scope (a release archive with a filled
   `kindi/COMMIT` skips the git fallback entirely) and closes the file it reads.
+- A saved turn now uses the checkpoint the VRAM slot holds (`KINDI_CKPT_VRAM=1`). The slot's checkpoint
+  is not a tuple, so the boundary state was discarded and the reply's end - which the chat template does
+  not reproduce after a restart - was saved instead. A write that fails (a full disk, a stopped process)
+  removes its temporary directory, a restart removes one a killed write left, and evicting a turn no
+  longer deletes its files while the condition lock the engine thread matches prompts under is held.
+- The `repeat_stop` loop detector no longer ends its period scan at the first period that does not fit:
+  `P * reps` is not monotone (P=59 needs 295, P=60 needs 240), so a 60-token block repeated exactly four
+  times at the documented 240-token minimum went unnoticed.
 
 ## 0.8.0-fork (2026-11-29)
 

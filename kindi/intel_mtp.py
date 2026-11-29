@@ -188,7 +188,6 @@ class Head(mtp_cpu.Head):
             raw = {key: np.array(z["q4_" + key]) for key, _sfx in mtp_cpu.MATS}
             norms = {key: np.array(z["n_" + key], dtype=F32) for key, _sfx in mtp_cpu.NORMS}
             out_w = np.array(z["out_norm_w"], dtype=F32)
-        self.dims = d = dims
         self.w = {key: (np.ascontiguousarray(raw[key]),
                         int(raw[key].shape[0]),
                         int(raw[key].shape[1]) * 32)
@@ -202,6 +201,19 @@ class Head(mtp_cpu.Head):
         self._embed_fn = embed
         self.signs = np.asarray(signs, dtype=F32)
         self.hb = int(hb)
+        self._init_state(dims, k, window)
+        (log or (lambda *a: None))("Arc MTP head ready: blk.%d sidecar %s, %d heads x %d, window %d" % (
+            dims["block"], sidecar, dims["NH"], dims["HD"], self.W))
+
+    def _init_state(self, dims, k, window):
+        """The state both constructors share: the decode mode, the window buffers and the counters.
+
+        `I8Head.from_arrays` builds its instance with `cls.__new__`, so it never runs this class's
+        `__init__`. A field the inherited row math reads therefore belongs here, beside the row math's
+        other inputs - not in a second, hand-maintained list in the subclass (the duplication the
+        2026-11-29 12:41 review named N3). `from_arrays` sets only the resident weight form after this.
+        """
+        self.dims = dims
         self.k, self.W = int(k), int(window)
         self.order = "eh"
         self.hidden = "raw"
@@ -210,13 +222,11 @@ class Head(mtp_cpu.Head):
         self.seed_enabled = False
         self.seed_last = False
         self.last_u = None
-        self.K = np.zeros((self.W, d["NHKV"], d["HD"]), dtype=F32)
-        self.V = np.zeros((self.W, d["NHKV"], d["HD"]), dtype=F32)
+        self.K = np.zeros((self.W, dims["NHKV"], dims["HD"]), dtype=F32)
+        self.V = np.zeros((self.W, dims["NHKV"], dims["HD"]), dtype=F32)
         self.kp = np.full(self.W, -(1 << 30), dtype=np.int64)
         self.stats = {"rows": 0, "drafts": 0}
         self.reset()
-        (log or (lambda *a: None))("Arc MTP head ready: blk.%d sidecar %s, %d heads x %d, window %d" % (
-            d["block"], sidecar, d["NH"], d["HD"], self.W))
 
     def _gemv(self, key, x):
         return self.f32[key] @ np.asarray(x, dtype=F32)
@@ -328,8 +338,8 @@ class I8Head(Head):
     head's token identity.  The measurement behind both constants is in docs/MTP.md.
     """
 
-    # resident int8 state, set by from_arrays (not by Head.__init__): declared here so the
-    # type checkers see the attributes the row math reads.
+    # Resident int8 state, set by from_arrays: the only fields this class adds to the shared state that
+    # `Head._init_state` sets (declared here so the type checkers see them).
     codes: dict
     scales: dict
 
@@ -347,20 +357,13 @@ class I8Head(Head):
                 raise ValueError("kindi: int8 scales for %s do not match its rows" % key)
         self.w = {key: (self.codes[key], self.codes[key].shape[0], self.codes[key].shape[1])
                   for key in self.codes}
-        self.n, self.out_w, self.dims = dict(norms), np.asarray(out_w, dtype=F32), dict(dims)
+        self.n, self.out_w = dict(norms), np.asarray(out_w, dtype=F32)
         self.eng = eng
         self._embed_fn = embed
         self.signs = np.asarray(signs, dtype=F32)
         self.hb = int(hb)
-        self.k, self.W = int(k), int(window)
-        self.order, self.hidden, self.emb_mode = "eh", "raw", "raw"
-        self.rope_off, self.seed_enabled, self.seed_last, self.last_u = 0, False, False, None
+        self._init_state(dict(dims), k, window)
         d = self.dims
-        self.K = np.zeros((self.W, d["NHKV"], d["HD"]), dtype=F32)
-        self.V = np.zeros((self.W, d["NHKV"], d["HD"]), dtype=F32)
-        self.kp = np.full(self.W, -(1 << 30), dtype=np.int64)
-        self.stats = {"rows": 0, "drafts": 0}
-        self.reset()
         (log or (lambda *a: None))("Arc MTP int8 head ready: %d matrices, %d heads x %d, window %d" % (
             len(self.codes), d["NH"], d["HD"], self.W))
         return self

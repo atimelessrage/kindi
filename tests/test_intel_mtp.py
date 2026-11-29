@@ -6,8 +6,11 @@ subclass can still get wrong: the sidecar layout, the dequant, the embedding sou
 output projection plumbing and the draft chaining.  The live gate (needs the Arc, the 27B
 packs and the ``-mtp`` GGUF) runs one real row on both heads and demands token identity.
 """
+import ast
+import inspect
 import json
 import os
+import textwrap
 
 import numpy as np
 import pytest
@@ -473,3 +476,51 @@ def test_mtp_draft_reads_the_sidecar_that_is_on_disk(tmp_path):
     fresh = intel_mtp.Head(sidecar, eng, lambda t: emb, signs, 8, k=1).draft(prefix, residual, 1)
     assert fresh != first, "the two synthetic heads drafted the same token; pick other seeds"
     assert after == fresh, "the draft did not follow the regenerated sidecar"
+
+
+def _base_head_reads():
+    """Every ``self.<name>`` the base ``mtp_cpu.Head`` reads (load context), from its source."""
+    tree = ast.parse(textwrap.dedent(inspect.getsource(mtp_cpu)))
+    out = set()
+    for node in ast.walk(tree):
+        if isinstance(node, ast.ClassDef) and node.name == "Head":
+            for sub in ast.walk(node):
+                if (isinstance(sub, ast.Attribute) and isinstance(sub.ctx, ast.Load)
+                        and isinstance(sub.value, ast.Name) and sub.value.id == "self"):
+                    out.add(sub.attr)
+    return out
+
+
+# the base class's GGUF-only state: a file offset, the raw embedding table and its cache. The
+# sidecar head carries no GGUF and replaces `_embed`, so it has no use for them.
+GGUF_ONLY = {"data0", "_emb", "_emb_cache"}
+
+
+def test_both_constructors_set_the_same_shared_state(tmp_path):
+    """N3: from_arrays must not keep a second hand-written copy of Head.__init__'s fields.
+
+    Only the resident weight form differs between the two heads (`f32` vs `codes`/`scales`); the
+    decode mode, window buffers, counters, dims/k/W and the projection plumbing are shared state
+    that both constructors take from `Head._init_state`. A field added to one and not the other is
+    not a construction error - the inherited row math raises AttributeError for it on the device -
+    so compare what the base class reads against what each constructor actually sets.
+    """
+    _saved, f32h, i8h, _emb, _hin = _i8_pair(tmp_path)
+    # class attributes (row, reset, _gemv, ...) are on the class, not the instance: only instance state
+    # set by a constructor has to appear in `vars()`
+    required = _base_head_reads() - GGUF_ONLY - set(dir(mtp_cpu.Head))
+    assert _base_head_reads() - required - set(dir(mtp_cpu.Head)) == GGUF_ONLY,         "the base grew a read the sidecar head lacks"
+    assert {"dims", "k", "W", "rope_off", "hb", "K", "V", "kp"} <= required, "the scan missed row()"
+    for head in (f32h, i8h):
+        missing = sorted(required - set(vars(head)))
+        assert not missing, (type(head).__name__, missing)
+    assert set(vars(f32h)) - set(vars(i8h)) == {"f32"}
+    assert set(vars(i8h)) - set(vars(f32h)) == {"codes", "scales"}
+    for name in set(vars(f32h)) & set(vars(i8h)):
+        a, b = getattr(f32h, name), getattr(i8h, name)
+        assert type(a) is type(b), name
+        if hasattr(a, "__len__") and not isinstance(a, (dict, str)):
+            assert len(a) == len(b), name
+    assert f32h.dims == i8h.dims and (f32h.k, f32h.W) == (i8h.k, i8h.W)
+    assert f32h.K.shape == i8h.K.shape and f32h.kp.dtype == i8h.kp.dtype
+    assert f32h.stats == i8h.stats == {"rows": 0, "drafts": 0}

@@ -523,3 +523,12 @@ re-checked in the code, and the two behavioural ones were reproduced before and 
 passed; quality ratchet unchanged at 189 Ruff / 53 mypy / 822 Pyright / 245 Pylint;
 `config_reference --check` regenerated (line shifts only, 12 rows) and green; full CPU gate
 **2,115 passed / 53 skipped / 0 failed in 336.28 s** (10 new tests: 7 durability, 3 import layers).
+
+## Round 19: the 12:41 audit's one LOW finding (2026-11-29)
+
+Report `MiniMax-M3.1-Flash_ReviewAudit_202611291241.txt`, checked against `bfe9104`: no CRITICAL,
+HIGH or MEDIUM could be proven, and its single LOW is the item this triage has deferred four times.
+
+| finding | verdict | disposition |
+|---|---|---|
+| N3: `I8Head.from_arrays` re-sets `Head.__init__`'s fields by hand (`cls.__new__`, ~15 attributes, kept in sync by comment) | confirmed duplication, no live bug: the two instances differ today by exactly `{f32}` vs `{codes, scales}`, every shared attribute present in both | closed: `Head._init_state(dims, k, window)` sets the shared state and both constructors call it; `from_arrays` keeps only the resident int8 form. The reason the earlier rounds gave for deferring ("no test here could tell the two versions apart") no longer holds - `test_both_constructors_set_the_same_shared_state` compares the instances' state and fails if a shared field stops being set, and the existing f32-vs-int8 row tests still pin the arithmetic on the same stub |

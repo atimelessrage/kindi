@@ -3,7 +3,9 @@
 
 The 2026-11-29 audit found `Turns` had a single job slot (a second capture dropped the first turn
 and its entry) and that `Turns.wait()` - documented as "tests, shutdown" - had no caller at all, so
-uvicorn's SIGINT path killed the daemon writer mid-write.
+uvicorn's SIGINT path killed the daemon writer mid-write. The 12:44 review added the VRAM-slot state
+(`_State` was discarded, so the boundary turn was saved at the reply's end), the temp directory a
+failed write left behind, and the eviction delete under the condition lock.
 """
 import collections
 import os
@@ -85,6 +87,116 @@ def test_close_does_not_raise_when_the_queue_did_not_drain():
     obj = SimpleNamespace(eng=None, runner=SimpleNamespace(turns=turns), log=logged.append)
     server.Kindi.close(obj)
     assert logged and "did not drain" in logged[0]
+
+def test_turn_end_keeps_a_vram_slot_state_at_the_boundary():
+    """KINDI_CKPT_VRAM=1 stores a `_State` in `ckpt`, not a tuple.
+
+    The 2026-11-29 review found the guard accepted only `tuple`, so the boundary checkpoint - the one state the
+    next prompt always starts with - was dropped and the reply's end saved instead (which the chat template does
+    not reproduce). The state must be passed through unchanged.
+    """
+    import numpy as np
+
+    from kindi.cache import Runner, _State
+
+    host = [np.zeros(2, np.float32), np.zeros(2, np.float32)]
+    st = _State(SimpleNamespace(nM=1, complete=lambda s: None), host, b"")
+    seen = {}
+
+    def capture(toks, state=None):
+        seen.update(toks=list(toks), state=state)
+        return True
+
+    r = SimpleNamespace(turns=SimpleNamespace(on=True, capture=capture), ckpt={4: st}, _boundary=4,
+                        tokens=[1, 2, 3, 4, 5, 6], turn_min=1, _turn_saved=None, log=lambda *a, **k: None)
+    Runner.turn_end(r)
+    assert seen["toks"] == [1, 2, 3, 4]
+    assert seen["state"] is st
+
+
+def test_capture_copies_a_vram_slot_state(tmp_path):
+    """`capture` unpacks by iteration: `_State` is not subscriptable (its iteration finishes the slot copy)."""
+    import numpy as np
+
+    from kindi.cache import Turns, _State
+
+    eng = SimpleNamespace(ctx=64,
+                          Kc=[np.zeros((64, 2), np.float32)], Vc=[np.zeros((64, 2), np.float32)],
+                          M=[np.zeros(2, np.float32)], conv=[np.zeros(2, np.float32)])
+    host = [np.ones(2, np.float32), np.full(2, 2.0, np.float32)]
+    st = _State(SimpleNamespace(nM=1, complete=lambda s: None), host, b"")
+    turns = Turns(eng, str(tmp_path / "turns"), keep=4, disk_mb=8, log=lambda *a, **k: None)
+    assert turns.capture([1, 2, 3], st) is True
+    ms, cs = turns.jobs[-1]["state"]
+    assert [float(m[0]) for m in ms] == [1.0]
+    assert [float(c[0]) for c in cs] == [2.0]
+    assert turns.wait(5.0) is True
+
+
+def test_a_failed_write_removes_its_temporary_directory(tmp_path, monkeypatch):
+    """A full disk must not leave `turns/<key>.tmp/` behind: nothing counted or deleted it, so every failed save
+    added a full state past the `turn_disk_mb` the cap promises."""
+    import numpy as np
+
+    from kindi.cache import Turns
+
+    eng = SimpleNamespace(ctx=64,
+                          Kc=[np.zeros((64, 2), np.float32)], Vc=[np.zeros((64, 2), np.float32)],
+                          M=[np.zeros(2, np.float32)], conv=[np.zeros(2, np.float32)])
+    turns = Turns(eng, str(tmp_path / "turns"), keep=4, disk_mb=8, log=lambda *a, **k: None)
+
+    def full(*a, **k):
+        raise OSError(28, "No space left on device")
+
+    monkeypatch.setattr(np, "savez", full)
+    assert turns.capture([1, 2, 3]) is True
+    assert turns.wait(5.0) is True
+    left = [p.name for p in (tmp_path / "turns" / "turns").iterdir()]
+    assert not [name for name in left if name.endswith(".tmp")], left
+
+
+def test_a_restart_removes_a_temp_directory_left_by_a_killed_write(tmp_path):
+    import numpy as np
+
+    from kindi.cache import Turns
+
+    dead = tmp_path / "turns" / "turns" / "killed.tmp"
+    dead.mkdir(parents=True)
+    (dead / "state.npz").write_bytes(b"half a state")
+    eng = SimpleNamespace(ctx=64,
+                          Kc=[np.zeros((64, 2), np.float32)], Vc=[np.zeros((64, 2), np.float32)],
+                          M=[np.zeros(2, np.float32)], conv=[np.zeros(2, np.float32)])
+    turns = Turns(eng, str(tmp_path / "turns"), keep=4, disk_mb=8, log=lambda *a, **k: None)
+    assert not dead.exists()
+    assert turns.entries == {}
+
+
+def test_gc_deletes_evicted_turns_after_releasing_the_condition(tmp_path, monkeypatch):
+    """The engine thread takes `cv` to match a prompt; evicting state under it made the next request wait on the
+    filesystem. The delete must run once the lock is free."""
+    import kindi.cache as cache
+
+    turns = bare_turns()
+    turns.root, turns.keep, turns.limit, turns.blocks = str(tmp_path), 1, 1 << 30, {}
+    for name in ("a", "b"):
+        (tmp_path / "turns" / name).mkdir(parents=True)
+    turns.entries = {"a": {"p": 1, "used": 1.0, "blocks": [], "tokens": [1], "bytes": 1},
+                     "b": {"p": 2, "used": 2.0, "blocks": [], "tokens": [2, 3], "bytes": 1}}
+    free = []
+    real = cache.shutil.rmtree
+
+    def spy(path, *a, **k):
+        got = turns.cv.acquire(blocking=False)
+        free.append(got)
+        if got:
+            turns.cv.release()
+        return real(path, *a, **k)
+
+    monkeypatch.setattr(cache.shutil, "rmtree", spy)
+    turns._gc()
+    assert "a" not in turns.entries and "b" in turns.entries
+    assert free and all(free), free
+
 
 def test_two_real_captures_land_on_disk(tmp_path):
     """The end-to-end shape of the bug: capture twice in a row, both turns are resumable."""

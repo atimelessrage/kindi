@@ -28,7 +28,10 @@ def looping(gen, min_span=240):
     for P in range(4, 257):
         reps = max(4, -(-min_span // P))
         if P * reps > n:
-            break
+            # not a break: P * reps is not monotone (P=59 needs 295, P=60 needs 240), so a period whose own
+            # min_span fits can sit after one that did not. A 60-token block repeated 4 times was missed here
+            # at exactly 240 tokens because P=7 ended the scan first.
+            continue
         tail = gen[n - P:]
         if all(gen[n - (k + 1) * P:n - k * P] == tail for k in range(1, reps)):
             return True

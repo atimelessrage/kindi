@@ -159,6 +159,25 @@ def _host_state(Ms, Cs):
     return h[:len(Ms)], h[len(Ms):]
 
 
+def _iter_state(st):
+    """(Ms, Cs) of a checkpoint `Runner.ckpt` holds: a plain tuple, or the VRAM slot's `_State`.
+
+    `_State` is not subscriptable on purpose (it holds one pinned buffer, not a list of arrays): iterating it
+    finishes the slot's host copy first, so the arrays returned here are complete. A checkpoint the slot dropped
+    raises KeyError, which the caller treats like any other unusable state.
+    """
+    return (st[0], st[1]) if isinstance(st, tuple) else tuple(st)
+
+
+def _turn_state(st):
+    """True when `st` is a state `Turns.capture` can take: a (Ms, Cs) tuple, or a `_State` that completes itself.
+
+    The VRAM slot stores `_State` in `Runner.ckpt`, so a check for `tuple` alone silently discarded the one
+    checkpoint a saved turn needs - the boundary checkpoint - and saved the reply's end instead.
+    """
+    return st is not None and hasattr(st, "__iter__")
+
+
 def _to_dev(dst, pos, src):
     """dst[:pos] = src[:pos] (a parked K/V block back into the engine), in place. A plain CuPy assignment from a
     host array first makes a temporary device copy, and on a full card there is no room for it (GTX 1080, 27B at
@@ -507,6 +526,9 @@ class Turns(object):
                     self.blocks[name[:-4]] = os.path.getsize(os.path.join(root, "blocks", name))
             for key in os.listdir(os.path.join(root, "turns")):
                 d = os.path.join(root, "turns", key)
+                if key.endswith(".tmp"):        # a write that died (full disk, killed process): not a turn
+                    shutil.rmtree(d, ignore_errors=True)
+                    continue
                 try:
                     meta = load_json(os.path.join(d, "meta.json"))
                     if self.fp is not None and meta.get("engine") != self.fp[0]:
@@ -581,7 +603,8 @@ class Turns(object):
         if state is None:
             state = _host_state(eng.M, eng.conv)
         else:
-            state = ([np.array(m) for m in state[0]], [np.array(c) for c in state[1]])
+            ms, cs = _iter_state(state)
+            state = ([np.array(m) for m in ms], [np.array(c) for c in cs])
         job = {"tokens": T, "blocks": keys, "new_blocks": new_blocks, "tail": tail, "state": state}
         self._enqueue(job)
         return True                        # False above: skipped for lack of host RAM
@@ -689,24 +712,30 @@ class Turns(object):
         tmpd = d + ".tmp"
         shutil.rmtree(tmpd, ignore_errors=True)
         os.makedirs(tmpd)
-        Ms, Cs = job["state"]
-        arrs = {"M%d" % i: m for i, m in enumerate(Ms)}
-        arrs.update({"C%d" % i: c for i, c in enumerate(Cs)})
-        np.savez(os.path.join(tmpd, "state.npz"), **arrs)
-        if job["tail"] is not None:
-            Ks, Vs = job["tail"]
-            arrs = {"K%d" % i: a for i, a in enumerate(Ks)}
-            arrs.update({"V%d" % i: a for i, a in enumerate(Vs)})
-            np.savez(os.path.join(tmpd, "tail.npz"), **arrs)
-        np.save(os.path.join(tmpd, "tokens.npy"), T)
-        now = time.time()
-        meta = {"p": p, "used": now, "created": now, "blocks": job["blocks"]}
-        if self.fp is not None:
-            meta["engine"] = self.fp[0]
-        with open(os.path.join(tmpd, "meta.json"), "w", encoding="utf-8") as f:
-            json.dump(meta, f)
-        shutil.rmtree(d, ignore_errors=True)
-        os.replace(tmpd, d)
+        try:
+            Ms, Cs = job["state"]
+            arrs = {"M%d" % i: m for i, m in enumerate(Ms)}
+            arrs.update({"C%d" % i: c for i, c in enumerate(Cs)})
+            np.savez(os.path.join(tmpd, "state.npz"), **arrs)
+            if job["tail"] is not None:
+                Ks, Vs = job["tail"]
+                arrs = {"K%d" % i: a for i, a in enumerate(Ks)}
+                arrs.update({"V%d" % i: a for i, a in enumerate(Vs)})
+                np.savez(os.path.join(tmpd, "tail.npz"), **arrs)
+            np.save(os.path.join(tmpd, "tokens.npy"), T)
+            now = time.time()
+            meta = {"p": p, "used": now, "created": now, "blocks": job["blocks"]}
+            if self.fp is not None:
+                meta["engine"] = self.fp[0]
+            with open(os.path.join(tmpd, "meta.json"), "w", encoding="utf-8") as f:
+                json.dump(meta, f)
+            shutil.rmtree(d, ignore_errors=True)
+            os.replace(tmpd, d)
+        except BaseException:
+            # A full disk (or a stopped process) must not leave its state copy behind: nothing counted or
+            # removed these, so every failed save added a full state, past the disk space the cap promises.
+            shutil.rmtree(tmpd, ignore_errors=True)
+            raise
         with self.cv:
             # the older turns of this conversation: their tokens are a start of this turn's
             older = [k for k, e in self.entries.items() if k != key and e["p"] <= p
@@ -725,13 +754,18 @@ class Turns(object):
         return sum(e["bytes"] for e in self.entries.values()) + sum(self.blocks.get(b, 0) for b in used)
 
     def _gc(self):
-        """keep at most `keep` turns and `limit` bytes (least recently used first), then delete unused blocks"""
-        dropped = 0
+        """keep at most `keep` turns and `limit` bytes (least recently used first), then delete unused blocks
+
+        The entries leave `self.entries` under the condition lock, the files leave the disk after it: the engine
+        thread holds that same lock to look a turn up (`best`, `capture`), and deleting a few hundred MB of state
+        under it made the next request wait on the filesystem.
+        """
+        dropped, dead = 0, []
         with self.cv:
             while self.entries and (len(self.entries) > self.keep or self._held() > self.limit):
                 old = min(self.entries, key=lambda k: self.entries[k]["used"])
                 self.entries.pop(old)
-                shutil.rmtree(os.path.join(self.root, "turns", old), ignore_errors=True)
+                dead.append(old)
                 dropped += 1
             used = set(b for e in self.entries.values() for b in e["blocks"])
             for pending in self.jobs:
@@ -739,6 +773,8 @@ class Turns(object):
             gone = [b for b in self.blocks if b not in used]
             for b in gone:
                 self.blocks.pop(b, None)
+        for old in dead:
+            shutil.rmtree(os.path.join(self.root, "turns", old), ignore_errors=True)
         for b in gone:
             try:
                 os.remove(os.path.join(self.root, "blocks", b + ".npz"))
@@ -1346,7 +1382,7 @@ class Runner(object):
             return
         b = getattr(self, "_boundary", None)
         st = self.ckpt.get(b) if b else None
-        if b is None or not (isinstance(st, tuple) and len(st) == 2 and b <= len(self.tokens)):
+        if b is None or b > len(self.tokens) or not _turn_state(st):
             b, st = len(self.tokens), None             # no host checkpoint at the boundary: the engine's own state
         toks = self.tokens[:b]
         if b < self.turn_min or toks == self._turn_saved:
