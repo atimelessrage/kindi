@@ -7,6 +7,7 @@ JIT (any driver new enough for the card) compiles that PTX. The cubin lands in t
 (CUDA_CACHE_PATH), so later starts do not recompile."""
 import os
 import re
+from typing import TYPE_CHECKING
 
 import cupy as cp
 from cupy.cuda import compiler, function
@@ -17,6 +18,12 @@ B2 = True                         # tc.cu's b2 layout
 TC_SOURCE = "tc.cu"
 TCA_SOURCE = "tca.cu"
 TC_PREFIX = TCA_PREFIX = ""
+if TYPE_CHECKING:
+    # A Turing backend module (kindi/tc_turing_upstream.py, KINDI_TURING_BACKEND=upstream) is this
+    # module's surface plus load_module(src), so spec.SpecKernels may call it on either backend.
+    def load_module(src: str) -> "cp.RawModule": ...
+
+
 NAMES = ("k_tc_pack", "k_tc_q8", "k_tc_mv2", "k_tc_mv4", "k_tc_mv8", "k_tc_sum", "k_tc_mm4", "k_tc_mm8", "k_tc_mm16",
          "k_tc_mv3_2", "k_tc_mv3_4", "k_tc_mv3_8", "k_tc_mm2")
 

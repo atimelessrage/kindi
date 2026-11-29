@@ -229,7 +229,7 @@ def test_the_pair_table_stride_covers_the_widest_gemv_input(lib):
         (_model(3, nv=16, hk=8), (64, 64, 128, 16)),   # NV*HK
         (_model(3, nff=192), (64, 192, 32, 16)),       # NFF
     ]
-    for (m, keep), expected in cases:
+    for (m, _keep), expected in cases:
         widths = (m.D, m.NFF, m.NV * m.HK, m.NH * m.HD)
         assert widths == expected, "the fixture geometry changed"
         assert lib.kc_batch_prepare(ctypes.byref(m), 3) == 1

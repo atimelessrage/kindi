@@ -123,7 +123,7 @@ def admission_parity(max_queue=2, requests=5):
 
 
 def main(argv=None):
-    ap = argparse.ArgumentParser(description=__doc__.split("\n")[0])
+    ap = argparse.ArgumentParser(description=(__doc__ or "").split("\n")[0])
     ap.add_argument("--verbose", action="store_true")
     a = ap.parse_args(argv)
     print("== registry")

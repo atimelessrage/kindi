@@ -6,7 +6,6 @@ other option is actually wired to a different implementation (and that implement
 exist), and the admission policies agree on the decision even where their timing detail differs.
 """
 import importlib.util
-import os
 from pathlib import Path
 
 import pytest

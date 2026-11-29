@@ -233,18 +233,18 @@ def _npz_gate(root, spec):
         names = set(z.files)
         i = 0
         while ("ids_%d" % i) in names:
-            ids = [int(x) for x in z["ids_%d" % i]]
-            toks = [int(x) for x in z["tokens_%d" % i]]
-            recorded = [[int(x) for x in row] for row in z["drafts_%d" % i]]
+            ids = [int(x) for x in np.asarray(z["ids_%d" % i])]
+            toks = [int(x) for x in np.asarray(z["tokens_%d" % i])]
+            recorded = [[int(x) for x in row] for row in np.asarray(z["drafts_%d" % i])]
             if ("arc_drafts_%d" % i) not in names:
                 raise ClaimError("%s was never replayed (prompt %d has no arc_drafts)"
                                  % (spec["file"], i))
-            replayed = [[int(x) for x in row] for row in z["arc_drafts_%d" % i]]
+            replayed = [[int(x) for x in row] for row in np.asarray(z["arc_drafts_%d" % i])]
             if len(replayed) != len(recorded):
                 raise ClaimError("%s: prompt %d has %d replayed rounds, %d recorded"
                                  % (spec["file"], i, len(replayed), len(recorded)))
             if op == "identity":
-                for arc, rec in zip(replayed, recorded):
+                for arc, rec in zip(replayed, recorded, strict=True):
                     offered += 1
                     matched += int(list(arc) == list(rec))
             elif op == "accept":

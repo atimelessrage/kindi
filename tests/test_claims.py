@@ -327,7 +327,7 @@ def _same_rows_artifact(path):
 def test_npz_check_rederives_counts_and_the_row_gap(tmp_path):
     """The npz kind scores an artifact itself: identity against the recorded drafts, accept against
     the model's own tokens on the `score_drafts` positions, and the gap from the stored row vectors."""
-    path = _same_rows_artifact(tmp_path / "gate.npz")
+    _same_rows_artifact(tmp_path / "gate.npz")          # writes the artifact the claim spec reads below
     root = str(tmp_path)
 
     def run(op, expect):

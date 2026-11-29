@@ -67,8 +67,8 @@ def _load_artifact(path):
         i = 0
         while "ids_%d" % i in z.files:
             prompts.append({
-                "ids": [int(t) for t in z["ids_%d" % i]],
-                "tokens": [int(t) for t in z["tokens_%d" % i]],
+                "ids": [int(t) for t in np.asarray(z["ids_%d" % i])],
+                "tokens": [int(t) for t in np.asarray(z["tokens_%d" % i])],
                 "resid": np.array(z["resid_%d" % i], dtype=np.float64),
                 "rowvec": np.array(z["rowvec_%d" % i], dtype=np.float64),
             })
@@ -102,7 +102,7 @@ def _draft_gaps(head, prompts, k, reset):
 
 
 def main(argv=None):
-    ap = argparse.ArgumentParser(description=__doc__.split("\n")[0])
+    ap = argparse.ArgumentParser(description=(__doc__ or "").split("\n")[0])
     ap.add_argument("--pack", required=True)
     ap.add_argument("--sidecar", required=True)
     ap.add_argument("--gguf", default=None, help="the -mtp GGUF the pack was converted from")
