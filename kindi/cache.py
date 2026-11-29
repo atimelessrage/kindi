@@ -663,6 +663,12 @@ class Turns(object):
             _set_host(a, h)
         for a, h in zip(eng.conv, Cs, strict=False):
             _set_host(a, h)
+        try:   # a load is a use: without the stamp on disk, a restart evicts the turn it just resumed
+            meta = load_json(os.path.join(d, "meta.json"))
+            meta["used"] = e["used"]
+            _dump_json(os.path.join(d, "meta.json"), meta)
+        except Exception:  # noqa: BLE001 - the stamp is best-effort; the entry is already usable
+            pass
         self.log("loaded a saved turn of %d tokens (%.1fs)" % (p, time.time() - t0))
         return p, Ms, Cs
 

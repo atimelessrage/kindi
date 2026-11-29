@@ -410,3 +410,84 @@ def lookup_continuation(history, nmin=2, nmax=4, kmax=4):
 
 def lookup_histories():
     return st.lists(st.integers(min_value=0, max_value=3), min_size=0, max_size=24)
+
+# --- prompt cache: models --------------------------------------------------
+
+class _LruStore(object):
+    """The bookkeeping both caches share: entries keyed by their exact tokens, least recently
+    saved evicted first while more than `keep` remain.
+
+    Recency is an insertion counter, not a clock: the implementation stamps `used` with
+    `time.time()` at each save and evicts the minimum, which is the same order whenever saves
+    are distinct events (every save writes the disk first), and a counter cannot tie.
+    """
+
+    def __init__(self, keep):
+        self.keep = int(keep)
+        self.entries = {}                 # token tuple -> {"p": int, "seq": int}
+        self.seq = 0
+
+    def _add(self, tokens):
+        self.seq += 1
+        self.entries[tokens] = {"p": len(tokens), "seq": self.seq}
+
+    def _evict(self):
+        while len(self.entries) > self.keep:
+            oldest = min(self.entries, key=lambda t: self.entries[t]["seq"])
+            del self.entries[oldest]
+
+    def load(self, tokens):
+        """A load is a use: both caches stamp `used` on it, so it becomes the most recent."""
+        tokens = tuple(tokens)
+        if tokens not in self.entries:
+            return False
+        self.seq += 1
+        self.entries[tokens]["seq"] = self.seq
+        return True
+
+    def best(self, T, lo, hi):
+        """The longest stored token tuple with lo < len <= hi that T starts with, or None."""
+        T = list(T)
+        candidates = [t for t in self.entries if lo < len(t) <= hi and T[:len(t)] == list(t)]
+        return max(candidates, key=len) if candidates else None
+
+    def tokens(self):
+        return sorted(self.entries)
+
+
+class OpeningModel(_LruStore):
+    """`Openings`: an entry per exact prompt, a repeat save is a no-op, nothing is replaced.
+
+    The requirement is the class docstring in `kindi/cache.py` - the engine state after a
+    prompt, found again by its longest stored prefix - so this keeps only what `best`,
+    `load` and a restart read: the token tuples and their save order.
+    """
+
+    def save(self, tokens):
+        tokens = tuple(tokens)
+        if tokens in self.entries:
+            return False                  # `save` returns early on a key it holds
+        self._add(tokens)
+        self._evict()
+        return True
+
+
+class TurnsModel(_LruStore):
+    """`Turns`: a new turn replaces the older turns of the same conversation, then LRU eviction.
+
+    The requirement is `Turns._write`: "a new turn replaces the older turns of the same
+    conversation" (an older turn is one whose tokens are a prefix of the new turn's), and at
+    most `keep` conversations stay. Dropping a turn removes its entry; its K/V blocks may
+    stay shared with other turns, which this model does not track because no query reads them.
+    """
+
+    def capture(self, tokens):
+        tokens = tuple(tokens)
+        for older in [t for t in self.entries if len(t) <= len(tokens) and tokens[:len(t)] == t]:
+            del self.entries[older]
+        self._add(tokens)
+        self._evict()
+        return tokens
+
+    def drop(self, tokens):
+        self.entries.pop(tuple(tokens), None)

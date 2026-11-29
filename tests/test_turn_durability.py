@@ -215,3 +215,31 @@ def test_two_real_captures_land_on_disk(tmp_path):
     assert len(keys) == 2
     for key in keys:
         assert os.path.exists(str(tmp_path / "turns" / "turns" / key / "meta.json"))
+
+def test_a_restart_keeps_the_recency_of_a_loaded_turn(tmp_path):
+    """`load` is a use: its stamp belongs on disk, or the restart's LRU eviction drops the turn it resumed.
+
+    The stateful cache test found `Openings.load` writing `used` back to `meta.json` while
+    `Turns.load` only refreshed it in memory, so after a restart the least recently used turn was
+    the one that had just been loaded.
+    """
+    import numpy as np
+
+    from kindi.cache import Turns
+
+    def make():
+        eng = SimpleNamespace(ctx=64,
+                              Kc=[np.zeros((64, 2), np.float32)], Vc=[np.zeros((64, 2), np.float32)],
+                              M=[np.zeros(2, np.float32)], conv=[np.zeros(2, np.float32)])
+        return Turns(eng, str(tmp_path / "turns"), keep=2, disk_mb=8, log=lambda *a, **k: None)
+
+    turns = make()
+    for tokens in ([1], [2]):
+        assert turns.capture(tokens) is True
+    assert turns.wait(20.0) is True
+    assert turns.load(Turns.key_of([1]))[0] == 1          # [1] is now the most recent
+    restarted = make()                                     # a new process reads meta.json
+    assert restarted.capture([3]) is True
+    assert restarted.wait(20.0) is True
+    kept = sorted(tuple(int(x) for x in e["tokens"]) for e in restarted.entries.values())
+    assert kept == [(1,), (3,)], kept                      # [2], not the turned just loaded, went
