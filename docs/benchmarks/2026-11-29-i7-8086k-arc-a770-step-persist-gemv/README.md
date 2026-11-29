@@ -81,8 +81,10 @@ any consumer of a multi-tensor list was getting wrong numbers.
   (233.70 recorded) and 65.82 on the 2B, both token-exact.
 - The `soffs` unit fix and its test are the only code change.
 - The launch-count item is closed with a negative result: at 0.0147 ms/submit the remaining 1,959
-  enqueues are 28.8 ms, and the walls are `_norm_fold` (58.5 ms over 129 calls), `_gdn_delta`
-  (61.5 ms) and `_attn` (46.4 ms), not the count.
+  enqueues are 28.8 ms. The phase table's 58.5/61.5/46.4 ms rows are inclusive timers that overlap
+  the read/write rows (they sum past the step); the nesting-aware profile prices the exclusive rows
+  at `_norm_fold` 9.0, `_gdn_delta` 5.2 and `_attn` 22.5 ms/step. Details:
+  [step host profile](../2026-11-29-i7-8086k-arc-a770-step-host-profile/README.md).
 
 ## What this is not
 

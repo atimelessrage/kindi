@@ -197,7 +197,9 @@ margin and is what `tools/mtp_same_rows.py replay --mode i8` uses by default; pr
 `I8_ACCEPT_SHARE` (0.75) of the f32 arm's acceptances, measured 11/162 vs 13/162 = 0.85. The
 default stays `q40`.
 [2026-11-27 page](benchmarks/2026-11-27-i7-8086k-arc-a770-mtp-accept/README.md).
-Still no verify loop, so still no speed claim.
+Still no verify loop, so still no speed claim. The `0.213x` figure quoted for k=4 is the
+acceptance-derived model `E[1+a]/(k+1)` from `rescore_prompt`, not a measured wall time - with no
+verify loop there is nothing to time.
 
 ### Which drafter, on the 27B CPU (2026-11-25)
 

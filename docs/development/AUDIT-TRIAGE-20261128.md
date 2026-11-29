@@ -550,3 +550,45 @@ or MEDIUM, four LOWs.
 **Deepen:** none of the four was a symptom fix; L2 is the one that could have become a new bug if
 applied as written, which is why the code change is a comment plus a regression pin rather than a
 behaviour change.
+
+
+## 2026-11-29: `nemotron-3-ultra_ArcSlowAudit_202611291839.txt` (Bonsai 2.5 27B, A770)
+
+Read-only static audit, no HEAD named; checked against the tree at `f9d8f18` and the tracked
+2026-11-29 step pages. The report's central table came from the phase profile whose rows are
+inclusive and sum to 458 ms for a 233.7 ms step; the later nesting-aware profile separates those
+rows and is the one used here. **No step code changed:** every lever the report calls missing is
+either already in the tree or was built and measured negative. The real defect was in the pages
+it quoted, not in the step.
+
+| # | finding (report section) | verdict | evidence |
+|---|---|---|---|
+| 1 | 1.1: 1,959 enqueues x 0.1 ms = ~200 ms, 85% of the step | **false positive** | A submit measures 0.0147 ms (`step-profile.txt`: 22.4 ms over 1,525 wrapped submits); 1,959 enqueues are ~28.8 ms. The 0.1 ms figure was an assumption the phase page itself corrected. |
+| 2 | 1.1/3.2: hook `pack_gemv_persist`, one launch per step | **false positive** | A whole-step work list cannot exist because every layer folds its own input. Grouping same-input matrices was built: 27B **241.70 -> 330.63 ms/step (+36.8%)**, 2B 65.82 -> 75.96 (+15.4%), token-exact, and reverted. 429 fewer submits are ~6.3 ms against ~95 ms more device time (`docs/benchmarks/2026-11-29-i7-8086k-arc-a770-step-persist-gemv/`). |
+| 3 | 1.2: `_norm_fold` is 129 host RMS+FWHT calls, 58.5 ms; move K1 to the device | **false positive** | `kindi/intel_step.py:1323` already launches `rms_sum` and `fold_sign` on the device; the exclusive profile prices it at **9.0 ms/step** over 129 calls. 58.5 ms is the inclusive phase timer. |
+| 4 | 1.3: `_gdn_delta` runs on the host, 61.5 ms; K5-K6 not hooked | **false positive** | `intel_step.py:1600` launches `l2norm_heads`, `gdn_delta` and `concat4` on the device and reads one buffer; exclusive **5.2 ms/step** over 48 calls. K5/K6 landed 2026-11-26 (`docs/benchmarks/2026-11-26-i7-8086k-arc-a770-bonsai25-27b-k5k6/`). |
+| 5 | 1.4: `_attn` is host-only, 46.4 ms; K7-K10 planned but not implemented | **false positive** | Exclusive `_attn` is **22.5 ms/step** over 16 calls (46.4 is inclusive). Device ARC-1 attention exists behind `KINDI_INTEL_ATTN=1` (split and fused): 201.916 vs 221.343 ms at pos 5, but 391.117 vs 328.501 at pos 400, so it is opt-in, not missing. |
+| 6 | 1.5: the components sum to 407 ms (174% of the step); "24 layers" | **false positive** | The exclusive rows sum to **224.6 ms**. The phase rows overlap and read timers carry the device work they wait for. The profile sees 48 GDN + 16 attention block calls = 64 block applications, not 24 layers. |
+| 7 | 2.1: k=4 acceptance 8.0%, depth [3,2,5,3], k=1 6.7% | **real, already recorded** | Gate page and `rescore`: 13/162 and 3/45. No new number and no change. |
+| 8 | 2.1/4.3: the head sees the raw residual; the Arc head needs the CPU norm fix | **false positive as a bug** | `mtp_cpu.Head` already has `hidden` = `raw`/`normed` (`mtp_cpu.py:162`); `intel_mtp.Head` inherits it (gate meta says `hidden=raw`). The measured normed variant is 11/108 (10.2%) against 9/108 (8.3%) - a two-point variant, not an absent fix, and nowhere near 25%. |
+| 9 | 2.2: no GPU batched verify; CPU `kc_step_batch` is "5x slower on AVX2" | **partly real, deferred** | CPU CP1 exists and is 4/4 token-exact at 28.1% acceptance, but costs **0.51x** (a 5-row pass is about 3 plain rows; `docs/MTP.md`); the byte-lane variants are also slower. The Arc has no T-row verify loop by design (`intel_mtp.py:25`). A GPU batch is a multi-week design with no measured gate - deferred. |
+| 10 | 2.3/4.2: no K/V seeding; copy the main model's rows [pos-k:pos] | **false mechanism** | The head is its own gated-attention block with a 64-position ring (`intel_mtp.Head.K/V`); trunk K/V rows belong to another layer and cannot be copied. `mtp_cpu.Head.seed` exists (`mtp_cpu.py:274`) with `seed_enabled` off by default; the measured seeded variant is 15/108 (13.9%). |
+| 11 | 2.3: int8 head 16/45 = 35.5% versus 100% for q40 | **false conflation** | 16/45 is row identity, not acceptance; int8 accepts 11/162 (6.8%) against q40's 13/162 (8.0%), a 0.85 share. Default q40 is correct. |
+| 12 | 3.1: host-device ping-pong ~0.65 ms x 24 layers = 15.6 ms | **false positive** | No such row exists; the profile's crossings are read 96.9 (carrying device work), write 23.1, submit 22.4 and GEMV argument setup 19.7 ms/step. |
+| 13 | 3.4: no device argmax (K11); 993 KB of logits downloaded per step | **false positive** | K11 exists (`intel_step.py:1922`) and is on by default (`KINDI_INTEL_ARGMAX`, line 1041); `_argmax_device` is 2.6 ms/step. The 248,320-token vocabulary really is 993 KB per f32 row, but decode leaves the row on the device and reads 8 bytes, so that download does not happen. |
+| 14 | 4.1: a GPU batched verify is required for any MTP speedup | **false/unproven** | Even the CPU batch at 28.1% acceptance is 0.51x, so batching alone is not sufficient; at 8% the acceptance-derived model is 0.213x. No GPU measurement exists. Deferred with the verify loop. |
+| 15 | 4.4: target k=2 >= 25% | **real, already measured missed** | F3 sweep: k=2 is 6.9% / 8.6% and depth 1 carries the rate. Tracked; no code change reaches 25%. |
+| 16 | 5/6: 233.7 -> ~100 -> ~50 ms and MTP 1.1-1.5x | **false projections** | Estimates, not measurements. The only priced host levers are ~42 ms submit+setup and 23 ms writes; the persistent GEMV was negative. |
+
+**What was fixed.** The report quoted three tracked lines that carried superseded numbers. The
+persist page's outcome said the walls were `_norm_fold` 58.5 / `_gdn_delta` 61.5 / `_attn` 46.4 ms;
+it now says those are inclusive and points at the exclusive 9.0 / 5.2 / 22.5. `AGENTS.md`'s current
+Arc bullet now gives the exclusive 224.6 ms split and labels `0.213x` as the acceptance-derived
+model, not a wall-clock result. `docs/MTP.md` now says the same about `0.213x`. No product code
+changed: the 200 ms launch premise and its persistent-GEMV fix were already measured wrong, and
+the remaining real gaps (GPU batched verify, MTP acceptance) are tracked, not silently fixed.
+
+**Checks.** `tests/test_docs_links.py tests/test_agents_handoff.py` pass; `check_claims` unchanged;
+`git diff --check` clean. Fresh device check: `intel-run` on the 27B (2 tokens, Arc) reports
+220.965 and 223.614 ms/step with 1,959 enqueues each, matching the recorded 220.143 ms/step and the
+profile; the step numbers above are that run plus the tracked 2026-11-29 profile.
