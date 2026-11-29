@@ -57,3 +57,15 @@ The prompt is the short-context sentence joined 70 times (1050 tokens):
   but the margin is a single-day number.
 - **Not a 27B oracle.** Same caveat as the earlier pages: exactness at 27B
   rests on the identical greedy sequences.
+
+## Correction (2026-11-29): the vector path was compiled out in this table
+
+`intel_step._Device` reads `fp16` from the device's extension string, but `intel_cl._device_report`
+never filled that key, so `report["fp16"]` was False on every device and `GATES_SOURCE` compiled
+with `HAVE_HALF8 0`: neither arm of this table contained the `vload_half8` blocks. The times and the
+token-identity gate are what the logs say; the half8 attribution is not. Fixed the same day
+(`CL_DEVICE_EXTENSIONS` is queried now, `tests/test_intel_step.py` pins it), and on the A770
+`kindi intel-step` then reports `fp16: true` / `attn_half8: true` and stays token-exact 4/4 at
+62.58 ms/step (2B pack; that step runs attention on the host, so it proves the build and the K/V
+writers, not these kernels' speed). Re-running this page's 27B prompt is the next measurement:
+`kindi intel-run --pack <27b> --device-name Arc --ctx 2048` with the same x70 prompt.

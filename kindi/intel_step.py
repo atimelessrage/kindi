@@ -320,7 +320,8 @@ GATES_SOURCE = """
 /* The host adds -DKINDI_NO_HALF8 for a pack whose head_dim is not a multiple of 8: the
    half8 K/V loads index with (base + j) >> 3, exact only when the row start is an 8-half
    multiple, so such a pack takes the scalar tail for every lane instead (see
-   _attn_build_options). A driver without cl_khr_fp16 already lands here. */
+   _attn_build_options). Without cl_khr_fp16 there is no `half`, `vload_half` or
+   `vstore_half` at all, so the f16 K/V cache needs the extension whatever HAVE_HALF8 is. */
 #ifdef KINDI_NO_HALF8
 #undef HAVE_HALF8
 #define HAVE_HALF8 0
@@ -541,7 +542,7 @@ __kernel void attn_decode(__global const float *qr,
                 continue;
             }
 #endif
-            a += vload_half(base + j, Kdev) * q[j];
+            a += vload_half(base + j, (const __global half *)Kdev) * q[j];
             j++;
         }
         float s = a * 0.0625f;
@@ -563,7 +564,7 @@ __kernel void attn_decode(__global const float *qr,
                 continue;
             }
 #endif
-            a += vload_half(base + j, Kdev) * q[j];
+            a += vload_half(base + j, (const __global half *)Kdev) * q[j];
             j++;
         }
         tot += exp(a * 0.0625f - mx);
@@ -585,7 +586,7 @@ __kernel void attn_decode(__global const float *qr,
                 continue;
             }
 #endif
-            a += vload_half(kb + j, Kdev) * q[j];
+            a += vload_half(kb + j, (const __global half *)Kdev) * q[j];
             j++;
         }
         float pt = exp(a * 0.0625f - mx) / tot;
@@ -602,7 +603,7 @@ __kernel void attn_decode(__global const float *qr,
                 continue;
             }
 #endif
-            acc[j] += pt * vload_half(vb + j, Vdev);
+            acc[j] += pt * vload_half(vb + j, (const __global half *)Vdev);
             j++;
         }
     }
@@ -709,7 +710,7 @@ __kernel void attn_fused(__global const float *qn, __global const float *kr,
                 continue;
             }
 #endif
-            a += vload_half(base + j, Kdev) * q[j];
+            a += vload_half(base + j, (const __global half *)Kdev) * q[j];
             j++;
         }
         float s = a * 0.0625f;
@@ -730,7 +731,7 @@ __kernel void attn_fused(__global const float *qn, __global const float *kr,
                 continue;
             }
 #endif
-            acc[j] = acc[j] * r + e * vload_half(base + j, Vdev);
+            acc[j] = acc[j] * r + e * vload_half(base + j, (const __global half *)Vdev);
             j++;
         }
     }
@@ -774,11 +775,12 @@ __kernel void argmax_row(__global const float *row, uint n, __global uint *out) 
 def _attn_build_options(hd):
     """The attn kernels' build option for a pack with this head_dim.
 
-    ``HAVE_HALF8`` is a compile-time macro (``cl_khr_fp16``): on a driver without fp16 the scalar
-    K/V tail is all there is and any head_dim reads correctly. On a driver with fp16 the half8
-    loads index with ``(base + j) >> 3``, which is exact only when ``base = moff + (t * NKV +
-    kv) * HD`` is an 8-half multiple -- i.e. when HD is. A pack whose head_dim is not is built
-    without half8 rather than refused, and pays the scalar K/V loop.
+    ``HAVE_HALF8`` is a compile-time macro (``cl_khr_fp16``): a driver without fp16 cannot build
+    these kernels at all (the f16 K/V cache uses ``vstore_half``/``vload_half``), and the scalar
+    tail is the lane-alignment fallback on a driver that has it. There the half8 loads index
+    with ``(base + j) >> 3``, exact only when ``base = moff + (t * NKV + kv) * HD`` is an 8-half
+    multiple -- i.e. when HD is. A pack whose head_dim is not is built without half8, not refused
+    (only ``KINDI_NO_HALF8`` does that), and pays the scalar K/V loop.
     """
     return None if int(hd) % 8 == 0 else b"-DKINDI_NO_HALF8=1"
 

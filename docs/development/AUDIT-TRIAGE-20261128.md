@@ -341,3 +341,59 @@ passed with the three mutations reverted one at a time (no rename, no startup re
 failing only its own test; `python tools/check_python_quality.py` -> 189/53/822/245, no growth;
 `python tools/check_claims.py` -> OK 67 gates / 726 numbers; `python -m compileall -q kindi tools tests` -> 0;
 `git diff --check` -> 0. No device, no GPU path and no full-suite run this round.
+
+## Round 15: the 23:55 report re-triaged at HEAD `0263059` (2026-11-29)
+
+The 23:55 report was requested again; round 14 above is its triage. Every row was re-checked against
+the tree at `0263059` rather than re-opened, and the report's own §6 unknown -
+`vload_half(ushort*)` - turned out to be a real defect behind it.
+
+| finding | outcome |
+|---|---|
+| A-Q1 `EngineFault` on both `/v1/messages` paths | **already fixed**: `tests/test_server.py` counts
+  `_after_engine_error` on the buffered and the streamed path, and `kindi/sampling.py:141` keeps
+  `EngineFault(Exception)`; `server.py` still has no literal for it. |
+| A-Q2 / N3 one shared `Head`/`I8Head` constructor | **deferred**, same reason as rounds 9/14: the
+  resident state differs by design (`w`/`f32` vs `codes`/`scales`), the shared tail is pinned by the
+  f32-vs-int8 row-equality tests, and no CPU-only host can tell a correct refactor from a broken one. |
+| A-Q3 `admission.py` not marked superseded | **already fixed**: `kindi/admission.py:14` says
+  "superseded, not wired in" and names where the caps actually live. |
+| B-S3 no atomic manifest in `kindi/cache.py` | **already fixed**: `cache.py:346` writes `<key>.tmp`
+  and renames, `:187`/`:289` keep/drop the temp artefacts. |
+| B-S1/B-S2 (server/engine decomposition), C-S1..C-S5 | **deferred**: multi-day extractions and
+  card-bound or multi-week work, unchanged from rounds 3/9/10/14. |
+| B4 `sys.path` CWD-relative imports in `tools/` | **false positive, reconfirmed**:
+  `grep -rn 'sys.path.insert(0, "' kindi tools tests` returns nothing. |
+| §6 "`vload_half(ushort*)`; `I8GEMV_SRC` not compiled" | **fixed for the K/V half** (below); the
+  `I8GEMV_SRC` compile still needs a device. |
+| quality ratchet | **already fixed**; still 189 Ruff / 53 mypy / 822 Pyright / 245 Pylint. |
+
+### The fp16 probe never read the device, so the half8 K/V path was dead
+
+`intel_step._Device` sets `report["fp16"]` from `info["extensions"]`, but `intel_cl._device_report`
+returned no such key. So `fp16` was False on every device, `GATES_SOURCE` always compiled with
+`HAVE_HALF8 0`, and the `vload_half8` loads plus the `-DKINDI_NO_HALF8` symmetry never ran here -
+including both 2026-11-28 "half8" pages, which now carry a correction. The report's §6 hint pointed
+at the right seam even though it could not see why.
+
+- `intel_cl.CL_DEVICE_EXTENSIONS` (0x1030) is queried into `_device_report` now;
+  `tests/test_intel_step.py::test_the_device_report_carries_the_extension_string` stubs
+  `clGetDeviceInfo` and asserts the key carries `cl_khr_fp16`.
+- The six scalar K/V reads cast like the half8 loads already did, `(const __global half *)Kdev`:
+  `vload_half` takes `const __global half *` and the cache is `ushort` storage, so the uncast call
+  was relying on the driver's leniency. `test_the_scalar_kv_loads_cast_the_ushort_cache_to_half`
+  pins all six and the 12 casts.
+- The comments claiming a driver without `cl_khr_fp16` "reads correctly" are corrected: without the
+  extension there is no `half`, `vload_half` or `vstore_half`, so the f16 K/V cache cannot be used at
+  all. A guard that refused such devices was written, run against the A770 (which advertises the
+  extension and works) and **removed again** - a refusal resting on an unverified premise is worse
+  than the build error it replaces.
+
+**Device evidence (A770, driver 32.0.101.9175, 2026-11-29):** `kindi intel-step --pack
+~/.kindi/packs/bonsai-2b --device-name Arc --steps 4` -> `fp16: true`, `attn_half8: true`, token-exact
+4/4, 62.58 ms/step, 739 enqueues/step. That step runs attention on the host, so it proves the build,
+the fp16 probe and the K/V writers - not the attn kernels' speed. Not re-measured: the 27B pages,
+whose numbers now describe a build with half8 enabled (`kindi intel-run --pack <27b> --device-name
+Arc --ctx 2048` with the same x70 prompt).
+
+**Checks.** `tests/test_intel_step.py` 27 passed / 4 skipped (two new pins); `check_claims` OK 69 gates / 757

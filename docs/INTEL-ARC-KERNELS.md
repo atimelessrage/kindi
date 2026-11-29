@@ -215,6 +215,11 @@ moved. At n ~= 1050 (same x70 prompt): K7 1088.319 vs split 1181.031 vs fused
 At n ~= 15 (3 runs per arm, round-robin): K7 592.6 vs split 568.6 vs fused 575.4
 ms/step medians -- the same wash as pre-half8, all within 4%
 ([short page](benchmarks/2026-11-28-i7-8086k-arc-a770-bonsai25-27b-attn-short/README.md)).
+**Correction (2026-11-29): these rows ran the scalar path.** `_device_report` never
+queried `CL_DEVICE_EXTENSIONS`, so `fp16` read False on the A770 and `HAVE_HALF8`
+was 0 in both arms -- the deltas above come from the rest of the patch, not the
+vector loads. Fixed the same day; `intel-step` still token-exact 4/4 with
+`attn_half8: true`, and a 27B re-run is the open measurement (both pages now say so).
 4k K7 baseline: 4050-token prefill 0.69 tok/s, decode 2379.972 ms/step = 0.420 tok/s
 ([4k page](benchmarks/2026-11-28-i7-8086k-arc-a770-bonsai25-27b-attn-4k/README.md));
 fused/split at 4k and wider token-identity probes are queued behind the running

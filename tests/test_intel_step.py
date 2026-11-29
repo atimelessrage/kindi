@@ -7,12 +7,13 @@ model is float (with non-integer inputs it must NOT agree with the old int-trunc
 is the bug that made `pack_gemv4` return garbage on real activations), the split model is
 consistent with the whole, and `_rms_rows` mirrors kcpu.c's rms_rows (mean square, not sum).
 """
+import ctypes
 import os
 
 import numpy as np
 import pytest
 
-from kindi import intel_step, intel_ternary
+from kindi import intel_cl, intel_step, intel_ternary
 
 
 def _int_model(bcodes, dpm, x, rows, cols):
@@ -484,8 +485,8 @@ def test_a_device_whose_setup_failed_halfway_still_releases():
 
 def test_the_attn_build_option_follows_the_head_dim():
     """HD % 8 == 0 is the only head_dim the half8 K/V loads can index exactly, so every other one
-    asks for the scalar path instead of being refused at pack load: a driver without fp16 has no
-    half8 code at all, and refusing there would reject a pack that runs correctly."""
+    asks for the scalar path instead of being refused at pack load. That tail is a lane-alignment
+    fallback on a driver that has fp16; without `cl_khr_fp16` neither path builds (`vstore_half`)."""
     assert intel_step._attn_build_options(128) is None
     assert intel_step._attn_build_options(256) is None
     assert intel_step._attn_build_options(100) == b"-DKINDI_NO_HALF8=1"
@@ -534,7 +535,7 @@ def test_half8_kv_lanes_read_the_wrong_block_when_head_dim_is_not_a_multiple_of_
     assert intel_step._attn_build_options(hd) == b"-DKINDI_NO_HALF8=1"
     # the mirror is only useful while the kernel says the same two things
     assert "vload_half8((base + j) >> 3" in intel_step.GATES_SOURCE
-    assert "vload_half(base + j, Kdev)" in intel_step.GATES_SOURCE
+    assert "vload_half(base + j, (const __global half *)Kdev)" in intel_step.GATES_SOURCE
 
     base = 0 + (1 * nkv + 1) * hd          # moff = 0 (an HD multiple), t = 1, kv = 1 -> 36
     assert base == 36 and base % 8 == 4
@@ -573,6 +574,44 @@ def test_half8_kv_lanes_are_exact_when_head_dim_is_a_multiple_of_8():
                 for j in range(0, hd, 8):
                     assert _half8_lane(base, j) == base + j
                 assert _kv_dot(K, q, hd, base, vector=True) == _kv_dot(K, q, hd, base, vector=False)
+
+
+class _InfoLib(object):
+    """clGetDeviceInfo for one fake device: strings for the info params, 8 for the scalars."""
+
+    strings = {0x102B: b"Intel(R) Arc(TM) A770 Graphics", 0x102C: b"Intel", 0x102D: b"32.0.101.9175",
+               0x102F: b"OpenCL 1.2 ", 0x1031: b"OpenCL C 1.2 ",
+               0x1030: b"cl_khr_fp16 cl_khr_fp64 cl_khr_subgroups"}
+
+    def clGetDeviceInfo(self, device, param, size, buf, written):
+        text = self.strings.get(param)
+        if buf is None:
+            written._obj.value = (len(text) + 1) if text else 8
+            return 0
+        data = (text + b"\0") if text else ctypes.string_at(ctypes.byref(ctypes.c_uint64(8)), 8)
+        n = min(len(data), int(size))
+        ctypes.memmove(buf, data, n)
+        written._obj.value = n
+        return 0
+
+
+def test_the_device_report_carries_the_extension_string():
+    """`intel_step` reads `fp16` from this dict, and until 2026-11-29 the key was absent, so every
+    device reported fp16=False and `HAVE_HALF8` stayed 0 in every build - the half8 K/V loads
+    were dead on the A770 even though it advertises the extension."""
+    info = intel_cl._device_report(_InfoLib(), 0)
+    assert "cl_khr_fp16" in info["extensions"]
+    assert info["name"].startswith("Intel")
+
+
+def test_the_scalar_kv_loads_cast_the_ushort_cache_to_half():
+    """``vload_half`` takes ``const __global half *``, and the cache is ``ushort`` storage: an
+    uncast call is a type error on every driver (the half8 path already casts)."""
+    src = intel_step.GATES_SOURCE
+    assert src.count("vload_half(") == 6
+    assert src.count("(const __global half *)") == 12          # 6 scalar + 6 half8 loads
+    assert "vload_half(base + j, Kdev)" not in src
+    assert "vload_half(base + j, Vdev)" not in src
 
 
 def test_the_kernel_can_force_the_scalar_kv_path():

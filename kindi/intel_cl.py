@@ -42,6 +42,7 @@ CL_DEVICE_NAME = 0x102B
 CL_DEVICE_VENDOR = 0x102C
 CL_DRIVER_VERSION = 0x102D
 CL_DEVICE_VERSION = 0x102F
+CL_DEVICE_EXTENSIONS = 0x1030
 CL_DEVICE_OPENCL_C_VERSION = 0x103D
 CL_PROGRAM_BUILD_LOG = 0x1183
 DEFAULT_LOADER = "OpenCL.dll" if os.name == "nt" else "libOpenCL.so.1"
@@ -271,6 +272,10 @@ def _device_report(lib, device):
         "driver_version": driver,
         "device_version": version,
         "opencl_c_version": opencl_c,
+        # the extension string is what turns the fp16 half8 K/V loads on: intel_step's device
+        # reports `fp16` from it, and until 2026-11-29 this dict omitted it, so `fp16` read
+        # False on every device and HAVE_HALF8 was always 0 in the built kernels.
+        "extensions": _query(lib.clGetDeviceInfo, device, CL_DEVICE_EXTENSIONS)[0],
         "compute_units": _scalar(lib, device, CL_DEVICE_MAX_COMPUTE_UNITS, ctypes.c_uint32),
         "max_clock_mhz": _scalar(lib, device, CL_DEVICE_MAX_CLOCK_FREQUENCY,
                                  ctypes.c_uint32),
