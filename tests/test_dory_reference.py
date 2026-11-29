@@ -245,3 +245,50 @@ def test_the_cli_refuses_a_file_without_the_dory_contract(tmp_path):
     _tiny_dory_gguf(path, tiny_spec())
     with pytest.raises(SystemExit, match="Dory metadata contract"):
         ref.main(["--model", path, "--ids", "1, 2, 3"])
+
+
+def test_greedy_sampling_is_the_argmax_and_a_penalty_can_move_it():
+    logits = np.array([0.1, 5.0, 2.0, -1.0], dtype=np.float32)
+    assert ref.sample_token(logits, temp=0.0) == 1
+    # llama.cpp divides a penalised positive logit, so 5.0 / 8 = 0.625 loses to 2.0
+    assert ref.sample_token(logits, temp=0.0, repeat_penalty=8.0, history=[1]) == 2
+
+
+def test_top_k_one_pins_the_argmax_under_sampling():
+    logits = np.array([0.1, 5.0, 2.0], dtype=np.float32)
+    rng = np.random.default_rng(0)
+    assert {ref.sample_token(logits, temp=1.0, top_k=1, rng=rng) for _ in range(20)} == {1}
+
+
+def test_top_p_and_min_p_cut_the_tail():
+    close = np.array([8.0, 7.9, 0.0, -5.0], dtype=np.float32)
+    rng = np.random.default_rng(0)
+    assert {ref.sample_token(close, temp=1.0, top_p=0.5, rng=rng) for _ in range(20)} == {0}
+    skewed = np.array([8.0, 4.0, 3.5], dtype=np.float32)
+    assert {ref.sample_token(skewed, temp=1.0, min_p=0.5, rng=rng) for _ in range(20)} == {0}
+
+
+def test_repeat_penalty_pushes_a_repeated_token_down():
+    logits = np.array([3.0, 2.9], dtype=np.float32)
+    assert ref.sample_token(logits, temp=0.0) == 0
+    assert ref.sample_token(logits, temp=0.0, repeat_penalty=4.0, history=[0]) == 1
+    # the penalty moves down whichever way the logit points: 2.0 / 4 < 1.9, and -0.5 * 4 < -1.0
+    assert ref.sample_token(np.array([2.0, 1.9], dtype=np.float32), temp=0.0,
+                            repeat_penalty=4.0, history=[0]) == 1
+    assert ref.sample_token(np.array([-1.0, -0.5], dtype=np.float32), temp=0.0,
+                            repeat_penalty=4.0, history=[1]) == 0
+
+
+def test_the_card_sampler_is_the_published_one():
+    assert ref.CARD_SAMPLING == {"temp": 1.0, "top_p": 0.95, "top_k": 0, "min_p": 0.0, "repeat_penalty": 1.0}
+
+
+def test_sampling_is_seeded_and_draws_more_than_one_token():
+    logits = np.zeros(64, dtype=np.float32)
+
+    def draw():
+        rng = np.random.default_rng(7)          # one stream per run, as the CLI does
+        return [ref.sample_token(logits, temp=1.0, rng=rng) for _ in range(8)]
+
+    assert draw() == draw()
+    assert len(set(draw())) > 1

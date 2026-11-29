@@ -80,3 +80,17 @@ and is deterministic across two runs:
 | timing | 192 block loads; forward 179.6 s and 189.5 s; load 8.7-9.1 s |
 
 Mismatch, so the k=1 gate is **not** met. See [DORY.md](../../DORY.md) for the open points this narrows.
+
+## Correction and settings (2026-11-29)
+
+`[Start thinking]` is printed by llama-cli itself (`tools/cli/cli-ui.h`), not emitted by the model, so the
+earlier reading that the binary's first token was `[` (1091) was a UI marker mistaken for a token. NVIDIA
+publishes one sampler for both modes (temperature 1.0, top_p 0.95, top_k 0, min_p 0, repeat_penalty 1) and
+recommends two loops over the file's four; thinking and fast differ only in the template's generation prompt.
+
+| run | settings | first token |
+|---|---|---|
+| binary, raw capture prompt | file loops 4, temp 0 | `The` (1784) |
+| Python reference, raw capture prompt | loops 4, greedy | 1395 (` is`) - mismatch |
+| binary, rendered thinking prompt | loops 2, temp 0 | `The` (1784) |
+| Python reference, same 20 ids | loops 2, greedy | 1073 (`I`) - mismatch |

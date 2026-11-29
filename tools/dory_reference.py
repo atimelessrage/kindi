@@ -215,6 +215,49 @@ def _attn(h, weights, phys, spec, positions):
     return cur @ weights["blk.%d.attn_output" % phys].T
 
 
+# NVIDIA's published sampler for Dory 1.0 (generation_config.json plus the model card's llama-server
+# line): temperature 1.0, top_p 0.95, top_k 0, min_p 0, repeat_penalty 1. Thinking and fast share it -
+# only the chat template's generation prompt differs - so a comparison that changes these is comparing
+# two different models' behaviour, not two implementations of one.
+CARD_SAMPLING = {"temp": 1.0, "top_p": 0.95, "top_k": 0, "min_p": 0.0, "repeat_penalty": 1.0}
+
+
+def sample_token(logits, temp=1.0, top_p=1.0, top_k=0, min_p=0.0, repeat_penalty=1.0,
+                 history=(), rng=None):
+    """One token from ``logits`` through the order llama.cpp's default chain uses.
+
+    Penalties, then top_k, then top_p, then min_p, then temperature, then a draw. ``temp <= 0``
+    is greedy and ignores the draw (and the RNG), which is the only setting two implementations
+    can be compared on token for token: at temp 1.0 the token depends on the RNG stream.
+    """
+    z = np.asarray(logits, dtype=np.float64).copy()
+    if repeat_penalty != 1.0 and len(history):
+        for tok in sorted({int(t) for t in history}):
+            if 0 <= tok < z.size:
+                # llama.cpp divides a positive logit by the penalty and multiplies a negative one
+                z[tok] = z[tok] / repeat_penalty if z[tok] > 0 else z[tok] * repeat_penalty
+    if temp <= 0.0:
+        return int(np.argmax(z))
+    if 0 < top_k < z.size:
+        cut = np.partition(z, z.size - top_k)[z.size - top_k]
+        z[z < cut] = -np.inf
+    order = np.argsort(-z, kind="stable")
+    scaled = z[order] / float(temp)
+    probs = np.exp(scaled - scaled.max())
+    probs /= probs.sum()
+    keep = np.ones(probs.size, dtype=bool)
+    if top_p < 1.0:
+        # the nucleus: every token whose mass is reached before top_p, head always included
+        keep &= np.concatenate(([True], np.cumsum(probs)[:-1] < top_p))
+    if min_p > 0.0:
+        keep &= probs >= min_p * probs[0]
+        keep[0] = True
+    kept = np.where(keep, probs, 0.0)
+    kept /= kept.sum()
+    rng = np.random.default_rng(0) if rng is None else rng
+    return int(order[int(rng.choice(kept.size, p=kept))])
+
+
 def forward(token_ids, weights, spec, loops=None):
     """Reference logits for one prompt: ``(T, vocab)`` float32.
 
@@ -494,18 +537,34 @@ def peak_rss_mb():
 
 
 def main(argv=None):
-    """CLI for the D1 comparison: decode a prompt's ids with either loader and print the first token."""
+    """CLI for the D1 comparison: decode a prompt's ids and print the first token (greedy by default)."""
     import argparse
     import time
 
     ap = argparse.ArgumentParser(description="Dory 1.0 reference forward (streaming loader by default)")
     ap.add_argument("--model", required=True, help="the released dory GGUF")
     ap.add_argument("--ids", required=True, help='prompt token ids, e.g. "1784, 8961, 1307"')
-    ap.add_argument("--n-new", type=int, default=1, help="greedy tokens to continue (default 1)")
-    ap.add_argument("--loops", type=int, default=None, help="recurrent loops (default: the file's own)")
+    ap.add_argument("--n-new", type=int, default=1, help="tokens to generate (default 1)")
+    ap.add_argument("--loops", type=int, default=None,
+                    help="recurrent loops (default: the file's own; NVIDIA recommends 2)")
+    ap.add_argument("--temp", type=float, default=0.0, help="temperature; 0 = greedy (default)")
+    ap.add_argument("--top-p", type=float, default=1.0, help="top_p; 1.0 = off (default)")
+    ap.add_argument("--top-k", type=int, default=0, help="top_k; 0 = off (default)")
+    ap.add_argument("--min-p", type=float, default=0.0, help="min_p; 0 = off (default)")
+    ap.add_argument("--repeat-penalty", type=float, default=1.0, help="1.0 = off (default)")
+    ap.add_argument("--seed", type=int, default=0, help="sampler seed (only used when temp > 0)")
+    ap.add_argument("--card-sampling", action="store_true",
+                    help="NVIDIA's published sampler: temp 1.0, top_p 0.95, top_k 0, min_p 0, repeat 1")
     ap.add_argument("--eager", action="store_true", help="dequantize the whole model up front (~16 GiB)")
     ap.add_argument("--logits-out", default=None, help="write the last position's logits as .npy")
     args = ap.parse_args(argv)
+
+    if args.card_sampling:
+        args.temp = CARD_SAMPLING["temp"]
+        args.top_p = CARD_SAMPLING["top_p"]
+        args.top_k = CARD_SAMPLING["top_k"]
+        args.min_p = CARD_SAMPLING["min_p"]
+        args.repeat_penalty = CARD_SAMPLING["repeat_penalty"]
 
     ids = [int(x) for x in args.ids.replace(",", " ").split()]
     spec = spec_of(args.model)
@@ -516,14 +575,26 @@ def main(argv=None):
     w = load_gguf_weights(args.model, spec) if args.eager else open_gguf_weights(args.model, spec)
     t1 = time.time()
     print("loaded %s in %.1f s" % ("eagerly" if args.eager else "one block at a time", t1 - t0), flush=True)
+    print("sampler: temp %g top_p %g top_k %d min_p %g repeat %g seed %d; loops %s"
+          % (args.temp, args.top_p, args.top_k, args.min_p, args.repeat_penalty, args.seed,
+             args.loops if args.loops is not None else spec.loops), flush=True)
+
+    rng = np.random.default_rng(args.seed)
+    seq = list(ids)
+    logits = None
+    top = []
     t2 = time.time()
-    logits = forward(ids, w, spec, args.loops)
+    for step in range(max(1, args.n_new)):
+        logits = forward(seq, w, spec, args.loops)
+        if step == 0:
+            top = [int(i) for i in np.argsort(logits[-1])[-5:][::-1]]
+        seq.append(sample_token(logits[-1], args.temp, args.top_p, args.top_k, args.min_p,
+                                args.repeat_penalty, seq, rng))
     t3 = time.time()
-    top = [int(i) for i in np.argsort(logits[-1])[-5:][::-1]]
-    print("forward: %d ids in %.1f s; greedy argmax %d; top5 %s"
-          % (len(ids), t3 - t2, top[0], top), flush=True)
+    print("forward: %d ids in %.1f s; first token %d; top5 %s"
+          % (len(ids), t3 - t2, seq[len(ids)], top), flush=True)
     if args.n_new > 1:
-        print("continuation: %s" % (greedy_decode(ids, args.n_new, w, spec, args.loops),))
+        print("continuation: %s" % (seq[len(ids):],), flush=True)
     if args.logits_out:
         np.save(args.logits_out, logits[-1])
         print("last logits written to %s" % args.logits_out)
@@ -578,6 +649,7 @@ __all__ = [
     "dequantize", "tensor_nbytes", "l2_norm", "silu", "sigmoid", "softmax",
     "rope_apply", "residual_blend", "forward", "greedy_decode",
     "load_gguf_weights", "open_gguf_weights", "StreamingWeights", "synthetic_weights",
+    "CARD_SAMPLING", "sample_token",
     "peak_rss_mb", "spec_of", "main",
 ]
 

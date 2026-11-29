@@ -247,6 +247,32 @@ is a forward-pass disagreement, not noise: the open D1 points below (L2 eps plac
 provisional tensor-name map, per-channel scales) are where it has to be found. The gate's "no runtime disk
 reads" describes the shipping runtime; this loader reads per block on purpose, as evidence gathering.
 
+**Dory 1.0 generation settings (2026-11-29): one published sampler, and a corrected comparison target.**
+The model card and `generation_config.json` (`nvidia/NVIDIA-Nemotron-Labs-Dory1.0-4B-BF16`) give one sampler,
+not a different one per mode: **temperature 1.0, top_p 0.95, top_k 0, min_p 0, repeat_penalty 1**
+(`do_sample: true`, eos `[2, 11]`, bos 1). The card's llama-server line passes exactly those with
+`--jinja --reasoning on` and `--override-kv dory.num_loops=int:2` - NVIDIA recommends **two loops**, while
+the released file itself carries 4. Thinking and fast share the sampler and differ only in the template's
+generation prompt: `enable_thinking` true renders `<|im_start|>assistant
+ thinking
+` and false renders
+`<|im_start|>assistant
+ thinking</think>` (driven by `--reasoning on|off`); `medium_effort` appends
+`{reasoning effort: efficient}` to the last user turn. The pinned build's own defaults are *not* the published
+ones (temp 0.80, top_k 40, min_p 0.05), so every value has to be passed explicitly. `tools/dory_reference.py`
+now exposes the same knobs - `--temp --top-p --top-k --min-p --repeat-penalty --seed`, `--card-sampling`, and
+`sample_token` - and keeps greedy (`--temp 0`) as the default, because at temperature 1.0 the token depends on
+the RNG stream and cannot be compared across implementations token for token.
+
+The correction matters: `[Start thinking]` is printed by llama-cli itself (`tools/cli/cli-ui.h`), not emitted
+by the model, so the earlier reading of "the binary's first token is 1091 (the opening bracket)" was a UI
+marker mistaken for a token. The binary's first generated token for the raw capture prompt is `The` (1784).
+Re-measured with the card's settings on the rendered thinking prompt (20 ids, 2 loops, greedy), the reference
+**still disagrees**: it puts **`I` (1073)** first with top-5 `[1073, 13, 1411, 12598, 44053]` against the
+binary's `The` (1784), in 503.1 s at 4,542 MiB peak RSS and 112 block loads. So the gap is in the forward
+pass, not in the sampling settings. Next: the node dump from `llama-eval-callback` (built in the pinned tree)
+against a traced forward, to name the first differing layer.
+
 **D1 progress (2026-11-26): the intake half has landed; the reference forward is next.**
 
 - `kindi/dory.py` recognizes `general.architecture = dory`, checks every recurrence key against the
