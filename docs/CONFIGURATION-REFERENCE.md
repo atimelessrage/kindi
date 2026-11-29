@@ -276,13 +276,13 @@ direct sites.
 | `KINDI_MTP_CHAIN` | `1` | `kindi/qwen4exp_mtp.py:255` |
 | `KINDI_MTP_COMPACT` | `1` | `kindi/qwen4exp_gpu.py:323` |
 | `KINDI_MTP_FILE` | (unset) | `kindi/qwen4exp_gpu.py:325` |
-| `KINDI_MTP_HEAD` | (unset) | `kindi/mtp_heads.py:77` (+2 more) |
+| `KINDI_MTP_HEAD` | (unset) | `kindi/mtp_heads.py:99` (+2 more) |
 | `KINDI_MTP_HEAD_ALLOW_UNREGISTERED` | `0` | `kindi/mtp_heads.py:50` |
 | `KINDI_MTP_HEAD_N` | `0` | `kindi/qwen4exp_gpu.py:377` |
 | `KINDI_MTP_HYST` | `0.10` | `kindi/qwen4exp_mtp.py:146` |
 | `KINDI_MTP_LM_PROMPT` | `1` | `kindi/qwen4exp_mtp.py:180` |
 | `KINDI_MTP_MIN_HOT_GB` | `0` | `kindi/qwen4exp_gen.py:168` (+2 more) |
-| `KINDI_MTP_MODE` | (unset) | `kindi/intel_mtp.py:468` |
+| `KINDI_MTP_MODE` | (unset) | `kindi/intel_mtp.py:467` |
 | `KINDI_MTP_PFIRST` | `0` | `kindi/qwen4exp_mtp.py:129` |
 | `KINDI_MTP_PMIN` | `0.5` | `kindi/qwen4exp_mtp.py:123` |
 | `KINDI_MTP_PROBE` | `64` | `kindi/qwen4exp_mtp.py:144` |

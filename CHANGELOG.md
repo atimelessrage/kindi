@@ -1,5 +1,13 @@
 # Changelog
 
+## 0.8.0-fork (2026-11-29)
+
+Upstream 0.8.0 above, with the fork's Intel/Arc path and the MTP merge's two head formats joined.
+Bonsai 2.5 27B MTP users get two fixes: the in-pack head Kindi generates is no longer refused as an
+unregistered download (its base checkpoint is still checked against the pack), and the extractor
+records the GGUF it actually read, so a head cut from the `-mtp` file loads into a pack converted from
+that file. The 2.5 reference is one file; the second copy the merge brought produced the same greedy
+tokens on all four prompts. The in-pack speed number stays upstream's RTX 3090 measurement.
 ## 0.8.0 (2026-11-27)
 
 The speed settings below are on by default. Each one keeps an environment variable to turn it off.

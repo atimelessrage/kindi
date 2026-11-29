@@ -140,6 +140,37 @@ about T single steps on this GEMV path, so a loop would not pay and nothing here
   built from the same sidecar) through `intel_mtp.open_head`, so an A/B is one environment
   variable and the stored file never changes; `q40` is the default.
 
+### The two head homes, joined (2026-11-29, CPU only)
+
+The 0.8.0 merge brought a second head format. Both stay, because they serve different runtimes
+(D1 in `docs/development/MERGE-PLAN-v0.8.0.md`):
+
+- **In the pack** (upstream, CUDA): `python -m kindi.bonsai25_mtp <gguf> [destination]` cuts `blk.64`
+  into `<pack>/bonsai25-mtp.npz` as int8 codes plus one fp32 scale per row, with `meta` carrying the
+  head's shapes and `base_sha256` = the sha of the GGUF it was cut from (the base or the `-mtp` file;
+  their trunk bytes are identical, `tests/test_convert.py`). On an sm_80+ card
+  `config._bonsai25_mtp` turns it on for the 2.5 27B (`KINDI_TC=1`, `KINDI_FD=1`, `KINDI_SPEC=mtp`,
+  `KINDI_SPEC_K=2`, `KINDI_MTP_HEAD`).
+- **Beside the pack** (the Arc path, ours): `mtp_blk64.npz` is the full Q4_0 block, read by
+  `intel_mtp.Head`/`I8Head` with `KINDI_MTP_MODE` (`q40` default). Unchanged by the merge.
+
+**One guard for both.** `mtp_heads.check_base(meta, manifest, path)` refuses a head whose
+`base_sha256` disagrees with the pack's `source_sha256`, naming the file, both shas and the rebuild
+command; the CUDA reader (`mtp.MTPDraft`, before the first weight byte) and the CPU/Arc one
+(`intel_mtp.I8Head.from_upstream`) both call it. The in-pack file is generated here rather than
+downloaded, so `_bonsai25_mtp` also sets `KINDI_MTP_HEAD_ALLOW_UNREGISTERED=1`: the registry is a
+download check, the checkpoint guard is what still applies. Before that, the 2.5 default named a file
+the registry refused, so it could not load at all. The f32 sidecar carries no `base_sha256`; its
+identity is the pack's own block plus the same-rows gate.
+
+**One reference.** `kindi/reference-2.5-27b.json` now carries the base GGUF's sha and both provenance
+lines; the merge's `reference-bonsai25-27b.json` was token-identical on all four prompts (40/3/40/40
+tokens) and is removed. `verify.reference_for` routes a 2.5 pack to the one file, and
+`KINDI_DEVICE=cpu kindi verify` is ALL PASS.
+
+The in-pack speed row (RTX 3090, greedy write 85-87 -> 135-167 tok/s) stays upstream's and was not
+re-run here: this host has no NVIDIA card. The Arc row is the tracked 2026-11-28 gate below.
+
 ### The Arc head's acceptance (2026-11-27)
 
 `mtp_draft` on three real prompts, scored against the model's own greedy tokens: the CPU

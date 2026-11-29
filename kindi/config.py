@@ -160,7 +160,10 @@ def _bonsai25_mtp(cfg):
     if os.environ.get("KINDI_DEVICE", "gpu") == "cpu" or _sm_major() < 8:
         return
     for k, v in (("KINDI_TC", "1"), ("KINDI_FD", "1"), ("KINDI_SPEC", "mtp"), ("KINDI_SPEC_K", "2"),
-                 ("KINDI_MTP_HEAD", head)):
+                 ("KINDI_MTP_HEAD", head),
+                 # this head is generated from this pack's own GGUF, so it is not in the download
+                 # registry; its base_sha256 is still checked against the pack (mtp_heads.check_base)
+                 ("KINDI_MTP_HEAD_ALLOW_UNREGISTERED", "1")):
         os.environ.setdefault(k, v)
 
 

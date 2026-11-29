@@ -66,6 +66,28 @@ def verify(path, table=None, allow_unregistered=None):
     return {"file": name, "sha256": found, "bytes": size, "registered": True}
 
 
+def check_base(meta, manifest, path):
+    """Refuse a head whose ``meta.base_sha256`` disagrees with the pack's ``source_sha256``.
+
+    The registry above checks *which downloadable file* was read; this checks *which checkpoint* the
+    head was built from, which a locally generated head (``python -m kindi.bonsai25_mtp``) needs and
+    a downloaded one gets for free. Both the CUDA reader (`kindi.mtp.MTPDraft`) and the CPU/Arc one
+    (`kindi.intel_mtp.I8Head.from_upstream`) call it, so the two head homes refuse the same file for
+    the same reason and say the same thing. A head with no ``base_sha256`` (the f32 sidecar) is not
+    refused here: its identity is the pack's own GGUF block.
+    """
+    got = (meta or {}).get("base_sha256")
+    want = (manifest or {}).get("source_sha256")
+    if not got or got == want:
+        return
+    if not want:
+        raise ValueError("the MTP head %s carries base_sha256 %s, but the pack manifest declares no "
+                         "source_sha256 to check it against" % (path, str(got)[:12]))
+    raise ValueError("the MTP head %s was built for base checkpoint %s, this pack is %s; rebuild it "
+                     "from the pack's own GGUF with python -m kindi.bonsai25_mtp"
+                     % (path, str(got)[:12], str(want)[:12]))
+
+
 def report(head=None, spec=None):
     """The `kindi info` line: the requested mode and the head's registry verdict.
 

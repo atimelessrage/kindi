@@ -33,7 +33,7 @@ import os
 
 import numpy as np
 
-from . import mtp_cpu
+from . import mtp_cpu, mtp_heads
 from .gguf import GGUF
 
 F32 = np.float32
@@ -393,8 +393,7 @@ class I8Head(Head):
         head = load_upstream_head(path)
         meta = head["meta"]
         man = getattr(eng, "man", None) or {}
-        if meta.get("base_sha256") and meta["base_sha256"] != man.get("source_sha256"):
-            raise ValueError("the MTP head was made for a different base checkpoint")
+        mtp_heads.check_base(meta, man, path)
         try:
             # upstream names differ (rope_dim/rope_theta); block is 64 because
             # bonsai25_mtp.py only handles the 27B's blk.64 head.

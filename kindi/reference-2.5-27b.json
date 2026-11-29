@@ -1,5 +1,8 @@
 {
  "source": "llama.cpp (prism build prism-b12178-03ec600, CPU) llama-server -ctk q8_0 -ctv q8_0 -fa on, Ternary-Bonsai-2.5-27B-PTQ1_0.gguf, temperature 0, raw completion",
+ "upstream_source": "Prism ML llama.cpp prism-b10828-a153697 CUDA, PTQ1_0, K/V q8_0, flash attention, greedy",
+ "source_sha256": "929560ec9d37cf3cadd4b00cc87b51c570082a628dd830b4692dc0b2ed18dbbe",
+ "note": "one file for both 0.8.0 lanes: the fork's CPU PrismML build and upstream's CUDA build (prism-b10828-a153697) give token-identical greedy output on all four prompts, so the merge kept this routed file and dropped the duplicate kindi/reference-bonsai25-27b.json; the sha is the base GGUF's, as upstream's bonsai25_mtp.py stamps it",
  "prompts": [
   {
    "prompt": "The sky is blue because",

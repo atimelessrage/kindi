@@ -1,6 +1,7 @@
 # Merge plan: upstream v0.8.0 into the Intel/MTP tree
 
-Status: **PLAN ONLY** (2026-11-28). No code ported, no merge run, `main` untouched, Arc device idle throughout.
+Status: **phases 1-4 executed** (merge `8160225`, MTP unification 2026-11-29); phase 5 (close-out gate and
+push) outstanding. The inventory below is the plan as written before the merge, kept for its reasoning.
 The conflict inventory below comes from a read-only trial merge against the local object database
 (`git merge-tree $(git merge-base HEAD v0.8.0) HEAD v0.8.0`); neither worktree was modified to produce it.
 
@@ -311,11 +312,38 @@ and drops 22 rows only upstream code reads (`KINDI_FNCPU_*`, `KINDI_QXG_*`, `KIN
 `KINDI_SPLIT_*`, `KINDI_DSV_PREFILL_REUSE_UPLOADS`) — `tests/test_config_reference.py` refuses a row
 nothing reads. The reference and the support matrix are regenerated.
 
+### Phase 4 - MTP unification (2026-11-29, CPU only)
+
+D1 resolved as "both", and the two homes now share what the merge would otherwise have duplicated:
+
+- **One checkpoint guard.** `mtp_heads.check_base(meta, manifest, path)` is called by the CUDA reader
+  (`mtp.MTPDraft`) and the CPU/Arc one (`intel_mtp.I8Head.from_upstream`); each used to raise its own
+  one-line "made for a different base checkpoint" with no file and no shas in it.
+- **The in-pack default can load.** `config._bonsai25_mtp` names a head Kindi generated itself, which
+  `mtp_heads.verify` refused as unregistered; the default now also sets
+  `KINDI_MTP_HEAD_ALLOW_UNREGISTERED=1` and leaves the checkpoint guard as the real check.
+- **The extractor stamps the source it read.** `bonsai25_mtp.convert` hardcoded the catalog's *base*
+  sha, so a head cut from the `-mtp` GGUF (the file the 0.8.0 changelog tells users to pass) could not
+  load into a pack converted from that same `-mtp` file. It now records `sha256_file(source)`; the two
+  GGUFs' trunks are byte-identical, so either source is valid for either pack.
+- **One 2.5 reference.** `kindi/reference-2.5-27b.json` carries the base sha and both provenance lines;
+  `kindi/reference-bonsai25-27b.json` was token-identical on 4/4 prompts and is removed.
+  `verify.reference_for` routing is unchanged, so the pin in `tests/test_verify_bench_contracts.py`
+  still describes the file it loads.
+- The sidecar, `intel_mtp` and `KINDI_MTP_MODE` are untouched: the Arc path keeps its Q4_0 file, its
+  `q40` default and its tracked gate.
+
+Evidence: `tests/test_bonsai25_mtp.py` (6 tests: the guard's three verdicts, the config default's env
+and the registry exemption, the single reference, the extractor's refusal) plus
+`test_mtp_head`/`test_intel_mtp` (26 passed, 1 skipped - the live Arc test without `KINDI_INTEL_LIVE`).
+
 ### Open
 
-- Phase 4: the live MTP gates need the Arc; nothing here was run on a device.
 - The fused attention path and the restored kernels need one GPU smoke run before any speed or
   exactness claim (`KINDI_DENSE_FUSE=1` vs `0` on the 2B).
+- The in-pack MTP default (`_bonsai25_mtp`) still needs an sm_80+ card to exercise end to end; its
+  CPU-side wiring is what `tests/test_bonsai25_mtp.py` covers. Phase 4's Arc rows are the tracked
+  2026-11-28 gate, not a new run.
 
 ## Best-of audit (2026-11-28)
 

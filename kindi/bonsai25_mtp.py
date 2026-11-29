@@ -10,8 +10,8 @@ from pathlib import Path
 
 import numpy as np
 
-from .catalog import MODELS
 from .gguf import GGUF
+from .mtp_heads import sha256_file
 
 
 def convert(source, destination):
@@ -20,9 +20,13 @@ def convert(source, destination):
     if (kv.get("general.name") != "Ternary-Bonsai-2.5-27B" or kv.get("general.architecture") != "qwen35"
             or kv.get("qwen35.nextn_predict_layers") != 1):
         raise ValueError("expected a Ternary Bonsai 2.5 27B checkpoint with one NextN block")
+    # the sha of the file this head was cut from, not a catalog constant: the head is extracted from
+    # either the base GGUF or the -mtp GGUF (whose trunk bytes are identical, tests/test_convert.py),
+    # and mtp_heads.check_base compares this against the sha of the pack's own source file. A
+    # catalog constant made the -mtp source load only into a base pack.
     meta = dict(D=5120, NH=24, NHKV=4, HD=256, NFF=17408, W=64,
                 rope_dim=kv["qwen35.rope.dimension_count"], rope_theta=kv["qwen35.rope.freq_base"],
-                base_sha256=MODELS["bonsai25-27b"]["sha"])
+                base_sha256=sha256_file(source))
     mats = {"fc": ("nextn.eh_proj", 5120, 10240), "q": ("attn_q", 12288, 5120),
             "k": ("attn_k", 1024, 5120), "v": ("attn_v", 1024, 5120),
             "o": ("attn_output", 5120, 6144), "gate": ("ffn_gate", 17408, 5120),
