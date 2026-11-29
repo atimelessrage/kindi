@@ -162,6 +162,80 @@ def test_saved_opening_save_failure_is_counted(monkeypatch, tmp_path):
     assert openings.entries == {}
 
 
+def test_saved_opening_save_leaves_no_temporary_directory(tmp_path):
+    """An entry is built in `<key>.tmp` and renamed into place, so the startup scan never sees a
+    directory that is still being written."""
+    eng = _FakeOpeningEngine()
+    openings = cache.Openings(eng, str(tmp_path / "openings"), 4, lambda *a: None)
+    tokens = [11, 12, 13]
+    openings.save(tokens, [np.array([7], dtype=np.float32)], [np.array([8], dtype=np.float32)])
+    key = openings.key_of(tokens)
+    assert os.listdir(openings.root) == [key]
+    with open(os.path.join(openings.root, key, "meta.json"), encoding="utf-8") as handle:
+        assert json.load(handle)["p"] == 3
+
+
+def test_a_json_write_keeps_the_old_file_when_the_new_one_cannot_finish(monkeypatch, tmp_path):
+    """`meta.json` decides whether a saved opening exists: a write that dies half-way must leave the
+    previous one readable, not a truncated file the startup scan drops (and not a stray .tmp)."""
+    target = tmp_path / "meta.json"
+    target.write_text('{"p": 3}', encoding="utf-8")
+
+    def half_then_fail(obj, handle):
+        handle.write('{"p": ')
+        raise RuntimeError("disk full")
+
+    monkeypatch.setattr(cache.json, "dump", half_then_fail)
+    with pytest.raises(RuntimeError):
+        cache._dump_json(str(target), {"p": 4})
+    with open(target, encoding="utf-8") as handle:
+        assert json.load(handle) == {"p": 3}
+    assert os.listdir(tmp_path) == ["meta.json"]
+
+
+def test_a_save_is_never_visible_under_its_final_name_until_complete(monkeypatch, tmp_path):
+    """`save` used to write straight into the final directory, so a crash after `np.savez` left a
+    `state.npz` with no `meta.json`: an entry the scan skips and nothing ever deletes. Writing
+    into `<key>.tmp` and renaming it is what makes a partial entry unobservable from outside."""
+    eng = _FakeOpeningEngine()
+    openings = cache.Openings(eng, str(tmp_path / "openings"), 4, lambda *a: None)
+    keys, real_savez = [], cache.np.savez
+
+    def check_then_save(path_real, **arrays):
+        keys.append(os.path.basename(os.path.dirname(path_real)))
+        assert keys[-1].endswith(".tmp"), keys      # still aside, under no final name
+        assert not os.path.exists(os.path.join(openings.root, keys[-1][:-4])), keys
+        return real_savez(path_real, **arrays)
+
+    monkeypatch.setattr(cache.np, "savez", check_then_save)
+    tokens = [11, 12, 13]
+    openings.save(tokens, [np.array([7], dtype=np.float32)], [np.array([8], dtype=np.float32)])
+    assert keys and keys[0] == openings.key_of(tokens) + ".tmp"
+    assert os.listdir(openings.root) == [openings.key_of(tokens)]
+
+
+def test_a_save_that_dies_before_the_rename_leaves_nothing_behind(monkeypatch, tmp_path):
+    def fail(*args, **kwargs):
+        raise RuntimeError("disk full")
+
+    eng = _FakeOpeningEngine()
+    openings = cache.Openings(eng, str(tmp_path / "openings"), 4, lambda *a: None)
+    monkeypatch.setattr(cache, "_dump_json", fail)
+    openings.save([1, 2], [np.array([7], dtype=np.float32)], [np.array([8], dtype=np.float32)])
+    assert openings.save_failures == 1 and openings.entries == {}
+    assert os.listdir(openings.root) == []
+
+
+def test_an_opening_left_half_written_by_a_crash_is_removed_at_startup(tmp_path):
+    root = tmp_path / "openings"
+    half = root / "deadbeef.tmp"
+    half.mkdir(parents=True)
+    (half / "state.npz").write_bytes(b"PK\x03\x04 truncated")
+    openings = cache.Openings(_FakeOpeningEngine(), str(root), 4, lambda *a: None)
+    assert openings.entries == {}
+    assert not half.exists()          # skipped as an entry, but also reclaimed: otherwise it is disk nobody frees
+
+
 def _rewrite_opening_state(openings, key, mutate):
     path = os.path.join(openings.root, key, "state.npz")
     with np.load(path) as z:

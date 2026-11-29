@@ -1528,3 +1528,15 @@ def test_an_engine_fault_answers_500_server_error_not_400(monkeypatch, tmp_path)
         with client.stream("POST", "/v1/chat/completions", json=dict(body, stream=True)) as stream:
             text = "".join(stream.iter_text())
     assert "server_error" in text and "NaN" in text, text[-400:]
+    assert K.stats.get("errors") == 2               # the SSE path drops the cache too
+    # the Anthropic route has its own envelope (api_error, not server_error) and its own two paths
+    anth = {"model": "claude-sonnet-4", "max_tokens": 8,
+            "messages": [{"role": "user", "content": "hi"}]}
+    buffered = client.post("/v1/messages", json=anth)
+    assert buffered.status_code == 500, buffered.text
+    assert buffered.json()["error"]["type"] == "api_error", buffered.json()
+    assert K.stats.get("errors") == 3
+    with client.stream("POST", "/v1/messages", json=dict(anth, stream=True)) as stream:
+        text = "".join(stream.iter_text())
+    assert "api_error" in text and "NaN" in text, text[-400:]
+    assert K.stats.get("errors") == 4

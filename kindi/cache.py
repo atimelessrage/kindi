@@ -177,6 +177,25 @@ def _set_host(dst, h):
         np.copyto(dst, h)
 
 
+def _dump_json(path, obj):
+    """Write ``obj`` as JSON through a temporary file and a rename.
+
+    The startup scan treats an unreadable ``meta.json`` as a damaged entry and drops the whole
+    opening, so a crash mid-write must not be able to leave a truncated one: the entry is either
+    the old file or the complete new one, never half of each. Same volume, so the rename is atomic.
+    """
+    tmp = path + ".tmp"
+    try:
+        with open(tmp, "w", encoding="utf-8") as handle:
+            json.dump(obj, handle)
+            handle.flush()
+            os.fsync(handle.fileno())
+        os.replace(tmp, path)
+    finally:
+        if os.path.exists(tmp):                       # a write that died: the old file is still the entry
+            os.remove(tmp)
+
+
 def _free_device_pool():
     try:
         import cupy
@@ -267,6 +286,9 @@ class Openings(object):
             os.makedirs(root, exist_ok=True)
             for key in os.listdir(root):
                 d = os.path.join(root, key)
+                if key.endswith(".tmp"):
+                    shutil.rmtree(d, ignore_errors=True)   # a save that died mid-write, not an entry
+                    continue
                 try:
                     meta = load_json(os.path.join(d, "meta.json"))
                     if self.fp is not None and meta.get("engine") != self.fp[0]:
@@ -321,8 +343,10 @@ class Openings(object):
             return
         t0 = time.time()
         d = os.path.join(self.root, key)
+        tmpd = d + ".tmp"          # written aside, then renamed: a crash cannot leave a half-written entry
         try:
-            os.makedirs(d, exist_ok=True)
+            shutil.rmtree(tmpd, ignore_errors=True)
+            os.makedirs(tmpd)
             arrs = {}
             for i, m in enumerate(Ms):
                 arrs["M%d" % i] = m
@@ -331,20 +355,22 @@ class Openings(object):
             for i in range(len(self.eng.Kc)):
                 arrs["K%d" % i] = _host(self.eng.Kc[i][:p])
                 arrs["V%d" % i] = _host(self.eng.Vc[i][:p])
-            np.savez(os.path.join(d, "state.npz"), **arrs)
+            np.savez(os.path.join(tmpd, "state.npz"), **arrs)
             toks = np.asarray(tokens, dtype=np.int32)
-            np.save(os.path.join(d, "tokens.npy"), toks)
+            np.save(os.path.join(tmpd, "tokens.npy"), toks)
             now = time.time()
             meta = {"p": p, "used": now, "created": now}
             if self.fp is not None:
                 meta["engine"], meta["engine_config"] = self.fp
-            json.dump(meta, open(os.path.join(d, "meta.json"), "w"))
+            _dump_json(os.path.join(tmpd, "meta.json"), meta)
+            shutil.rmtree(d, ignore_errors=True)
+            os.replace(tmpd, d)
             self.entries[key] = {"p": p, "used": now, "tokens": toks}
             self.log("saved an opening of %d tokens (%.1fs)" % (p, time.time() - t0))
         except Exception as e:  # noqa: BLE001 - a full disk must not break serving
             self.save_failures += 1
             self.log("could not save an opening: %s" % e)
-            shutil.rmtree(d, ignore_errors=True)
+            shutil.rmtree(tmpd, ignore_errors=True)
             return
         while len(self.entries) > self.keep:
             old = min(self.entries, key=lambda k: self.entries[k]["used"])
@@ -403,8 +429,8 @@ class Openings(object):
         self.entries[key]["used"] = time.time()
         try:
             meta["used"] = time.time()
-            json.dump(meta, open(os.path.join(d, "meta.json"), "w"))
-        except Exception:  # noqa: BLE001
+            _dump_json(os.path.join(d, "meta.json"), meta)
+        except Exception:  # noqa: BLE001 - the stamp is best-effort; the entry is already usable
             pass
         self.log("loaded a saved opening of %d tokens (%.1fs)" % (p, time.time() - t0))
         return p, Ms, Cs

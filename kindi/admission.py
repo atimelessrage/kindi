@@ -11,7 +11,7 @@ request body, and an optional per-client request rate.
 
 This is ASGI middleware, not code in each endpoint: a request is counted from its arrival until the last byte of its
 answer is sent (or the client goes away), streamed answers included, so no path can forget to give its place back.
-This module is upstream 0.8.0's implementation, kept as the reference. This fork enforces the same three caps in
+This module is upstream 0.8.0's implementation, kept as the reference: superseded, not wired in. This fork enforces the same three caps in
 server.py itself (Gate._QueueFull, _read_json_body and the per-address rate limit), which also covers the SSE
 relay and the decode slots, so it is not wired into create_app.
 No FastAPI import; standard library only."""

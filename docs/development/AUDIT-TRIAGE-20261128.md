@@ -287,3 +287,57 @@ session. It ran: `record` on the CPU engine (3 prompts x 16 tokens, 115.1 s to e
 | docs | **updated**: `docs/MTP.md`'s 13/162 caveat now cites the re-run (45/45, 13/162, the `i8` arm) and still records that the 2026-11-27 page's own stored drafts re-score 69/162; the full record is `docs/development/MTP-MODE-GATE-20261128.md`. |
 
 **Checks.** `python -m pytest tests/test_mtp_same_rows.py tests/test_intel_mtp.py tests/test_intel_step.py tests/test_docs_links.py tests/test_claims.py -q` -> 65 passed, 5 skipped; `python tools/check_claims.py` -> 66 gates / 720 numbers / 9 docs / 15 citations as debt; `python -m compileall` on the three touched files -> 0; `python tools/check_python_quality.py` -> ruff 189, mypy 53, pyright 822 (baseline 829), pylint 245; `git diff --check` -> 0.
+## Round 14: `MiniMax-M3.1-Flash_ReviewAudit_202611282355.txt` (2026-11-28 23:55)
+
+Read at `5c31c1d`, i.e. before this session's dsv41 commits; every row was re-checked against the tree
+here. The 21:19 report is a longer rewrite of the 21:15 one already triaged in round 9 (same findings,
+older line numbers), so it added nothing new.
+
+| finding | outcome |
+|---|---|
+| A-Q1 `EngineFault` ordering is only durable if both routes are pinned | **fixed**: the existing route test
+  now also drives `/v1/messages` buffered and streamed, and counts `_after_engine_error` on all four paths
+  (chat buffered/streamed, messages buffered/streamed) so a future `except (ValueError, EngineFault)` or a
+  reordered handler fails instead of silently answering 400. `kindi/sampling.py` already documents the
+  choice on the class, and `/v1/messages` answers 500 with its own `api_error` envelope (the Anthropic
+  shape), not `server_error`. |
+| A-Q2 / N3 one shared `Head`/`I8Head` init | **deferred (third time, same reason)**: the two constructors
+  hold different resident state by design (`w`/`f32` vs `codes`/`scales`), the shared tail is covered by
+  the f32-vs-int8 row-equality tests, and nothing on a CPU-only host can tell a correct refactor from a
+  broken one. It stays with the first change that has a device. |
+| A-Q3 `admission.py` is not marked superseded | **false positive**: the module docstring already says it is
+  upstream 0.8.0's reference, that this fork enforces the same three caps in `server.py`, and that it is
+  *not wired into `create_app`* - only `tools/alternatives_ab.py` (D2 measurement) imports it. The word
+  "superseded" was added so the next grep for it finds the paragraph. |
+| A-Q3 live git vs the injected system-update diff, stale line numbers | **dismissed**: live `git` is the
+  authority, `test_agents_handoff` pins HEAD against `AGENTS.md`, and every row here was re-anchored by
+  reading the file rather than trusting an old line. |
+| B-S3 "no atomic manifest" in `kindi/cache.py` | **fixed (the part that is CPU-observable)**: `Openings.save`
+  used to write `state.npz`/`tokens.npy`/`meta.json` into the entry's final directory, so a crash mid-save
+  left a directory the startup scan skips and nothing deletes; it now builds `<key>.tmp` and renames, the
+  metadata goes through a `_dump_json` helper (temp file, `fsync`, `os.replace`, old file kept if the write
+  dies), and startup reclaims a `<key>.tmp` left by a crash. Tests: no partial entry is visible under its
+  final name, a failed save leaves nothing behind, a failed JSON write keeps the previous file and leaves no
+  `.tmp`, a leftover `.tmp` is reclaimed; reverting each of the three parts fails exactly its test. The
+  `except Exception` classification the report also lists is unchanged: each site is annotated and its
+  failure mode (skip vs count) is now visible through `save_failures`, `_gc` and the log line. |
+| B-S1 `server.py` god module, B-S2 `engine.py` device glue | **deferred**: multi-day extractions with
+  device-facing halves and no behaviour change to measure here; unchanged from rounds 3/9/10. |
+| C-S1..C-S5 (Arc backend, 27B tandem, coverage floor, Pyright burn-down, MTP CP1/CP2) | **deferred**:
+  card-bound or multi-week, and C-S5 is the same card session as W9 (round 13). |
+| B4 "audit ALL `tools/` for CWD-relative imports" | **false positive**: no tool inserts a literal path -
+  every `sys.path` line resolves from `__file__` (grep for `sys.path.insert(0, "` is empty across `kindi/`,
+  `tools/`, `tests/`), and the three `os.getcwd()` uses are documented defaults. |
+| quality ratchet red (found while verifying this round, not a report row) | **fixed**: the branch had left
+  9 findings over baseline in files outside this task - 4 ruff (unused import, unused local, unused loop
+  variable, `zip` without `strict=`), 6 pylint E1133 on `npz` subscripts (now `np.asarray(...)`, which is
+  what they are), and 3 pyright (`Optional[str]` `__doc__` in two tools; `backend.load_module` - declared as
+  a `TYPE_CHECKING` stub on `kindi/tc.py`, the module the Turing backend replaces, instead of a suppression).
+  Gate is back to 189 ruff / 53 mypy / 822 pyright / 245 pylint against 189/53/829/245. |
+
+**Checks.** `python -m pytest tests/test_claims.py tests/test_alternatives.py tests/test_cache_decisions.py
+tests/test_server.py tests/test_sampling.py -q` -> 167 passed; `tests/test_cache_decisions.py` alone -> 24
+passed with the three mutations reverted one at a time (no rename, no startup reclaim, non-atomic JSON) each
+failing only its own test; `python tools/check_python_quality.py` -> 189/53/822/245, no growth;
+`python tools/check_claims.py` -> OK 67 gates / 726 numbers; `python -m compileall -q kindi tools tests` -> 0;
+`git diff --check` -> 0. No device, no GPU path and no full-suite run this round.
