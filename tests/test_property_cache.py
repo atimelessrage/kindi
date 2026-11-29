@@ -5,8 +5,9 @@ Every other property suite drives one function at a time; the cache is the state
 `save`/`capture`, `load`, `drop`, `best` and a restart all change what a later call sees.
 `tests/property_models.py` holds the reference models: they key entries by their exact
 tokens and know only the rules the class docstrings state (least recently saved evicted
-first, a new turn replaces the older turns of the same conversation), so a disagreement is
-the cache and an independent model disagreeing, not a mirrored implementation.
+first, a new turn replaces the older turns of the same conversation, and the turn cache
+holds at most `keep` conversations and `disk_mb` of disk), so a disagreement is the cache
+and an independent model disagreeing, not a mirrored implementation.
 
 The rules use real files under a temporary path and a NumPy stand-in engine, so the disk
 layout, the block sharing and the restart scan all run. A load is checked by the state it
@@ -17,6 +18,7 @@ The load and drop rules draw from the model's entries, not from a random token l
 fire on a populated cache instead of waiting for a coincidence (both mutants - a load that
 skips the K/V rows and a drop that keeps the entry - survived the random version).
 """
+import os
 import tempfile
 
 import numpy as np
@@ -29,6 +31,9 @@ from kindi.cache import Openings, Turns
 
 CTX = 64
 ROWS = 2
+TURN_ROWS = 8192
+TURN_KEEP = 20
+TURN_DISK_MB = 1
 TOKENS = st.lists(st.integers(min_value=0, max_value=3), min_size=1, max_size=8)
 INDEX = st.integers(min_value=0, max_value=99)
 PROPERTY = dict(derandomize=True, database=None, deadline=None,
@@ -36,13 +41,13 @@ PROPERTY = dict(derandomize=True, database=None, deadline=None,
                 max_examples=20, stateful_step_count=20)
 
 
-def engine():
+def engine(rows=ROWS):
     """A CPU-shaped stand-in: `_host`/`_to_dev`/`_set_host` take plain NumPy arrays."""
     return type("Eng", (), {"ctx": CTX,
-                             "Kc": [np.zeros((CTX, ROWS), np.float32)],
-                             "Vc": [np.zeros((CTX, ROWS), np.float32)],
-                             "M": [np.zeros((2, ROWS), np.float32)],
-                             "conv": [np.zeros((2, ROWS), np.float32)]})()
+                             "Kc": [np.zeros((CTX, rows), np.float32)],
+                             "Vc": [np.zeros((CTX, rows), np.float32)],
+                             "M": [np.zeros((2, rows), np.float32)],
+                             "conv": [np.zeros((2, rows), np.float32)]})()
 
 
 def quiet(*_a, **_k):
@@ -76,6 +81,29 @@ def pick(model, index):
     """One of the model's entries, chosen by a drawn index: None on an empty cache."""
     tokens = model.tokens()
     return tokens[index % len(tokens)] if tokens else None
+
+
+def turn_disk_bytes(cache, tokens):
+    """A finished turn's own directory bytes, measured outside the cache's accounting."""
+    path = os.path.join(cache.root, "turns", Turns.key_of(list(tokens)))
+    return sum(os.path.getsize(os.path.join(path, name)) for name in os.listdir(path))
+
+
+def test_turns_evicts_by_disk_mb_against_the_model(tmp_path):
+    """Two full turns exceed the 1 MiB cap while `keep` allows both: the oldest must go."""
+    cache = Turns(engine(TURN_ROWS), str(tmp_path), TURN_KEEP, disk_mb=TURN_DISK_MB, log=quiet)
+    model = TurnsModel(TURN_KEEP, TURN_DISK_MB)
+    first = [0, 1, 2, 3, 4, 5, 6, 7]
+    second = [1, 2, 3, 4, 5, 6, 7, 0]
+    for tokens in (first, second):
+        stamp(cache.eng, len(tokens))
+        assert cache.capture(tokens) is True
+        assert cache.wait(30.0) is True
+        model.capture(tokens, bytes_=turn_disk_bytes(cache, tokens))
+
+    assert stored(cache) == expected(model) == [(tuple(second), len(second))]
+    assert model.byte_evictions == 1
+    assert model._held() == cache._held() <= cache.limit
 
 
 class OpeningCache(RuleBasedStateMachine):
@@ -151,14 +179,14 @@ class TurnCache(RuleBasedStateMachine):
     def __init__(self):
         super().__init__()
         self.tmp = None
-        self.keep = 3
-        self.eng = engine()
+        self.keep = TURN_KEEP
+        self.eng = engine(TURN_ROWS)
         self.cache = None
-        self.model = TurnsModel(self.keep)
+        self.model = TurnsModel(self.keep, TURN_DISK_MB)
 
     def _open(self, root):
-        self.eng = engine()
-        return Turns(self.eng, root, self.keep, disk_mb=16, log=quiet)
+        self.eng = engine(TURN_ROWS)
+        return Turns(self.eng, root, self.keep, disk_mb=TURN_DISK_MB, log=quiet)
 
     @rule(tokens=TOKENS)
     def capture(self, tokens):
@@ -169,7 +197,8 @@ class TurnCache(RuleBasedStateMachine):
         stamp(self.eng, p)
         assert self.cache.capture(list(tokens)) is True
         assert self.cache.wait(30.0) is True
-        self.model.capture(tokens)
+        bytes_ = turn_disk_bytes(self.cache, tokens)
+        self.model.capture(tokens, bytes_=bytes_)
         assert stored(self.cache) == expected(self.model)
 
     @rule(index=INDEX)
@@ -184,8 +213,8 @@ class TurnCache(RuleBasedStateMachine):
         assert got == p
         assert float(self.eng.M[0][0, 0]) == p
         assert float(self.eng.conv[0][0, 0]) == p + 100
-        assert np.array_equal(self.eng.Kc[0][:p], np.full((p, ROWS), p, np.float32))
-        assert np.array_equal(self.eng.Vc[0][:p], np.full((p, ROWS), -p, np.float32))
+        assert np.array_equal(self.eng.Kc[0][:p], np.full((p, TURN_ROWS), p, np.float32))
+        assert np.array_equal(self.eng.Vc[0][:p], np.full((p, TURN_ROWS), -p, np.float32))
 
     @rule(target_prefix=TOKENS, lo=st.integers(min_value=0, max_value=8))
     def best(self, target_prefix, lo):

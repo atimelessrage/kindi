@@ -415,26 +415,50 @@ def lookup_histories():
 
 class _LruStore(object):
     """The bookkeeping both caches share: entries keyed by their exact tokens, least recently
-    saved evicted first while more than `keep` remain.
+    saved evicted first while more than `keep` remain, or while the optional byte cap is over.
 
     Recency is an insertion counter, not a clock: the implementation stamps `used` with
     `time.time()` at each save and evicts the minimum, which is the same order whenever saves
     are distinct events (every save writes the disk first), and a counter cannot tie.
     """
 
-    def __init__(self, keep):
+    def __init__(self, keep, limit_bytes=0):
         self.keep = int(keep)
-        self.entries = {}                 # token tuple -> {"p": int, "seq": int}
+        self.limit = int(limit_bytes)
+        self.entries = {}                 # token tuple -> {"p": int, "seq": int, "bytes": int, "blocks": tuple}
+        self.block_bytes = {}             # shared K/V block key -> bytes on disk
+        self.byte_evictions = 0
         self.seq = 0
 
-    def _add(self, tokens):
+    def _add(self, tokens, bytes_=0, blocks=()):
         self.seq += 1
-        self.entries[tokens] = {"p": len(tokens), "seq": self.seq}
+        self.entries[tokens] = {"p": len(tokens), "seq": self.seq, "bytes": int(bytes_),
+                                "blocks": tuple(blocks)}
+
+    def _held(self):
+        """The disk bytes a turn set holds: each turn's own files plus each shared block once."""
+        used = set()
+        for entry in self.entries.values():
+            used.update(entry["blocks"])
+        return sum(entry["bytes"] for entry in self.entries.values()) + sum(
+            self.block_bytes.get(block, 0) for block in used)
 
     def _evict(self):
-        while len(self.entries) > self.keep:
+        while self.entries:
+            over_keep = len(self.entries) > self.keep
+            over_bytes = self.limit > 0 and self._held() > self.limit
+            if not (over_keep or over_bytes):
+                break
+            if over_bytes:
+                self.byte_evictions += 1
             oldest = min(self.entries, key=lambda t: self.entries[t]["seq"])
             del self.entries[oldest]
+        used = set()
+        for entry in self.entries.values():
+            used.update(entry["blocks"])
+        for block in list(self.block_bytes):
+            if block not in used:
+                del self.block_bytes[block]
 
     def load(self, tokens):
         """A load is a use: both caches stamp `used` on it, so it becomes the most recent."""
@@ -477,15 +501,23 @@ class TurnsModel(_LruStore):
 
     The requirement is `Turns._write`: "a new turn replaces the older turns of the same
     conversation" (an older turn is one whose tokens are a prefix of the new turn's), and at
-    most `keep` conversations stay. Dropping a turn removes its entry; its K/V blocks may
-    stay shared with other turns, which this model does not track because no query reads them.
+    most `keep` conversations and `disk_mb` of disk stay. The model is given each finished
+    turn's measured directory bytes (and any shared-block sizes); it evicts the least recently
+    used turn until both the count and byte limits hold. Dropping a turn removes its entry; its
+    K/V blocks may stay shared with other turns and are not counted unless an entry references
+    them.
     """
 
-    def capture(self, tokens):
+    def __init__(self, keep, disk_mb=0):
+        super().__init__(keep, int(disk_mb) * 2 ** 20)
+
+    def capture(self, tokens, bytes_=0, blocks=(), block_bytes=None):
         tokens = tuple(tokens)
+        if block_bytes:
+            self.block_bytes.update(block_bytes)
         for older in [t for t in self.entries if len(t) <= len(tokens) and tokens[:len(t)] == t]:
             del self.entries[older]
-        self._add(tokens)
+        self._add(tokens, bytes_, blocks)
         self._evict()
         return tokens
 
