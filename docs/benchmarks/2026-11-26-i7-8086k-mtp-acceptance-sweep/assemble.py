@@ -45,7 +45,7 @@ def main():
         s["accepted"] += r["accepted"]
         s["exact"] = s["exact"] and bool(r.get("exact"))
         for cell in (r.get("pos") or {}).values():
-            for i, (o, m) in enumerate(zip(cell["offered"], cell["matched"])):
+            for i, (o, m) in enumerate(zip(cell["offered"], cell["matched"], strict=True)):
                 if i < len(s["pos_off"]):
                     s["pos_off"][i] += o
                     s["pos_acc"][i] += m
@@ -58,7 +58,8 @@ def main():
         s["plain_row_s"] = _median(s["plain_row_s"])
         s["verify_row_s"] = _median(s["verify_row_s"])
         s["rate"] = round(s["accepted"] / s["offered"], 4) if s["offered"] else None
-        s["pos"] = [{"offered": o, "accepted": a} for o, a in zip(s["pos_off"], s["pos_acc"])]
+        s["pos"] = [{"offered": o, "accepted": a}
+                    for o, a in zip(s["pos_off"], s["pos_acc"], strict=True)]
         del s["pos_off"], s["pos_acc"]
         out.append(s)
     record = {"date": "2026-11-26", "host": "i7-8086K (6 threads), CPU engine (avx2-fma-f16c)",

@@ -1981,7 +1981,7 @@ Verified at the 2026-11-29 full run; its table is
 
 ## 2026-11-29 -- the 2026-11-17 second-pass verification block left the live handoff
 
-Moved verbatim from `AGENTS.md` (the live handoff was over its 450-line budget). The merge audit
+Moved from `AGENTS.md` (links re-based) (the live handoff was over its 450-line budget). The merge audit
 it records still holds: nothing was left to merge, and the CPUID idea taken from the interrupted
 snapshot is the Windows answer `kindi caps` prints.
 
@@ -1999,13 +1999,13 @@ needed, merged only where the engine probe has no answer. Measured on the i7-808
 `AVX=yes, AVX2=yes, AVX-512=no` instead of three `unknown`s. Its AVX-512 kernels
 (`fwht_block_avx512`, `rows16_avx512`) stay archived: no host here has AVX-512, so they cannot be
 compiled or verified, and shipping an unverifiable kernel would be a claim rather than a feature
-(recorded in [docs/AUTOTUNE.md](docs/AUTOTUNE.md)). `clean/kindi-0.5` remains the 0.5 baseline.
+(recorded in [docs/AUTOTUNE.md](../AUTOTUNE.md)). `clean/kindi-0.5` remains the 0.5 baseline.
 Nothing was deleted, rebased or force-moved; both `wip/` branches stay as the audit-sized archive.
 
 ### Current leases
 
 The full dated lease table (one row per task since 2026-11-08, with its evidence) is in
-[docs/development/AGENTS-HISTORY.md](docs/development/AGENTS-HISTORY.md) under "Leases moved out of the
+[docs/development/AGENTS-HISTORY.md](AGENTS-HISTORY.md) under "Leases moved out of the
 live table (2026-11-17)". **Keep this table to open work.** A new task adds one row here with its
 worktree, branch, shared files and state; when it finishes, update the state and move the row to that
 file. This file is capped at 450 lines by `tests/test_agents_handoff.py`, so a finished row left inline
