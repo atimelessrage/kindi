@@ -1,8 +1,8 @@
-# This fork vs official Kindi 0.7.2
+# This fork vs official Kindi 0.8.0
 
-This is the fork's live comparison against the **newest official release, Kindi v0.7.2** (`22af8d4`,
-published 2026-11-25). It was named `CURRENT-VS-KINDI-0.7.md` until 2026-11-26 and is linked from the
-README as `UPSTREAM-COMPARISON.md`.
+This is the fork's live comparison against the **newest official release, Kindi v0.8.0** (`88d6b61`,
+published 2026-11-27). It was named `CURRENT-VS-KINDI-0.7.md` until 2026-11-26 and is linked from the
+README as `UPSTREAM-COMPARISON.md`. The 0.7.2 and 0.7.1 blocks below are kept as the previous reads.
 
 **How to read it.** The headline counts are re-derived at the baseline commit each block names, and every
 one of them is registered in `docs/claims/upstream-delta.json`, so `python tools/check_claims.py` fails on a
@@ -13,6 +13,27 @@ time when it was the newest release; they were not re-run against 0.7.2 because 
 device, no model packs for the 0.7.x engines and no second card.
 
 ## TLDR - too long didnt read
+
+**The comparison at the 0.8.0 baseline:** official Kindi **v0.8.0** (commit `88d6b61`, published
+2026-11-27) against this fork at **`3f0d38c`** on `merge/upstream-0.8.0` (the 0.8.0 merge `cb8f779`, its
+phase-4 close-out `79605dd`, and the Arc and audit rounds since). Re-derived 2026-11-29: **0 commits
+behind** - the tag is an ancestor of this history - and **1,149 commits ahead**, **1,324 changed files
+(+222,777/−3,184)**, **1,460 tracked files against 251 upstream**, 31 numbered requirements. The one
+upstream path absent by name is `kindi/reference-bonsai25-27b.json` (dropped in the merge's phase 4,
+where the 27B MTP reference became the pack's own sidecar), so it is the only `--diff-filter=D` hit.
+
+**The newest release is merged, not ported.** `v0.8.0` is **6 commits past v0.7.2** with **78 files in
+the release** (+7,662/−397), five of them its PRs: #47 (the CUDA driver through `gpudrv`), #51
+(`bench --sample-vram`), #63 (admission limits), #64 (the Anthropic Messages API) and #75 (Turing tensor
+cores for the `KINDI_TC=1` path). All five commits are ancestors here, so those PRs can be closed
+upstream as included (§3a); with the earlier included set, ten of the fork's PRs are closeable. What
+0.8.0 still does not carry is in §4.0: upstream's `vram.py` bus-id monitor, its `tc_turing.py`
+architecture, its `tp.py` edits and that reference JSON.
+
+**The 2026-11-26 read (at `067be84`), for the record:** **3 commits behind**, **813 commits ahead**,
+**1,097 changed files (+159,595/−2,327)**, **1,227 tracked files against 235 upstream**, 31 numbered
+requirements. Against `v0.7.1` (`1cb59d2`) the same tree read **0 behind, 813 ahead, 1,095 files
+(+160,189/−2,269)**.
 
 **The comparison:** official Kindi **v0.7.2** (commit `22af8d4`, published 2026-11-25) against this fork at
 **`067be84`** on `merge/upstream-0.7.0` (the 0.7.0 merge `35e4697`, the v0.7.1 and v0.7.2 content ports, and the
@@ -122,6 +143,18 @@ measured at `60a039b`. The earlier comparison, its 0.6.1 measurements and the
 round-by-round history stay in `detailed-fork-changelog.md`; the speeds and quality figures below are the 0.6.1-era runs
 at `60a039b` unless a table says otherwise.
 
+## 0a. The 0.8.0 merge (2026-11-28)
+
+| question | answer |
+|---|---|
+| **What was merged** | `v0.8.0` (`88d6b61`) into `merge/upstream-0.7.0` @ `7f7aa36`, branch `merge/upstream-0.8.0`; merge commit **`cb8f779`**, close-out **`79605dd`**. Trial: 106 hunks / 36 files, 4 add/add. |
+| **Release content** | **6 commits past v0.7.2**: #47 the CUDA driver through `gpudrv` (native Windows), #51 `bench --sample-vram`, #63 admission limits (waiting requests, body size, per-client rate), #64 `/v1/messages` and `/v1/messages/count_tokens`, #75 Turing TC on the `KINDI_TC=1` path (off by default), then the release commit. |
+| **Carried whole** | `kindi/tc.cu` and `kindi/tca.cu` are byte-identical to `v0.8.0`; `kindi/admission.py` differs only by its 3-line "superseded" header; `docs/SPEED.md`, `docs/TURBO.md`, `kindi/turbo.py`, `kindi/fn_cpu.py`, `kindi/qx_prefill_qsa.py`, `install.ps1`, `tools/install_flashnext.sh` and the Windows launcher/monitor files are the release's. |
+| **Resolved to the fork** | `jsonio.py`/`lora.py` theirs; the `vram.py` and `tc_turing.py` add/add pairs ours; `tp.py` ours; `engine.py`/`server.py` keep-both. |
+| **Present but not wired** | `kindi/admission.py` (upstream's reference; the served path is `Gate` + `pre_reject`), `tc_turing_upstream.py` behind `KINDI_TURING_BACKEND=upstream` (off), the multi-slot server path, the Flash-Next adapter, the Windows launcher/tray. |
+| **Not carried** | §4.0: upstream's `vram.py` bus-id `Monitor`, its `tc_turing.py`, its `tp.py` edits, and `kindi/reference-bonsai25-27b.json`. |
+| **Verification** | CPU-only: full gate **2023 passed, 53 skipped, 0 failed**, quality ratchet 189/53/822/245, and the claims/support-matrix/config-reference/project-memory checks green at `3f0d38c`. The 0.8.0 engines themselves (Turing TC, Turbo, the Flash-Next adapter, admission's reference class) have not run on this host. |
+
 ## 0. The 0.7.0 merge (2026-11-23)
 
 | question | answer |
@@ -138,6 +171,15 @@ at `60a039b` unless a table says otherwise.
 | **Merge defects fixed** | Undefined `slots`/`_slots`/`bc_all`/`dp_all` names that a partial auto-merge left behind, a duplicate `tc_hp_for`, a shadowed `_busy` that turned every 429 into a 500, a streaming path that called a nonexistent `K.acquire`, an unused `mem`/`loop`, `qwen4exp_mtp`'s undefined `hst`, and 43 naked `json.load(open(...))` sites converted to `jsonio.load_json`. |
 
 ## What changed since the last report update
+
+**2026-11-29 (this update): the baseline is v0.8.0, merged rather than ported.** The fork took official
+**Kindi v0.8.0** (`88d6b61`, published 2026-11-27) as `cb8f779` on 2026-11-28 and closed the merge out
+in `79605dd`, so the tag is an ancestor here: **0 commits behind**, **1,149 commits ahead**, **1,324
+changed files (+222,777/−3,184)**, **1,460 tracked files against 251 upstream**, 31 numbered requirements
+at `3f0d38c`. The five PRs the release ships (#47, #51, #63, #64, #75) are contained by content and can
+be closed (§3a); §0a records how the 106-hunk / 36-file merge resolved each shared file, and §4.0 lists
+the four places where the fork kept its own implementation. **CPU-only:** this update is `git`
+arithmetic plus reading the merged tree - no CUDA device, no 0.8.0 engine pack and no Windows run.
 
 **2026-11-26 (this update).** The report itself moved: it is now `UPSTREAM-COMPARISON.md` (it was
 `CURRENT-VS-KINDI-0.7.md`) so that it sits beside the README, the primary baseline moved from `d58dbf0` against
@@ -202,13 +244,33 @@ The delta moved with them: **778 → 797 commits**, **1,027 → 1,077 changed fi
 
 ## 1. Baseline
 
-> **Current baseline: this fork at `067be84` (2026-11-26) against official `v0.7.2` (`22af8d4`).**
-> **3 commits behind** (the release commits), **813 commits ahead**, **1,097 changed files
-> (+159,595/−2,327)**, **1,227 tracked files against 235 upstream**, 31 numbered requirements. Against
-> `v0.7.1` (`1cb59d2`): 0 behind, 813 ahead, 1,095 files (+160,189/−2,269). One upstream path is renamed
-> (`test_inkling2_engine.py` -> `tools/verify_inkling2.py`) and one is folded into an existing module
-> (`kindi/apierr.py` into `kindi/api/errors.py`), so the only `--diff-filter=D` hit is that file. The command
-> block below is re-run at the new pin.
+> **Current baseline: this fork at `3f0d38c` (2026-11-29) against official `v0.8.0` (`88d6b61`).**
+> **0 commits behind** (the tag is an ancestor), **1,149 commits ahead**, **1,324 changed files
+> (+222,777/−3,184)**, **1,460 tracked files against 251 upstream**, 31 numbered requirements. One
+> upstream path is absent by name - `kindi/reference-bonsai25-27b.json`, the only `--diff-filter=D` hit
+> - because the 27B MTP reference lives in the pack sidecar here.
+>
+> **Previous read, at `067be84` (2026-11-26, official `v0.7.2` = `22af8d4`):** **3 commits behind**,
+> **813 commits ahead**, **1,097 changed files (+159,595/−2,327)**, **1,227 tracked files against 235
+> upstream**, 31 numbered requirements. One upstream path is renamed and one is folded into an existing
+> module, so `kindi/apierr.py` is that block's only `--diff-filter=D` hit.
+
+The current delta is re-derived, not quoted, by these commands (run at `3f0d38c`, 2026-11-29):
+
+```sh
+git rev-list --count HEAD..v0.8.0                     # 0 commits behind: the tag is an ancestor
+git rev-list --count v0.8.0..HEAD                     # 1,149 commits ahead
+git diff --shortstat v0.8.0 HEAD                      # 1324 files changed, 222777 insertions(+), 3184 deletions(-)
+git diff --diff-filter=D --name-only v0.8.0 HEAD      # 1 path: kindi/reference-bonsai25-27b.json
+git ls-files | wc -l                                  # 1460 tracked files
+git ls-tree -r --name-only v0.8.0 | wc -l             # 251 upstream
+ls docs/development/requirements/REQ-*.md | wc -l      # 31 numbered requirements
+git rev-list --count v0.7.2..v0.8.0                   # 6 commits past v0.7.2
+git diff --shortstat v0.7.2 v0.8.0                    # 78 files in the release, 7662 insertions(+), 397 deletions(-)
+```
+
+The 0.7.2 delta is re-derived, not quoted, by these commands (run at `067be84`, 2026-11-26; kept as the
+previous read):
 >
 > **Previous read, at `d58dbf0` (2026-11-25, after the official v0.7.2 port; official `v0.7.1` = `1cb59d2`):** **0 commits
 > behind, 800 commits ahead, 1,079 changed files (+155,723/−2,262), 1,211 tracked files vs 232 upstream**, no
@@ -380,6 +442,20 @@ Every row is absent from `v0.7.2` unless it says otherwise. The measurements wer
 | **Mode A now defaults to its measured k=1 win** (`kindi/spec.py`, 2026-11-19) | explicit `KINDI_SPEC=mtp` now defaults to `KINDI_SPEC_K=1`; the 2B path is 4/4 token-exact, 160/160 tokens with 65/94 drafts accepted on the live ctx-1024 check. k=4 remains available but no longer silently selected; the other drafters keep k=4 (`docs/MTP.md`) |
 | **Controlled 9B CPU-only vs CPU+GPU tandem pairs** (2026-11-19/20) | three controlled `cpu-first` six-layer pairs at ctx 24,576: three-run median CPU-only **2.4** vs tandem **14.8** tok/s at 24K (**6.2x** over CPU-only), **4.1x** at 100 with runs spanning **3.0x-4.2x**. Run 3 after a passive >7 h cooldown reproduced run 2's tandem row within 8% and its CPU row within 4-10% except CPU-only 24K (1.8 -> 2.4, +33%), so run 2 was not a run-wide outlier; run 1 is the high side. Run 1 verified both placements 4/4, 133/133; runs 2-3 were throughput only. Corrects the old cross-run shallow-context 4.3x; the split stays below the full-GPU 9B row and buys headroom only. `docs/benchmarks/2026-11-19-i7-8086k-rtx4060ti-9b-controlled/` |
 
+## 3a. Upstream pull-request coverage (measured 2026-11-25; 0.8.0 pass 2026-11-29)
+
+> **2026-11-29: v0.8.0 ships five of the fork's PRs, so they can be closed upstream as included.** The
+> release's own commit subjects name them - #47 (`gpudrv` CUDA driver), #51 (`bench --sample-vram`), #63
+> (admission limits), #64 (`/v1/messages`), #75 (Turing TC) - and all five commits are ancestors of this
+> branch, so their content arrived with the merge rather than a hand port. Checked in this tree:
+> `kindi/gpudrv.py`'s `libcuda`/`libcuda_name`, `bench --sample-vram` wired in `__main__.py`,
+> `kindi/admission.py` present (the served path is `Gate`, see §4.0), `kindi/anthropic.py` with the
+> gated `/v1/messages` routes, and `tc.cu`/`tca.cu` byte-identical to the tag with
+> `tc_turing_upstream.py` behind `KINDI_TURING_BACKEND`. With the earlier included set (#48 and #49 in
+> 0.7.0, #50 and #58 in 0.7.2, #72 and #76's `tc_hp_for` default in 0.7.0), **ten of the fork's PRs are
+> now closeable as included**; the rest of #47-#79 stay open proposals, and external #37 is still open
+> and dirty.
+
 ## 3a. Upstream pull-request coverage (measured 2026-11-25)
 
 > **2026-11-26: five branches left the fork because the maintainer took their content by hand.** Upstream's own
@@ -541,7 +617,22 @@ open branches.
 tests or measurements that no PR proposes; it is an inventory of what could be proposed next,
 not a promise that each item should be.
 
-## 4. What is worse, missing or unverified against official 0.7.2
+## 4. What is worse, missing or unverified against official 0.8.0
+
+The rows below §4.1 are the 0.6.1-era measurements they name and were not re-run against 0.8.0 (no
+CUDA device, no 0.8.0 engine packs, one card). §4.0 is the 0.8.0-specific answer: what the release
+carries that this fork deliberately does not.
+
+### 4.0 What 0.8.0 carries that this fork does not (2026-11-29, read not run)
+
+| item | upstream 0.8.0 | here | consequence / closure |
+|---|---|---|---|
+| `kindi/reference-bonsai25-27b.json` | the 27B MTP reference manifest, shipped with the release | deleted in `79605dd`; the same reference lives in the pack's `mtp_blk64.npz` sidecar, and `tests/test_bonsai25_mtp.py` asserts the file stays absent | the only `--diff-filter=D` hit; no behaviour lost here, but upstream tooling that reads that path would not find it |
+| `vram.py`'s device matching | `Monitor` + `visible_buses`, matching cards by PCI bus id | the fork's monitor is kept (tested, injectable sampler, `CUDA_VISIBLE_DEVICES` mapping); the bus-id variant is recorded as a comment at `kindi/vram.py:12-15` | a card whose ordinal renumbers under `CUDA_VISIBLE_DEVICES` is matched by the env map instead of the bus id; porting the match needs a two-card host |
+| `tc_turing.py` | `KINDI_TURING` reusing `tc.cu`/`tca.cu` | the fork's own sibling module + `tc_turing.cu`; upstream's is ported as `kindi/tc_turing_upstream.py` behind `KINDI_TURING_BACKEND=upstream`, **off by default** | both paths are contract-tested and neither is executed here (no sm_75 card); a Turing host decides |
+| `tp.py` | import reorder and a `kv_mode` removal | the fork's `tp.py` kept in full - upstream's edit removes a mode the fork still serves | none observed; `kv_mode` still works here |
+
+### 4.1 Worse than the simpler path (measured; not a regression against stock)
 
 Re-derived at the committed baseline `ee2ba46` (2026-11-20) against official `v0.6.1` (`7fececb`,
 published 2026-11-16), with `v0.6.0` (`179710c`) and the shared base `dce89df` kept for the release

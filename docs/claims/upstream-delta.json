@@ -1,10 +1,10 @@
 {
  "gate": "upstream-delta",
- "title": "The fork's delta against official Kindi v0.7.1 (and the historical v0.6.1 figures), re-derived from the tags",
- "measured": "2026-11-25",
- "commit": "d58dbf0",
+ "title": "The fork's delta against official Kindi v0.8.0 (and the earlier v0.7.x/v0.6.1 figures), re-derived from the tags",
+ "measured": "2026-11-29",
+ "commit": "3f0d38c",
  "command": "git rev-list --count / git diff --shortstat / diff --name-only against official tag v0.7.1 (1cb59d2) and HEAD 7cab9d8, with v0.7.2 (22af8d4) for the newest-release gap; the no-PR figures use `commits` and `paths` with exclude_glob refs/*/pr/* (the local pre-rebase PR snapshots: branches for the open PRs and the pr/<name>-merged tags for the merged-and-deleted ones; matching both namespaces keeps the footprint stable); the v0.6.1 numbers stay pinned to v0.6.1 (7fececb), its parent dce89df, v0.6.0 (179710c) and ee2ba46",
- "notes": "UPSTREAM-COMPARISON.md now reports v0.7.1 at d58dbf0: 0 behind, 800 commits, 1,079 files, +155,723/-2,262, 1,211 tracked files against 232, 31 requirements, no upstream file missing. All 800 commits and 989 of the 1,079 changed files are touched by no pr/* branch, whose whole footprint is 113 files. Official v0.7.2 (22af8d4, published 2026-11-25) is 3 commits and 26 files past v0.7.1; its three commits are not ancestors here, but its content is ported in d58dbf0 (LoRA adapters, the OpenAI error body, the 0.7.2-fork version; kindi/apierr.py is folded into kindi/api/errors.py). The 2026-11-24 refresh moved 19 commits and 86 files (+7,247/-115) on top of 3288ba1; the pre-port baseline was 7cab9d8 (797 commits, 1,077 files, +154,573/-2,238, 1,209 tracked). The v0.6.1 block stays in the same doc as the measurement record and keeps its own pins: the published v0.6.0..v0.6.1 range is 16 files, +336/-43; the 0.6.1 commit itself (dce89df..v0.6.1) is 15 files, +52/-36; v0.6.1..ee2ba46 is 676 commits and 891 files, +125,781/-1,407, zero deletions, 992 tracked files against 172 upstream and 28 requirements. The 2026-11-26 refresh re-pins the current baseline at 067be84 against v0.7.2 (22af8d4): 3 commits behind, 813 ahead, 1,097 files (+159,595/-2,327), 1,227 tracked files against 235, 31 requirements, and one upstream path absent by name (kindi/apierr.py, folded into kindi/api/errors.py); test_inkling2_engine.py is a rename to tools/verify_inkling2.py, so it is not a deletion. The previous v0.7.1 reads stay as the record, and the doc was renamed from CURRENT-VS-KINDI-0.7.md on the same day.",
+ "notes": "UPSTREAM-COMPARISON.md now reports v0.8.0 at 3f0d38c: 0 commits behind (the tag is an ancestor), 1,149 ahead, 1,324 files (+222,777/-3,184), 1,460 tracked files against 251, 31 requirements, one upstream path absent by name (kindi/reference-bonsai25-27b.json). The release itself (v0.7.2..v0.8.0) is 6 commits and 78 files (+7,662/-397): the five fork PRs #47, #51, #63, #64 and #75 plus the release commit, so those PRs are contained by content and closeable. What 0.8.0 carries that the fork does not is §4.0 (upstream's vram.py bus-id Monitor, its tc_turing.py, its tp.py edits and that reference JSON). CPU-only: no CUDA device, no 0.8.0 engine pack, no Windows run. The earlier reads stay pinned to 067be84 (v0.7.2, 3 behind / 813 ahead) and d58dbf0 (v0.7.1, 0 behind).",
  "evidence": [
   "ref:v0.6.0",
   "ref:v0.6.1",
@@ -14,7 +14,9 @@
   "ref:v0.7.1",
   "ref:v0.7.2",
   "ref:7cab9d8",
-  "ref:d58dbf0"
+  "ref:d58dbf0",
+  "ref:3f0d38c",
+  "ref:v0.8.0"
  ],
  "numbers": [
   {
@@ -756,6 +758,213 @@
     ],
     "field": "deletions",
     "expect": 2269
+   }
+  },
+  {
+   "id": "v080-behind",
+   "display": "0 commits behind",
+   "quoted_in": [
+    "UPSTREAM-COMPARISON.md"
+   ],
+   "check": {
+    "kind": "git",
+    "op": "commits",
+    "revs": [
+     "3f0d38c",
+     "v0.8.0"
+    ],
+    "expect": 0
+   }
+  },
+  {
+   "id": "v080-commits",
+   "display": "1,149 commits ahead",
+   "quoted_in": [
+    "UPSTREAM-COMPARISON.md"
+   ],
+   "check": {
+    "kind": "git",
+    "op": "commits",
+    "revs": [
+     "v0.8.0",
+     "3f0d38c"
+    ],
+    "expect": 1149
+   }
+  },
+  {
+   "id": "v080-files",
+   "display": "1,324 changed files",
+   "quoted_in": [
+    "UPSTREAM-COMPARISON.md"
+   ],
+   "check": {
+    "kind": "git",
+    "op": "diffstat",
+    "revs": [
+     "v0.8.0",
+     "3f0d38c"
+    ],
+    "expect": 1324,
+    "field": "files"
+   }
+  },
+  {
+   "id": "v080-insertions",
+   "display": "+222,777",
+   "quoted_in": [
+    "UPSTREAM-COMPARISON.md"
+   ],
+   "check": {
+    "kind": "git",
+    "op": "diffstat",
+    "revs": [
+     "v0.8.0",
+     "3f0d38c"
+    ],
+    "expect": 222777,
+    "field": "insertions"
+   }
+  },
+  {
+   "id": "v080-deletions",
+   "display": "−3,184",
+   "quoted_in": [
+    "UPSTREAM-COMPARISON.md"
+   ],
+   "check": {
+    "kind": "git",
+    "op": "diffstat",
+    "revs": [
+     "v0.8.0",
+     "3f0d38c"
+    ],
+    "expect": 3184,
+    "field": "deletions"
+   }
+  },
+  {
+   "id": "v080-tracked",
+   "display": "1,460 tracked files",
+   "quoted_in": [
+    "UPSTREAM-COMPARISON.md"
+   ],
+   "check": {
+    "kind": "git",
+    "op": "treefiles",
+    "rev": "3f0d38c",
+    "expect": 1460
+   }
+  },
+  {
+   "id": "v080-upstream-tracked",
+   "display": "251 upstream",
+   "quoted_in": [
+    "UPSTREAM-COMPARISON.md"
+   ],
+   "check": {
+    "kind": "git",
+    "op": "treefiles",
+    "rev": "v0.8.0",
+    "expect": 251
+   }
+  },
+  {
+   "id": "v080-requirements",
+   "display": "31 numbered requirements",
+   "quoted_in": [
+    "UPSTREAM-COMPARISON.md"
+   ],
+   "check": {
+    "kind": "git",
+    "op": "treefiles",
+    "rev": "3f0d38c",
+    "path": "docs/development/requirements",
+    "match": "REQ-*.md",
+    "expect": 31
+   }
+  },
+  {
+   "id": "v080-deleted",
+   "display": "1 path: kindi/reference-bonsai25-27b.json",
+   "quoted_in": [
+    "UPSTREAM-COMPARISON.md"
+   ],
+   "check": {
+    "kind": "git",
+    "op": "deleted",
+    "revs": [
+     "v0.8.0",
+     "3f0d38c"
+    ],
+    "expect": 1
+   }
+  },
+  {
+   "id": "v080-release-commits",
+   "display": "6 commits past v0.7.2",
+   "quoted_in": [
+    "UPSTREAM-COMPARISON.md"
+   ],
+   "check": {
+    "kind": "git",
+    "op": "commits",
+    "revs": [
+     "v0.7.2",
+     "v0.8.0"
+    ],
+    "expect": 6
+   }
+  },
+  {
+   "id": "v080-release-files",
+   "display": "78 files in the release",
+   "quoted_in": [
+    "UPSTREAM-COMPARISON.md"
+   ],
+   "check": {
+    "kind": "git",
+    "op": "diffstat",
+    "revs": [
+     "v0.7.2",
+     "v0.8.0"
+    ],
+    "expect": 78,
+    "field": "files"
+   }
+  },
+  {
+   "id": "v080-release-insertions",
+   "display": "+7,662",
+   "quoted_in": [
+    "UPSTREAM-COMPARISON.md"
+   ],
+   "check": {
+    "kind": "git",
+    "op": "diffstat",
+    "revs": [
+     "v0.7.2",
+     "v0.8.0"
+    ],
+    "expect": 7662,
+    "field": "insertions"
+   }
+  },
+  {
+   "id": "v080-release-deletions",
+   "display": "−397",
+   "quoted_in": [
+    "UPSTREAM-COMPARISON.md"
+   ],
+   "check": {
+    "kind": "git",
+    "op": "diffstat",
+    "revs": [
+     "v0.7.2",
+     "v0.8.0"
+    ],
+    "expect": 397,
+    "field": "deletions"
    }
   }
  ]
