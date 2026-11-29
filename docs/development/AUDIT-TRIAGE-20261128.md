@@ -532,3 +532,21 @@ HIGH or MEDIUM could be proven, and its single LOW is the item this triage has d
 | finding | verdict | disposition |
 |---|---|---|
 | N3: `I8Head.from_arrays` re-sets `Head.__init__`'s fields by hand (`cls.__new__`, ~15 attributes, kept in sync by comment) | confirmed duplication, no live bug: the two instances differ today by exactly `{f32}` vs `{codes, scales}`, every shared attribute present in both | closed: `Head._init_state(dims, k, window)` sets the shared state and both constructors call it; `from_arrays` keeps only the resident int8 form. The reason the earlier rounds gave for deferring ("no test here could tell the two versions apart") no longer holds - `test_both_constructors_set_the_same_shared_state` compares the instances' state and fails if a shared field stops being set, and the existing f32-vs-int8 row tests still pin the arithmetic on the same stub |
+
+## Round 20: the 18:01 LOW-only audit (2026-11-29)
+
+Report `MiniMax-M3.1-Flash_ReviewAudit_202611291801.txt`, checked against `b9efe1b`: no CRITICAL, HIGH
+or MEDIUM, four LOWs.
+
+| finding | verdict | disposition |
+|---|---|---|
+| L1: `type: "array"` without `items` is refused, but the 400 "could be clearer" | **already resolved**: `grammar_from_schema({"type": "array"})` raises `$: an array schema needs an "items" schema`, and `server.py` wraps it as `invalid JSON schema: <that>` with `param: response_format` | no change; pinned by `tests/test_jsongrammar.py::test_an_array_schema_must_say_what_its_items_are` and the server's 400 table |
+| L2: `Turns.load` refuses `p = 0` where `Openings.load` accepts it | **confirmed asymmetry, not a defect** - and loosening it would crash: a zero-token turn has no block, so the K/V assembly indexes `rows[0]` of an empty list, and `capture()` already refuses an empty turn | the guard is commented as load-bearing (with "do not align this with Openings") and the `p = 0` refusal is pinned in `test_a_turn_with_the_wrong_state_keys_or_past_its_context_is_refused`, so the suggested consistency change fails on the test instead of raising `IndexError` |
+| L3: `MAX_BODY_MB` defaults to 16 MiB, "very large for a typical API" | **dismissed, intentional**: the cap is configurable (`KINDI_MAX_BODY_MB` / `config.max_body_mb`), enforced before JSON parsing (the 413 path in `server.py`), documented in the module docstring, and sized for batch prompts; `admission.py`'s 32 MiB is the superseded upstream middleware, not the live limit | no change |
+| L4: `_writer` catches `Exception`, not `BaseException` | **dismissed, deliberate**: catching `BaseException` would swallow `SystemExit`/`KeyboardInterrupt`; the queue is bounded and `finally` clears `busy` and notifies, so a writer that does die loses only best-effort saves, which are already counted (`save_failures`) and logged | no change |
+
+**Checks.** Focused: `tests/test_turn_durability.py tests/test_property_cache.py tests/test_jsongrammar.py`
+56 passed; `tests/test_server.py -k "response_format or json_schema"` 5 passed. No claim touched.
+**Deepen:** none of the four was a symptom fix; L2 is the one that could have become a new bug if
+applied as written, which is why the code change is a comment plus a regression pin rather than a
+behaviour change.

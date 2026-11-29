@@ -664,6 +664,9 @@ class Turns(object):
             e = self.entries[key]
         d = os.path.join(self.root, "turns", key)
         p = e["p"]
+        # A turn holds at least one token, so 0 is refused where Openings.load accepts it: with no
+        # block and no tail the K/V row assembly below has no rows to restore (rows[0] would raise),
+        # and `capture` already refuses an empty turn. Do not "align" this with Openings.
         if not isinstance(p, int) or isinstance(p, bool) or not 0 < p < eng.ctx:
             raise ValueError("saved turn %s has invalid length %r" % (key, p))
         meta = load_json(os.path.join(d, "meta.json"))

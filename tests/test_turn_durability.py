@@ -361,3 +361,9 @@ def test_a_turn_with_the_wrong_state_keys_or_past_its_context_is_refused(tmp_pat
     turns.entries[key]["p"] = 10 ** 9                        # a corrupt index row, not a file
     with pytest.raises(ValueError, match="invalid length"):
         turns.load(key)
+    # 0 is valid for an opening but not for a turn: a turn with no token has no block, and the
+    # row assembly would index an empty list. Pinned so a later "make the bounds consistent"
+    # patch cannot turn this refusal into an IndexError (the 2026-11-29 18:01 audit suggested it).
+    turns.entries[key]["p"] = 0
+    with pytest.raises(ValueError, match="invalid length"):
+        turns.load(key)
