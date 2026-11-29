@@ -167,3 +167,32 @@ def test_invalid_config_ranges_are_rejected(clean_env, key, value, message):
     path = write_conf(clean_env, "%s = %s\n" % (key, value))
     with pytest.raises(SystemExit, match=message):
         config.load(explicit=path)
+def test_an_invalid_head_is_rejected(clean_env):
+    path = write_conf(clean_env, "head = slow\n")
+    with pytest.raises(SystemExit, match="head must be exact or fast"):
+        config.load(explicit=path)
+
+
+def test_a_non_finite_float_is_rejected(monkeypatch):
+    # "nan" parses as a float but makes every later comparison false, so it is a startup error
+    monkeypatch.setenv("KINDI_TEMPERATURE", "nan")
+    with pytest.raises(SystemExit, match="temperature must be a finite number"):
+        config.load()
+    monkeypatch.setenv("KINDI_TEMPERATURE", "0.7")
+    monkeypatch.setenv("KINDI_TOP_P", "inf")
+    with pytest.raises(SystemExit, match="top_p must be a finite number"):
+        config.load()
+
+
+def test_auto_model_name_falls_back_to_the_gguf_name_then_the_file_name(tmp_path):
+    """No adapter claims the pack: the GGUF's general.name gives the size, and a name that has no
+    size (some files are called only "Hf") falls through to the source file name, then to 2B."""
+    cases = (({"model": "Ternary-Bonsai-2-9B"}, "bonsai2-9b"),
+             ({"model": "Hf", "source_file": "Ternary-Bonsai-2-4B-Q4_0.gguf"}, "bonsai2-4b"),
+             ({}, "bonsai2-2b"))
+    for idx, (manifest, expected) in enumerate(cases):
+        pack = tmp_path / ("pack-%d" % idx)
+        pack.mkdir()
+        (pack / "kindi_pack.json").write_text(json.dumps(manifest), encoding="utf-8")
+        cfg = config.load(overrides={"pack": str(pack), "model_name": "auto"})
+        assert cfg["model_name"] == expected, (manifest, cfg["model_name"])

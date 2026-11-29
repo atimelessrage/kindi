@@ -136,3 +136,68 @@ def test_rejects_invalid_message_lists():
         chat.render([{"role": "assistant", "content": "x"}])
     with pytest.raises(ValueError, match="System message must be at the beginning"):
         chat.render([{"role": "user", "content": "x"}, {"role": "system", "content": "y"}])
+def test_a_system_message_keeps_its_text_when_tools_are_present():
+    tool = {"type": "function",
+            "function": {"name": "f", "parameters": {"type": "object", "properties": {}}}}
+    for variant in ("qwen35", "bonsai27"):
+        body, _ = chat.render([{"role": "system", "content": "Be terse."},
+                               {"role": "user", "content": "Hi"}],
+                              tools=[tool], variant=variant)
+        assert chat.TOOL_INSTR in body
+        assert "Be terse.<|im_end|>\n<|im_start|>user\nHi<|im_end|>\n" in body
+
+
+def test_27b_renders_the_effort_instruction_and_the_system_text_together():
+    instr = chat.REASONING_EFFORTS["xhigh"]
+    body, _ = chat.render([{"role": "system", "content": "Be terse."},
+                           {"role": "user", "content": "Hi"}],
+                          variant="bonsai27", enable_thinking=True)
+    assert body.startswith("<|im_start|>system\n" + instr + "\n\nBe terse.<|im_end|>\n")
+    # an empty system message still gets the effort line, and does not get an empty text line
+    body, _ = chat.render([{"role": "system", "content": ""},
+                           {"role": "user", "content": "Hi"}],
+                          variant="bonsai27", enable_thinking=True)
+    assert body.startswith("<|im_start|>system\n" + instr + "<|im_end|>\n")
+    # without thinking there is no effort line, and an empty system message renders nothing
+    body, _ = chat.render([{"role": "system", "content": ""},
+                           {"role": "user", "content": "Hi"}], variant="bonsai27")
+    assert body.startswith("<|im_start|>user\nHi<|im_end|>\n")
+
+
+def test_tool_call_arguments_given_as_a_json_string_are_expanded():
+    """Clients send OpenAI tool_call history with `arguments` as a JSON string."""
+    tool = {"type": "function",
+            "function": {"name": "f", "parameters": {"type": "object",
+                                                     "properties": {"city": {"type": "string"}}}}}
+    messages = [{"role": "user", "content": "x"},
+                {"role": "assistant", "content": "", "tool_calls": [
+                    {"id": "c1", "type": "function",
+                     "function": {"name": "f", "arguments": json.dumps({"city": "Oslo"})}}]},
+                {"role": "tool", "content": "ok"}]
+    for variant in ("qwen35", "bonsai27"):
+        body, _ = chat.render(messages, tools=[tool], variant=variant)
+        assert "<parameter=city>\nOslo\n</parameter>" in body
+
+
+def test_unparseable_tool_call_arguments_render_no_parameters():
+    tool = {"type": "function",
+            "function": {"name": "f", "parameters": {"type": "object", "properties": {}}}}
+    messages = [{"role": "user", "content": "x"},
+                {"role": "assistant", "content": "", "tool_calls": [
+                    {"id": "c1", "type": "function",
+                     "function": {"name": "f", "arguments": "{not json"}}]},
+                {"role": "tool", "content": "ok"}]
+    for variant in ("qwen35", "bonsai27"):
+        body, _ = chat.render(messages, tools=[tool], variant=variant)
+        assert "<tool_call>\n<function=f>\n</function>\n</tool_call>" in body
+
+
+def test_a_malformed_parameter_value_typed_as_a_scalar_stays_raw_text():
+    """An integer-typed parameter whose value is not JSON keeps the text instead of losing it."""
+    tool = {"type": "function",
+            "function": {"name": "f", "parameters": {"type": "object",
+                                                     "properties": {"n": {"type": "integer"}}}}}
+    text = ("<tool_call>\n<function=f>\n<parameter=n>\n{oops\n</parameter>\n"
+            "</function>\n</tool_call>")
+    _, calls = chat.parse_tool_calls(text, [tool])
+    assert json.loads(calls[0]["function"]["arguments"]) == {"n": "{oops"}

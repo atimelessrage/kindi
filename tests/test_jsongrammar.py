@@ -114,6 +114,12 @@ def test_json_object_accepts_nested_generic():
     {"type": "object", "properties": {"x": {"type": "string"}}, "required": ["y"]},
     {"properties": "not-a-dict"},
     {"type": "array", "items": "not-a-dict"},
+    {"type": "object", "properties": {"x": {"type": "string"}}, "minLength": 2},   # unsupported key
+    {"type": "object", "properties": {"x": {"enum": "happy"}}},                     # enum is not an array
+    {"type": "object", "properties": {"x": {"enum": []}}},                          # empty enum
+    {"type": "object", "properties": {"x": {"type": []}}},                          # empty type list
+    {"type": "object", "properties": {"x": {"type": ["string", "frob"]}}},          # unknown type
+    {"type": "object", "properties": {"x": {"type": "string"}}, "required": "x"},   # required is not a list
 ])
 def test_invalid_schemas_are_refused(schema):
     with pytest.raises(ValueError):
@@ -175,3 +181,46 @@ def test_vocab_allowed_after_open_brace_expects_a_key():
     ids = g.vocab_allowed(st, texts)
     # after '{': a key-start or the name key; '"' alone is a key start
     assert ids.tolist() == [1, 7]
+def test_enum_literals_that_prefix_each_other_both_complete():
+    """`enum [1, 12]` is two legal documents, not one: the shorter literal must end at its
+    terminator instead of waiting for the longer sibling (2026-11-29 audit)."""
+    g = grammar_from_schema({"type": "object", "properties": {"x": {"enum": [1, 12]}},
+                             "required": ["x"]})
+    assert g.done(walk(g, '{"x": 1}'))
+    assert g.done(walk(g, '{"x": 12}'))
+    st = walk(g, '{"x": 1')
+    assert st is not None and not g.done(st)      # it can still become 12
+    assert walk(g, '{"x": 2}') is None
+
+    g = grammar_from_schema({"type": "object", "properties": {"x": {"enum": ["a", "ab"]}},
+                             "required": ["x"]})
+    assert g.done(walk(g, '{"x": "a"}'))
+    assert g.done(walk(g, '{"x": "ab"}'))
+    assert walk(g, '{"x": "b"}') is None
+
+
+def test_a_root_level_enum_with_prefix_literals_is_done_at_the_shorter_one():
+    g = grammar_from_schema({"enum": [1, 12]})
+    assert g.done(walk(g, "1"))
+    assert g.done(walk(g, "12"))
+    assert walk(g, "13") is None
+
+
+def test_a_type_union_accepts_every_listed_type():
+    """`type: ["integer", "number"]` means any number; taking the first branch rejected 1.5
+    (2026-11-29 audit)."""
+    for types in (["integer", "number"], ["number", "integer"]):
+        g = grammar_from_schema({"type": "object", "properties": {"x": {"type": types}},
+                                 "required": ["x"]})
+        for doc in ('{"x": 2}', '{"x": -3}', '{"x": 0}', '{"x": 1.5}', '{"x": 2.5e-3}'):
+            assert g.done(walk(g, doc)), (types, doc)
+        for doc in ('{"x": "2"}', '{"x": 1.2.3}', '{"x": true}'):
+            assert walk(g, doc) is None, (types, doc)
+
+
+def test_a_union_of_disjoint_types_still_rejects_the_others():
+    g = grammar_from_schema({"type": "object", "properties": {"x": {"type": ["boolean", "null"]}},
+                             "required": ["x"]})
+    assert g.done(walk(g, '{"x": true}'))
+    assert g.done(walk(g, '{"x": null}'))
+    assert walk(g, '{"x": 2}') is None

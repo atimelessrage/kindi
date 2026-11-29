@@ -213,3 +213,118 @@ def test_constrained_pick_matches_the_generic_path():
     old = Sampler._pick(cand[band], z[band], 0.7, 1.0, 0, rng_old, 0.0)
     assert fast == old
     assert rng_fast.idx == rng_old.idx
+class _ScriptedRng(object):
+    """``random_sample`` replays scripted draws; ``choice`` takes the most likely candidate and
+    records the distribution it was offered."""
+
+    def __init__(self, draws):
+        self.draws = list(draws)
+        self.idx = None
+        self.p = None
+
+    def random_sample(self):
+        return self.draws.pop(0) if self.draws else 0.0
+
+    def choice(self, idx, p=None):
+        self.idx = [int(i) for i in np.asarray(idx)]
+        self.p = None if p is None else [float(x) for x in np.asarray(p)]
+        return self.idx[int(np.argmax(self.p))]
+
+
+def _target(probs):
+    ids = np.arange(len(probs), dtype=np.int64)
+    return lambda i: (ids, np.asarray(probs, dtype=np.float64))
+
+
+def test_spec_accept_kept_drafts_are_followed_by_one_token_from_the_target():
+    """Every draft kept -> one more token drawn from p after the last (DSPINE's exactness)."""
+    rng = _ScriptedRng([])
+    out = sampling.spec_accept(_target([1.0, 0.0]), [0, 0], rng)
+    assert out == [0, 0, 0]
+    assert rng.idx == [0, 1] and rng.p == [1.0, 0.0]
+
+
+def test_spec_accept_a_deterministic_draft_is_kept_with_probability_p():
+    """q is one-hot on the draft, so it is kept with min(1, p(d)): p(d)=0.5 and a 0.4 draw keeps it."""
+    rng = _ScriptedRng([0.4])
+    out = sampling.spec_accept(_target([0.5, 0.5]), [0], rng)
+    assert out[0] == 0
+    assert len(out) == 2                       # the pass then draws one more token from the target
+
+
+def test_spec_accept_a_rejected_draft_is_replaced_from_the_residual():
+    """Rejection draws from p without the draft, renormalised - not from p itself."""
+    rng = _ScriptedRng([0.9])                  # 0.9 >= p(d)=0.5: reject
+    out = sampling.spec_accept(_target([0.2, 0.3, 0.5]), [2], rng)
+    assert len(out) == 1
+    assert rng.idx == [0, 1, 2]
+    assert rng.p == [pytest.approx(0.4), pytest.approx(0.6), pytest.approx(0.0)]
+    assert out == [1]
+
+
+def test_spec_accept_an_explicit_draft_distribution_uses_p_over_q():
+    qid = np.asarray([0, 1], dtype=np.int64)
+
+    def qdists(i):
+        return qid, np.asarray([0.25, 0.75])
+
+    rng = _ScriptedRng([0.99])                 # p(d)/q(d) = 0.5/0.25 = 2 -> clamped to 1: kept
+    out = sampling.spec_accept(_target([0.5, 0.5]), [0], rng, qdists=qdists)
+    assert out[0] == 0
+    assert len(out) == 2
+
+
+def test_spec_accept_rejection_with_an_explicit_draft_uses_max_p_minus_q():
+    qid = np.asarray([0, 1, 2], dtype=np.int64)
+
+    def qdists(i):
+        return qid, np.asarray([0.6, 0.1, 0.3])
+
+    rng = _ScriptedRng([0.9])                  # 0.9 >= p(0)/q(0) = 0.2/0.6: reject
+    out = sampling.spec_accept(_target([0.2, 0.4, 0.4]), [0], rng, qdists=qdists)
+    assert len(out) == 1
+    assert rng.p == [pytest.approx(0.0), pytest.approx(0.75), pytest.approx(0.25)]
+    assert out == [1]
+
+
+def test_spec_accept_falls_back_to_the_target_when_the_residual_is_empty():
+    """p <= q everywhere: max(0, p - q) sums to zero, so the replacement is drawn from p."""
+    qid = np.asarray([0, 1], dtype=np.int64)
+
+    def qdists(i):
+        return qid, np.asarray([0.5, 0.7])
+
+    rng = _ScriptedRng([0.9])                  # p(0)/q(0) = 0.4/0.5: reject, residual is all zero
+    out = sampling.spec_accept(_target([0.4, 0.6]), [0], rng, qdists=qdists)
+    assert rng.p == [pytest.approx(0.4), pytest.approx(0.6)]
+    assert len(out) == 1
+
+
+def test_a_penalty_applies_inside_the_allowed_set():
+    """`allowed` restricts the pick, it does not disable the repeat penalty (JSON grammar)."""
+    eng = _ConstrainedHostEngine()             # logits [2, 1, 0], no ylog_map
+    # the penalty divides token 0 (2.0) by 3: [0.67, 1, 0], so greedy inside {0, 1} moves to 1
+    assert Sampler(eng)(0, 0.0, 1.0, 0, None, penalty=(3.0, [0]), allowed=[0, 1]) == 1
+    # and the allowed set still wins: token 2 is never returned even though it is not penalised
+    assert Sampler(eng)(0, 0.0, 1.0, 0, None, penalty=(3.0, [0]), allowed=[0]) == 0
+
+
+def test_a_penalty_applies_inside_the_allowed_set_when_sampling():
+    """The sampled path: the penalty moves probability inside the allowed set, it does not leak out."""
+    rng = RecordingRng()
+    eng = _ConstrainedHostEngine()             # logits [2, 1, 0]
+    out = Sampler(eng)(0, 1.0, 1.0, 0, rng, penalty=(3.0, [0]), allowed=[0, 1])
+    assert set(rng.idx) == {0, 1}
+    assert out in (0, 1)
+    prob = dict(zip(rng.idx, rng.p, strict=True))
+    assert prob[1] > prob[0]                   # 2/3 after the penalty is below 1
+
+
+def test_a_penalty_and_a_presence_penalty_compose_without_an_allowed_set():
+    rng = RecordingRng()
+    eng = _ConstrainedHostEngine()
+    seen = np.array([True, False, False], dtype=bool)
+    Sampler(eng)(0, 1.0, 1.0, 0, rng, penalty=(3.0, [0]), presence=(1.5, seen))
+    assert set(rng.idx) == {0, 1, 2}
+    prob = dict(zip(rng.idx, rng.p, strict=True))
+    assert prob[0] < prob[1]                   # 2/3 - 1.5 makes token 0 lose to token 1

@@ -397,3 +397,50 @@ whose numbers now describe a build with half8 enabled (`kindi intel-run --pack <
 Arc --ctx 2048` with the same x70 prompt).
 
 **Checks.** `tests/test_intel_step.py` 27 passed / 4 skipped (two new pins); `check_claims` OK 69 gates / 757
+## Round 16: the requirement-test round - coverage as a diagnostic (2026-11-29)
+
+Requested by the owner: raise requirement coverage and measurable line/branch coverage without
+tests that mirror internals. The two open findings were reproduced first and are now fixed; the
+rest of the round is tests for public contracts that had none.
+
+| item | outcome |
+|---|---|
+| Gemini 17:28 finding: `enum [1, 12]` rejects `1` | **fixed**: literal completion ran
+  through `kw`, which only accepted a literal once no longer sibling existed, so `1` waited for
+  `2`. A buffer that is itself a whole literal now ends the value at its terminator, `done()`
+  accepts it at the root, and `_accepted_chars` stops claiming a superset while that is possible.
+  Pinned by `test_enum_literals_that_prefix_each_other_both_complete` and
+  `test_a_root_level_enum_with_prefix_literals_is_done_at_the_shorter_one`. |
+| Gemini 17:28 finding: `type: ["integer", "number"]` rejects `1.5` | **fixed**: the union
+  took its first branch, so the integer branch consumed `1` and refused `.`. Every JSON integer is
+  a number, so a union holding both compiles to the number branch. Pinned in both orders by
+  `test_a_type_union_accepts_every_listed_type`. |
+| `kindi/lookup.py` had no test file and sat at 62% against its 85% floor | **fixed**:
+  `tests/test_lookup.py`, 10 tests on the drafting contract - the proposal verbatim, the `kmax`
+  bound, no match, the length policy up (kept) and down (rejected), the 4-gram re-measure, the
+  check-cost bound, index reuse through `extend_prompt` and its two refusals, and context
+  matching. 98%. |
+| `sampling.spec_accept` (the function behind DSPINE's sampled exactness) was uncovered |
+  tests: kept drafts plus one target token, a deterministic draft's `p(d)` keep rule, the
+  residual `p - q` replacement, an explicit draft distribution's `p/q` ratio, the empty-residual
+  fallback, and the penalty/presence composition inside and outside an allowed set. |
+| chat template gaps | tests: tools plus a system message, the 2.5 effort line with empty system
+  content, `tool_calls[].arguments` as a JSON string (valid and unparseable), and a malformed
+  scalar parameter value; both variants where the templates differ. |
+| config gaps | tests: a non-finite float, an invalid `head`, and the auto model name falling back
+  from the GGUF name to the source file name to `2b`. |
+| GBNF parse errors | a 12-case table: every malformed grammar is a `ValueError` naming its
+  defect (the server turns that into an enveloped 400), and trailing text becomes an unknown
+  rule rather than a silently smaller language. |
+| coverage floors | `check_coverage.py` passes on all 46 modules now; it did **not** at the start
+  of the round (`lookup.py` 61.7% < 85%). |
+
+**Measured (full covered suite, 2026-11-29).** `coverage run --branch --source=kindi -m pytest -q`
+-> **2,076 passed, 53 skipped, 0 failed in 385.50 s**; `coverage report` -> 42.99% line+branch
+(42,598 statements, 18,781 covered; 14,712 branches, 5,855 covered, 1,359 partial). The
+pre-round run on the same tree was 2,027 passed / 53 skipped with 23,923 missing lines and 1,378
+partial branches, so the round closes 106 lines and 19 partial branches. Module rows:
+`lookup.py` 62 -> 98, `sampling.py` 61 -> 80, `chat.py` 79 -> 89, `jsongrammar.py` 88 -> 92,
+`gbnf.py` 92 -> 95, `config.py` 88 -> 89. Function coverage is not measured (coverage.py reports
+statements and branches; no function-coverage tool is configured), and the total stays low because
+the GPU, backend and vendored modules cannot be imported or run on this CPU host by design.

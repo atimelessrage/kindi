@@ -302,3 +302,23 @@ def test_enum_and_iso_date_grammars():
     for bad in ["2026-13-01T00:00:00Z", "2026-1-1T00:00:00Z", "2026-11-32T00:00:00Z",
                 "2026-11-17T24:00:00Z", "2026-11-17"]:
         assert not _accepts(date, bad), bad
+@pytest.mark.parametrize(("grammar", "message"), (
+    ('root ::= ("a"', "expected ')'"),
+    ('root ::= @', "unexpected '@'"),
+    ('root ::= "abc', "unterminated string literal"),
+    ('root ::= "\\x4"', "needs two hex digits"),
+    ('root ::= "\\u12"', "needs four hex digits"),
+    ('root ::= []', "empty character class"),
+    ('root ::= [z-a]', "character class range is reversed"),
+    ('root ::= [abc', "unterminated character class"),
+    ('root ::= "a"{oops}', "expected a number inside"),
+    ('root ::= "a"{3', "expected '}'"),
+    ('root ::= "a"{5,2}', "needs n >= m"),
+    ('root ::= "a" junk', "unknown rule 'junk'"),
+))
+def test_malformed_grammars_are_refused_and_name_their_defect(grammar, message):
+    """The server turns this ValueError into an enveloped 400: a bad grammar must never compile
+    into a smaller language than the one the schema asked for."""
+    with pytest.raises(ValueError) as exc:
+        Grammar.from_string(grammar)
+    assert message in str(exc.value)

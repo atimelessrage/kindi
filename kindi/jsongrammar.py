@@ -81,6 +81,10 @@ def _node(schema, path):
         if not isinstance(types, list) or not types or any(t not in _TYPES for t in types):
             raise ValueError("%s: type must be one of %s" % (path, ", ".join(_TYPES)))
         types = tuple(dict.fromkeys(types))
+        # Every JSON integer is a number, so the union is the number branch: keeping the
+        # integer branch first made the automaton pick it and reject "1.5" (2026-11-29 audit).
+        if "number" in types and "integer" in types:
+            types = tuple(t for t in types if t != "integer")
     if schema.get("properties") is not None:
         types = types or ("object",)
     if types is None:
@@ -148,7 +152,13 @@ class JsonGrammar(object):
         return ("val", (), "", None)
 
     def done(self, st):
-        return st is not None and st[0] == "trail" and not st[1]
+        if st is None:
+            return False
+        if st[0] == "trail":
+            return not st[1]
+        # A root-level enum literal that also prefixes a longer one (``[1, 12]``) is a
+        # complete document while its buffer is one of the literals.
+        return st[0] == "kw" and not st[1] and st[2] in (st[3] or ())
 
     def advance(self, st, text):
         for ch in (text or ""):
@@ -237,6 +247,10 @@ class JsonGrammar(object):
                               if len(prop[0]) > width and prop[0].startswith(buf)] + ['"'])
         if mode == "kw":
             # The terminals still alive, at the buffer's position (aux is the surviving tuple).
+            # A buffer that is already a whole literal can also end the value, so the set is no
+            # longer a superset and the walk must ask character by character.
+            if buf in (aux or ()):
+                return None
             return frozenset([t[len(buf)] for t in (aux or ()) if len(t) > len(buf)])
         if mode in ("num", "int"):
             # Number characters, plus what may follow a complete number (whitespace, a comma,
@@ -440,8 +454,10 @@ class JsonGrammar(object):
             buf2 = buf + ch
             hits = [c for c in cands if c.startswith(buf2)]
             if not hits:
-                return None
-            if buf2 in cands:
+                # ``buf`` may already be a whole literal (an enum whose literals prefix each
+                # other, e.g. [1, 12]): then this character ends the value instead.
+                return self._step(self._after_value(stk), ch) if buf in cands else None
+            if buf2 in cands and not any(c.startswith(buf2) and c != buf2 for c in cands):
                 return self._after_value(stk)
             return ("kw", stk, buf2, tuple(cands))
 
