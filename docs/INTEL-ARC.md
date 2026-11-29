@@ -35,7 +35,12 @@ a Kindi backend. The Arc step's host-attention K/V cache also takes a q8_0 mode 
 (`KINDI_KV=q8_0`, int8 plus one fp16 scale per 32 values): the 27B keeps the same 16 tokens
 with 272 MiB instead of 512 MiB at 8,192 context at ~3% more ms/step, while the ARC-1 device
 path stays f16 and refuses the combination
-([run](benchmarks/2026-11-29-i7-8086k-arc-a770-q8-kv/README.md)).
+([run](benchmarks/2026-11-29-i7-8086k-arc-a770-q8-kv/README.md)). The same host path also takes
+`KINDI_KV=k8v4` (q8_0 K, symmetric 4-bit V, gated by `KINDI_KV_EXPERIMENTAL=1`): 208 MiB instead
+of 272 (q8_0) or 512 (f16) at 8,192 context, the same 16 tokens, 228.123 ms/step versus 229.532
+and 222.747 ([run](benchmarks/2026-11-29-i7-8086k-arc-a770-k8v4-kv/README.md)). The v0.8.0 merge
+had dropped CUDA's `q4_block` helper while keeping `k_store_k8v4`; it is restored and pinned by a
+source test (no CUDA compiler on this host).
 
 The kernel inventory - every op one 27B decode step needs, what the Arc code has of it, and the
 cheapest-first build order - is kept separately in [INTEL-ARC-KERNELS.md](INTEL-ARC-KERNELS.md).

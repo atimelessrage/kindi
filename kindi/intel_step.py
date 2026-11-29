@@ -242,24 +242,78 @@ def q8_0_decode(q, d):
 
 
 def _kv_mode(kv, use_attn, head_dim):
-    """The host K/V cache mode, refusing a combination that cannot be exact.
+    """The host K/V cache mode, refusing a combination it cannot serve.
 
-    `q8_0` is the host-attention path's cache; the ARC-1 device kernels read f16 K/V only,
-    so asking for both is a configuration error, not a silent fallback.  The codec needs
-    whole 32-value blocks (HD is 128 or 256 in this family).
+    `q8_0` (int8 K and V) and `k8v4` (q8_0 K, symmetric 4-bit V, the CUDA cache's
+    asymmetric mode) are the host-attention caches.  The ARC-1 device kernels read f16
+    K/V only, so asking for either is a configuration error, not a silent fallback;
+    both codecs need whole 32-value blocks (HD is 128 or 256 in this family).  `k8v4`
+    is lossy beyond q8_0, so it mirrors the CUDA gate and needs KINDI_KV_EXPERIMENTAL=1.
     """
     mode = (kv or "f16").strip().lower()
     if mode in ("", "fp16"):
         mode = "f16"
-    if mode not in ("f16", "q8_0"):
-        raise SystemExit("kindi: KINDI_KV must be f16 or q8_0 on the Arc step (got %r)" % mode)
-    if mode == "q8_0" and use_attn:
-        raise SystemExit("kindi: KINDI_KV=q8_0 needs host attention; unset KINDI_INTEL_ATTN "
-                         "(the ARC-1 device kernels read f16 K/V)")
-    if mode == "q8_0" and int(head_dim) % Q8_BLOCK:
-        raise SystemExit("kindi: KINDI_KV=q8_0 needs a head dim that is a multiple of 32, not %d"
-                         % int(head_dim))
+    if mode in ("k8v4", "k8_v4"):
+        if os.environ.get("KINDI_KV_EXPERIMENTAL", "0") != "1":
+            raise SystemExit("kindi: KINDI_KV=k8v4 is an experimental, lossy cache (4-bit V); "
+                             "set KINDI_KV_EXPERIMENTAL=1")
+        mode = "k8v4"
+    if mode not in ("f16", "q8_0", "k8v4"):
+        raise SystemExit("kindi: KINDI_KV must be f16, q8_0 or k8v4 on the Arc step (got %r)" % mode)
+    if mode != "f16" and use_attn:
+        raise SystemExit("kindi: KINDI_KV=%s needs host attention; unset KINDI_INTEL_ATTN "
+                         "(the ARC-1 device kernels read f16 K/V)" % mode)
+    if mode != "f16" and int(head_dim) % Q8_BLOCK:
+        raise SystemExit("kindi: KINDI_KV=%s needs a head dim that is a multiple of 32, not %d"
+                         % (mode, int(head_dim)))
     return mode
+
+
+Q4_BLOCK = 32
+
+
+def q4_encode(x):
+    """Quantize rows to the k8v4 V layout: symmetric 4-bit, one fp16 scale per 32 values.
+
+    The CUDA cache's `q4_block`: `d = amax / 7`, values round to nearest (ties to even)
+    into [-8, 7] and store as a nibble + 8 (low nibble = even index).  A zero block
+    stores `d = 0` and the neutral nibble 8, so it decodes exactly.  Returns
+    ``(uint8 packed, float16 d)``; ``packed`` has half the input's last dimension.
+    """
+    v = np.ascontiguousarray(x, dtype=np.float32)
+    if v.shape[-1] % Q4_BLOCK:
+        raise ValueError("kindi: k8v4 needs a multiple of %d values per row, not %d"
+                         % (Q4_BLOCK, v.shape[-1]))
+    blocks = v.reshape(v.shape[:-1] + (-1, Q4_BLOCK))
+    d = (np.max(np.abs(blocks), axis=-1) / np.float32(7.0)).astype(np.float16)
+    inv = np.zeros_like(d, dtype=np.float32)
+    np.divide(np.float32(1.0), d.astype(np.float32), out=inv, where=d > 0)
+    q = np.rint(blocks * inv[..., None]).clip(-8, 7).astype(np.int8)
+    nib = (q + 8).astype(np.uint8)
+    packed = nib[..., 0::2] | (nib[..., 1::2] << np.uint8(4))
+    return packed.reshape(v.shape[:-1] + (-1,)), d
+
+
+def q4_decode(packed, d):
+    """Inverse of `q4_encode`: 16 packed bytes + one fp16 scale per 32 values -> float32."""
+    packed = np.asarray(packed)
+    d = np.asarray(d, dtype=np.float16)
+    if packed.shape[-1] * 2 != d.shape[-1] * Q4_BLOCK:
+        raise ValueError("kindi: %r packed values cannot come from %r scales"
+                         % (packed.shape, d.shape))
+    out = np.empty(packed.shape[:-1] + (packed.shape[-1] * 2,), dtype=np.float32)
+    out[..., 0::2] = (packed & np.uint8(15)).astype(np.float32) - np.float32(8.0)
+    out[..., 1::2] = (packed >> np.uint8(4)).astype(np.float32) - np.float32(8.0)
+    return (out * np.repeat(d.astype(np.float32), Q4_BLOCK, axis=-1)).astype(np.float32)
+
+
+def _kv_bytes(mode, cells):
+    """The cache's footprint over ``cells`` values: f16 4 B, q8_0 2 B + 1/8, k8v4 1.5 B + 1/8."""
+    if mode == "q8_0":
+        return 2 * cells + 4 * (cells // Q8_BLOCK)
+    if mode == "k8v4":
+        return cells + cells // 2 + 4 * (cells // Q8_BLOCK)
+    return 4 * cells
 
 
 def _attn_decode_numpy(q, K, V, gate):
@@ -1292,13 +1346,17 @@ class ArcStep(object):
         self.M = {il: np.zeros((self.NV, self.HK, self.HK), dtype=np.float32) for il in range(self.NL)}
         self._xn_cache = None
         self.conv = {il: np.zeros(3 * self.CC, dtype=np.float32) for il in range(self.NL)}
-        if self.kv == "q8_0":
+        if self.kv in ("q8_0", "k8v4"):
             self.Kc = {il: np.zeros((self.ctx, self.NKV, self.HD), dtype=np.int8)
-                       for il in self.attn_layers}
-            self.Vc = {il: np.zeros((self.ctx, self.NKV, self.HD), dtype=np.int8)
                        for il in self.attn_layers}
             self.Ks = {il: np.zeros((self.ctx, self.NKV, self.HD // Q8_BLOCK), dtype=np.float16)
                        for il in self.attn_layers}
+            if self.kv == "k8v4":
+                self.Vc = {il: np.zeros((self.ctx, self.NKV, self.HD // 2), dtype=np.uint8)
+                           for il in self.attn_layers}
+            else:
+                self.Vc = {il: np.zeros((self.ctx, self.NKV, self.HD), dtype=np.int8)
+                           for il in self.attn_layers}
             self.Vs = {il: np.zeros((self.ctx, self.NKV, self.HD // Q8_BLOCK), dtype=np.float16)
                        for il in self.attn_layers}
         else:
@@ -1309,9 +1367,10 @@ class ArcStep(object):
             self.Ks = self.Vs = {}
         # The cache's own footprint (both tensors over every attention layer), so a run can
         # show what the mode buys instead of asserting it: f16 = 2 bytes/value, q8_0 = one
-        # int8 plus one fp16 scale per 32 values (17/16 bytes/value).
+        # int8 plus one fp16 scale per 32 values (17/16 bytes/value), k8v4 = q8_0 K and a
+        # 4-bit V (1 + 1/2 + 1/8 bytes/value).
         cells = self.ctx * self.NKV * self.HD * len(self.attn_layers)
-        self.kv_bytes = (2 * cells + 4 * (cells // Q8_BLOCK)) if self.kv == "q8_0" else 4 * cells
+        self.kv_bytes = _kv_bytes(self.kv, cells)
         self.report["kv"] = {"mode": self.kv, "bytes": int(self.kv_bytes), "cells": int(cells)}
         # The device conv state persists across tokens like the host dict; reset() re-zeroes it.
         # _conv_zeros is kept alive because the write is non-blocking.
@@ -1756,6 +1815,11 @@ class ArcStep(object):
                     self.Kc[il][pos, kv], self.Ks[il][pos, kv] = q8, d8
                     q8, d8 = q8_0_encode(vv[kv * HD:(kv + 1) * HD])
                     self.Vc[il][pos, kv], self.Vs[il][pos, kv] = q8, d8
+                elif self.kv == "k8v4":
+                    q8, d8 = q8_0_encode(dst)
+                    self.Kc[il][pos, kv], self.Ks[il][pos, kv] = q8, d8
+                    q4, d4 = q4_encode(vv[kv * HD:(kv + 1) * HD])
+                    self.Vc[il][pos, kv], self.Vs[il][pos, kv] = q4, d4
                 else:
                     self.Kc[il][pos, kv] = dst.astype(np.float16)
                     self.Vc[il][pos, kv] = vv[kv * HD:(kv + 1) * HD].astype(np.float16)
@@ -1765,6 +1829,9 @@ class ArcStep(object):
             if self.kv == "q8_0":
                 K = q8_0_decode(self.Kc[il][:n, kv], self.Ks[il][:n, kv])
                 V = q8_0_decode(self.Vc[il][:n, kv], self.Vs[il][:n, kv])
+            elif self.kv == "k8v4":
+                K = q8_0_decode(self.Kc[il][:n, kv], self.Ks[il][:n, kv])
+                V = q4_decode(self.Vc[il][:n, kv], self.Vs[il][:n, kv])
             else:
                 K = self.Kc[il][:n, kv].astype(np.float32)
                 V = self.Vc[il][:n, kv].astype(np.float32)

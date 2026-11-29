@@ -217,11 +217,11 @@ direct sites.
 | `KINDI_INKLING2_MODE` | (empty) | `kindi/inkling2.py:315` (+1 more) |
 | `KINDI_INKLING_EFFORT` | (unset) | `kindi/inkling2_gen.py:149` |
 | `KINDI_INKLING_SELFCHECK` | `1` | `kindi/inkling2_gen.py:140` |
-| `KINDI_INTEL_ARGMAX` | `1` | `kindi/intel_step.py:1041` |
-| `KINDI_INTEL_ATTN` | `0` | `kindi/intel_step.py:1032` |
-| `KINDI_INTEL_ATTN_FUSED` | `0` | `kindi/intel_step.py:1038` |
-| `KINDI_INTEL_DELTA` | `1` | `kindi/intel_step.py:1028` |
-| `KINDI_INTEL_GATES` | `1` | `kindi/intel_step.py:1027` |
+| `KINDI_INTEL_ARGMAX` | `1` | `kindi/intel_step.py:1095` |
+| `KINDI_INTEL_ATTN` | `0` | `kindi/intel_step.py:1086` |
+| `KINDI_INTEL_ATTN_FUSED` | `0` | `kindi/intel_step.py:1092` |
+| `KINDI_INTEL_DELTA` | `1` | `kindi/intel_step.py:1082` |
+| `KINDI_INTEL_GATES` | `1` | `kindi/intel_step.py:1081` |
 | `KINDI_IO_REPORT` | (unset) | `kindi/autotune.py:40` (+1 more) |
 | `KINDI_K420_MAX_EXPS` | `64` | `kindi/inkling2_gpu.py:252` |
 | `KINDI_K420_SPLIT` | `0.10` | `kindi/inkling2_gpu.py:239` |
@@ -229,7 +229,7 @@ direct sites.
 | `KINDI_KEXPF` | (empty) or `0` | `kindi/spec.py:172` (+1 more) |
 | `KINDI_KV` | (empty) or `q8_0` | `kindi/engine.py:90` (+7 more) |
 | `KINDI_KV_CACHE` | (unset) | `kindi/nanbeige.py:274` (+1 more) |
-| `KINDI_KV_EXPERIMENTAL` | `0` | `kindi/kld.py:92` (+5 more) |
+| `KINDI_KV_EXPERIMENTAL` | `0` | `kindi/intel_step.py:257` (+6 more) |
 | `KINDI_LEGACY_ENGINE_PATH` | (unset) | `kindi/engine.py:1099` |
 | `KINDI_LLAMACPP_API_KEY` | (unset) | `kindi/backends/llamacpp.py:120` |
 | `KINDI_LLAMACPP_BASE_URL` | (unset) | `kindi/backends/llamacpp.py:117` |

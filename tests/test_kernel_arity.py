@@ -602,3 +602,10 @@ def test_a_launch_over_the_declared_bound_is_caught(tmp_path):
     checked, unresolved, violated = _check_block_sizes(src, "synthetic", {"k_big": {256}})
     assert checked == 2 and unresolved == 1
     assert violated == [(2, "k_big", 1024, 256)], violated
+
+
+def test_the_v4_store_has_its_block_quantizer():
+    """The v0.8.0 merge kept `k_store_k8v4` but dropped `q4_block`, so the CUDA source lost it."""
+    src = (ROOT / "kindi" / "kindi.cu").read_text(encoding="utf-8")
+    assert "void q4_block(" in src
+    assert src.index("void q4_block(") < src.index("k_store_k8v4(")

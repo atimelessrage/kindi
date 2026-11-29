@@ -358,12 +358,46 @@ def test_q8_0_cache_round_trips_within_half_a_step():
         intel_step.q8_0_decode(np.zeros(32, dtype=np.int8), np.zeros(2, dtype=np.float16))
 
 
-def test_q8_0_kv_mode_refuses_what_it_cannot_serve():
-    """The Arc step's cache mode: f16 by default, q8_0 only for host attention.
+def test_k8v4_v_cache_round_trips_within_half_a_step():
+    """The k8v4 V codec is symmetric 4-bit, one fp16 scale per 32 values, like the CUDA layout.
 
-    The ARC-1 device kernels read f16 K/V, so KINDI_KV=q8_0 with KINDI_INTEL_ATTN=1 is a
-    configuration error rather than a silent fallback; the codec's 32-value block also rules
-    out a head dim that is not a multiple of it.
+    The scale is amax / 7 (the largest magnitude maps to +/-7), so error is bounded by half a
+    step plus the fp16 scale's own rounding; the low nibble is the even index, and a zero block
+    stores a zero scale and zero nibbles so it decodes exactly.
+    """
+    rng = np.random.RandomState(64)
+    x = rng.randn(4, 128).astype(np.float32) * np.linspace(0.5, 4.0, 4, dtype=np.float32)[:, None]
+    packed, d = intel_step.q4_encode(x)
+    assert packed.shape == (4, 64) and packed.dtype == np.uint8
+    assert d.shape == (4, 4) and d.dtype == np.float16
+    got = intel_step.q4_decode(packed, d)
+    step = np.repeat(d.astype(np.float32), 32, axis=-1)
+    assert (np.abs(got - x) <= step / 2 + np.abs(x) * 1e-3).all()
+    assert (np.abs(got - x) <= np.abs(x).max(axis=-1, keepdims=True) / 14 + 1e-5).all()
+    z = np.zeros((2, 32), dtype=np.float32)
+    pz, dz = intel_step.q4_encode(z)
+    assert (pz == 0x88).all() and not dz.any()      # q = 0 stores as the neutral nibble 8
+    np.testing.assert_array_equal(intel_step.q4_decode(pz, dz), z)
+    with pytest.raises(ValueError, match="multiple of 32"):
+        intel_step.q4_encode(np.zeros(100, dtype=np.float32))
+    with pytest.raises(ValueError, match="cannot come from"):
+        intel_step.q4_decode(np.zeros(16, dtype=np.uint8), np.zeros(2, dtype=np.float16))
+
+
+def test_kv_bytes_counts_the_layout_it_stores():
+    """The report's footprint follows the arrays: f16 4 B, q8_0 2 B + 1/8, k8v4 1.5 B + 1/8 a value."""
+    cells = 32 * 10_000
+    assert intel_step._kv_bytes("f16", cells) == 4 * cells
+    assert intel_step._kv_bytes("q8_0", cells) == 2 * cells + 4 * (cells // 32)
+    assert intel_step._kv_bytes("k8v4", cells) == cells + cells // 2 + 4 * (cells // 32)
+
+
+def test_kv_mode_refuses_what_it_cannot_serve(monkeypatch):
+    """The Arc step's cache mode: f16 by default, q8_0 and gated k8v4 only for host attention.
+
+    The ARC-1 device kernels read f16 K/V, so either quantized mode with KINDI_INTEL_ATTN=1 is a
+    configuration error rather than a silent fallback; the codecs' 32-value block also rules out
+    a head dim that is not a multiple of it, and k8v4 keeps the CUDA cache's experimental gate.
     """
     assert intel_step._kv_mode("", False, 128) == "f16"
     assert intel_step._kv_mode(None, False, 256) == "f16"
@@ -372,8 +406,17 @@ def test_q8_0_kv_mode_refuses_what_it_cannot_serve():
         intel_step._kv_mode("q8_0", True, 128)
     with pytest.raises(SystemExit, match="multiple of 32"):
         intel_step._kv_mode("q8_0", False, 100)
-    with pytest.raises(SystemExit, match="f16 or q8_0"):
+    monkeypatch.delenv("KINDI_KV_EXPERIMENTAL", raising=False)
+    with pytest.raises(SystemExit, match="KINDI_KV_EXPERIMENTAL=1"):
         intel_step._kv_mode("k8v4", False, 128)
+    monkeypatch.setenv("KINDI_KV_EXPERIMENTAL", "1")
+    assert intel_step._kv_mode("K8V4", False, 128) == "k8v4"
+    with pytest.raises(SystemExit, match="host attention"):
+        intel_step._kv_mode("k8v4", True, 128)
+    with pytest.raises(SystemExit, match="multiple of 32"):
+        intel_step._kv_mode("k8v4", False, 100)
+    with pytest.raises(SystemExit, match="f16, q8_0 or k8v4"):
+        intel_step._kv_mode("fp8", False, 128)
 
 
 def test_attn_decode_online_matches_batch():

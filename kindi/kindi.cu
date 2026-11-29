@@ -1290,6 +1290,31 @@ __device__ __forceinline__ void q8_block(const float* __restrict__ x, signed cha
   }
 }
 
+__device__ __forceinline__ void q4_block(const float* __restrict__ x, unsigned char* __restrict__ q,
+                                         unsigned short* dh, int lane){
+  /* symmetric 4-bit values: one fp16 scale per 32 values, the 16 bytes hold pairs (low nibble first).
+     The scale is amax / 7, so the largest magnitude maps to +/-7 and the byte range keeps 0x8 as -8. */
+  const float v = x[lane];
+  float a = fabsf(v);
+  for(int o = 16; o > 0; o >>= 1) a = fmaxf(a, __shfl_xor(a, o));
+  const float d = a / 7.0f, id = a != 0.0f ? 1.0f / d : 0.0f;
+  if(lane < 16){
+    int q0 = __float2int_rn(x[2 * lane] * id);
+    int q1 = __float2int_rn(x[2 * lane + 1] * id);
+    q0 = q0 < -8 ? -8 : (q0 > 7 ? 7 : q0);
+    q1 = q1 < -8 ? -8 : (q1 > 7 ? 7 : q1);
+    q[lane] = (unsigned char)((q0 + 8) | ((q1 + 8) << 4));
+  }
+  if(lane == 0){
+#if KHIP
+    unsigned short hbits; { __half hh = __float2half(d); hbits = *(unsigned short*)&hh; }
+#else
+    unsigned short hbits; asm("cvt.rn.f16.f32 %0, %1;" : "=h"(hbits) : "f"(d));
+#endif
+    dh[0] = hbits;
+  }
+}
+
 extern "C" __global__ void k_store_q8(const float* __restrict__ k, const float* __restrict__ v,
                                       signed char* __restrict__ kq, unsigned short* __restrict__ kd,
                                       signed char* __restrict__ vq, unsigned short* __restrict__ vd, int nblk){
