@@ -93,7 +93,7 @@ def parse_calls(text, tools):
 def _response_grammar(req):
     """The decode grammar for a structured-output request, else None."""
     from .constrained import is_structured
-    from .server import _response_format_grammar
+    from .gen_common import response_format_grammar as _response_format_grammar
     rf = req.get("response_format")
     if not is_structured(rf):
         return None
@@ -251,7 +251,7 @@ class NanbeigeBackend(GrammarPrewarm):
             thinking = kw.get("enable_thinking", req.get("enable_thinking", True)) is not False
         ids = prompt_ids(self.tok, render(req.get("messages") or [], tools=tools, enable_thinking=thinking))
         if len(ids) >= self.eng.ctx:
-            from .server import ContextOverflow
+            from .gen_common import ContextOverflow
             raise ContextOverflow(len(ids), self.eng.ctx)
         if req.get("_kindi_check"):                       # Kindi.check_prompt(): the prompt is valid, nothing to run
             return ids
@@ -268,7 +268,8 @@ class NanbeigeBackend(GrammarPrewarm):
         stop_win = max((len(x) for x in stop_seq), default=0)
         stop_from = 0
         repeat_stop = bool(cfg.get("repeat_stop"))
-        from .server import THINK_CLOSE, _looping
+        from .gen_common import THINK_CLOSE
+        from .gen_common import looping as _looping
         budget = req.get("thinking_budget_tokens") or req.get("thinking_budget") or cfg.get("thinking_budget") or 0
         budget = int(budget) if thinking else 0
         forced = False

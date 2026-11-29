@@ -1,5 +1,21 @@
 # Changelog
 
+## Saved turns survive a restart, and the decode helpers left the server (2026-11-29)
+
+- Every finished turn is now written, not just the last one. `Turns` had a single job slot: a capture
+  that arrived while a write was in flight replaced the previous turn, so back-to-back requests - an
+  agent loop - lost the turn a restart most wants to resume. The queue is a bounded deque of four
+  turns that drops the *oldest* when the disk falls behind, and `Kindi.close()` waits up to 5 s for it,
+  so `serve()`'s shutdown path and a Ctrl-C flush before the engine goes away.
+- `kindi/gen_common.py` now owns `THINK_CLOSE`, `ContextOverflow`, the loop detector and the
+  `response_format` grammar builder. `lightning_gen`, `nanbeige_gen` and `inkling2_gen` imported them
+  from `kindi/server.py` while the server imported those backends, so a backend unit test had to
+  import FastAPI; `kindi.server` re-exports the names, so no caller changes.
+- Removed `kindi/anthropic.py` and `kindi/apierr.py`: pre-merge copies of `kindi/api/anthropic.py` and
+  `kindi/api/errors.py` with no importer.
+- `kindi/__init__.py` no longer imports `subprocess` at module scope (a release archive with a filled
+  `kindi/COMMIT` skips the git fallback entirely) and closes the file it reads.
+
 ## 0.8.0-fork (2026-11-29)
 
 Upstream 0.8.0 above, with the fork's Intel/Arc path and the MTP merge's two head formats joined.

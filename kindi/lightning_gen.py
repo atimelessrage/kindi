@@ -166,7 +166,7 @@ class ThinkSorter(object):
 def _response_grammar(req):
     """The decode grammar for a structured-output request, else None."""
     from .constrained import is_structured
-    from .server import _response_format_grammar
+    from .gen_common import response_format_grammar as _response_format_grammar
     rf = req.get("response_format")
     if not is_structured(rf):
         return None
@@ -315,8 +315,9 @@ class LightningBackend(GrammarPrewarm):
         return greedy, reused
 
     def generate(self, K, req, cancel=None):
+        from .gen_common import THINK_CLOSE
+        from .gen_common import looping as _looping
         from .lightning_chat import render
-        from .server import THINK_CLOSE, _looping
         cfg = K.cfg
         from .oai import check
         tools, _ = check(req, can_force=False, structured=True)   # #38; the schema is this path's own grammar

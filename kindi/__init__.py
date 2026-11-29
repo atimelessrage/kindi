@@ -3,7 +3,6 @@ Named after Abu Yusuf al-Kindi (c. 801-873), whose work on frequency analysis is
 language modelling.
 """
 import os
-import subprocess
 
 VERSION = "0.8.0-fork"
 
@@ -12,12 +11,17 @@ def _commit():
     """the source commit (12 hex digits) or None: kindi/COMMIT, which git archive fills in (export-subst), else git"""
     here = os.path.dirname(os.path.abspath(__file__))
     try:
-        c = open(os.path.join(here, "COMMIT"), encoding="utf-8").read().strip()
+        with open(os.path.join(here, "COMMIT"), encoding="utf-8") as f:
+            c = f.read().strip()
         if c and not c.startswith("$"):
             return c[:12]
     except OSError:
         pass
     try:
+        # imported here: the COMMIT file above is the normal path, and `subprocess` was 46% of this
+        # module's import time for every CLI call and every test session (2026-11-29 audit).
+        import subprocess
+
         # only Kindi's own checkout: a copy of the source inside another repository (a home folder in git, for
         # example) must not report that repository's commit
         r = subprocess.run(["git", "-C", here, "rev-parse", "--show-toplevel", "HEAD"], stdout=subprocess.PIPE,

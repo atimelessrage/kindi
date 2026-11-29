@@ -500,3 +500,26 @@ skipped / 0 failed in 336.28 s**; `ruff check` clean on the new files; no device
 - `spec_accept` with an explicit draft distribution (`qdists`) has no requirement text
   beyond its docstring, so it is checked structurally (drafts then one token) and for the
   target distribution only in the deterministic-draft case, which is the live path.
+## Round 18: the 11:55 audit's durability and layering findings (2026-11-29)
+
+Report `Buffy_ReviewAudit_202611291155.txt`, triaged against `cdb30d1` before any edit: each row was
+re-checked in the code, and the two behavioural ones were reproduced before and after the fix.
+
+| finding | verdict | disposition |
+|---|---|---|
+| QW2: the token mask was built from `self._grammar_texts` (None until something warmed it) instead of the lazy `grammar_texts()` | confirmed, latent: it works only because `generate` warms the attribute first; `TokenClassTable(None, ...)` raises `TypeError: 'NoneType' object is not iterable` (reproduced) | both mask sites use `grammar_texts()` |
+| QW3: `kindi/apierr.py` and `kindi/anthropic.py` have no importer | confirmed; they are pre-merge copies that *differ* from the live, tested `kindi/api/errors.py` and `kindi/api/anthropic.py` | deleted (297 lines); `tests/test_anthropic.py` still passes against `kindi.api` |
+| QW4: `close()` never flushed the turn writer and `Turns.wait()` - documented "tests, shutdown" - had no caller | confirmed | `close()` waits up to 5 s and logs a queue that did not drain; 4 tests |
+| H2: the saved-turn queue is one slot, so a capture in flight replaces the previous turn | confirmed and reproduced end to end: two unrelated captures left one turn directory | bounded `deque` (`MAX_QUEUED = 4`), the *oldest* is dropped and its blocks merged forward; 3 tests, one through the real `capture()` and `_write()` |
+| H3: "no shutdown hook and no signal handling in the main server" | **partly a false positive**: `serve()` already calls `engine.close()` in a `finally`, and uvicorn installs the SIGINT/SIGTERM handlers. `dsv41_server` needs its own because it runs `serve_forever` directly | corrected; the real gap was that `close()` did not flush, now fixed. Draining the `Scheduler` queue (parked `after_turn` jobs) stays deferred: it needs an engine-locked shutdown path and the turn write itself is now flushed |
+| H5: `*_gen → server` import cycle (6 lazy imports of 4 helpers) | confirmed | `kindi/gen_common.py` owns them, `kindi.server` re-exports, `tests/test_import_layers.py` fails if a backend imports the server again |
+| QW1: `import subprocess` is 48.7 ms of the 106.8 ms `import kindi` | **partly wrong here**: `kindi/COMMIT` holds the export-subst placeholder `$Format:%H$`, so the git fallback runs anyway and the measured import stays ~108 ms. The lazy import removes the cost only where COMMIT is filled (a release archive); the unclosed `open()` was real | `with open(...)` fixed, lazy import kept and recorded as no win on a dev checkout. Reading `.git/HEAD` without a shell was considered and deferred: risk without a measurable win |
+| H1: four copies of the decode loop (~780 lines) | confirmed | deferred: it needs the fake-engine matrix test first, so the four adapters can be checked against one trace |
+| H4: `Runner` (461 lines) lives in `cache.py` | confirmed, no behaviour risk | deferred: a mechanical move, best done together with H1 |
+| S2/S3/S4: coverage floors, per-token profile, 5.6-minute inner loop | not defects | deferred with their reasons in the report |
+
+**Checks.** Focused: `tests/test_turn_durability.py` 7, `tests/test_import_layers.py` 3,
+`tests/test_server.py` + `test_server_grammar.py` + `test_cache_decisions.py` + `test_anthropic.py` 169
+passed; quality ratchet unchanged at 189 Ruff / 53 mypy / 822 Pyright / 245 Pylint;
+`config_reference --check` regenerated (line shifts only, 12 rows) and green; full CPU gate
+**2,115 passed / 53 skipped / 0 failed in 336.28 s** (10 new tests: 7 durability, 3 import layers).

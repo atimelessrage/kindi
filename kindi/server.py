@@ -55,28 +55,20 @@ from .api.auth import bearer_matches
 from .cache import Cancelled, Runner
 from .constrained import STRUCTURED_TYPES, is_structured
 from .engine import EOS
+
+# Shared with the per-family generation loops: they import these instead of this module, which used to
+# be a cycle that made a backend unit test import FastAPI. Re-exported for the code and tests here.
+from .gen_common import THINK_CLOSE, ContextOverflow
+from .gen_common import looping as _looping
+from .gen_common import response_format_grammar as _response_format_grammar
+from .gen_common import response_format_schema as _response_format_schema
 from .grammar_prewarm import GrammarPrewarm
 from .jsonio import load_json
 from .sampling import Sampler
 
-THINK_CLOSE = "\n\nI have thought enough; time to act.\n</think>\n\n"
-
 # while a long prompt is read nothing else is sent: an SSE comment this often keeps the stream alive and tells the
 # client how far the read is (Node's fetch, which pi uses, drops a body that is silent for 300 s)
 KEEPALIVE_S = float(os.environ.get("KINDI_KEEPALIVE_S", "10"))
-
-
-class ContextOverflow(OverflowError):
-    """The prompt does not fit the context. The message is OpenAI's wording: client libraries (litellm, which the
-    terminus-2 agent harness uses, and the OpenAI SDKs) recognise it as a context-window error and shorten the
-    conversation in place of sending the same request again."""
-
-    def __init__(self, n, ctx, reserve=1):
-        self.n, self.ctx = int(n), int(ctx)
-        OverflowError.__init__(self, "This model's maximum context length is %d tokens. However, your messages "
-                               "resulted in %d tokens (%d are needed for the reply to start). Please reduce the length "
-                               "of the messages." % (self.ctx, self.n, self.n + reserve))
-
 
 class RequestError(ValueError):
     """A malformed client request. It is a 400 and must never touch the prompt cache."""
@@ -85,49 +77,8 @@ class RequestError(ValueError):
         super().__init__(msg)
         self.param = param          # the request field at fault, named in the error envelope
 
-
 def _request_error(msg, param=None) -> NoReturn:
     raise RequestError(msg, param=param)
-
-
-def _response_format_schema(response_format):
-    """The JSON schema inside a json_schema response_format, or None (REQ-0018).
-
-    Accepts the OpenAI shape {"type": "json_schema", "json_schema": {"name": ...,
-    "schema": {...}}} and the bare {"schema": {...}} shape; a json_schema payload
-    that IS the schema (its only keys are not "schema"/"name") is taken as the
-    schema itself when it does not look like the wrapper.
-    """
-    js = response_format.get("json_schema")
-    if not isinstance(js, dict):
-        return None
-    if isinstance(js.get("schema"), dict):
-        return js["schema"]
-    if set(js) <= {"schema", "name", "strict"}:
-        return None
-    return js
-
-
-def _response_format_grammar(response_format, req=None):
-    """Build the decode grammar for a response_format (assumes `_validate_request` passed).
-
-    Validation already compiled the automaton to answer an invalid grammar with a 400 before the
-    engine runs, so it parks the result on the request (`_grammar`) and generation reuses that
-    object instead of building the same automaton a second time.
-    """
-    parked = req.get("_grammar") if isinstance(req, dict) else None
-    if parked is not None:
-        return parked
-    from .jsongrammar import grammar_from_schema, json_object_grammar
-
-    if response_format.get("type") == "json_object":
-        return json_object_grammar()
-    if response_format.get("type") == "grammar":
-        from .gbnf import Grammar
-
-        return Grammar.from_string(response_format.get("grammar") or "")
-    return grammar_from_schema(_response_format_schema(response_format))
-
 
 def _finite_number(value):
     """JSON numbers only; bool is an int in Python, and NaN/Infinity are not valid JSON numbers."""
@@ -138,7 +89,6 @@ def _finite_number(value):
     except (OverflowError, TypeError):
         return False
 
-
 def _env_int(name, raw, minimum=0):
     """Parse a server limit at import time with an actionable startup error."""
     try:
@@ -148,7 +98,6 @@ def _env_int(name, raw, minimum=0):
     if value < minimum:
         raise SystemExit("kindi: %s must be at least %d (got %d)" % (name, minimum, value))
     return value
-
 
 MAX_BODY_MB = _env_int("KINDI_MAX_BODY_MB", os.environ.get("KINDI_MAX_BODY_MB", "16"), 1)
 MAX_BODY_BYTES = MAX_BODY_MB * 1024 * 1024
@@ -161,10 +110,8 @@ MAX_QUEUE = _env_int("KINDI_QUEUE_MAX", os.environ.get("KINDI_QUEUE_MAX", "8"), 
 # follow.
 _CURRENT = contextvars.ContextVar("kindi_request", default=None)
 
-
 class QueueFull(Exception):
     """The bounded wait behind the active request is full: an HTTP 429 with Retry-After."""
-
 
 class Gate(object):
     """Admission for the single engine.
@@ -215,7 +162,6 @@ class Gate(object):
         with self._lock:
             return max(0, self.admitted - 1)
 
-
 class RateLimiter(object):
     """A fixed-window per-source limit for generation requests.
 
@@ -254,10 +200,8 @@ class RateLimiter(object):
             self.rejected += 1
             return max(1, int(math.ceil(60.0 - (now % 60.0))))
 
-
 class RequestTooLarge(ValueError):
     """The request body exceeds MAX_BODY_BYTES: an HTTP 413, not an engine error."""
-
 
 async def _read_json_body(request):
     """Read and parse a JSON body with a hard size cap.
@@ -286,11 +230,9 @@ async def _read_json_body(request):
     except (UnicodeDecodeError, ValueError):
         raise RequestError("the body is not JSON")
 
-
 _IMAGE_UNSUPPORTED = "this pack has no vision weights; image input is not supported"
 _IMAGE_NO_PROJECTOR = ("this pack declares vision weights (mmproj), but no Kindi build implements a "
                        "vision projector yet; image input is not supported")
-
 
 def _image_error(pack):
     """The 400 text for an image request, which no Kindi build can serve.
@@ -300,7 +242,6 @@ def _image_error(pack):
     about an image it never saw. The message says which of the two situations the caller is in.
     """
     return _IMAGE_NO_PROJECTOR if _pack_has_vision(pack) else _IMAGE_UNSUPPORTED
-
 
 def _pack_has_vision(pack):
     """True only when the selected pack names vision weights in its manifest.
@@ -312,19 +253,16 @@ def _pack_has_vision(pack):
 
     return bool(mmproj.declared(pack))
 
-
 def _projector_health(pack, cfg):
     """The projector's placement, from the same policy `kindi plan` reports (`mmproj.policy`)."""
     from . import mmproj
 
     return dict(mmproj.policy(pack, cfg))
 
-
 def _is_image_part(part):
     """An OpenAI-compatible content part that carries an image."""
     return (part.get("type") in ("image_url", "image", "input_image")
             or "image_url" in part or "image" in part)
-
 
 def _validate_messages_and_tools(req, image_error=_IMAGE_UNSUPPORTED):
     """Check the messages/tools shape shared by chat and prompt counting.
@@ -380,7 +318,6 @@ def _validate_messages_and_tools(req, image_error=_IMAGE_UNSUPPORTED):
                 _request_error("tools[%d] needs a function name" % i)
             if fn.get("parameters") is not None and not isinstance(fn["parameters"], dict):
                 _request_error("tools[%d].function.parameters must be an object" % i)
-
 
 def _validate_request(req, image_error=_IMAGE_UNSUPPORTED, variant=None):
     """Check the OpenAI request shape before it reaches the engine or the prompt cache.
@@ -514,31 +451,14 @@ def _validate_request(req, image_error=_IMAGE_UNSUPPORTED, variant=None):
         _request_error("top_logprobs must be at most 20")
     return req
 
-
-def _looping(gen, min_span=240):
-    """True when the last tokens are one block of 4..256 tokens repeated (at least 4 times and min_span tokens):\n    a model stuck in a loop. Short legitimate repeats (table rules, a few identical lines) stay below it."""
-    n = len(gen)
-    for P in range(4, 257):
-        reps = max(4, -(-min_span // P))
-        if P * reps > n:
-            break
-        tail = gen[n - P:]
-        if all(gen[n - (k + 1) * P:n - k * P] == tail for k in range(1, reps)):
-            return True
-    return False
-
-
-
 def _is_loopback(host):
     """True for the default local bind addresses; a network bind needs an explicit security warning."""
     h = str(host or "").strip().lower()
     return h in ("127.0.0.1", "localhost", "::1") or h.startswith("127.")
 
-
 def _two_cards():
     from .backends.gemma4 import two_cards
     return two_cards()
-
 
 # Families with a server-specific generation path. Every one also has a registry adapter, so
 # `kindi verify`/`kindi bench` resolve the same family. A manifest whose `backend` is outside this
@@ -552,12 +472,10 @@ UNSERVED_BACKENDS = {
                     "dsv41.verify and this server does not drive that engine",
 }
 
-
 def _tensor_core_spec_reason(requested):
     """The one wording `/health` and the startup warning use for a requested mode with no TC path."""
     return ("KINDI_SPEC=%s requires the tensor-core plan engine: set "
             "KINDI_TC=1 (and do not set KINDI_TP=0)" % requested)
-
 
 def served_backend(man):
     """The manifest family this server can serve, or a clear refusal.
@@ -577,7 +495,6 @@ def served_backend(man):
         "kindi: %r is not a family the HTTP server serves (built-ins: dense, %s). An external "
         "KINDI_BACKEND_MODULES adapter can be resolved by the engine gateway, but its generation "
         "contract is not wired into kindi serve." % (family, ", ".join(SERVED_BACKENDS)))
-
 
 class Kindi(GrammarPrewarm):
     """Engine + tokenizer + cache + sampler, shared by the HTTP layer and `kindi chat`."""
@@ -670,7 +587,16 @@ class Kindi(GrammarPrewarm):
         self._grammar_texts_lock = threading.Lock()
 
     def close(self):
-        """Release engine-owned OS resources (the Lightning cold reader and its lookahead)."""
+        """Release engine-owned OS resources (the Lightning cold reader and its lookahead).
+
+        The saved-turn writer is a daemon thread: without this wait a graceful stop (uvicorn's
+        SIGINT path, `serve()`'s finally) killed it mid-write and the newest turn - the one a
+        restart would resume - was lost. `Turns.wait` is bounded, so a stuck disk cannot hang exit.
+        """
+        turns = getattr(getattr(self, "runner", None), "turns", None)
+        if turns is not None and hasattr(turns, "wait"):
+            if not turns.wait(5.0):
+                self.log("saved turns: the write queue did not drain in 5 s; the newest turn may not be on disk")
         eng, self.eng = getattr(self, "eng", None), None
         if eng is not None:
             getattr(eng, "close", lambda: None)()
@@ -1218,7 +1144,7 @@ class Kindi(GrammarPrewarm):
                         nxt = self.runner.step(ft)
                 allowed = None
                 if grammar is not None:
-                    allowed = grammar.vocab_allowed(gstate, self._grammar_texts)
+                    allowed = grammar.vocab_allowed(gstate, self.grammar_texts())
                     if grammar.done(gstate):
                         allowed = np.concatenate([allowed, np.array(EOS, dtype=np.int64)])
                 tok = self._pick(nxt, temperature, top_p, top_k, rng, min_p, recent(), presence(),
@@ -1260,7 +1186,6 @@ class Kindi(GrammarPrewarm):
                                   "gen_s": round(t2 - t1, 2),
                                   "gen_tok_s": round(len(gen) / (t2 - t1), 2) if t2 > t1 else 0.0}}
 
-
 # Every engine call runs on this one thread. CuPy keeps a cuBLAS/hipBLAS handle per thread: on the default executor,
 # each new worker thread made a new handle, and on a full card that fails (CUBLAS_STATUS_ALLOC_FAILED) once the K/V and
 # the parked conversations hold the memory. One thread makes one handle, at its first use, as one request did before.
@@ -1275,11 +1200,9 @@ PRIO_TURN, PRIO_CHAT, PRIO_BACKGROUND = -1, 0, 1
 _PRIO_NAMES = {"chat": PRIO_CHAT, "interactive": PRIO_CHAT, "high": PRIO_CHAT,
                "background": PRIO_BACKGROUND, "cron": PRIO_BACKGROUND, "batch": PRIO_BACKGROUND, "low": PRIO_BACKGROUND}
 
-
 def priority_of(req, headers=None):
     v = req.get("kindi_priority") or (headers.get("x-kindi-priority") if headers is not None else None) or "chat"
     return _PRIO_NAMES.get(str(v).strip().lower(), PRIO_CHAT)
-
 
 class Scheduler(object):
     """The engine jobs in priority order on the one engine thread: each task on GPU_THREAD runs the best job waiting
@@ -1337,9 +1260,7 @@ class Scheduler(object):
             self._run(job)
             n += 1
 
-
 SCHED = Scheduler()
-
 
 class _Yield(object):
     """the cancel event of a background request: also set while it reads its prompt and a chat request waits"""
@@ -1358,10 +1279,8 @@ class _Yield(object):
     def set(self):
         self.cancel.set()
 
-
 # the speeds of the last finished request, for /health (Kindi Monitor and Bridge read them)
 LAST: dict = {}
-
 
 def _note_last(info, t0, t_first):
     """the "done" info of a request -> LAST: prompt and write speeds. The engines that report "timing" give their
@@ -1382,7 +1301,6 @@ def _note_last(info, t0, t_first):
     LAST.update(prompt_tokens=int(u.get("prompt_tokens") or 0), prompt_new=new, tokens=n,
                 prompt_s=round(ps, 3), write_s=round(gs, 3), prompt_tps=round(new / ps, 1) if ps > 0 and new > 0 else 0.0,
                 write_tps=round(wt, 2), finished=round(now, 1))
-
 
 def run_generate(K, req, cancel, prio):
     """K.generate with the priority classes: a background request that yields to chat requests runs them here, then
@@ -1407,7 +1325,6 @@ def run_generate(K, req, cancel, prio):
         K.yields = getattr(K, "yields", 0) + 1
         K.log("a background request yields to %d chat request(s) while it reads its prompt" % SCHED.waiting(PRIO_CHAT))
         SCHED.run_waiting(PRIO_CHAT)
-
 
 def _after_engine_error(K, e):
     """An engine error other than a bad request. Drop the cache state (it may be half updated), and if the GPU
@@ -1434,10 +1351,8 @@ def _after_engine_error(K, e):
         print("[kindi] the GPU context is broken (%s): exiting so that the server restarts" % e, flush=True)
         threading.Timer(1.0, os._exit, (70,)).start()
 
-
 def _make_engine(cfg, log):
     return Kindi(cfg, log)
-
 
 async def relay_sse(produce, prio, progress_note, cancel, gate, keepalive_s=None, wait_s=30.0, sched=None):
     """Relay an SSE producer running on a scheduler thread to the client.
@@ -1480,7 +1395,6 @@ async def relay_sse(produce, prio, progress_note, cancel, gate, keepalive_s=None
     finally:
         cancel.set()
         await asyncio.wait([fut], timeout=wait_s)
-
 
 def create_app(cfg, log=print):
     from fastapi import FastAPI, Request
@@ -1634,7 +1548,6 @@ def create_app(cfg, log=print):
 
     def _relay(produce, prio, progress_note, cancel):
         return relay_sse(produce, prio, progress_note, cancel, gate)
-
 
     def _rate_limited(request):
         """A 429 response when this source address exhausted its generation budget, else None."""
@@ -2558,7 +2471,6 @@ def create_app(cfg, log=print):
         return anthropic.message(info, model_id, msg_id)
 
     return app
-
 
 def serve(cfg, log=print):
     import uvicorn

@@ -246,8 +246,9 @@ class InklingBackend(object):
     # ---- one request
     def generate(self, K, req, cancel=None):
         from .config import DEFAULTS
+        from .gen_common import ContextOverflow
+        from .gen_common import looping as _looping
         from .oai import check
-        from .server import ContextOverflow, _looping
         cfg = K.cfg
         tools, _ = check(req, can_force=False)            # a forced call or a JSON schema gets a 400, not free text
         ids = self.tok.encode(self._render(req, tools))

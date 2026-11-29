@@ -24,6 +24,11 @@ fails. Ruff covers the Python tree; the other three cover production code. `--up
 "..."` lowers the baseline only after review; it refuses any new or increased finding and records
 the reason and delta in the baseline.
 
+Turn durability (`tests/test_turn_durability.py`) pins that two captured turns both reach the
+disk, that the queue is bounded and keeps the newest turns, and that `Kindi.close()` waits for the
+writer; `tests/test_import_layers.py` pins that no `*_gen.py` imports the HTTP server (they used to,
+through four helpers that now live in `kindi/gen_common.py`).
+
 The suite uses stub engines and stand-in CuPy where needed. It covers config precedence, the chat
 template and tool-call round trips, tokenizer behavior, sampling, cache decisions, the HTTP boundary
 (validation, auth, body caps, queue, Ollama endpoints, image rejection), startup pack checks, the

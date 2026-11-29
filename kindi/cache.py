@@ -14,8 +14,10 @@ Bonsai's Gated-DeltaNet layers carry a recurrent state that cannot be rewound, s
     (same system prompt and tools) loads it in a fraction of a second, also after a restart;
   * saved turns (0.6.0): after each request the state at the end of the turn is written to disk in the background
     (`turn_keep` conversations, `turn_disk_mb` of disk), so that after a restart a conversation resumes where its last
-    turn ended. K/V rows are stored in blocks shared by the turns of one conversation: a turn writes only its new rows.
+    turn ended. Writes go through a bounded queue (`Turns.MAX_QUEUED`), and `close()` waits for it, so the newest
+    turn is not the one a shutdown loses. K/V rows are stored in blocks shared by the turns of one conversation: a turn writes only its new rows.
 All of it is exact: resuming gives the same tokens as reading the prompt from scratch."""
+import collections
 import hashlib
 import json
 import os
@@ -473,12 +475,18 @@ class Turns(object):
     that a restart resumes a conversation where its last turn ended, not at its saved opening.
 
     The copy from the engine is made on the engine thread right after the request (the state and the new K/V rows
-    only); the disk writes run on a background thread, so the next request does not wait for the disk. K/V rows are
+    only); the disk writes run on one background thread through a bounded queue (`MAX_QUEUED`, oldest dropped
+    first), so the next request does not wait for the disk and a second turn no longer replaces the first. K/V rows are
     stored in blocks of B tokens, keyed by the hash of every token up to the block's end (a K/V row depends on all
     the tokens before it): the turns of one conversation share their blocks, and a turn writes only the blocks that
     are new plus its tail. A new turn replaces the older turns of the same conversation. At most `keep` conversations
     and `disk_mb` of disk are kept; the least recently used goes first."""
     B = 1024
+    # How many finished turns may wait for the writer. One slot used to be the whole queue, so a
+    # capture that arrived while a write was in flight replaced the previous turn (and its entry):
+    # under back-to-back requests - an agent loop - the turn a client most wants to resume was the
+    # one dropped. A turn is one request's K/V + state, so the bound keeps host RAM finite.
+    MAX_QUEUED = 4
 
     def __init__(self, eng, root, keep, disk_mb, log, fingerprint=None):
         self.eng, self.root, self.keep, self.log = eng, root, int(keep), log
@@ -488,7 +496,7 @@ class Turns(object):
         self.entries = {}                  # key -> {"p", "used", "tokens", "blocks", "bytes"}
         self.blocks = {}                   # block key -> bytes on disk
         self.cv = threading.Condition()
-        self.job, self.busy = None, False
+        self.jobs, self.busy = collections.deque(), False    # oldest first; see _enqueue
         if not self.on:
             return
         try:
@@ -527,7 +535,8 @@ class Turns(object):
 
     # ---- the engine thread
     def capture(self, tokens, state=None):
-        """copy the engine state after `tokens` to host memory and queue the disk write (returns at once).
+        """copy the engine state after `tokens` to host memory and queue the disk write (returns at once; True
+        queued, False skipped because the copy would not fit in half the free host RAM).
         state: (Ms, Cs) host copies of the recurrent state after `tokens` (a checkpoint), else the engine's current
         state is taken (then `tokens` must be all the engine has read). The K/V rows below len(tokens) are read from
         the engine either way: they do not change when the engine reads more."""
@@ -538,7 +547,9 @@ class Turns(object):
         p = len(T)
         keys = self._block_keys(T)
         with self.cv:
-            have = set(self.blocks) | (set(self.job["new_blocks"]) if self.job else set())
+            have = set(self.blocks)
+            for pending in self.jobs:
+                have |= set(pending["new_blocks"])
         need = [i for i, k in enumerate(keys) if k not in have]
         # The copy is made at once, so it must fit in host RAM next to everything else: a 73K-token turn with no
         # shared prefix needed about 10 GB and a container with --memory 14g was ended by the kernel (#40). A turn
@@ -572,11 +583,27 @@ class Turns(object):
         else:
             state = ([np.array(m) for m in state[0]], [np.array(c) for c in state[1]])
         job = {"tokens": T, "blocks": keys, "new_blocks": new_blocks, "tail": tail, "state": state}
+        self._enqueue(job)
+        return True                        # False above: skipped for lack of host RAM
+
+    def _enqueue(self, job):
+        """Queue a finished turn for the writer; the newest turn is never the one dropped.
+
+        A turn that is still queued keeps its new blocks for this one (they are content-keyed and
+        shared, so the newer turn may need them), then the queue is trimmed to MAX_QUEUED by
+        dropping the *oldest* turn - the writes fell behind and the freshest conversation is worth
+        more than the stalest one."""
         with self.cv:
-            if self.job is not None:            # an older turn not written yet: keep its new blocks, drop its entry
-                for k, v in self.job["new_blocks"].items():
+            for older in self.jobs:
+                for k, v in older["new_blocks"].items():
                     job["new_blocks"].setdefault(k, v)
-            self.job = job
+            self.jobs.append(job)
+            while len(self.jobs) > self.MAX_QUEUED:
+                dropped = self.jobs.popleft()
+                self.log("saved turns: the disk writes fell behind; the oldest queued turn (%d tokens) is dropped"
+                         % len(dropped["tokens"]))
+                for k, v in dropped["new_blocks"].items():
+                    self.jobs[0]["new_blocks"].setdefault(k, v)
             self.cv.notify_all()
 
     def best(self, T, lo, hi):
@@ -622,19 +649,20 @@ class Turns(object):
         shutil.rmtree(os.path.join(self.root, "turns", key), ignore_errors=True)
 
     def wait(self, timeout=60.0):
-        """until the queued write is on disk (tests, shutdown)"""
+        """until every queued write is on disk (tests, shutdown); True when the queue drained"""
         end = time.time() + timeout
         with self.cv:
-            while (self.job is not None or self.busy) and time.time() < end:
+            while (self.jobs or self.busy) and time.time() < end:
                 self.cv.wait(0.05)
+            return not self.jobs and not self.busy
 
     # ---- the writer thread
     def _writer(self):
         while True:
             with self.cv:
-                while self.job is None:
+                while not self.jobs:
                     self.cv.wait()
-                job, self.job, self.busy = self.job, None, True
+                job, self.busy = self.jobs.popleft(), True
             try:
                 self._write(job)
             except Exception as e:  # noqa: BLE001 - a full disk must not break serving
@@ -675,7 +703,8 @@ class Turns(object):
         meta = {"p": p, "used": now, "created": now, "blocks": job["blocks"]}
         if self.fp is not None:
             meta["engine"] = self.fp[0]
-        json.dump(meta, open(os.path.join(tmpd, "meta.json"), "w"))
+        with open(os.path.join(tmpd, "meta.json"), "w", encoding="utf-8") as f:
+            json.dump(meta, f)
         shutil.rmtree(d, ignore_errors=True)
         os.replace(tmpd, d)
         with self.cv:
@@ -705,8 +734,8 @@ class Turns(object):
                 shutil.rmtree(os.path.join(self.root, "turns", old), ignore_errors=True)
                 dropped += 1
             used = set(b for e in self.entries.values() for b in e["blocks"])
-            if self.job is not None:
-                used |= set(self.job["new_blocks"]) | set(self.job["blocks"])
+            for pending in self.jobs:
+                used |= set(pending["new_blocks"]) | set(pending["blocks"])
             gone = [b for b in self.blocks if b not in used]
             for b in gone:
                 self.blocks.pop(b, None)
