@@ -366,6 +366,107 @@ def greedy_decode(prefix_ids, n_new, weights, spec, loops=None, eog=None):
     return out
 
 
+def greedy_match(prefix_ids, want_ids, forward_fn, limit=None):
+    """Match a greedy continuation against reference ids, stopping at the first miss.
+
+    ``forward_fn`` maps the running id list to ``(positions, vocab)`` logits; the
+    reference continuation is compared token by token, so a mismatch reports the
+    step, both ids and the step's top-5 ids instead of running the whole golden.
+    Returns ``matched`` (the identical prefix length), ``first_mismatch`` (a step
+    index or None), the generated ids and the top-5 at a mismatch.
+    """
+    ids = [int(t) for t in prefix_ids]
+    want = [int(t) for t in want_ids]
+    n = len(want) if limit is None else min(len(want), int(limit))
+    got = []
+    for step in range(n):
+        logits = forward_fn(ids)
+        row = logits[-1]
+        nxt = int(np.argmax(row))
+        got.append(nxt)
+        if nxt != want[step]:
+            return {"matched": step, "first_mismatch": step, "got": got,
+                    "want": want[:step + 1],
+                    "top5": [int(i) for i in np.argsort(row)[-5:][::-1]]}
+        ids.append(nxt)
+    return {"matched": n, "first_mismatch": None, "got": got,
+            "want": want[:n], "top5": None}
+
+
+def golden_cases(goldens_path, k=1):
+    """The tracked golden runs for one loop count, with their reference ids."""
+    import json
+
+    with open(goldens_path, encoding="utf-8") as f:
+        doc = json.load(f)
+    cases = []
+    for run in doc.get("runs", []):
+        if int(run.get("k", -1)) != int(k):
+            continue
+        prompt_ids = [int(x) for x in (run.get("prompt_ids") or [])]
+        generated_ids = [int(x) for x in (run.get("generated_ids") or [])]
+        if not prompt_ids or not generated_ids:
+            raise ValueError("dory reference: golden %r has no prompt/generated ids"
+                             % (run.get("name"),))
+        cases.append({"name": run.get("name") or "k%d" % k,
+                      "prompt": run.get("prompt", ""),
+                      "prompt_ids": prompt_ids,
+                      "generated_ids": generated_ids})
+    if not cases:
+        raise ValueError("dory reference: %s has no golden runs at k=%d"
+                         % (goldens_path, k))
+    return cases
+
+
+def compare_goldens(gguf_path, goldens_path, k=1, eager=False, log=print):
+    """Run every tracked prompt at one loop count and report match or first miss."""
+    import time
+
+    spec = spec_of(gguf_path)
+    if spec is None:
+        raise ValueError("dory reference: %s does not satisfy the Dory metadata contract"
+                         % gguf_path)
+    cases = golden_cases(goldens_path, k)
+    t0 = time.time()
+    weights = load_gguf_weights(gguf_path, spec) if eager else open_gguf_weights(gguf_path, spec)
+    tokens, tokenizer = gguf_vocab(gguf_path)
+    log("goldens: %s, k=%d, %d prompt(s), tokenizer %s, model loaded in %.1f s"
+        % (goldens_path, k, len(cases), tokenizer or "?", time.time() - t0))
+    sys.stdout.flush()
+
+    def piece(token_id):
+        try:
+            return repr(detokenize([token_id], tokens))
+        except Exception:      # a malformed piece is a display detail, not a match failure
+            return "?"
+
+    rows = []
+    for case in cases:
+        start = time.time()
+        result = greedy_match(case["prompt_ids"], case["generated_ids"],
+                              lambda ids, w=weights: forward(ids, w, spec, k))
+        result.update(name=case["name"], prompt=case["prompt"],
+                      seconds=time.time() - start, n_golden=len(case["generated_ids"]))
+        rows.append(result)
+        head = "%s %r" % (case["name"], case["prompt"])
+        if result["first_mismatch"] is None:
+            log("  %s: MATCH %d/%d tokens in %.1f s"
+                % (head, result["matched"], result["n_golden"], result["seconds"]))
+        else:
+            step = result["first_mismatch"]
+            log("  %s: MISMATCH at token %d (matched %d/%d): got %d %s, want %d %s, top5 %s, %.1f s"
+                % (head, step, result["matched"], result["n_golden"],
+                   result["got"][step], piece(result["got"][step]),
+                   result["want"][step], piece(result["want"][step]),
+                   result["top5"], result["seconds"]))
+        sys.stdout.flush()
+    matched = sum(1 for r in rows if r["first_mismatch"] is None)
+    log("summary: %d/%d prompts matched all reference tokens at k=%d"
+        % (matched, len(rows), k))
+    sys.stdout.flush()
+    return rows
+
+
 # --- GGUF loading (provisional name map; fails loudly until the file lands) ---
 
 _LOGICAL_2D = ("attn_q", "attn_k", "attn_v", "attn_gate", "attn_output",
@@ -590,7 +691,10 @@ def main(argv=None):
 
     ap = argparse.ArgumentParser(description="Dory 1.0 reference forward (streaming loader by default)")
     ap.add_argument("--model", required=True, help="the released dory GGUF")
-    ap.add_argument("--ids", required=True, help='prompt token ids, e.g. "1784, 8961, 1307"')
+    ap.add_argument("--ids", default=None, help='prompt token ids, e.g. "1784, 8961, 1307"')
+    ap.add_argument("--goldens", default=None,
+                    help="goldens.json to compare every prompt at --k (implies greedy, no sampling)")
+    ap.add_argument("--k", type=int, default=1, help="loop count of the golden runs to compare (default 1)")
     ap.add_argument("--n-new", type=int, default=1, help="tokens to generate (default 1)")
     ap.add_argument("--loops", type=int, default=None,
                     help="recurrent loops (default: the file's own; NVIDIA recommends 2)")
@@ -616,6 +720,13 @@ def main(argv=None):
         args.min_p = CARD_SAMPLING["min_p"]
         args.repeat_penalty = CARD_SAMPLING["repeat_penalty"]
 
+    if args.goldens:
+        if args.ids:
+            raise SystemExit("kindi: give --ids or --goldens, not both")
+        rows = compare_goldens(args.model, args.goldens, k=args.k, eager=args.eager)
+        return 1 if any(r["first_mismatch"] is not None for r in rows) else 0
+    if not args.ids:
+        raise SystemExit("kindi: give --ids or --goldens")
     ids = [int(x) for x in args.ids.replace(",", " ").split()]
     spec = spec_of(args.model)
     if spec is None:
@@ -716,7 +827,8 @@ __all__ = [
     "Q5_K", "Q6_K", "BF16", "F32", "F16", "SUPPORTED_TYPES", "L2_EPS",
     "dequantize", "tensor_nbytes", "detokenize", "gguf_vocab", "BYTE_DECODER",
     "l2_norm", "silu", "sigmoid", "softmax",
-    "rope_apply", "residual_blend", "forward", "greedy_decode",
+    "rope_apply", "residual_blend", "forward", "greedy_decode", "greedy_match",
+    "golden_cases", "compare_goldens",
     "load_gguf_weights", "open_gguf_weights", "StreamingWeights", "synthetic_weights",
     "CARD_SAMPLING", "sample_token",
     "peak_rss_mb", "spec_of", "main",

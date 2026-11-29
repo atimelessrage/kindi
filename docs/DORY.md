@@ -264,6 +264,17 @@ recorded in [WINDOWS-TOOLCHAIN.md](WINDOWS-TOOLCHAIN.md), so a patched id-dumpin
 and the PR ref still resolves to `8481bd0fd`. Logits:
 [first-token-logits.txt](benchmarks/dory-d1-reference/first-token-logits.txt).
 
+**D1 golden comparison (2026-11-29, k=1): 0/4 prompts and the first token is already wrong.** `tools/dory_reference.py` gained `--goldens`, which runs every tracked k=1 prompt through the streaming forward and stops at the first differing token (`greedy_match` pins the stop-and-report logic). The target is the goldens' own `generated_ids`, not the retracted llama-cli marker: for "The capital of France is" the binary's id is **6993 (`' Paris'`)**, ours is **1395 (`' is'`)**. All four mismatch at token 0:
+
+| prompt | reference | ours |
+|---|---|---|
+| The capital of France is | 6993 `' Paris'` | 1395 `' is'` |
+| Once upon a time, there was a | 3709 `' small'` | 1261 `' a'` |
+| def fibonacci(n): | 1693 `' if'` | 4244 `'):'` |
+| The sky appears blue because | 1307 `' of'` | 3147 `' because'` |
+
+0 reference tokens matched; forwards took 145.7-181.9 s each after a 14.4 s load. This answers the earlier question directly: the reference forward is **not exact**, and at k=1 the recurrent blocks are applied once, so the loop schedule is not the cause - four unrelated prompts diverge at the first position, which points at weight layout or the pinned math (L2 eps, RoPE, per-channel scales). D1 stays open; the full command, top-5s and log are in [benchmarks/2026-11-29-i7-8086k-dory-reference-k1-goldens/README.md](benchmarks/2026-11-29-i7-8086k-dory-reference-k1-goldens/README.md).
+
 **Dory 1.0 generation settings (2026-11-29): one published sampler, and a corrected comparison target.**
 The model card and `generation_config.json` (`nvidia/NVIDIA-Nemotron-Labs-Dory1.0-4B-BF16`) give one sampler,
 not a different one per mode: **temperature 1.0, top_p 0.95, top_k 0, min_p 0, repeat_penalty 1**

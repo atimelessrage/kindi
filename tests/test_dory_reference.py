@@ -9,11 +9,15 @@ the transcription of ``src/models/dory.cpp`` at ``1c3cdd2``
 provisional point (L2 eps placement, RoPE mode, GGUF tensor-name map), never
 on an unpinned helper.
 """
+import os
+
 import numpy as np
 import pytest
 
 from kindi import dory as dory_map
 from tools import dory_reference as ref
+
+ROOT = os.path.dirname(os.path.dirname(os.path.abspath(__file__)))
 
 
 def tiny_spec():
@@ -149,6 +153,37 @@ def test_greedy_decode_returns_valid_ids_and_stops_at_eog():
     assert got == again
     cut = ref.greedy_decode([1, 2], 4, weights, spec, loops=1, eog=[got[0]])
     assert cut == []
+
+
+def test_greedy_match_stops_at_the_first_reference_difference():
+    def forward_fn(ids):
+        row = np.zeros(8, dtype=np.float32)
+        row[5], row[2], row[7] = 3.0, 2.0, 1.0
+        return row[None, :]
+
+    miss = ref.greedy_match([1, 2], [5, 5, 3], forward_fn)
+    assert miss["matched"] == 2
+    assert miss["first_mismatch"] == 2
+    assert miss["got"] == [5, 5, 5] and miss["want"] == [5, 5, 3]
+    assert miss["top5"][:3] == [5, 2, 7]
+
+    hit = ref.greedy_match([1], [5, 5], forward_fn)
+    assert hit["matched"] == 2 and hit["first_mismatch"] is None
+    assert hit["top5"] is None
+
+
+def test_the_four_tracked_k1_prompts_are_the_golden_comparison_cases():
+    path = os.path.join(ROOT, "docs", "benchmarks", "dory-d0", "goldens", "goldens.json")
+    cases = ref.golden_cases(path, k=1)
+    assert [c["name"] for c in cases] == ["k1-p1", "k1-p2", "k1-p3", "k1-p4"]
+    assert [c["prompt"] for c in cases] == [
+        "The capital of France is",
+        "Once upon a time, there was a",
+        "def fibonacci(n):",
+        "The sky appears blue because",
+    ]
+    assert cases[0]["prompt_ids"] == [1784, 8961, 1307, 5498, 1395]
+    assert all(len(c["generated_ids"]) == 32 for c in cases)
 
 
 def test_detokenize_is_the_gpt2_inverse_and_reads_byte_fallback():

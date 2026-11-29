@@ -1,0 +1,7 @@
+goldens: docs/benchmarks/dory-d0/goldens/goldens.json, k=1, 4 prompt(s), tokenizer gpt2, model loaded in 14.4 s
+  k1-p1 'The capital of France is': MISMATCH at token 0 (matched 0/32): got 1395 ' is', want 6993 ' Paris', top5 [1395, 1278, 8689, 5498, 1317], 181.9 s
+  k1-p2 'Once upon a time, there was a': MISMATCH at token 0 (matched 0/32): got 1261 ' a', want 3709 ' small', top5 [1261, 1486, 1285, 2142, 1395], 145.7 s
+  k1-p3 'def fibonacci(n):': MISMATCH at token 0 (matched 0/32): got 4244 '):', want 1693 ' if', top5 [4244, 1041, 2798, 108847, 1040], 151.4 s
+  k1-p4 'The sky appears blue because': MISMATCH at token 0 (matched 0/32): got 3147 ' because', want 1307 ' of', top5 [3147, 10991, 10249, 2880, 1046], 151.5 s
+summary: 0/4 prompts matched all reference tokens at k=1
+EXIT=1
