@@ -279,18 +279,17 @@ def test_flash_attention_rounds_q_and_accumulates_v_in_f16():
     assert np.array_equal(out[1], acc / np.float32(2.0))
 
 
-def test_flash_attention_score_dot_accumulates_in_f32():
+def test_flash_scores_accumulate_in_f32():
     # 256 F16-exact Q values of 1000 against K=1 sum to 256,000, past F16's
     # 65,504.  ggml_vec_dot_f16 widens both operands and accumulates in float,
-    # so the score stays finite; a float16 matmul would overflow to inf (and
-    # poison the online softmax) before the scale is applied.
+    # so the score is 16,000 after the 1/sqrt(256) scale; a float16 matmul
+    # would overflow to inf.  (Testing this through flash_attention's output
+    # would be vacuous: with one key the result is V whatever the score.)
     q = np.full((1, 1, 256), 1000.0, dtype=np.float32)
     k = np.ones((1, 1, 256), dtype=np.float32)
-    v = np.zeros((1, 1, 256), dtype=np.float32)
-    v[0, 0, 0], v[0, 0, 1] = 2.0, -3.0
-    out = ref.flash_attention(q, k, v, heads=1, kv_heads=1, head_dim=256)
-    assert np.isfinite(out).all()
-    assert np.array_equal(out[0], ref.f32_to_f16(v[0, 0]))
+    scores = ref.flash_scores(q, k, 256)
+    assert np.isfinite(scores).all()
+    assert scores[0, 0, 0] == np.float32(16000.0)
 
 
 def test_flash_attention_repeats_kv_heads_over_contiguous_query_groups():
@@ -362,12 +361,18 @@ def test_flash_scores_use_the_reciprocal_scale():
     assert scores[0, 0, 0] == rec
 
 
-def test_flash_attention_refuses_mismatched_head_counts():
+def test_flash_attention_refuses_mismatched_shapes():
     q = np.zeros((1, 2, 2), dtype=np.float32)
     k = np.zeros((1, 1, 2), dtype=np.float32)
     v = np.zeros((1, 1, 2), dtype=np.float32)
     with pytest.raises(ValueError, match="do not match"):
         ref.flash_attention(q, k, v, heads=4, kv_heads=1, head_dim=2)
+    # One query with two keys used to ignore key 1 (the loop runs range(t)).
+    q = np.zeros((1, 1, 2), dtype=np.float32)
+    k = np.zeros((2, 1, 2), dtype=np.float32)
+    v = np.zeros((2, 1, 2), dtype=np.float32)
+    with pytest.raises(ValueError, match="do not match"):
+        ref.flash_attention(q, k, v, heads=1, kv_heads=1, head_dim=2)
 
 
 def test_emulation_refuses_flash_without_the_f16_kv_cache():

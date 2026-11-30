@@ -127,15 +127,16 @@ def _emulation_from_names(spec):
     if bad:
         raise ValueError("dory reference: unknown emulation %r (need q8k, bf16-head, f16-kv, "
                          "flash, all or none)" % (bad[0],))
-    out = Emulation.none()
+    stages = {"q8k": False, "bf16_head": False, "f16_kv": False, "flash": False}
     for name in names:
-        setattr(out, known[name], True)
-    if out.flash and not out.f16_kv:
+        stages[known[name]] = True
+    if stages["flash"]:
         # The pinned kernel's F16 V accumulator only exists because the cache is
         # F16; naming flash without f16-kv would describe a kernel llama.cpp
-        # cannot select for this model.
-        out.f16_kv = True
-    return out
+        # cannot select for this model.  Emulation.__init__ enforces the same
+        # rule, so the parser builds through it instead of mutating an object.
+        stages["f16_kv"] = True
+    return Emulation(**stages)
 
 
 def f32_to_bf16(x):
@@ -465,11 +466,12 @@ def flash_attention(q, k, v, heads, kv_heads, head_dim, window=None, positions=N
     sum in F16 (and overflow past 65,504), so the F16-rounded operands are cast
     to float32 for the dot.
     """
-    if (q.shape[1] != heads or k.shape[1] != kv_heads or v.shape[1] != kv_heads
-            or q.shape[2] != head_dim or v.shape[2] != head_dim):
-        raise ValueError("dory reference: flash shapes do not match heads=%d, kv_heads=%d, "
-                         "head_dim=%d" % (heads, kv_heads, head_dim))
     t = q.shape[0]
+    if (k.shape[0] != t or v.shape[0] != t
+            or q.shape[1] != heads or k.shape[1] != kv_heads or v.shape[1] != kv_heads
+            or q.shape[2] != head_dim or v.shape[2] != head_dim):
+        raise ValueError("dory reference: flash shapes do not match t=%d, heads=%d, "
+                         "kv_heads=%d, head_dim=%d" % (t, heads, kv_heads, head_dim))
     if positions is None:
         positions = np.arange(t)
     blocked = attention_mask(positions, window)
