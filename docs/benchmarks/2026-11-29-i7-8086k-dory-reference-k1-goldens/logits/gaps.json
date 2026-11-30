@@ -1,0 +1,66 @@
+{
+  "note": "Last-position logits at the first mismatch, 2026-11-30 post-fix run; gap = logit(top) - logit(golden). Full vectors regenerate with --logits-out.",
+  "k": 1,
+  "prompts": {
+    "p1": {
+      "first_mismatch_token": 5,
+      "top": {
+        "id": 1278,
+        "logit": 13.491436004638672
+      },
+      "golden": {
+        "id": 9591,
+        "logit": 13.349532127380371
+      },
+      "gap": 0.14190387725830078,
+      "golden_rank": 4,
+      "top5": [
+        1278,
+        10787,
+        16507,
+        9591,
+        6777
+      ]
+    },
+    "p2": {
+      "first_mismatch_token": 4,
+      "top": {
+        "id": 11525,
+        "logit": 13.564123153686523
+      },
+      "golden": {
+        "id": 8256,
+        "logit": 13.492228507995605
+      },
+      "gap": 0.07189464569091797,
+      "golden_rank": 2,
+      "top5": [
+        11525,
+        8256,
+        5718,
+        1010,
+        14897
+      ]
+    },
+    "p4": {
+      "first_mismatch_token": 5,
+      "top": {
+        "id": 2813,
+        "logit": 13.439074516296387
+      },
+      "golden": {
+        "id": 1531,
+        "logit": 13.428325653076172
+      },
+      "gap": 0.010748863220214844,
+      "golden_rank": 2,
+      "top5": [
+        2813,
+        1531,
+        16178,
+        4925,
+        104782
+      ]
+    }
+  }
+}

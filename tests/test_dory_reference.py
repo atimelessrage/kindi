@@ -5,9 +5,9 @@ All synthetic here; the released file was read on 2026-11-29 (tensor map
 matched, one 4-token forward ran), so the 4/4 k=1 gate against the pinned
 binary stays open and is not claimed. These tests pin
 the transcription of ``src/models/dory.cpp`` at ``1c3cdd2``
-(``tools/dory_reference.py``) so the real-file run can only fail on a listed
-provisional point (L2 eps placement, RoPE mode, GGUF tensor-name map), never
-on an unpinned helper.
+(``tools/dory_reference.py``): the L2 norm is the reference's
+``build_gdn_l2_norm`` composition and RoPE is NeoX split-half, both read from
+that revision's own tree.
 """
 import os
 
@@ -83,7 +83,7 @@ def test_q5_k_and_q6_k_match_the_verified_k_quant_decoder():
 def test_dequantize_refuses_unknown_types_and_short_reads():
     with pytest.raises(ValueError, match="unsupported GGUF type 42"):
         ref.dequantize(b"\x00" * 18, 42, 32)
-    with pytest.raises(ValueError, match=""):
+    with pytest.raises(ValueError, match="buffer is smaller than requested size"):
         ref.dequantize(b"\x00" * 10, ref.Q6_K, 256)
 
 
@@ -121,6 +121,63 @@ def test_rope_moves_with_position_and_base():
     assert np.allclose(one[0], x[0], atol=1e-6)
     other = ref.rope_apply(x, [0, 1], 1000.0)
     assert not np.allclose(one[1], other[1])
+
+
+@pytest.mark.parametrize("base", (10000.0, 10000000.0))
+def test_rope_is_neox_split_half_at_the_reference_frequency(base):
+    """Dory is LLAMA_ROPE_TYPE_NEOX: pair i with i + head_dim/2 at -2i/head_dim."""
+    hd = 8
+    x = np.zeros((1, 1, hd), dtype=np.float32)
+    x[0, 0, 1] = 1.0
+    out = ref.rope_apply(x, [3], base)
+    # pair 1 is (element 1, element 5); its angle is 3 * base**(-2/8)
+    theta = np.float32(3.0) * (np.float32(base) ** np.float32(-2.0 / hd))
+    assert out[0, 0, 1] == pytest.approx(float(np.cos(theta)), abs=2e-6)
+    assert out[0, 0, 5] == pytest.approx(float(np.sin(theta)), abs=2e-6)
+    # NORM mode would rotate (0, 1) and use -1/head_dim; both are ruled out here
+    assert out[0, 0, 0] == 0.0 and out[0, 0, 4] == 0.0
+    assert abs(out[0, 0, 5]) > 0.01
+
+
+def _scalar_gdn_l2(row, eps=1e-6):
+    """``build_gdn_l2_norm`` for one row, in ggml's order: f32 squares, double sum, eps/n, post-scale."""
+    n = len(row)
+    total = 0.0
+    for value in row:
+        value = np.float32(value)
+        total += float(np.float32(value * value))      # xi*xi is f32, then widened to ggml_float (double)
+    mean = np.float32(total / n)                       # const float mean = sum/ne00
+    scale = np.float32(1.0) / np.sqrt(mean + np.float32(eps) / np.float32(n))
+    inv_sqrt_n = np.float32(1.0) / np.sqrt(np.float32(n))
+    return np.array([np.float32(np.float32(v * scale) * inv_sqrt_n) for v in row], dtype=np.float32)
+
+
+def test_l2_norm_is_bit_exact_to_the_scalar_build_gdn_l2_norm():
+    rng = np.random.RandomState(17)
+    for factor in (0.01, 1.0, 10.0):
+        x = (factor * rng.standard_normal((3, 32))).astype(np.float32)
+        want = np.stack([_scalar_gdn_l2(row) for row in x])
+        assert np.array_equal(ref.l2_norm(x), want)
+    for width in (256, 2560, 4096, 7168):      # the widths forward() actually normalizes
+        x = rng.standard_normal((1, width)).astype(np.float32)
+        assert np.array_equal(ref.l2_norm(x), np.stack([_scalar_gdn_l2(x[0])]))
+    # eps is inside the root, not a floor: a vector far below eps is shrunk
+    small = ref.l2_norm(np.full((1, 16), 1e-4, dtype=np.float32))
+    assert np.allclose(small, 1e-4 / np.sqrt(16 * 1e-8 + 1e-6), rtol=1e-5)
+    assert float(np.linalg.norm(small)) < 0.5
+
+
+@pytest.mark.parametrize("hd,base", ((8, 10000.0), (256, 10000000.0)))
+def test_rope_angles_are_ggmls_running_theta_not_the_closed_form(hd, base):
+    got = ref._rope_angles([31.0], hd, base)
+    theta = np.float32(31.0)
+    step = np.float32(base) ** np.float32(-2.0 / hd)
+    for i in range(hd // 2):
+        assert got[0, i] == theta                    # same f32 multiply sequence
+        theta = np.float32(theta * step)
+    closed = np.float32(31.0) * np.power(
+        np.float32(base), np.float32(-2.0) * np.arange(hd // 2, dtype=np.float32) / np.float32(hd))
+    assert not np.array_equal(got[0], closed)         # the order is observable in f32
 
 
 def test_forward_is_deterministic_and_loop_count_changes_the_function():

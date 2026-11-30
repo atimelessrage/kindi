@@ -277,6 +277,26 @@ and the PR ref still resolves to `8481bd0fd`. Logits:
 
 0 reference tokens matched; forwards took 145.7-181.9 s each after a 14.4 s load. This answers the earlier question directly: the reference forward is **not exact**, and at k=1 the recurrent blocks are applied once, so the loop schedule is not the cause - four unrelated prompts diverge at the first position, which points at weight layout or the pinned math (L2 eps, RoPE, per-channel scales). D1 stays open; the full command, top-5s and log are in [benchmarks/2026-11-29-i7-8086k-dory-reference-k1-goldens/README.md](benchmarks/2026-11-29-i7-8086k-dory-reference-k1-goldens/README.md).
 
+**D1 golden comparison (2026-11-30): the NeoX RoPE and the reference's L2 composition move the gate to 1/4 exact.**
+The pinned tree resolves the two provisional math points: `src/llama-model.cpp` maps `LLM_ARCH_DORY` to
+`LLAMA_ROPE_TYPE_NEOX` (element `i` pairs with `i + head_dim/2` at `-2i/head_dim`) and `src/models/dory.cpp`
+calls `ggml_rope_ext(..., hd, rope_type, ...)`; its `build_gdn_l2_norm(x, 1e-6f)` is
+`ggml_scale(ggml_rms_norm(x, eps/n), 1/sqrt(n))` in `src/models/models.h`. `tools/dory_reference.py` now
+transcribes both, and `tests/test_dory_reference.py` pins the NeoX pair/frequency, the running-theta angle
+sequence and a bit-exact scalar `build_gdn_l2_norm` composition. Re-run
+at k=1: **1/4 prompts exact** - `def fibonacci(n):` matches all 32 reference tokens; the others match 5, 4 and
+5 tokens, with the golden token at rank 4, 2 and 2 respectively. The first remaining mismatch is **p1 token 5**: the golden's
+first five tokens are reproduced (`' Paris. The capital of'`), then ours is `1278 ' the'` while the golden's
+`9591 ' Canada'` is rank 4, 0.1419 nats behind the top. p2 misses at token 4 (`11525 ' village'` against
+`8256 ' town'`, 0.0719 behind), p4 at token 5 (`2813 ' As'` against `1531 ' The'`, 0.0107 behind - the
+closest miss). The host path reproduced all four Arc rows token for token (439.7, 332.5, 2398.0 and
+437.5 s; p3 32/32 and p4 the same rank-2 miss at token 5); the four-prompt run is the Arc device path
+(66.5, 53.4, 364.3 and 65.0 s). Three quantization/cache differences remain and are not implemented here: Q5_K/Q6_K
+matmuls quantize activations to Q8_K in ggml (`vec_dot_type`); the BF16 `output.weight` head rounds the final
+hidden state to BF16 (`vec_dot_type = BF16`); and `llama_context_default_params` gives the binary an F16 K/V
+cache. All three are candidates for the near-ties. Page:
+[benchmarks/2026-11-29-i7-8086k-dory-reference-k1-goldens/README.md](benchmarks/2026-11-29-i7-8086k-dory-reference-k1-goldens/README.md).
+
 **Dory 1.0 generation settings (2026-11-29): one published sampler, and a corrected comparison target.**
 The model card and `generation_config.json` (`nvidia/NVIDIA-Nemotron-Labs-Dory1.0-4B-BF16`) give one sampler,
 not a different one per mode: **temperature 1.0, top_p 0.95, top_k 0, min_p 0, repeat_penalty 1**
@@ -339,7 +359,7 @@ The same command at `--loops 1` (72 applications) reports 9.11 GiB for both cach
 `--loops 4` (192 applications) 24.28 / 12.11 GiB, so the envelope table above is re-derived from the
 file's own metadata rather than quoted.
 
-**Reference forward started (2026-11-27):** `tools/dory_reference.py` transcribes the fetched `dory.cpp` graph (loop boundary/end norms, L2 justnorm, suv-gated MLP, sqk/gate-gated attention, per-channel residual blend, scaled untied head) with exact Q5_K/Q6_K/BF16 dequantization and the virtual order from `kindi/dory.py`; `tests/test_dory_reference.py` pins the dequant wiring and the nGPT math on synthetic weights (14 tests). Provisional until the released file lands: L2 eps placement, RoPE mode, GGUF tensor-name map (fails loudly), no KV cache (re-prefill decode). Still open for D1: the four pinned prompts at k=1 against the released Q5_K_M plus the pinned binary for 4/4 exactness, and the peak-RSS measurement. Nothing in this paragraph is a speed or support claim.
+**Reference forward started (2026-11-27):** `tools/dory_reference.py` transcribes the fetched `dory.cpp` graph (loop boundary/end norms, L2 justnorm, suv-gated MLP, sqk/gate-gated attention, per-channel residual blend, scaled untied head) with exact Q5_K/Q6_K/BF16 dequantization and the virtual order from `kindi/dory.py`; `tests/test_dory_reference.py` pins the dequant wiring and the nGPT math on synthetic weights (14 tests). Resolved 2026-11-30 from the same tree: L2 eps placement (`build_gdn_l2_norm`) and RoPE mode (NeoX split-half). Still provisional: the GGUF tensor-name map (fails loudly) and no KV cache (re-prefill decode). Still open for D1: the four pinned prompts at k=1 against the released Q5_K_M plus the pinned binary for 4/4 exactness, and the peak-RSS measurement. Nothing in this paragraph is a speed or support claim.
 
 ### D2 — GPU nGPT core
 

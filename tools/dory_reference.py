@@ -16,19 +16,21 @@ all synthetic until 2026-11-29, when the released ``dory-q5_k_m.gguf``
 (sha256 96080be4...) was read on this host: the tensor-name map below matched
 with 0 misses and a 4-token ``forward`` returned finite ``(4, 131072)`` logits
 (load 67.0 s, forward 253.1 s in NumPy). Exactness against the pinned binary
-and the points listed below stay open):
+stays open; the graph differences left are the binary's Q8_K activation
+quantization on K-quant matmuls, the BF16 head's activation rounding, and its
+F16 K/V cache):
 
 - ``dequantize`` delegates to the exact decoders this repo already verifies
   (``kindi.qwen4exp_quant.decode`` for Q5_K/Q6_K, ``kindi.dtypes.bf16_to_f32``
   for BF16); the hand-computed block tests pin the wiring, not a second codec.
-- ``l2_norm`` is ``x / sqrt(sum(x^2) + eps)`` with eps=1e-6. ggml's L2_NORM eps
-  placement (inside vs outside the root) is the one formula detail the fetched
-  ``dory.cpp`` does not show; the choice is recorded here, the unit-norm tests
-  will catch a change, and the real-file gate must confirm it against the
-  pinned binary.
-- RoPE is the standard NeoX pair rotation at the layer's own base; ``dory.cpp``
-  calls ``ggml_rope_ext`` with default mode, which the real-file gate must
-  confirm.
+- ``l2_norm`` is the reference's own ``build_gdn_l2_norm``: ``ggml_scale(
+  ggml_rms_norm(x, 1e-6/n), 1/sqrt(n))`` (``src/models/models.h`` at
+  ``1c3cdd2``). That is algebraically ``x / sqrt(sum(x^2) + 1e-6)``, but the
+  reference sums in double, applies eps to the mean and post-scales, so this
+  mirrors that evaluation order instead of only the algebra.
+- RoPE is NeoX split-half rotation at the layer's own base: ``llama-model.cpp``
+  maps ``LLM_ARCH_DORY`` to ``LLAMA_ROPE_TYPE_NEOX``, and ``ggml_rope_ext``
+  pairs element ``i`` with ``i + head_dim/2`` at ``pos*base**(-2i/head_dim)``.
 - ``load_gguf_weights`` maps GGUF tensor names to logical weights by candidate
   lists; checked against the released file on 2026-11-29 (every global and
   per-block tensor found, shapes consistent), and a miss still fails loudly by
@@ -165,15 +167,25 @@ def detokenize(ids, tokens):
 
 
 def l2_norm(x, eps=L2_EPS):
-    """The nGPT ``justnorm``: ``x / sqrt(sum(x^2) + eps)`` over the last axis.
+    """The reference's ``build_gdn_l2_norm`` over the last axis.
 
-    PROVISIONAL: the eps placement against ggml's L2_NORM is the one detail
-    the fetched ``dory.cpp`` does not show; see the module docstring.
+    ``dory.cpp`` calls ``build_gdn_l2_norm(x, 1e-6f)``; ``src/models/models.h``
+    builds that as ``ggml_scale(ggml_rms_norm(x, eps/n), 1.0f/sqrtf(n))``. The
+    algebra is ``x / sqrt(sum(x^2) + eps)``, but ggml sums in double, puts eps
+    on the mean and multiplies by ``1/sqrt(n)`` afterwards, so a plain
+    ``x / sqrt(sum + eps)`` differs by a few ulps per vector. This mirrors that
+    order; the double sum is NumPy's pairwise reduction rather than ggml's
+    sequential one, which was bit-equal at the widths tested but is not
+    guaranteed by construction.
     """
     a = np.asarray(x, dtype=np.float32)
-    denom = np.sqrt(np.sum(a * a, axis=-1, keepdims=True).astype(np.float32)
-                    + np.float32(eps))
-    return (a / denom).astype(np.float32)
+    n = np.int64(a.shape[-1])
+    sq = a * a                                        # ggml squares in f32, then widens
+    total = np.sum(sq, axis=-1, dtype=np.float64)     # ggml_float is double
+    mean = (total / np.float64(n)).astype(np.float32)
+    scale = np.float32(1.0) / np.sqrt(mean + np.float32(eps) / np.float32(n))
+    inv_sqrt_n = np.float32(1.0) / np.sqrt(np.float32(n))
+    return ((a * scale[..., None]) * inv_sqrt_n).astype(np.float32)
 
 
 def silu(x):
@@ -201,31 +213,53 @@ def softmax(x, axis=-1):
     return (e / np.sum(e, axis=axis, keepdims=True)).astype(np.float32)
 
 
+def _rope_angles(positions, hd, theta):
+    """ggml's RoPE angle table: start at the position, multiply by theta_scale per pair.
+
+    ``ggml_rope_cache_init`` starts ``theta = pos`` and then does
+    ``theta *= powf(base, -2/head_dim)`` once per pair, in float32. Building the
+    closed form ``pos * step**i`` instead rounds differently (up to 1.9e-6 rad at
+    position 31 for the file's 256-wide head, at either base; the file selects
+    1e7 for slot 1 and 1e4 for slot 2), so this keeps the reference's own
+    sequence.
+    """
+    pos = np.asarray(positions, dtype=np.float32).reshape(-1)
+    half = int(hd) // 2
+    step = np.float32(theta) ** np.float32(-2.0 / float(hd))
+    angles = np.empty((pos.size, half), dtype=np.float32)
+    if half:
+        angles[:, 0] = pos
+    for i in range(1, half):
+        angles[:, i] = angles[:, i - 1] * step
+    return angles
+
+
 def rope_apply(x, positions, theta):
-    """NeoX-style RoPE rotation of head vectors at one base frequency.
+    """NeoX split-half RoPE, matching ``ggml_rope_ext``'s Dory configuration.
 
     ``x`` is ``(..., heads, head_dim)`` (any leading batch/sequence axes are
-    kept), ``positions`` is ``(T,)``. PROVISIONAL: ``dory.cpp`` calls
-    ``ggml_rope_ext`` with default mode; the real-file gate must confirm NeoX.
+    kept), ``positions`` is ``(T,)``. ``llama-model.cpp`` maps
+    ``LLM_ARCH_DORY`` to ``LLAMA_ROPE_TYPE_NEOX``: element ``i`` rotates with
+    element ``i + head_dim/2`` at ``pos * theta**(-2i/head_dim)``. The angles
+    come from :func:`_rope_angles`, which reproduces ggml's running ``theta``;
+    the cos/sin are NumPy's float32 trig, within 1 ulp of the binary's
+    ``cosf``/``sinf``, not bit-identical to them.
     """
     a = np.asarray(x, dtype=np.float32)
-    pos = np.asarray(positions).reshape(-1).astype(np.float32)
+    pos = np.asarray(positions, dtype=np.float32).reshape(-1)
     hd = a.shape[-1]
     if hd % 2:
         raise ValueError("dory reference: RoPE needs an even head_dim, got %d" % hd)
     half = hd // 2
-    freqs = np.power(np.float32(theta), -np.arange(half, dtype=np.float32) / np.float32(hd))
-    ang = pos[:, None] * freqs[None, :]  # (T, half)
+    ang = _rope_angles(pos, hd, theta)
     cos, sin = np.cos(ang).astype(np.float32), np.sin(ang).astype(np.float32)
     while cos.ndim < a.ndim:
         cos = cos[:, None, :]
         sin = sin[:, None, :]
-    x0, x1 = a[..., 0::2], a[..., 1::2]
-    y0 = x0 * cos - x1 * sin
-    y1 = x0 * sin + x1 * cos
-    out = np.empty_like(a)
-    out[..., 0::2], out[..., 1::2] = y0, y1
-    return out
+    x0, x1 = a[..., :half], a[..., half:]
+    y0 = (x0 * cos - x1 * sin).astype(np.float32)
+    y1 = (x0 * sin + x1 * cos).astype(np.float32)
+    return np.concatenate((y0, y1), axis=-1).astype(np.float32, copy=False)
 
 
 def residual_blend(resid, out, alpha_vec, alpha_init, init_std):
