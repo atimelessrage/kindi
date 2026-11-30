@@ -47,8 +47,7 @@ from typing import Any, NoReturn
 
 import numpy as np
 
-from . import COMMIT, __version__, chat
-from . import config
+from . import COMMIT, __version__, chat, config
 from . import runtime as runtime_view
 from .api import anthropic
 from .api import errors as api_errors

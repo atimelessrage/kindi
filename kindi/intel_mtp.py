@@ -277,7 +277,10 @@ __kernel void i8gemv(__global const char *W, __global const float *sc,
 # The size the host must launch this kernel with.  Read out of the kernel text instead of
 # written twice: the part[] array and the 128-strided tree are only correct at this size, and a
 # host launch that disagrees is a wrong answer, not a slow one.
-I8GEMV_LOCAL = int(re.search(r"__local float part\[(\d+)\]", I8GEMV_SRC).group(1))
+_I8GEMV_PART = re.search(r"__local float part\[(\d+)\]", I8GEMV_SRC)
+if _I8GEMV_PART is None:
+    raise RuntimeError("kindi: I8GEMV_SRC has no part[] size")
+I8GEMV_LOCAL = int(_I8GEMV_PART.group(1))
 
 
 def requant_int8(raw, rows, cols):

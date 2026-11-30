@@ -55,9 +55,8 @@ from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
 
 import numpy as np
 
-from . import dsv41
+from . import config, dsv41
 from .api.auth import bearer_matches
-from . import config
 from .jsonio import load_json
 
 MODEL_ID = "deepseek-v4.1-flash"

@@ -3,6 +3,8 @@ import ctypes
 import json
 from array import array
 
+import numpy as np
+
 from kindi import intel_cl
 
 CL_MEM_COPY_HOST_PTR = 1 << 5
@@ -340,3 +342,27 @@ def test_intel_cl_cli_prints_json_and_returns_failure(monkeypatch, capsys, tmp_p
     monkeypatch.setattr(intel_cl, "run_smoke", lambda *args, **kwargs: failed)
     assert cli.main(["intel-cl"]) == 1
     assert "synthetic failure" in capsys.readouterr().out
+
+
+def test_create_buffer_preserves_dtype_and_sizes_by_nbytes():
+    class _Lib(object):
+        def __init__(self):
+            self.sizes, self.pointers = [], []
+
+        def clCreateBuffer(self, _context, _flags, size, pointer, error):
+            self.sizes.append(size.value)
+            self.pointers.append(pointer)
+            error._obj.value = 0
+            return 0x1234
+
+    lib = _Lib()
+    report = {"returncodes": {}}
+    raw = np.arange(6, dtype=np.uint8)
+    assert intel_cl.create_buffer(lib, 1, CL_MEM_COPY_HOST_PTR, raw, report, "raw") == 0x1234
+    assert lib.sizes[-1] == raw.nbytes == 6
+    assert lib.pointers[-1] is not None
+    assert report["returncodes"]["raw"] == "0x00000000"
+
+    intel_cl.create_buffer(lib, 1, 0, np.zeros((0,), dtype=np.float32), report, "empty")
+    assert lib.sizes[-1] == 0
+    assert lib.pointers[-1] is None

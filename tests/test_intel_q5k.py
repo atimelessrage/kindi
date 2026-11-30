@@ -5,19 +5,23 @@ The CPU test runs everywhere; the kernel tests skip when no Intel GPU is visible
 comparison decodes the same bytes with ``kindi.qwen4exp_quant.decode`` and does ``x @ w.T`` in NumPy,
 so a wrong high-bit run, scale group or row offset cannot pass as a rounding difference.
 """
+import os
+
 import numpy as np
 import pytest
 
 from kindi import intel_q5k as q5
 
+Q5K_DEVICE = os.environ.get("KINDI_Q5K_DEVICE") or "Arc"
 
-def q5k_raw(rows, cols, seed=0):
+
+def q5k_raw(rows, cols, seed=0, d=0.03125, dmin=0.015625):
     """Valid Q5_K bytes: every block has finite fp16 scales and random scale/min/code fields."""
     nb = rows * cols // 256
     rng = np.random.default_rng(seed)
     raw = np.empty((nb, 176), dtype=np.uint8)
-    raw[:, 0:2] = np.frombuffer(np.float16(0.03125).tobytes(), dtype=np.uint8)
-    raw[:, 2:4] = np.frombuffer(np.float16(0.015625).tobytes(), dtype=np.uint8)
+    raw[:, 0:2] = np.frombuffer(np.float16(d).tobytes(), dtype=np.uint8)
+    raw[:, 2:4] = np.frombuffer(np.float16(dmin).tobytes(), dtype=np.uint8)
     raw[:, 4:16] = rng.integers(0, 256, size=(nb, 12), dtype=np.uint8)
     raw[:, 16:48] = rng.integers(0, 256, size=(nb, 32), dtype=np.uint8)
     raw[:, 48:176] = rng.integers(0, 256, size=(nb, 128), dtype=np.uint8)
@@ -48,9 +52,9 @@ def test_reference_gemv_refuses_a_shape_its_blocks_cannot_fill():
 @pytest.fixture(scope="module")
 def q5_device():
     try:
-        dev = q5.Q5KMatVec(device_name="Arc")
+        dev = q5.Q5KMatVec(device_name=Q5K_DEVICE)
     except RuntimeError as exc:
-        pytest.skip("Intel Arc OpenCL unavailable: %s" % exc)
+        pytest.skip("Intel OpenCL device %r unavailable: %s" % (Q5K_DEVICE, exc))
     yield dev
     dev.close()
 
@@ -86,3 +90,64 @@ def test_device_refuses_a_tensor_the_kernel_cannot_index(q5_device):
         q5_device.add("test.short", b"\0" * 176, 1, 512)
     with pytest.raises(KeyError, match="not uploaded"):
         q5_device.matmul("test.missing", np.zeros((1, 256), dtype=np.float32))
+
+
+@pytest.mark.parametrize("d,dmin", [
+    (5.6505203e-05, 0.015625),              # a real subnormal fp16 scale
+    (5.9604645e-08, 5.9604645e-08),         # the smallest positive fp16 subnormal
+    (-0.03125, -0.015625),                  # the sign field, not an implicit positive
+])
+def test_reference_gemv_keeps_the_scale_edge_values(d, dmin):
+    """A normal-only decoder would drop these; the reference must decode them exactly."""
+    rows, cols = 3, 512
+    raw = q5k_raw(rows, cols, seed=31, d=d, dmin=dmin)
+    x = np.arange(cols, dtype=np.float32).reshape(1, -1) / 32.0
+    got = q5.reference_gemv(raw, rows, cols, x)
+    from kindi.qwen4exp_quant import Q5_K, decode
+
+    want = x @ decode(Q5_K, raw, rows * cols).reshape(rows, cols).T
+    assert np.array_equal(got, want)
+
+
+def test_device_gemv_matches_the_reference_on_scale_edges(q5_device):
+    rows, cols = 3, 512
+    x = np.arange(cols, dtype=np.float32).reshape(1, -1) / 32.0
+    for index, (d, dmin) in enumerate(((5.6505203e-05, 0.015625),
+                                       (5.9604645e-08, 5.9604645e-08),
+                                       (-0.03125, -0.015625))):
+        raw = q5k_raw(rows, cols, seed=40 + index, d=d, dmin=dmin)
+        key = "test.scale-edge.%d" % index
+        q5_device.add(key, raw, rows, cols)
+        got = q5_device.matmul(key, x)
+        want = q5.reference_gemv(raw, rows, cols, x)
+        np.testing.assert_allclose(got, want, rtol=2e-4, atol=1e-7)
+
+
+def test_a_closed_device_refuses_matmul_instead_of_a_key_error():
+    class _FakeLib(object):
+        def __init__(self):
+            self.released = []
+
+        def clReleaseMemObject(self, handle):
+            self.released.append(handle)
+
+        def clReleaseKernel(self, handle):
+            self.released.append(handle)
+
+        def clReleaseProgram(self, handle):
+            self.released.append(handle)
+
+        def clReleaseCommandQueue(self, handle):
+            self.released.append(handle)
+
+        def clReleaseContext(self, handle):
+            self.released.append(handle)
+
+    device = q5.Q5KMatVec.__new__(q5.Q5KMatVec)
+    device.lib, device.buffers = _FakeLib(), {"one": 7}
+    device.kernel = device.program = device.queue = device.context = 1
+    device.close()
+    assert device.lib is None
+    with pytest.raises(RuntimeError, match="closed"):
+        device.matmul("one", np.zeros((1, 256), dtype=np.float32))
+    device.close()                                        # idempotent

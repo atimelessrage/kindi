@@ -25,6 +25,7 @@
   "kindi/gen_common.py": 100,
   "kindi/gpudrv.py": 25,
   "kindi/hostram.py": 30,
+  "kindi/intel_q5k.py": 81,
   "kindi/io_probe.py": 67,
   "kindi/jsongrammar.py": 79,
   "kindi/lightning.py": 12,

@@ -338,6 +338,29 @@ def _query_program(lib, program, device, param):
     return buffer.raw[:size.value].split(b"\0", 1)[0].decode("utf-8", "replace"), CL_SUCCESS
 
 
+def create_buffer(lib, context, flags, data, report, key):
+    """Upload a NumPy array (any dtype) as an OpenCL buffer, optionally copying host bytes.
+
+    This is the NumPy-facing contract the tensor kernels use (`intel_ternary` and
+    `intel_q5k`); `_buffer` below stays the `array.array` contract of the older
+    smoke probe.  The size is `array.nbytes`, not the element count, so a uint8
+    weight buffer and an f32 activation buffer cannot be sized as each other.
+    """
+    import numpy as np
+
+    array = np.ascontiguousarray(data)
+    total = int(array.nbytes)
+    pointer = (ctypes.c_void_p(int(array.ctypes.data))
+               if total and flags & CL_MEM_COPY_HOST_PTR else None)
+    error = ctypes.c_int(0)
+    handle = lib.clCreateBuffer(context, flags, ctypes.c_size_t(total), pointer,
+                                ctypes.byref(error))
+    report["returncodes"][key] = _hex(error.value)
+    if not handle or error.value != CL_SUCCESS:
+        raise ValueError("%s returned %s" % (key, _hex(error.value)))
+    return handle
+
+
 def _buffer(lib, context, flags, data, report, key):
     total = len(data) * 4
     # A host pointer is only legal together with COPY_HOST_PTR; otherwise the

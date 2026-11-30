@@ -107,6 +107,10 @@ def config_keys():
         raise SystemExit("kindi: config.DEFAULTS not found in %s" % CONFIG_PY)
     out, group = [], ""
     for key, value in zip(defaults.keys, defaults.values, strict=False):
+        if not isinstance(key, ast.Constant) or not isinstance(key.value, str):
+            raise SystemExit("kindi: config.DEFAULTS keys must be string literals")
+        if not isinstance(value, ast.Constant):
+            raise SystemExit("kindi: config.DEFAULTS values must be literals")
         name = key.value
         found = _group_above(lines, key.lineno - 1)
         if found:
@@ -166,7 +170,11 @@ def env_vars(paths=None):
                 # a typed reader, `_env_int("NAME", default)` or `config.env_seconds("NAME", default)`:
                 # the name is a literal at the call site, so the knob is still a read here even though
                 # `os.environ` is touched once inside the helper under a variable name
-                name = node.args[0].value
+                assert isinstance(node, ast.Call)
+                arg = node.args[0]
+                if not isinstance(arg, ast.Constant) or not isinstance(arg.value, str):
+                    continue
+                name = arg.value
                 if len(node.args) > 1:
                     default = _default_text(node.args[1], src)
             elif (isinstance(node, ast.Call) and isinstance(node.func, ast.Attribute)
@@ -174,7 +182,10 @@ def env_vars(paths=None):
                     and isinstance(node.args[0].value, str)
                     and ((_environ(node.func.value) and node.func.attr == "get")
                          or _getenv(node.func) or _setdefault(node.func))):
-                name = node.args[0].value
+                arg = node.args[0]
+                if not isinstance(arg, ast.Constant) or not isinstance(arg.value, str):
+                    continue
+                name = arg.value
                 if len(node.args) > 1:
                     default = _default_text(node.args[1], src)
             elif (isinstance(node, ast.Subscript) and _environ(node.value)
@@ -183,7 +194,7 @@ def env_vars(paths=None):
             if not name or not ENV_NAME.match(name):
                 continue
             entry = found.setdefault(name, {"defaults": [], "sites": []})
-            site = (site_file, node.lineno)
+            site = (site_file, getattr(node, "lineno", 0))
             if site not in entry["sites"]:
                 entry["sites"].append(site)
             if default is not None and default not in entry["defaults"]:
@@ -209,7 +220,7 @@ def _site_cell(sites):
 def render(env_paths=None):
     keys = config_keys()
     envs = env_vars(env_paths)
-    lines = HEADER.splitlines()
+    lines: list[str] = [str(line) for line in HEADER.splitlines()]
     group = None
     for k in keys:
         if k["group"] != group:

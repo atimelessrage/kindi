@@ -47,6 +47,7 @@ from .intel_cl import (
     _open,
     _read_back,
     _set_arg,
+    create_buffer,
     pick_device,
 )
 
@@ -331,16 +332,8 @@ def partials(bcodes, dpm, x, rows, cols, parts):
         out[part] = (out[part] + (dot * scales[ph]).astype(np.float32)).astype(np.float32)
     return out
 def _buffer(lib, context, flags, data, report, key):
-    array = np.ascontiguousarray(data)
-    pointer = (ctypes.c_void_p(int(array.ctypes.data))
-               if flags & CL_MEM_COPY_HOST_PTR and array.nbytes else None)
-    error = ctypes.c_int(0)
-    handle = lib.clCreateBuffer(context, flags, ctypes.c_size_t(int(array.nbytes)), pointer,
-                                ctypes.byref(error))
-    report["returncodes"][key] = _hex(error.value)
-    if not handle or error.value != CL_SUCCESS:
-        raise ValueError("%s returned %s" % (key, _hex(error.value)))
-    return handle
+    """Backward-compatible NumPy helper; the implementation lives in `intel_cl`."""
+    return create_buffer(lib, context, flags, data, report, key)
 
 
 def run_probe(rows=DEFAULT_ROWS, cols=DEFAULT_COLS, repeats=DEFAULT_REPEATS, loader=None,

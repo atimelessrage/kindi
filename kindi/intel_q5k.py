@@ -41,10 +41,11 @@ from .intel_cl import (
     _open,
     _read_back,
     _set_arg,
+    create_buffer,
     pick_device,
 )
-from .intel_ternary import _buffer
-from .qwen4exp_quant import Q5_K, decode as kquant_decode
+from .qwen4exp_quant import Q5_K
+from .qwen4exp_quant import decode as kquant_decode
 
 BLOCK_VALUES = 256
 BLOCK_BYTES = 176
@@ -229,8 +230,8 @@ class Q5KMatVec(object):
                              % (data.size, rows, cols, want))
         if key in self.buffers:
             raise ValueError("q5k: tensor %r is already uploaded" % (key,))
-        handle = _buffer(self.lib, self.context, CL_MEM_READ_ONLY | CL_MEM_COPY_HOST_PTR, data,
-                         self.report, "clCreateBuffer_" + str(key))
+        handle = create_buffer(self.lib, self.context, CL_MEM_READ_ONLY | CL_MEM_COPY_HOST_PTR, data,
+                               self.report, "clCreateBuffer_" + str(key))
         self.buffers[key] = handle
         self.shapes[key] = (rows, cols)
         self.bytes += int(data.nbytes)
@@ -240,11 +241,11 @@ class Q5KMatVec(object):
 
     def matmul(self, key, x):
         """``x @ W.T`` for the uploaded tensor: ``x`` is ``(T, cols)``, returns ``(T, rows)``."""
-        if key not in self.buffers:
-            raise KeyError("q5k: tensor %r is not uploaded" % (key,))
         lib = self.lib
         if lib is None:
             raise RuntimeError("q5k: the device is closed")
+        if key not in self.buffers:
+            raise KeyError("q5k: tensor %r is not uploaded" % (key,))
         rows, cols = self.shapes[key]
         x = np.ascontiguousarray(x, dtype=np.float32)
         if x.ndim == 1:
@@ -254,11 +255,11 @@ class Q5KMatVec(object):
         tokens = int(x.shape[0])
         xbuf = ybuf = None
         try:
-            xbuf = _buffer(lib, self.context, CL_MEM_READ_ONLY | CL_MEM_COPY_HOST_PTR, x,
-                           self.report, "clCreateBufferX")
+            xbuf = create_buffer(lib, self.context, CL_MEM_READ_ONLY | CL_MEM_COPY_HOST_PTR, x,
+                                 self.report, "clCreateBufferX")
             y = np.zeros((tokens, rows), dtype=np.float32)
-            ybuf = _buffer(lib, self.context, CL_MEM_WRITE_ONLY, y, self.report,
-                           "clCreateBufferY")
+            ybuf = create_buffer(lib, self.context, CL_MEM_WRITE_ONLY, y, self.report,
+                                 "clCreateBufferY")
             _set_arg(lib, self.kernel, 0, ctypes.c_void_p(int(self.buffers[key])))
             _set_arg(lib, self.kernel, 1, ctypes.c_void_p(int(xbuf)))
             _set_arg(lib, self.kernel, 2, ctypes.c_void_p(int(ybuf)))
@@ -295,6 +296,7 @@ class Q5KMatVec(object):
                                                  "queue": "CommandQueue",
                                                  "context": "Context"}[name])(handle)
                 setattr(self, name, None)
+        self.lib = None
 
     def __enter__(self):
         return self

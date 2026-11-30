@@ -3,8 +3,7 @@
 The loop detector is the one that a review found blind at its own documented minimum: `P * reps` is not
 monotone in the period, so a `break` at the first period that did not fit skipped the periods that did.
 """
-from kindi.gen_common import (ContextOverflow, looping, response_format_grammar,
-                              response_format_schema)
+from kindi.gen_common import ContextOverflow, looping, response_format_grammar, response_format_schema
 from kindi.jsongrammar import JsonGrammar
 
 

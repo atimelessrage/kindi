@@ -274,7 +274,7 @@ def test_a_failed_load_does_not_mark_the_turn_used(tmp_path):
     with open(os.path.join(path, "meta.json"), encoding="utf-8") as f:
         before_disk = json.load(f)["used"]
     os.remove(os.path.join(path, "state.npz"))           # what a partial eviction or a killed writer leaves
-    with pytest.raises(Exception):
+    with pytest.raises(FileNotFoundError):
         turns.load(key)
     assert turns.entries[key]["used"] == before_mem
     with open(os.path.join(path, "meta.json"), encoding="utf-8") as f:
@@ -343,8 +343,6 @@ def test_a_turn_with_the_wrong_state_keys_or_past_its_context_is_refused(tmp_pat
     import os
 
     import numpy as np
-
-    from kindi.cache import Turns
 
     turns = _small_turns(tmp_path)
     assert turns.capture([1, 2, 3]) is True

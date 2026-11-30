@@ -756,6 +756,8 @@ class Turns(object):
                     elif h.shape[0] != rows_here:
                         raise ValueError("saved turn %s %s holds %d and %d rows"
                                          % (key, where, rows_here, h.shape[0]))
+            if rows_here is None:
+                raise ValueError("saved turn %s %s has no K/V rows" % (key, where))
             if where == "block" and not 0 < rows_here <= self.B:
                 raise ValueError("saved turn %s block holds %d rows, not 1..%d" % (key, rows_here, self.B))
             per_part_rows.append(rows_here)

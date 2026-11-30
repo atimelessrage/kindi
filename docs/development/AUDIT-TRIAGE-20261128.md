@@ -592,3 +592,51 @@ the remaining real gaps (GPU batched verify, MTP acceptance) are tracked, not si
 `git diff --check` clean. Fresh device check: `intel-run` on the 27B (2 tokens, Arc) reports
 220.965 and 223.614 ms/step with 1,959 enqueues each, matching the recorded 220.143 ms/step and the
 profile; the step numbers above are that run plus the tracked 2026-11-29 profile.
+
+
+## 2026-11-30: `Buffy_ReviewAudit_202611300018.txt`
+
+Audited `c3449a1` and re-checked against this tree at `99b766a` (the prompt-cache test commit, a
+descendant of the audited tree). The quality gate reproduced the claimed regressions before any
+edit, so they were reopened rather than read as history: Ruff reported
+`I001` in `kindi/dsv41_server.py`, `kindi/intel_q5k.py`, `kindi/server.py` and
+`tests/test_gen_common.py`, plus `B017`/`F401` in `tests/test_turn_durability.py`; Pyright reported
+the `intel_mtp` optional-member accesses and the `config_reference` type count, and `cache.py`
+reported the optional operand. The 11 reported findings were therefore real, not stale copies.
+
+| # | finding | verdict | evidence / change |
+|---|---|---|---|
+| QW-1, H-1 | Ruff import order, blind `pytest.raises(Exception)`, unused `Turns` import, unguarded `re.search`/rows/typing | **fixed** | Imports ordered (the qwen import split); the durability test catches `FileNotFoundError`; the optional matches are guarded; `rows_here is None` is an explicit refusal; `config_reference` uses narrowed AST types. `python tools/check_python_quality.py`: Ruff 189/189, mypy 53/53, Pyright **815** (baseline allows 829; 14 fewer), Pylint 245/245, exit 0. |
+| QW-2 | `DoryQ5Device` leaked buffers on a failed upload; `Q5KMatVec.close` left a closed handle that answered `KeyError`; `compare_goldens` and the CLI did not close on an exception | **fixed** | `Q5KMatVec.close()` drops the library handle and `matmul` names the closed state; `DoryQ5Device.__init__` closes the partial device before re-raising; `compare_goldens` and `main` close in `finally`. Fake-device tests cover upload failure, closed-device `RuntimeError`, and both cleanup paths. |
+| QW-3 | `--eager` with a device downloaded and then disagreed with the file's block layout | **fixed** | `compare_goldens` rejects the combination before reading; `main` already rejected it. The test fails when the guard is removed. |
+| QW-4 | BLAS thread count was an unnamed, unpinned host variable; no print lets a run be reproduced | **fixed (partial runtime proof)** | The cap is one `_blas_threads()` helper, `compare_goldens` and the CLI print the selected count, and `threadpoolctl==3.7.0` is pinned in `tests/requirements-test.txt`. The pin is installed here; the full Dory file was not re-run, so no new timing is claimed. |
+| QW-5 | No test covered Q5_K subnormals, the smallest normal, or negative scales on CPU reference and device | **fixed** | Added the four edge cases to the CPU reference and device path. `tests/test_intel_q5k.py` 10 passed (the Arc was visible, so the device cases did not skip). |
+| QW-6 | `kindi/intel_q5k.py` had no coverage floor, so a rewrite could silently shrink its tested surface | **fixed** | Focused `coverage run --branch` over `tests/test_intel_q5k.py`: 147 statements, 81% line+branch; floor `81` added to `tests/coverage_floors.json`. The full covered gate was not run; the floor is measured, not inferred. |
+| H-2 | No CI lane runs the Arc/Q5_K path, so the device tests depend on a developer machine | **partly fixed, lane deferred** | `KINDI_Q5K_DEVICE` lets a run choose the device instead of assuming `Arc`, and the local suite exercises it; a self-hosted OpenCL CI runner is still absent, so the CI lane is deferred rather than claimed. |
+| H-3 | `intel_q5k` and `intel_ternary` carried separate NumPy buffer implementations | **fixed** | `kindi/intel_cl.create_buffer` is now the single NumPy upload helper, preserving dtype and sizing by `nbytes` (a uint8 weight block is not inflated to f32); `intel_ternary._buffer` delegates and `intel_q5k` calls it directly. `tests/test_intel_cl.py` pins the uint8 size and the empty-buffer pointer. The older `intel_cl._buffer` remains for its `array.array` smoke probe, a deliberately different contract. |
+| S-1 | Extract Dory into a package | **deferred** | The Dory code is one reference tool plus kernels; packaging it would move the verified import and test surfaces without changing a defect. Reconsider when the Dory engine milestone starts. |
+| S-2 | Add a Q6_K device kernel | **deferred** | Q6_K is 36 matrices and the device path is already gated on exactness; this is a new kernel and benchmark, not a review fix. |
+| S-3 | Reduce Q5_K bandwidth by changing the block layout/widening the load | **deferred** | The kernel deliberately keeps the file's 176-byte blocks so the reference reads the released file directly; a repack needs a pack format, a correctness gate and a measured win. |
+
+**Checks run.** `python -m pytest -q tests/test_config_reference.py tests/test_turn_durability.py
+tests/test_gen_common.py tests/test_intel_mtp.py tests/test_python_quality.py
+tests/test_dory_reference.py tests/test_intel_q5k.py tests/test_intel_cl.py
+tests/test_intel_ternary.py` -> **108 passed, 1 skipped** in 37.51 s (the earlier 121 passed run
+included the docs/coverage group). The same group's focused run is **10 passed** for `test_intel_q5k`
+at 81% line+branch; `tests/test_docs_links.py tests/test_agents_handoff.py
+tests/test_check_coverage.py tests/test_no_secrets.py` -> **22 passed**. `python -m kindi.config_reference
+--check` -> 0; `python -m compileall -q kindi tools tests` -> 0; `git diff --check` -> clean;
+`python tools/check_python_quality.py` -> exit 0 at the counts above. `docs/CONFIGURATION-REFERENCE.md`
+was regenerated because the fixes moved read sites; the diff is line references only. `AGENTS.md`
+now names `99b766a` and the 2026-11-30 round, staying under its 450-line handoff budget.
+
+**Not run.** The full CPU suite and the full covered gate, the multi-gigabyte Dory forward, and a
+CI-hosted Arc lane. The touched property/cache tests are the recommended next checks after a full
+covered run; the Q5_K floor itself was measured from the focused run.
+
+**Deepen.** The close/guard fixes remove the cause (a half-constructed device and a closed handle
+that looked open), not just the observed exceptions; the `create_buffer` change also removes the
+duplicate that made the q5k path easy to size wrongly. The remaining risk is verification scope:
+QW-4 and QW-6 are pinned but the model-scale run and the aggregate coverage gate are still open,
+and H-2 stays a hardware dependency, not a code symptom. No finding was closed by changing a test
+or the quality baseline.

@@ -61,20 +61,25 @@ SUPPORTED_TYPES = (F32, F16, BF16, Q5_K, Q6_K)
 L2_EPS = 1e-6
 
 
+def _blas_threads():
+    """The half-the-logical-CPU cap, kept one function so a run header can print what it used."""
+    return max(1, min(8, (os.cpu_count() or 8) // 2))
+
+
 def _blas_limits():
     """Keep OpenBLAS from oversubscribing this host's physical cores during the skinny matmuls.
 
     With the default 12 threads on the 6c/12t host, a 5x7168x2560 matmul intermittently takes
     ~1.1-1.7 s instead of ~5 ms; six threads are stable. ``threadpoolctl`` is optional, so a
-    checkout without it keeps NumPy's default rather than failing.
+    checkout without it keeps NumPy's default rather than failing; the test requirements pin it
+    so the baseline is reproducible.
     """
     try:
         from threadpoolctl import threadpool_limits
     except ImportError:
         from contextlib import nullcontext
         return nullcontext()
-    threads = max(1, min(8, (os.cpu_count() or 8) // 2))
-    return threadpool_limits(limits=threads)
+    return threadpool_limits(limits=_blas_threads())
 
 
 def dequantize(raw, gguf_type, n):
@@ -444,58 +449,64 @@ def compare_goldens(gguf_path, goldens_path, k=1, eager=False, log=print, device
     """Run every tracked prompt at one loop count and report match or first miss."""
     import time
 
+    if eager and device_name:
+        raise ValueError("dory reference: --device keeps the Q5_K weights in GGUF blocks on the "
+                         "device; it cannot be combined with --eager")
     spec = spec_of(gguf_path)
     if spec is None:
         raise ValueError("dory reference: %s does not satisfy the Dory metadata contract"
                          % gguf_path)
     cases = golden_cases(goldens_path, k)
+    log("blas: %d thread(s)" % _blas_threads())
     device = DoryQ5Device(gguf_path, spec, device_name) if device_name else None
-    t0 = time.time()
-    weights = (load_gguf_weights(gguf_path, spec) if eager else
-               open_gguf_weights(gguf_path, spec, skip=device.keys if device else ()))
-    if device is not None:
-        log("q5 device: %s, %d Q5_K tensors, %.1f MiB, upload %.1f s"
-            % (device.device_name, len(device.keys), device.q5.bytes / 1048576.0,
-               device.upload_seconds))
-    tokens, tokenizer = gguf_vocab(gguf_path)
-    log("goldens: %s, k=%d, %d prompt(s), tokenizer %s, model loaded in %.1f s"
-        % (goldens_path, k, len(cases), tokenizer or "?", time.time() - t0))
-    sys.stdout.flush()
-
-    def piece(token_id):
-        try:
-            return repr(detokenize([token_id], tokens))
-        except Exception:      # a malformed piece is a display detail, not a match failure
-            return "?"
-
-    rows = []
-    for case in cases:
-        start = time.time()
-        with _blas_limits():
-            result = greedy_match(case["prompt_ids"], case["generated_ids"],
-                                  lambda ids, w=weights: forward(ids, w, spec, k, device))
-        result.update(name=case["name"], prompt=case["prompt"],
-                      seconds=time.time() - start, n_golden=len(case["generated_ids"]))
-        rows.append(result)
-        head = "%s %r" % (case["name"], case["prompt"])
-        if result["first_mismatch"] is None:
-            log("  %s: MATCH %d/%d tokens in %.1f s"
-                % (head, result["matched"], result["n_golden"], result["seconds"]))
-        else:
-            step = result["first_mismatch"]
-            log("  %s: MISMATCH at token %d (matched %d/%d): got %d %s, want %d %s, top5 %s, %.1f s"
-                % (head, step, result["matched"], result["n_golden"],
-                   result["got"][step], piece(result["got"][step]),
-                   result["want"][step], piece(result["want"][step]),
-                   result["top5"], result["seconds"]))
+    try:
+        t0 = time.time()
+        weights = (load_gguf_weights(gguf_path, spec) if eager else
+                   open_gguf_weights(gguf_path, spec, skip=device.keys if device else ()))
+        if device is not None:
+            log("q5 device: %s, %d Q5_K tensors, %.1f MiB, upload %.1f s"
+                % (device.device_name, len(device.keys), device.q5.bytes / 1048576.0,
+                   device.upload_seconds))
+        tokens, tokenizer = gguf_vocab(gguf_path)
+        log("goldens: %s, k=%d, %d prompt(s), tokenizer %s, model loaded in %.1f s"
+            % (goldens_path, k, len(cases), tokenizer or "?", time.time() - t0))
         sys.stdout.flush()
-    matched = sum(1 for r in rows if r["first_mismatch"] is None)
-    log("summary: %d/%d prompts matched all reference tokens at k=%d"
-        % (matched, len(rows), k))
-    if device is not None:
-        device.close()
-    sys.stdout.flush()
-    return rows
+
+        def piece(token_id):
+            try:
+                return repr(detokenize([token_id], tokens))
+            except Exception:      # a malformed piece is a display detail, not a match failure
+                return "?"
+
+        rows = []
+        for case in cases:
+            start = time.time()
+            with _blas_limits():
+                result = greedy_match(case["prompt_ids"], case["generated_ids"],
+                                      lambda ids, w=weights: forward(ids, w, spec, k, device))
+            result.update(name=case["name"], prompt=case["prompt"],
+                          seconds=time.time() - start, n_golden=len(case["generated_ids"]))
+            rows.append(result)
+            head = "%s %r" % (case["name"], case["prompt"])
+            if result["first_mismatch"] is None:
+                log("  %s: MATCH %d/%d tokens in %.1f s"
+                    % (head, result["matched"], result["n_golden"], result["seconds"]))
+            else:
+                step = result["first_mismatch"]
+                log("  %s: MISMATCH at token %d (matched %d/%d): got %d %s, want %d %s, top5 %s, %.1f s"
+                    % (head, step, result["matched"], result["n_golden"],
+                       result["got"][step], piece(result["got"][step]),
+                       result["want"][step], piece(result["want"][step]),
+                       result["top5"], result["seconds"]))
+            sys.stdout.flush()
+        matched = sum(1 for r in rows if r["first_mismatch"] is None)
+        log("summary: %d/%d prompts matched all reference tokens at k=%d"
+            % (matched, len(rows), k))
+        sys.stdout.flush()
+        return rows
+    finally:
+        if device is not None:
+            device.close()
 
 
 # --- GGUF loading (provisional name map; fails loudly until the file lands) ---
@@ -715,14 +726,18 @@ class DoryQ5Device(object):
         self.device_name = self.q5.device_name
         self.keys = set()
         seen = set()
-        for phys in range(spec.n_input + spec.n_recurrent + spec.n_output):
-            for key, (info, shape) in _block_infos(self.g, spec, phys).items():
-                if int(info[2]) != Q5_K or len(shape) != 2 or key in seen:
-                    continue
-                raw = _read_raw(gguf_path, self.g, info)
-                self.q5.add(key, raw, shape[0], shape[1])
-                seen.add(key)
-                self.keys.add(key)
+        try:
+            for phys in range(spec.n_input + spec.n_recurrent + spec.n_output):
+                for key, (info, shape) in _block_infos(self.g, spec, phys).items():
+                    if int(info[2]) != Q5_K or len(shape) != 2 or key in seen:
+                        continue
+                    raw = _read_raw(gguf_path, self.g, info)
+                    self.q5.add(key, raw, shape[0], shape[1])
+                    seen.add(key)
+                    self.keys.add(key)
+        except BaseException:
+            self.q5.close()
+            raise
         self.upload_seconds = time.time() - start
 
     def has(self, key):
@@ -830,67 +845,71 @@ def main(argv=None):
         raise SystemExit("kindi: %s does not satisfy the Dory metadata contract; run `kindi loop-info %s`"
                          % (args.model, args.model))
     device = DoryQ5Device(args.model, spec, args.device) if args.device else None
-    t0 = time.time()
-    w = (load_gguf_weights(args.model, spec) if args.eager else
-         open_gguf_weights(args.model, spec, skip=device.keys if device else ()))
-    t1 = time.time()
-    print("loaded %s in %.1f s" % ("eagerly" if args.eager else "one block at a time", t1 - t0),
-          flush=True)
-    if device is not None:
-        print("q5 device: %s, %d Q5_K tensors, %.1f MiB, upload %.1f s"
-              % (device.device_name, len(device.keys), device.q5.bytes / 1048576.0,
-                 device.upload_seconds), flush=True)
-    print("sampler: temp %g top_p %g top_k %d min_p %g repeat %g seed %d; loops %s"
-          % (args.temp, args.top_p, args.top_k, args.min_p, args.repeat_penalty, args.seed,
-             args.loops if args.loops is not None else spec.loops), flush=True)
-
-    rng = np.random.default_rng(args.seed)
-    seq = list(ids)
-    logits = None
-    top = []
-    t2 = time.time()
-    for step in range(max(1, args.n_new)):
-        t_step = time.time()
-        with _blas_limits():
-            logits = forward(seq, w, spec, args.loops, device)
-        if step == 0:
-            top = [int(i) for i in np.argsort(logits[-1])[-5:][::-1]]
-        seq.append(sample_token(logits[-1], args.temp, args.top_p, args.top_k, args.min_p,
-                                args.repeat_penalty, seq, rng))
-        print("step %d/%d: token %d over %d ids in %.1f s"
-              % (step + 1, max(1, args.n_new), seq[-1], len(seq) - 1, time.time() - t_step),
+    try:
+        print("blas: %d thread(s)" % _blas_threads(), flush=True)
+        t0 = time.time()
+        w = (load_gguf_weights(args.model, spec) if args.eager else
+             open_gguf_weights(args.model, spec, skip=device.keys if device else ()))
+        t1 = time.time()
+        print("loaded %s in %.1f s" % ("eagerly" if args.eager else "one block at a time", t1 - t0),
               flush=True)
-    t3 = time.time()
-    print("decode: %d prompt ids + %d new in %.1f s; first token %d; top5 %s"
-          % (len(ids), max(1, args.n_new), t3 - t2, seq[len(ids)], top), flush=True)
-    if args.n_new > 1:
-        print("continuation: %s" % (seq[len(ids):],), flush=True)
-    if args.text or args.expect is not None:
-        tokens, tok_model = gguf_vocab(args.model)
-        text = detokenize(seq[len(ids):], tokens)
-        print("prompt text (%s vocab): %r" % (tok_model or "?", detokenize(ids, tokens)), flush=True)
-        print("continuation text: %r" % (text,), flush=True)
-        if args.expect is not None:
-            ok = text.strip() == args.expect.strip()
-            print("reference: %r -> %s" % (args.expect, "MATCH" if ok else "MISMATCH"), flush=True)
-            if not ok:
-                got, want = text.strip(), args.expect.strip()
-                at = next((i for i, (a, b) in enumerate(zip(got, want, strict=False)) if a != b),
-                          min(len(got), len(want)))
-                print("first difference at char %d: %r vs %r"
-                      % (at, got[max(0, at - 20):at + 20], want[max(0, at - 20):at + 20]), flush=True)
-    if args.logits_out and logits is not None:
-        np.save(args.logits_out, logits[-1])
-        print("last logits written to %s" % args.logits_out)
-    if isinstance(w, StreamingWeights):
-        print("blocks dequantized: %d" % w.loads)
-    if device is not None:
-        print("q5 device calls: %d" % device.q5.calls)
-        device.close()
-    rss = peak_rss_mb()
-    if rss is not None:
-        print("peak RSS: %.0f MiB" % rss)
-    return 0
+        if device is not None:
+            print("q5 device: %s, %d Q5_K tensors, %.1f MiB, upload %.1f s"
+                  % (device.device_name, len(device.keys), device.q5.bytes / 1048576.0,
+                     device.upload_seconds), flush=True)
+        print("sampler: temp %g top_p %g top_k %d min_p %g repeat %g seed %d; loops %s"
+              % (args.temp, args.top_p, args.top_k, args.min_p, args.repeat_penalty, args.seed,
+                 args.loops if args.loops is not None else spec.loops), flush=True)
+
+        rng = np.random.default_rng(args.seed)
+        seq = list(ids)
+        logits = None
+        top = []
+        t2 = time.time()
+        for step in range(max(1, args.n_new)):
+            t_step = time.time()
+            with _blas_limits():
+                logits = forward(seq, w, spec, args.loops, device)
+            if step == 0:
+                top = [int(i) for i in np.argsort(logits[-1])[-5:][::-1]]
+            seq.append(sample_token(logits[-1], args.temp, args.top_p, args.top_k, args.min_p,
+                                    args.repeat_penalty, seq, rng))
+            print("step %d/%d: token %d over %d ids in %.1f s"
+                  % (step + 1, max(1, args.n_new), seq[-1], len(seq) - 1, time.time() - t_step),
+                  flush=True)
+        t3 = time.time()
+        print("decode: %d prompt ids + %d new in %.1f s; first token %d; top5 %s"
+              % (len(ids), max(1, args.n_new), t3 - t2, seq[len(ids)], top), flush=True)
+        if args.n_new > 1:
+            print("continuation: %s" % (seq[len(ids):],), flush=True)
+        if args.text or args.expect is not None:
+            tokens, tok_model = gguf_vocab(args.model)
+            text = detokenize(seq[len(ids):], tokens)
+            print("prompt text (%s vocab): %r" % (tok_model or "?", detokenize(ids, tokens)), flush=True)
+            print("continuation text: %r" % (text,), flush=True)
+            if args.expect is not None:
+                ok = text.strip() == args.expect.strip()
+                print("reference: %r -> %s" % (args.expect, "MATCH" if ok else "MISMATCH"), flush=True)
+                if not ok:
+                    got, want = text.strip(), args.expect.strip()
+                    at = next((i for i, (a, b) in enumerate(zip(got, want, strict=False)) if a != b),
+                              min(len(got), len(want)))
+                    print("first difference at char %d: %r vs %r"
+                          % (at, got[max(0, at - 20):at + 20], want[max(0, at - 20):at + 20]), flush=True)
+        if args.logits_out and logits is not None:
+            np.save(args.logits_out, logits[-1])
+            print("last logits written to %s" % args.logits_out)
+        if isinstance(w, StreamingWeights):
+            print("blocks dequantized: %d" % w.loads)
+        if device is not None:
+            print("q5 device calls: %d" % device.q5.calls)
+        rss = peak_rss_mb()
+        if rss is not None:
+            print("peak RSS: %.0f MiB" % rss)
+        return 0
+    finally:
+        if device is not None:
+            device.close()
 
 
 def spec_of(gguf_path):

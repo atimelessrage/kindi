@@ -361,3 +361,77 @@ def test_sampling_is_seeded_and_draws_more_than_one_token():
 
     assert draw() == draw()
     assert len(set(draw())) > 1
+
+
+class _FakeDevice(object):
+    last = None
+
+    def __init__(self, *_args, **_kwargs):
+        self.closed = 0
+        self.device_name = "fake"
+        self.keys = set()
+        self.q5 = type("Q5", (), {"bytes": 0, "calls": 0})()
+        type(self).last = self
+
+    def close(self):
+        self.closed += 1
+
+
+def test_compare_goldens_refuses_eager_with_a_device_before_reading():
+    with pytest.raises(ValueError, match="cannot be combined with --eager"):
+        ref.compare_goldens("missing.gguf", "missing.json", eager=True, device_name="Arc")
+
+
+def test_compare_goldens_closes_a_device_when_the_weight_load_fails(monkeypatch):
+    spec = tiny_spec()
+    monkeypatch.setattr(ref, "spec_of", lambda _path: spec)
+    monkeypatch.setattr(ref, "golden_cases", lambda _path, _k: [
+        {"name": "one", "prompt": "p", "prompt_ids": [1], "generated_ids": [2]}])
+    monkeypatch.setattr(ref, "DoryQ5Device", _FakeDevice)
+    monkeypatch.setattr(ref, "open_gguf_weights",
+                        lambda *_args, **_kwargs: (_ for _ in ()).throw(RuntimeError("load failed")))
+    with pytest.raises(RuntimeError, match="load failed"):
+        ref.compare_goldens("unused.gguf", "unused.json", device_name="Arc")
+    assert _FakeDevice.last is not None and _FakeDevice.last.closed == 1
+
+
+def test_the_cli_closes_a_device_when_the_weight_load_fails(monkeypatch):
+    monkeypatch.setattr(ref, "spec_of", lambda _path: tiny_spec())
+    monkeypatch.setattr(ref, "DoryQ5Device", _FakeDevice)
+    monkeypatch.setattr(ref, "open_gguf_weights",
+                        lambda *_args, **_kwargs: (_ for _ in ()).throw(RuntimeError("load failed")))
+    with pytest.raises(RuntimeError, match="load failed"):
+        ref.main(["--model", "unused.gguf", "--ids", "1", "--device", "Arc"])
+    assert _FakeDevice.last is not None and _FakeDevice.last.closed == 1
+
+
+def test_a_failed_q5_upload_closes_the_partial_device(monkeypatch):
+    import kindi.intel_q5k as q5mod
+
+    class _FakeQ5(object):
+        last = None
+
+        def __init__(self, device_name=None):
+            self.device_name = device_name or "fake"
+            self.bytes = 0
+            self.calls = 0
+            self.closed = 0
+            type(self).last = self
+
+        def add(self, *_args):
+            self.calls += 1
+            if self.calls == 2:
+                raise RuntimeError("upload OOM")
+
+        def close(self):
+            self.closed += 1
+
+    monkeypatch.setattr(q5mod, "Q5KMatVec", _FakeQ5)
+    monkeypatch.setattr(ref, "_open_gguf", lambda _path: object())
+    monkeypatch.setattr(ref, "_block_infos", lambda _g, _spec, phys: {
+        "blk.%d.attn_q" % phys: (("blk.%d.attn_q.weight" % phys, [256], ref.Q5_K, 0),
+                                 (1, 256))})
+    monkeypatch.setattr(ref, "_read_raw", lambda *_args: b"")
+    with pytest.raises(RuntimeError, match="upload OOM"):
+        ref.DoryQ5Device("unused.gguf", tiny_spec(), "Arc")
+    assert _FakeQ5.last is not None and _FakeQ5.last.closed == 1
