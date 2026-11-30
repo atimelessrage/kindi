@@ -8,8 +8,9 @@ dequantizes the released Q5_K_M file's own GGUF types (Q5_K and Q6_K weights,
 BF16 scales/embeddings/head) exactly and runs the nGPT sublayer arithmetic,
 the loop schedule and greedy decode the reference defines, so the future
 engine's 4/4 k=1 exactness gate has a host-side target before its full device graph exists.
-``--device Arc`` moves the 252 Q5_K projections to ``kindi.intel_q5k``'s
-dequantizing OpenCL GEMV; the rest of the graph stays on the host.
+``--device Arc`` moves the 252 Q5_K matrices and the 18 Q6_K ``ffn_down`` matrices to the
+dequantizing OpenCL GEMV in ``kindi.intel_q5k``/``kindi.intel_q6k``; the 18 Q6_K attention-V
+matrices, BF16 embeddings/head and nGPT arithmetic stay on the host.
 
 Scope and provisional points (pinned by ``tests/test_dory_reference.py``;
 all synthetic until 2026-11-29, when the released ``dory-q5_k_m.gguf``
@@ -722,22 +723,22 @@ def compare_goldens(gguf_path, goldens_path, k=1, eager=False, log=print, device
     import time
 
     if eager and device_name:
-        raise ValueError("dory reference: --device keeps the Q5_K weights in GGUF blocks on the "
-                         "device; it cannot be combined with --eager")
+        raise ValueError("dory reference: --device keeps the Q5_K/Q6_K weights in GGUF blocks on "
+                         "the device; it cannot be combined with --eager")
     spec = spec_of(gguf_path)
     if spec is None:
         raise ValueError("dory reference: %s does not satisfy the Dory metadata contract"
                          % gguf_path)
     cases = golden_cases(goldens_path, k)
     log("blas: %d thread(s)" % _blas_threads())
-    device = DoryQ5Device(gguf_path, spec, device_name) if device_name else None
+    device = DoryKQuantDevice(gguf_path, spec, device_name) if device_name else None
     try:
         t0 = time.time()
         weights = (load_gguf_weights(gguf_path, spec) if eager else
                    open_gguf_weights(gguf_path, spec, skip=device.keys if device else ()))
         if device is not None:
-            log("q5 device: %s, %d Q5_K tensors, %.1f MiB, upload %.1f s"
-                % (device.device_name, len(device.keys), device.q5.bytes / 1048576.0,
+            log("kquant device: %s, %d Q5_K/Q6_K tensors, %.1f MiB, upload %.1f s"
+                % (device.device_name, len(device.keys), device.bytes / 1048576.0,
                    device.upload_seconds))
         tokens, tokenizer = gguf_vocab(gguf_path)
         log("goldens: %s, k=%d, %d prompt(s), %s, tokenizer %s, model loaded in %.1f s"
@@ -983,47 +984,71 @@ def open_gguf_weights(gguf_path, spec, skip=()):
     return StreamingWeights(gguf_path, spec, skip)
 
 
-class DoryQ5Device(object):
-    """The released file's Q5_K matrices resident on an Intel GPU.
+class DoryKQuantDevice(object):
+    """The released file's Q5_K and Q6_K matrices resident on an Intel GPU.
 
-    Q5_K is 252 of the 288 2-D tensors in the released file; the 36 Q6_K ``ffn_down`` matrices and
-    the BF16 embeddings/head stay on the host.  Uploading the Q5_K bytes once keeps the GGUF block
-    layout on the device, so :func:`forward` never materializes their float32 copies.
+    252 of the 288 2-D tensors are Q5_K; the 18 Q6_K ``ffn_down`` matrices are uploaded too.
+    The 18 Q6_K attention-V matrices stay on the host and are outside the measured gate; only
+    ``ffn_down`` is routed.  Uploading the blocks once keeps their GGUF layout on the device, so
+    :func:`forward` never materializes their float32 copies.  The BF16 embeddings/head and the
+    nGPT arithmetic stay on the host.
     """
 
     def __init__(self, gguf_path, spec, device_name=None):
         import time
 
         from kindi.intel_q5k import Q5KMatVec
+        from kindi.intel_q6k import Q6KMatVec
 
         start = time.time()
         self.g = _open_gguf(gguf_path)
         self.q5 = Q5KMatVec(device_name=device_name)
+        self.q6 = None
         self.device_name = self.q5.device_name
         self.keys = set()
         seen = set()
         try:
+            self.q6 = Q6KMatVec(device_name=device_name)
             for phys in range(spec.n_input + spec.n_recurrent + spec.n_output):
                 for key, (info, shape) in _block_infos(self.g, spec, phys).items():
-                    if int(info[2]) != Q5_K or len(shape) != 2 or key in seen:
+                    ty = int(info[2])
+                    if ty not in (Q5_K, Q6_K) or len(shape) != 2 or key in seen:
+                        continue
+                    if ty == Q6_K and not key.endswith("ffn_down"):
                         continue
                     raw = _read_raw(gguf_path, self.g, info)
-                    self.q5.add(key, raw, shape[0], shape[1])
+                    target = self.q5 if ty == Q5_K else self.q6
+                    target.add(key, raw, shape[0], shape[1])
                     seen.add(key)
                     self.keys.add(key)
         except BaseException:
-            self.q5.close()
+            self.close()
             raise
         self.upload_seconds = time.time() - start
+
+    @property
+    def bytes(self):
+        return self.q5.bytes + (self.q6.bytes if self.q6 is not None else 0)
+
+    @property
+    def calls(self):
+        return self.q5.calls + (self.q6.calls if self.q6 is not None else 0)
 
     def has(self, key):
         return key in self.keys
 
     def matmul(self, key, x):
-        return self.q5.matmul(key, x)
+        if self.q5.has(key):
+            return self.q5.matmul(key, x)
+        if self.q6 is not None and self.q6.has(key):
+            return self.q6.matmul(key, x)
+        raise KeyError("dory reference: %s is not on the device" % key)
 
     def close(self):
         self.q5.close()
+        if self.q6 is not None:
+            self.q6.close()
+            self.q6 = None
 
     def __enter__(self):
         return self
@@ -1126,7 +1151,7 @@ def main(argv=None):
     if spec is None:
         raise SystemExit("kindi: %s does not satisfy the Dory metadata contract; run `kindi loop-info %s`"
                          % (args.model, args.model))
-    device = DoryQ5Device(args.model, spec, args.device) if args.device else None
+    device = DoryKQuantDevice(args.model, spec, args.device) if args.device else None
     try:
         print("blas: %d thread(s)" % _blas_threads(), flush=True)
         t0 = time.time()
@@ -1136,8 +1161,8 @@ def main(argv=None):
         print("loaded %s in %.1f s" % ("eagerly" if args.eager else "one block at a time", t1 - t0),
               flush=True)
         if device is not None:
-            print("q5 device: %s, %d Q5_K tensors, %.1f MiB, upload %.1f s"
-                  % (device.device_name, len(device.keys), device.q5.bytes / 1048576.0,
+            print("kquant device: %s, %d Q5_K/Q6_K tensors, %.1f MiB, upload %.1f s"
+                  % (device.device_name, len(device.keys), device.bytes / 1048576.0,
                      device.upload_seconds), flush=True)
         print("sampler: temp %g top_p %g top_k %d min_p %g repeat %g seed %d; loops %s; %s"
               % (args.temp, args.top_p, args.top_k, args.min_p, args.repeat_penalty, args.seed,
@@ -1184,7 +1209,7 @@ def main(argv=None):
         if isinstance(w, StreamingWeights):
             print("blocks dequantized: %d" % w.loads)
         if device is not None:
-            print("q5 device calls: %d" % device.q5.calls)
+            print("kquant device calls: %d" % device.calls)
         rss = peak_rss_mb()
         if rss is not None:
             print("peak RSS: %.0f MiB" % rss)
@@ -1232,6 +1257,8 @@ def synthetic_weights(rng, spec):
     return weights
 
 
+DoryQ5Device = DoryKQuantDevice   # old name, kept for callers of the reference tool
+
 __all__ = [
     "Q5_K", "Q6_K", "BF16", "F32", "F16", "SUPPORTED_TYPES", "L2_EPS",
     "dequantize", "tensor_nbytes", "detokenize", "gguf_vocab", "BYTE_DECODER",
@@ -1239,7 +1266,7 @@ __all__ = [
     "rope_apply", "residual_blend", "forward", "greedy_decode", "greedy_match",
     "Emulation", "DEFAULT_EMULATION", "f32_to_bf16", "f32_to_f16", "quantize_q8k",
     "golden_cases", "compare_goldens",
-    "load_gguf_weights", "open_gguf_weights", "StreamingWeights", "DoryQ5Device",
+    "load_gguf_weights", "open_gguf_weights", "StreamingWeights", "DoryKQuantDevice", "DoryQ5Device",
     "synthetic_weights",
     "CARD_SAMPLING", "sample_token",
     "peak_rss_mb", "spec_of", "main",

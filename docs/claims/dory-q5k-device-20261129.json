@@ -37,7 +37,7 @@
     {
       "id": "device-k4-step",
       "display": "18.6",
-      "quoted_in": ["docs/DORY.md", "docs/ROADMAP.md", "docs/INTEL-ARC.md"],
+      "quoted_in": ["docs/DORY.md"],
       "check": {
         "kind": "text",
         "file": "docs/benchmarks/2026-11-29-i7-8086k-arc-a770-dory-q5k/device-loops4.txt",
@@ -47,7 +47,7 @@
     {
       "id": "host-k4-step",
       "display": "163.0",
-      "quoted_in": ["docs/DORY.md", "docs/ROADMAP.md", "docs/INTEL-ARC.md"],
+      "quoted_in": ["docs/DORY.md"],
       "check": {
         "kind": "text",
         "file": "docs/benchmarks/2026-11-29-i7-8086k-arc-a770-dory-q5k/cpu-loops4.txt",
@@ -57,7 +57,7 @@
     {
       "id": "q5-resident",
       "display": "1,918.1",
-      "quoted_in": ["docs/DORY.md", "docs/ROADMAP.md"],
+      "quoted_in": ["docs/DORY.md"],
       "check": {
         "kind": "text",
         "file": "docs/benchmarks/2026-11-29-i7-8086k-arc-a770-dory-q5k/device-loops4.txt",

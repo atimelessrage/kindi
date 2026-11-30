@@ -3,11 +3,19 @@
 ## Unreleased
 
 - The CPU engine accepts `KINDI_KV=q8_0`: int8 K/V values with one fp16 scale per 32 values, as on
-  the GPU and Arc paths.  `f16` remains the default and is unchanged; single-token and per-layer
-  decode read both layouts, while `step_batch` refuses q8_0 because its T-row kernel is fp16-only.
-  The 27B cache is 34 KiB/token instead of 64 KiB (68/272/1,088/2,176 MiB of K/V at
-  2K/8K/32K/64K).  A 2B prompt and the 27B prompt produce the same greedy tokens under f16 and
-  q8_0; evidence `docs/benchmarks/2026-11-30-i7-8086k-27b-cpu-q8-kv/`.
+  the GPU and Arc paths.  `f16` remains the default and is unchanged; single-token, per-layer and
+  batched decode all read both layouts.  The 27B cache is 34 KiB/token instead of 64 KiB
+  (68/272/1,088/2,176 MiB of K/V at 2K/8K/32K/64K).  A 2B prompt and the 27B prompt produce the
+  same greedy tokens under f16 and q8_0; on the 27B, an 8-row q8 batch took 3.088 s against 3.464 s
+  one token at a time with equal tokens.  The batch arena now zeroes its scratch (and short Q/GDN
+  gate tails), matching plain decode's calloc and removing a process-dependent batch disagreement.
+  Evidence `docs/benchmarks/2026-11-30-i7-8086k-27b-cpu-q8-kv/`.
+- Dory's Q6_K `ffn_down` matrices run on the Arc A770 in `tools/dory_reference.py --device Arc`: a
+  new 210-byte-block dequantizing OpenCL GEMV with compensated lane sums.  The five-id k=1 step
+  drops from 61.6 s to **2.0 s** and k=4 from 163.1 s to **4.6 s** (30.8x/35.5x), with the same
+  first token/top-5; the k=1 golden gate stays 3/4.  Q6_K attention-V deliberately stays on the
+  host and is outside this measured gate.  Evidence
+  `docs/benchmarks/2026-11-30-i7-8086k-arc-a770-dory-q6/`.
 - The Bonsai 2.5 27B MTP head is measured at **k=1**, not inferred from the k=4 depth histogram.
   `tools/mtp_k1_bench.py` reports 3/45 accepted (6.7%), 3/3 prompts token-exact, 0.27x plain
   decode; a 2-row `kc_step_batch` verify costs 2.24 plain rows and the head ~1.5 s/round. Both

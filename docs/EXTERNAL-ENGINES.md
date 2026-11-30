@@ -170,3 +170,44 @@ attention path, compare token/tie results with llama.cpp's `-ctk q8_0 -ctv q8_0`
 f16 path on the same 12-prompt gate, then measure expert count, peak VRAM and prefill/decode at 8K
 and 32K on the 4060 Ti. Adopt it only if exact/tie parity holds and the freed memory buys experts or
 context. The 9.47 GB Lightning pack is not on this host, so this is scheduled work, not a result.
+
+## OpenVINO GenAI and OpenVINO tokenizers (2026-11-30)
+
+Reviewed from source, not installed or linked into Kindi: GenAI at
+[`49218634355835b16aeec04c1d643354958d3927`](https://github.com/openvinotoolkit/openvino.genai/tree/49218634355835b16aeec04c1d643354958d3927/src)
+and tokenizers at
+[`87947a48e07b867061b1c5ae75e4f309811baf40`](https://github.com/openvinotoolkit/openvino_tokenizers/tree/87947a48e07b867061b1c5ae75e4f309811baf40).
+GenAI is a C++ serving runtime over OpenVINO IR graphs; its GPU plugin reaches the Arc through
+oneDNN/Level Zero. It is therefore a **separate runtime and a possible external baseline**, not a
+replacement backend for Kindi's ternary packs, `KINDI_DEVICE=intel`, the prompt cache or
+`kindi verify`. None of its code is copied here.
+
+| # | mechanism in the reviewed source | fit for this tree | verdict |
+|---|---|---|---|
+| 1 | PagedAttention KV blocks with continuous batching (`ContinuousBatchingPipeline`, block tables, scheduler) | Serves several requests at once. Kindi is batch-1 and its own concurrency measurement is a **NO-GO** (batch-4 0.69x); the CPU 8-row q8 batch is 1.12x, not a serving design. | **no now.** A block allocator alone does not make a request faster; reopen only with a new concurrency gate that beats 0.69x |
+| 2 | Prefix caching with saved decoder state, including linear-attention state checkpoints | Kindi already has `cache.Openings` (tokens + GDN/KV state) and `Turns`; its quantum is 256 tokens. A Bonsai 27B GDN state is 149.6 MiB, so a checkpoint ring is memory-expensive and must be measured, not assumed. | **measure the existing cache first.** The stable-prefix agent gate in [ROADMAP.md](ROADMAP.md#agent-speed-experiments-2026-11-20) is the right test; no new OpenVINO-derived code |
+| 3 | KV eviction and low-bit KV cache | Kindi's q8_0 and k8v4 caches already exist and are measured; eviction is lossy and there is no long-context quality gate here. | **no.** Do not add a second eviction policy without a token-exact/long-context gate |
+| 4 | Fused scaled-dot-product attention / sparse prefill | The Arc step's host attention is the measured default; device attention loses at long positions, and the CPU flash emulation is pinned for Dory's goldens. | **no code.** Keep the measured split; fuse only after an A/B that holds exactness |
+| 5 | Fast tokenizer (HuggingFace tokenizers backend, trie/regex pretokenization) | Kindi's Python tokenizer is exact and decode is not tokenizer-bound in the measured paths; a new C++/native dependency would need a profile showing it is a material share. | **measure only.** A long-prompt tokenizer profile is the precondition, not a dependency swap |
+| 6 | Speculative decoding / MTP scheduling | Kindi already has drafters and a measured MTP k=1 result (3/45 accepted; CPU 0.27x, Arc head 64.8 ms/draft). OpenVINO's scheduler does not change that arithmetic. | **no.** The measured acceptance, not the scheduler, is the blocker |
+| 7 | GGUF/IR loading and tokenizer metadata | GenAI consumes OpenVINO IR (and GGUF through its own path), not Kindi packs; a Kindi backend would still need its ternary kernels, cache and exactness contract. | **external baseline only.** Already covered by the llama.cpp SYCL/oneAPI baseline |
+
+### What this means for the three models
+
+- **Bonsai 2 27B, CPU:** unchanged by OpenVINO. This pass adds q8_0 batched decode and fixes the
+  batch arena's uninitialized Q/gate tails; the 27B q8 8-row run is 1.12x single-token decode.
+- **Bonsai 2 27B, Arc A770:** unchanged by OpenVINO. The useful Arc result this pass is Dory's Q6_K
+  `ffn_down` kernel, which cuts the reference step to 2.0 s at k=1; Bonsai's own Arc engine still
+  has no server/cache/verify contract.
+- **Inkling 2 Mini:** unchanged and unmeasured. There is no Inkling GGUF on this host; CPU is
+  upstream code that has not run here, and Arc has no Inkling backend at all (`inkling2_gpu.cu` is
+  CUDA/NVRTC). OpenVINO has no Inkling converter/IR path or published support for it, and the
+  Q4_K_M file is 16.6 GB against this card's 15.93 GiB. The next real step is an OpenCL IQ2/IQ4 MoE
+  dispatch plus the host expert lane, not a tokenizer or PagedAttention port.
+- **Dory 1.0:** the Q6_K `ffn_down` device path is the measured improvement; Q6_K attention-V stays
+  host-side because moving it moved p1's golden. The D1 4/4 gate remains open.
+
+No roadmap row is added by this review: the stable-prefix cache already has a roadmap gate, while a
+long-prompt tokenizer profile is only an unstarted measurement and has no pass/fail threshold yet;
+the rest are measured no-gos or a different runtime. This is a triage, not a claim that OpenVINO can
+run a Kindi pack or `kindi verify`.

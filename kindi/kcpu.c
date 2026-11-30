@@ -744,6 +744,9 @@ static void b_release(void* p){ free(p); }
 static float* b_rows(size_t n){
   float* p = (float*)b_alloc((n ? n : 1) * sizeof(float));
   if(p){
+    /* Plain decode's scratch is calloc'd.  Keep the batch arena's unset tails at the same zero,
+       so a matrix narrower than its row stride cannot leak allocator state into a row. */
+    memset(p, 0, (n ? n : 1) * sizeof(float));
     if(B.keep_n >= 40){ b_release(p); b_oom = 1; return 0; }   /* an untracked block would leak and go unnoticed */
     B.keep_p[B.keep_n++] = p;
   } else b_oom = 1;
@@ -1030,11 +1033,21 @@ static void attn_b(Model* m, Layer* L, int nt, int pos0, int add){
   TS(4);
   const int NH = m->NH, NKV = m->NHKV, HD = m->HD, rh = m->rope_half, G = NH / NKV, MW = B.MW;
   const int QW = B.QW, KW = B.KW, AW = B.AW;
+  const size_t rb = kv_row(m);
   rmsfold_b(m, L->attn_norm, add, nt);
   { const Mat* a[3] = {&L->q, &L->k, &L->v};
     float* yy[3] = {B.QN, B.KR, B.VV};
     int ys[3] = {QW, KW, KW};
     gemv_multi(m, nt, 3, a, yy, ys, B.XP, MW); }
+  /* A q projection may stop before the gated half of QN (a real pack's does not, but a synthetic
+     one can).  Plain decode's QN is calloc'd, so its gate tail reads zero; zero the same tail here
+     instead of exposing allocator bytes or a previous batch's row. */
+  if(L->q.R < QW){
+    const size_t tail = (size_t)(QW - L->q.R);
+    #pragma omp for schedule(static)
+    for(int t = 0; t < nt; ++t)
+      memset(B.QN + (size_t)t * QW + L->q.R, 0, tail * sizeof(float));
+  }
   /* q/k norm + rope, and each row's own K/V write */
   #pragma omp for schedule(static)
   for(int i = 0; i < nt * (NH + NKV); ++i){
@@ -1058,10 +1071,14 @@ static void attn_b(Model* m, Layer* L, int nt, int pos0, int add){
     for(int j = 2 * rh; j < HD; ++j) dst[j] = tmp[j];
     if(r >= NH){
       const int kv = r - NH;
-      uint16_t* K = (uint16_t*)L->Kc + ((size_t)pos * NKV + kv) * HD;
-      uint16_t* V = (uint16_t*)L->Vc + ((size_t)pos * NKV + kv) * HD;
+      uint8_t* K = (uint8_t*)L->Kc + ((size_t)pos * NKV + kv) * rb;
+      uint8_t* V = (uint8_t*)L->Vc + ((size_t)pos * NKV + kv) * rb;
       const float* vv = B.VV + (size_t)t * KW + (size_t)kv * HD;
-      for(int j = 0; j < HD; ++j){ K[j] = f2h(dst[j]); V[j] = f2h(vv[j]); }
+      if(m->kv_q8) kv_store_q8(K, V, dst, vv, HD);
+      else {
+        uint16_t* Kf = (uint16_t*)K; uint16_t* Vf = (uint16_t*)V;
+        for(int j = 0; j < HD; ++j){ Kf[j] = f2h(dst[j]); Vf[j] = f2h(vv[j]); }
+      }
     }
   }
   /* scores and softmax: one (row, head) per item */
@@ -1071,9 +1088,21 @@ static void attn_b(Model* m, Layer* L, int nt, int pos0, int add){
     const float* q = B.QR + (size_t)t * AW + (size_t)hh * HD;
     float* s = B.SC + ((size_t)t * NH + hh) * m->ctx;
     for(int p = 0; p <= pos; ++p){
-      const uint16_t* K = (const uint16_t*)L->Kc + ((size_t)p * NKV + kv) * HD;
+      const uint8_t* K = (const uint8_t*)L->Kc + ((size_t)p * NKV + kv) * rb;
       float a = 0.f;
-      for(int j = 0; j < HD; ++j) a += h2f(K[j]) * q[j];
+      if(m->kv_q8){
+        const int8_t* kq = (const int8_t*)K;
+        const uint16_t* kd = (const uint16_t*)(K + HD);
+        for(int b = 0; b < HD / 32; ++b){
+          const float d = h2f(kd[b]);
+          const int8_t* kb = kq + b * 32;
+          const float* qb = q + b * 32;
+          for(int j = 0; j < 32; ++j) a += ((float)kb[j] * d) * qb[j];
+        }
+      } else {
+        const uint16_t* Kf = (const uint16_t*)K;
+        for(int j = 0; j < HD; ++j) a += h2f(Kf[j]) * q[j];
+      }
       s[p] = a * 0.0625f;
     }
     float mx = -1e30f;
@@ -1092,9 +1121,16 @@ static void attn_b(Model* m, Layer* L, int nt, int pos0, int add){
     float acc[32];
     for(int j = 0; j < 32; ++j) acc[j] = 0.f;
     for(int q = 0; q <= pos; ++q){
-      const uint16_t* V = (const uint16_t*)L->Vc + ((size_t)q * NKV + kv) * HD + d0;
+      const uint8_t* row = (const uint8_t*)L->Vc + ((size_t)q * NKV + kv) * rb;
       const float pt = p[q];
-      for(int j = 0; j < 32; ++j) acc[j] += pt * h2f(V[j]);
+      if(m->kv_q8){
+        const int8_t* vq = (const int8_t*)(row + d0);
+        const float vd = h2f(*(const uint16_t*)(row + HD + (size_t)(d0 / 32) * 2));
+        for(int j = 0; j < 32; ++j) acc[j] += pt * ((float)vq[j] * vd);
+      } else {
+        const uint16_t* V = (const uint16_t*)(row + (size_t)d0 * 2);
+        for(int j = 0; j < 32; ++j) acc[j] += pt * h2f(V[j]);
+      }
     }
     float* dst = B.ATT + (size_t)t * AW + (size_t)hh * HD + d0;
     const float* gate = B.QN + (size_t)t * QW + (size_t)hh * 2 * HD + HD + d0;
@@ -1112,6 +1148,15 @@ static void gdn_b(Model* m, Layer* L, int nt, int add){
   rmsfold_b(m, L->attn_norm, add, nt);
   { const Mat* a[2] = {&L->qkv, &L->gate}; float* yy[2] = {B.QKV, B.ZV}; int ys[2] = {CC, B.NG};
     gemv_multi(m, nt, 2, a, yy, ys, B.XP, MW); }
+  /* The gate scratch is calloc'd in plain decode but malloc'd here, and it is sized to the widest
+     gate matrix.  A narrower layer would leave the tail of every row undefined; zero it so a short
+     attn_gate behaves exactly like single-token decode's zero tail. */
+  if(L->gate.R < B.NG){
+    const size_t tail = (size_t)(B.NG - L->gate.R);
+    #pragma omp for schedule(static)
+    for(int t = 0; t < nt; ++t)
+      memset(B.ZV + (size_t)t * B.NG + L->gate.R, 0, tail * sizeof(float));
+  }
   /* the layer's own inputs, kept for a state replay after a rollback */
   {
     const size_t nl = (size_t)m->NL, il = (size_t)(L - m->L);
@@ -1279,8 +1324,9 @@ static void gdn_state_row(Model* m, Layer* L, const float* qkv, const float* xn)
 /* A batch is only defined on a whole model: a layer this backend does not own has no matrices. */
 static int batch_check(Model* m){
   if(!m || m->NL <= 0) return -1;
-  /* attn_b() reads and writes fp16 rows only; the single-token attn() reads both layouts. */
-  if(m->kv_q8) return -6;
+  /* A q8_0 row is HD int8 values plus HD/32 fp16 scales; without this guard a direct C caller
+     would index a partial block, while kc_step()/kc_layer() already refuse the same model. */
+  if(m->kv_q8 && (m->HD <= 0 || m->HD % 32)) return -1;
   /* attn_b() keeps one q/k row in `float tmp[512]` and gdn_b() the delta scratch in `float sk[128]`,
      so a pack past those widths would smash the stack. No such pack exists today; refuse, do not run. */
   if(m->HD > 512 || m->HK > 128) return -5;
@@ -1300,8 +1346,8 @@ static int batch_check(Model* m){
    (nothing has been advanced in that case).
 
    Every bound is checked before the arena or the weights are touched: 2 <= nt <= KC_MAXB, pos0 >= 0,
-   pos0 + nt <= ctx, and every token id inside the embedding rows (embed_b reads its W/S).  A q8_0
-   cache is refused (attn_b reads fp16 only).  A refused call leaves the model state exactly as it was
+   pos0 + nt <= ctx, and every token id inside the embedding rows (embed_b reads its W/S).  A refused
+   call leaves the model state exactly as it was
    (tests/test_cpu_batch_arena.py pins each bound). */
 KC_API int kc_step_batch(Model* m, const int* toks, int nt, int pos0, int* out){
   if(!toks || !out || nt < 2 || nt > KC_MAXB || pos0 < 0) return -1;

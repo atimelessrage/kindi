@@ -154,7 +154,15 @@ class Q5KMatVec(object):
 
     ``add`` uploads one tensor's stored bytes; ``matmul`` allocates a small input and output buffer
     per call and returns a NumPy copy.  The weight buffers stay resident until :meth:`close`.
+
+    ``Q6KMatVec`` in :mod:`kindi.intel_q6k` subclasses this with its own kernel and block size, so
+    the OpenCL setup, buffer ownership, launch and error paths exist once.
     """
+
+    NAME = "q5k"
+    BLOCK_BYTES = BLOCK_BYTES
+    KERNEL = b"q5k_gemv"
+    SOURCE = SOURCE
 
     def __init__(self, device_name=None, device=0, loader=None, opener=None):
         self.lib, error = _open(loader or DEFAULT_LOADER, opener)
@@ -193,7 +201,7 @@ class Q5KMatVec(object):
             if not self.queue or code.value != CL_SUCCESS:
                 raise RuntimeError("clCreateCommandQueue returned %s" % _hex(code.value))
 
-            source = SOURCE.encode("utf-8")
+            source = self.SOURCE.encode("utf-8")
             length = ctypes.c_size_t(len(source))
             strings = (ctypes.c_char_p * 1)(source)
             code = ctypes.c_int(0)
@@ -210,9 +218,10 @@ class Q5KMatVec(object):
                 raise RuntimeError("clBuildProgram returned %s%s"
                                    % (_hex(code), "" if not first else ": " + first[0][:200]))
             code = ctypes.c_int(0)
-            self.kernel = self.lib.clCreateKernel(self.program, b"q5k_gemv", ctypes.byref(code))
+            self.kernel = self.lib.clCreateKernel(self.program, self.KERNEL, ctypes.byref(code))
             if not self.kernel or code.value != CL_SUCCESS:
-                raise RuntimeError("clCreateKernel(q5k_gemv) returned %s" % _hex(code.value))
+                raise RuntimeError("clCreateKernel(%s) returned %s"
+                                   % (self.KERNEL.decode(), _hex(code.value)))
         except Exception:
             self.close()
             raise
@@ -221,15 +230,15 @@ class Q5KMatVec(object):
         """Upload one Q5_K tensor (stored bytes, row-major) under ``key``."""
         rows, cols = int(rows), int(cols)
         if rows <= 0 or cols <= 0 or cols % BLOCK_VALUES:
-            raise ValueError("q5k: cols must be a positive multiple of %d, got %d"
-                             % (BLOCK_VALUES, cols))
-        want = rows * (cols // BLOCK_VALUES) * BLOCK_BYTES
+            raise ValueError("%s: cols must be a positive multiple of %d, got %d"
+                             % (self.NAME, BLOCK_VALUES, cols))
+        want = rows * (cols // BLOCK_VALUES) * self.BLOCK_BYTES
         data = np.frombuffer(bytes(raw), dtype=np.uint8)
         if data.size != want:
-            raise ValueError("q5k: %d bytes for %dx%d, expected %d"
-                             % (data.size, rows, cols, want))
+            raise ValueError("%s: %d bytes for %dx%d, expected %d"
+                             % (self.NAME, data.size, rows, cols, want))
         if key in self.buffers:
-            raise ValueError("q5k: tensor %r is already uploaded" % (key,))
+            raise ValueError("%s: tensor %r is already uploaded" % (self.NAME, key))
         handle = create_buffer(self.lib, self.context, CL_MEM_READ_ONLY | CL_MEM_COPY_HOST_PTR, data,
                                self.report, "clCreateBuffer_" + str(key))
         self.buffers[key] = handle
@@ -243,15 +252,15 @@ class Q5KMatVec(object):
         """``x @ W.T`` for the uploaded tensor: ``x`` is ``(T, cols)``, returns ``(T, rows)``."""
         lib = self.lib
         if lib is None:
-            raise RuntimeError("q5k: the device is closed")
+            raise RuntimeError("%s: the device is closed" % self.NAME)
         if key not in self.buffers:
-            raise KeyError("q5k: tensor %r is not uploaded" % (key,))
+            raise KeyError("%s: tensor %r is not uploaded" % (self.NAME, key))
         rows, cols = self.shapes[key]
         x = np.ascontiguousarray(x, dtype=np.float32)
         if x.ndim == 1:
             x = x[None, :]
         if x.ndim != 2 or x.shape[1] != cols:
-            raise ValueError("q5k: x must be (T, %d), got %s" % (cols, x.shape))
+            raise ValueError("%s: x must be (T, %d), got %s" % (self.NAME, cols, x.shape))
         tokens = int(x.shape[0])
         xbuf = ybuf = None
         try:
@@ -270,7 +279,8 @@ class Q5KMatVec(object):
             code = int(lib.clEnqueueNDRangeKernel(self.queue, self.kernel, 2, None,
                                                   global_size, local_size, 0, None, None))
             if code != CL_SUCCESS:
-                raise ValueError("clEnqueueNDRangeKernel(q5k_gemv) returned %s" % _hex(code))
+                raise ValueError("clEnqueueNDRangeKernel(%s) returned %s"
+                                 % (self.KERNEL.decode(), _hex(code)))
             _finish(lib, self.queue, self.report, "clFinish")
             packed = _read_back(lib, self.queue, ybuf, tokens * rows, self.report,
                                 "clEnqueueReadBuffer")

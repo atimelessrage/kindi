@@ -11,8 +11,7 @@ are defined (AVX2/FMA/F16C, AVX2/F16C without FMA, AVX2/FMA without F16C, AVX2, 
 select one, it is built with explicit -m flags, and the loaded library reports its tier in kc_isa_name().
 KINDI_CPU_ISA=auto|avx2-fma-f16c|avx2-f16c-no-fma|avx2-fma|avx2|avx-only overrides the selection.
 K/V cache: fp16 by default; KINDI_KV=q8_0 stores one int8 value per head dimension and one fp16
-scale per 32 values.  The single-token and per-layer paths read both layouts; step_batch refuses
-q8_0 because its T-row kernel is fp16-only.
+scale per 32 values.  The single-token, per-layer and batched paths all read both layouts.
 Threads: OMP_NUM_THREADS, or one per physical core of this process's CPUs by default (OMP_PROC_BIND=close,
 OMP_PLACES=cores). The physical-core default is the portable choice; 8 threads (two SMT pairs) can be
 faster under WSL2/libgomp on the 2B/9B, but 10/12 and native Windows 8 are slower. See
@@ -95,8 +94,8 @@ class Model(ctypes.Structure):
 def _kv_mode(kv=None):
     """CPU K/V layout: ``f16`` (default) or ``q8_0`` (int8 values plus fp16 scales).
 
-    ``kv`` overrides ``KINDI_KV``.  The batched kernel reads fp16 rows only, so it refuses q8_0
-    rather than interpreting int8 bytes as fp16; the single-token kernel reads both.
+    ``kv`` overrides ``KINDI_KV``.  The single-token, per-layer and batched kernels read both
+    layouts.
     """
     env = os.environ.get("KINDI_KV", "").strip().lower()
     mode = (kv if kv is not None else env).strip().lower()
@@ -1009,9 +1008,6 @@ class Engine(object):
         n = len(toks)
         if n < 2:
             return [self.step(toks[0], pos)]
-        if self.kv == "q8_0":
-            raise RuntimeError("kindi: the batched CPU step reads f16 K/V only; use KINDI_KV=f16 "
-                               "(q8_0 is available for single-token decode)")
         if not hasattr(self.lib, "kc_step_batch"):
             raise RuntimeError("kindi: this CPU library has no batched step; rebuild it (roadmap CP1)")
         if pos < 0 or pos + n > self.ctx:

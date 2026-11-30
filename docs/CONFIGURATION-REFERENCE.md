@@ -125,7 +125,7 @@ direct sites.
 | `KINDI_CKPT_STREAM` | (empty) | `kindi/cache.py:83` |
 | `KINDI_CKPT_VRAM` | `0` | `kindi/spec.py:609` |
 | `KINDI_CONFIG` | (unset) | `kindi/config.py:154` (+1 more) |
-| `KINDI_CPU_CACHE` | (unset) | `kindi/cpu.py:288` (+8 more) |
+| `KINDI_CPU_CACHE` | (unset) | `kindi/cpu.py:287` (+8 more) |
 | `KINDI_CPU_ISA` | (empty) or `auto` | `kindi/__main__.py:727` (+1 more) |
 | `KINDI_CUDA_ARCH` | `sm_86` | `kindi/dsv41.py:50` |
 | `KINDI_D1` | `1` or `0` | `kindi/spec.py:767` (+1 more) |
@@ -228,13 +228,13 @@ direct sites.
 | `KINDI_K420_SPLIT` | `0.10` | `kindi/inkling2_gpu.py:239` |
 | `KINDI_KEEPALIVE_S` | `10.0` | `kindi/dsv41_server.py:73` (+1 more) |
 | `KINDI_KEXPF` | (empty) or `0` | `kindi/spec.py:172` (+1 more) |
-| `KINDI_KV` | (empty) or `q8_0` | `kindi/cpu.py:101` (+8 more) |
+| `KINDI_KV` | (empty) or `q8_0` | `kindi/cpu.py:100` (+8 more) |
 | `KINDI_KV_CACHE` | (unset) | `kindi/nanbeige.py:274` (+1 more) |
 | `KINDI_KV_EXPERIMENTAL` | `0` | `kindi/intel_step.py:257` (+6 more) |
 | `KINDI_LEGACY_ENGINE_PATH` | (unset) | `kindi/engine.py:1103` |
 | `KINDI_LLAMACPP_API_KEY` | (unset) | `kindi/backends/llamacpp.py:120` |
 | `KINDI_LLAMACPP_BASE_URL` | (unset) | `kindi/backends/llamacpp.py:117` |
-| `KINDI_LLVM` | (unset) | `kindi/cpu.py:114` |
+| `KINDI_LLVM` | (unset) | `kindi/cpu.py:113` |
 | `KINDI_LOG_RAW` | (unset) | `kindi/lightning_gen.py:401` (+2 more) |
 | `KINDI_LORA_BLOCKS` | `0` | `kindi/engine.py:505` |
 | `KINDI_LORA_KERNEL` | `"1" if nmp == 1 else "2"` | `kindi/engine.py:504` |

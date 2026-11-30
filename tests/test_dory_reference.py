@@ -419,6 +419,19 @@ def test_forward_routes_only_q5_matrices_through_the_device():
     assert not any(key.endswith("ffn_down") for key in device.calls)
 
 
+def test_forward_routes_q6_ffn_down_through_the_device():
+    """The Q6_K half of the device seam: ffn_down must use its matmul instead of the host copy."""
+    spec = tiny_spec()
+    weights = ref.synthetic_weights(np.random.RandomState(32), spec)
+    q6_keys = {key for key, value in weights.items() if key.endswith("ffn_down")}
+    assert q6_keys
+    device = _FakeQ5(weights, q6_keys)
+    want = ref.forward([1, 5, 9], weights, spec, loops=1)
+    got = ref.forward([1, 5, 9], weights, spec, loops=1, device=device)
+    assert np.array_equal(got, want)
+    assert device.calls and set(device.calls) == q6_keys
+
+
 def test_forward_covers_the_virtual_plan_from_kindi_dory():
     spec = tiny_spec()
     weights = ref.synthetic_weights(np.random.RandomState(23), spec)
@@ -645,7 +658,7 @@ def test_compare_goldens_closes_a_device_when_the_weight_load_fails(monkeypatch)
     monkeypatch.setattr(ref, "spec_of", lambda _path: spec)
     monkeypatch.setattr(ref, "golden_cases", lambda _path, _k: [
         {"name": "one", "prompt": "p", "prompt_ids": [1], "generated_ids": [2]}])
-    monkeypatch.setattr(ref, "DoryQ5Device", _FakeDevice)
+    monkeypatch.setattr(ref, "DoryKQuantDevice", _FakeDevice)
     monkeypatch.setattr(ref, "open_gguf_weights",
                         lambda *_args, **_kwargs: (_ for _ in ()).throw(RuntimeError("load failed")))
     with pytest.raises(RuntimeError, match="load failed"):
@@ -655,7 +668,7 @@ def test_compare_goldens_closes_a_device_when_the_weight_load_fails(monkeypatch)
 
 def test_the_cli_closes_a_device_when_the_weight_load_fails(monkeypatch):
     monkeypatch.setattr(ref, "spec_of", lambda _path: tiny_spec())
-    monkeypatch.setattr(ref, "DoryQ5Device", _FakeDevice)
+    monkeypatch.setattr(ref, "DoryKQuantDevice", _FakeDevice)
     monkeypatch.setattr(ref, "open_gguf_weights",
                         lambda *_args, **_kwargs: (_ for _ in ()).throw(RuntimeError("load failed")))
     with pytest.raises(RuntimeError, match="load failed"):
@@ -663,8 +676,47 @@ def test_the_cli_closes_a_device_when_the_weight_load_fails(monkeypatch):
     assert _FakeDevice.last is not None and _FakeDevice.last.closed == 1
 
 
+def test_the_device_upload_keeps_q6_v_on_the_host(monkeypatch):
+    """Q6 ffn_down is the measured-safe speed path; Q6 V flips p1 and must not be uploaded."""
+    import kindi.intel_q5k as q5mod
+    import kindi.intel_q6k as q6mod
+
+    class _Fake(object):
+        last = None
+
+        def __init__(self, device_name=None):
+            self.device_name = device_name or "fake"
+            self.keys = []
+            self.bytes = 0
+            self.calls = 0
+            type(self).last = self
+
+        def add(self, key, *_args):
+            self.keys.append(key)
+
+        def close(self):
+            pass
+
+    monkeypatch.setattr(q5mod, "Q5KMatVec", _Fake)
+    monkeypatch.setattr(q6mod, "Q6KMatVec", _Fake)
+    monkeypatch.setattr(ref, "_open_gguf", lambda _path: object())
+    monkeypatch.setattr(ref, "_block_infos", lambda _g, _spec, _phys: {
+        "blk.0.attn_q": (("blk.0.attn_q.weight", [2, 2], ref.Q5_K, 0), (2, 2)),
+        "blk.0.attn_v": (("blk.0.attn_v.weight", [2, 2], ref.Q6_K, 0), (2, 2)),
+        "blk.1.ffn_down": (("blk.1.ffn_down.weight", [2, 2], ref.Q6_K, 0), (2, 2)),
+    })
+    monkeypatch.setattr(ref, "_read_raw", lambda *_args: b"")
+    dev = ref.DoryKQuantDevice("unused.gguf", tiny_spec(), "Arc")
+    assert _Fake.last is not None
+    assert "blk.0.attn_q" in dev.q5.keys
+    assert dev.q6 is not None and dev.q6.keys == ["blk.1.ffn_down"]
+    assert "blk.0.attn_v" not in dev.keys and "blk.1.ffn_down" in dev.keys
+    dev.close()
+
+
 def test_a_failed_q5_upload_closes_the_partial_device(monkeypatch):
     import kindi.intel_q5k as q5mod
+    import kindi.intel_q6k as q6mod
 
     class _FakeQ5(object):
         last = None
@@ -685,11 +737,12 @@ def test_a_failed_q5_upload_closes_the_partial_device(monkeypatch):
             self.closed += 1
 
     monkeypatch.setattr(q5mod, "Q5KMatVec", _FakeQ5)
+    monkeypatch.setattr(q6mod, "Q6KMatVec", _FakeQ5)
     monkeypatch.setattr(ref, "_open_gguf", lambda _path: object())
     monkeypatch.setattr(ref, "_block_infos", lambda _g, _spec, phys: {
         "blk.%d.attn_q" % phys: (("blk.%d.attn_q.weight" % phys, [256], ref.Q5_K, 0),
                                  (1, 256))})
     monkeypatch.setattr(ref, "_read_raw", lambda *_args: b"")
     with pytest.raises(RuntimeError, match="upload OOM"):
-        ref.DoryQ5Device("unused.gguf", tiny_spec(), "Arc")
+        ref.DoryKQuantDevice("unused.gguf", tiny_spec(), "Arc")
     assert _FakeQ5.last is not None and _FakeQ5.last.closed == 1

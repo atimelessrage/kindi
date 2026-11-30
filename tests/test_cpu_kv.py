@@ -91,16 +91,38 @@ def test_q8_kv_decodes_and_matches_f16_tokens(attn_pack):
         f.close()
 
 
-def test_q8_kv_refuses_the_batched_step(attn_pack):
+def test_q8_kv_batched_step_matches_single_token_decode(attn_pack):
+    """The T-row q8 path must give the same tokens as feeding each row through attn()."""
     e = _engine(attn_pack, "q8_0")
     try:
+        ids = [1, 2, 3, 4, 5]
         e.reset()
-        with pytest.raises(RuntimeError, match="batched CPU step reads f16"):
-            e.step_batch([1, 2, 3], 0)
+        got = e.step_batch(ids, 0)
+        batch_logits = [e.batch_logits(i)[:VOCAB].copy() for i in range(len(ids))]
+        e.reset()
+        want, want_logits = [], []
+        for i, t in enumerate(ids):
+            want.append(e.step(t, i))
+            want_logits.append(e.logits[:VOCAB].copy())
+        assert got == want
+        for i in range(len(ids)):
+            np.testing.assert_array_equal(batch_logits[i], want_logits[i])
         buf = (ctypes.c_int * 3)(1, 2, 3)
         out = (ctypes.c_int * 3)()
-        assert e.lib.kc_step_batch(ctypes.byref(e.m), buf, 3, 0, out) == -6   # the C guard too
-        assert e.step(1, 0) >= 0                  # one row is plain single-token decode
+        assert e.lib.kc_step_batch(ctypes.byref(e.m), buf, 3, 0, out) == 3
+    finally:
+        e.close()
+
+
+def test_q8_batch_c_api_refuses_a_head_dim_not_multiple_of_32(attn_pack):
+    """The exported batch entry point must keep the single-token q8 shape guard."""
+    e = _engine(attn_pack, "f16")
+    try:
+        e.m.kv_q8 = 1
+        e.m.HD = 48
+        buf = (ctypes.c_int * 3)(1, 2, 3)
+        out = (ctypes.c_int * 3)()
+        assert e.lib.kc_step_batch(ctypes.byref(e.m), buf, 3, 0, out) == -1
     finally:
         e.close()
 

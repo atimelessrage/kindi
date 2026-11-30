@@ -60,10 +60,9 @@ Nemotron and Nanbeige are separate backends and are not part of this CPU goal.
 
 `KINDI_KV=q8_0` now works on the CPU engine as well as the GPU and Arc paths.  A cache row is one
 int8 value per head dimension followed by one fp16 scale per 32 values, for each position and K/V
-head; `f16` (two bytes per value) remains the default.  The single-token and per-layer paths read
-both layouts, and the batched `step_batch` path refuses `q8_0` with a named error because its T-row
-kernel reads fp16 rows only.  The mode is refused for a head dimension that is not a multiple of
-32 and for `k8v4`, which the CPU kernel does not implement.
+head; `f16` (two bytes per value) remains the default.  The single-token, per-layer and batched
+paths read both layouts, so `step_batch` no longer refuses `q8_0`; the mode is refused for a head
+dimension that is not a multiple of 32 and for `k8v4`, which the CPU kernel does not implement.
 
 The 27B geometry is 16 full-attention layers, 4 K/V heads and head dimension 256: 64 KiB/token f16
 against 34 KiB/token q8_0 (53.1%).  The CPU engine allocates the whole context once, so the K/V

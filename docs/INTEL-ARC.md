@@ -31,11 +31,15 @@ path, not Kindi support (tracked as [REQ-0020](development/requirements/REQ-0020
 llama.cpp PR 30306 does now build and run on the card through oneAPI/Level Zero: Dory Q5_K_M with
 73/73 layers on the A770 measures 8.84 t/s prompt and 11.06 t/s generation at 512 context
 ([run](benchmarks/2026-11-29-i7-8086k-arc-a770-sycl-llamacpp/README.md)) - an external baseline, not
-a Kindi backend. The reference tool now also has its own Q5_K path: `--device Arc` keeps the 252
-Q5_K tensors on the A770 and dequantizes them inside an OpenCL GEMV, so the five-id Dory prompt runs
-in 18.6 s at loops=4 instead of 163.0 s on the host, with the same first token and top-5
-([run](benchmarks/2026-11-29-i7-8086k-arc-a770-dory-q5k/README.md)). Q6_K and the nGPT arithmetic
-remain host-side; this is a reference tool, not a Dory engine or support claim. The Arc step's
+a Kindi backend. The reference tool now also has its own Q5_K and Q6_K `ffn_down` path: `--device
+Arc` keeps 252 Q5_K tensors plus the 18 Q6_K `ffn_down` matrices on the A770 (270 tensors, 2,176.5
+MiB, 7.6 s) and dequantizes them inside OpenCL GEMVs, so the five-id Dory prompt runs in **2.0 s at
+loops=1 and 4.6 s at loops=4**, against 61.6/163.1 s on the host, with the same first token 6993 and
+top-5 (30.8x/35.5x). The k=1 golden gate stays 3/4; the 18 Q6_K attention-V matrices stay host-side
+and are not part of this gate
+([run](benchmarks/2026-11-30-i7-8086k-arc-a770-dory-q6/README.md), earlier Q5-only
+[run](benchmarks/2026-11-29-i7-8086k-arc-a770-dory-q5k/README.md)). The nGPT arithmetic remains
+host-side; this is a reference tool, not a Dory engine or support claim. The Arc step's
 host-attention K/V cache also takes a q8_0 mode now
 (`KINDI_KV=q8_0`, int8 plus one fp16 scale per 32 values): the 27B keeps the same 16 tokens
 with 272 MiB instead of 512 MiB at 8,192 context at ~3% more ms/step, while the ARC-1 device

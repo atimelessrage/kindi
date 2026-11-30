@@ -56,6 +56,23 @@ K/V only: the live GDN state (149.6 MiB on the 27B) is separate. The 2K/8K/32K/6
 allocation arithmetic from the manifest; only the ctx-512 row was read back from a loaded engine.
 The exact bytes are in `sizes.json`.
 
+## Batched q8_0 (2026-11-30)
+
+The T-row kernel now reads the q8_0 row layout too, so `step_batch` no longer refuses the cache.
+On the same 27B pack and a fresh engine (`ctx=64`, 6 threads), eight prompt rows took **3.088 s
+batched against 3.464 s one token at a time (1.12x)**, and the eight returned tokens were equal.
+This is one prompt and one run, not a throughput claim; the batch path is still primarily the
+chunked-prompt/verifier path, and f16 remains the recommended cache when exactness against a f16
+reference matters. Reproduce with `python docs/benchmarks/2026-11-30-i7-8086k-27b-cpu-q8-kv/q8_batch.py`;
+the run is in `q8-batch.txt`.
+
+Exercising the batch path exposed a latent scratch bug: the arena was malloc'd while plain decode
+uses calloc, so a short Q projection (the synthetic pack's `attn_q` has no gated half) or a GDN gate
+narrower than the widest gate left uninitialized tail values, and a batch could disagree with
+single-token decode from process to process. The arena now zeroes every scratch allocation at
+prepare and zeroes the short Q/gate tails per batch; the synthetic q8 batch check compares all
+logits, not only tokens.
+
 ## What this shows
 
 - The CPU engine uses the same q8_0 encoding as the GPU and Arc paths (int8 values plus one fp16
@@ -63,8 +80,7 @@ The exact bytes are in `sizes.json`.
   paths keep separate value and scale arrays. f16 remains the default and its row layout is
   unchanged.
 - On this 27B prompt the q8_0 cache is token-identical to f16 for 8 greedy tokens, and the 2B check
-  is identical for 6 tokens. The single-token and per-layer decode paths read q8_0;
-  `step_batch` refuses it with a named error because the T-row kernel reads fp16 only.
+  is identical for 6 tokens. The single-token, per-layer and batched decode paths all read q8_0.
 - The mode is refused for a head dimension that is not a multiple of 32 and for `k8v4`.
 
 ## What this does not show
@@ -73,6 +89,6 @@ The exact bytes are in `sizes.json`.
   result against another engine. q8_0 is lossy and one prompt's 8 tokens do not establish
   token identity for other prompts, longer replies or other models.
 - No long-context run: the 64K row is arithmetic, not a 64K decode. No quality, KLD or
-  speed claim is made; the load and generate times are single runs, not a benchmark ranking.
+  speed claim is made; the load, generate and batch times are single runs, not a benchmark ranking.
 - No saved-turn/`Turns` exercise on the 27B: the focused CPU tests round-trip a synthetic q8
   cache, but this page did not resume a 27B saved turn.
