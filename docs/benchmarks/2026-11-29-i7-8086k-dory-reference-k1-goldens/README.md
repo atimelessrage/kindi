@@ -1,12 +1,13 @@
-# Dory reference vs the four tracked k=1 goldens (2026-11-29)
+# Dory reference vs the four tracked k=1/k=2 goldens (2026-11-29)
 
 Status: **measured, gate partially closed.** The 2026-11-29 run below matched 0 tokens per prompt at
 token 0. The 2026-11-30 NeoX/L2 correction moved that to 1/4 exact, and the same day's CPU
 flash-attention emulation plus its reciprocal-scale order moved it to **3/4 prompts exact**
 (re-measured in one four-prompt gate after the score dot was corrected to F32 accumulation): p1
 (`The capital of France is`), p3 (`def fibonacci(n):`) and p4 (`The sky appears blue because`)
-each match all 32 reference tokens on the Arc path. p2 stops at token 4. The host path is not
-exact on p4 and is reported separately; the gate is not closed.
+each match all 32 reference tokens on the Arc path. p2 stops at token 4. At k=2 the same three
+prompts match and p2 stops at its first token, so both loop counts are **3/4**. The host path is
+not exact on p4 and is reported separately; the gate is not closed.
 
 ## 2026-11-30: NeoX RoPE and the reference's L2 composition
 
@@ -64,6 +65,27 @@ The Arc row is the only host/device row measured end-to-end on all four prompts.
 ```bash
 python tools/dory_reference.py --model <MODEL>/dory-q5_k_m.gguf \
   --goldens docs/benchmarks/dory-d0/goldens/goldens.json --k 1 --device Arc --emulate all
+```
+
+### k=2 (2026-11-30): 3/4 exact
+
+The same four prompts at `--k 2` (112 physical-layer applications) in one gate:
+
+| prompt | matched | first miss | ours | golden | golden rank | gap to top |
+|---|---:|---:|---|---|---:|---:|
+| The capital of France is | **32/32** | - | - | - | - | - |
+| Once upon a time, there was a | 0/32 | token 0 | 1894 `' man'` | 3709 `' small'` | 2 | 0.0839 |
+| def fibonacci(n): | **32/32** | - | - | - | - | - |
+| The sky appears blue because | **32/32** | - | - | - | - | - |
+
+The three exact prompts take 520.4, 511.8 and 496.1 s; p2 stops after 13.5 s. Its first token is
+rank 2 at a 0.0839 gap, so the k=2 forward is as close as k=1 on three prompts and the gate stays
+open on the same last-bit difference; p2 fails earlier at k=2 than at k=1 (token 0 against
+token 4).
+
+```bash
+python tools/dory_reference.py --model <MODEL>/dory-q5_k_m.gguf \
+  --goldens docs/benchmarks/dory-d0/goldens/goldens.json --k 2 --device Arc --emulate all
 ```
 
 ### 2026-11-30: CPU flash attention (the stage that moved the gate)
@@ -137,7 +159,8 @@ host BLAS path does not, which is why the CPU p4 row stops at 15/32.
    `compare_goldens`; keep them for the longer k=2 and k=3 runs so a first miss is observable.
 
 Artifacts: [`run-20261130-final-gate.txt`](run-20261130-final-gate.txt) is the final one-process
-four-prompt Arc gate's stdout (3/4). [`run-20261130-final-p1.txt`](run-20261130-final-p1.txt)
+four-prompt k=1 Arc gate's stdout (3/4);
+[`run-20261130-k2-gate.txt`](run-20261130-k2-gate.txt) is the same gate at k=2 (3/4). [`run-20261130-final-p1.txt`](run-20261130-final-p1.txt)
 through [`run-20261130-final-p4.txt`](run-20261130-final-p4.txt) are the four per-prompt runs from
 before the score-dot correction (same four rows), and
 [`run-20261130-host-p4-final.txt`](run-20261130-host-p4-final.txt) is the full host p4 run (15/32).

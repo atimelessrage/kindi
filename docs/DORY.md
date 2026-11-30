@@ -315,6 +315,9 @@ golden `1307 ' of'`, rank 2, 0.0760 behind) in 983.8 s, so the CPU row is 15/32 
 support claim; p1/p2/p3 were not re-run on the host at this code. Page:
 [benchmarks/2026-11-29-i7-8086k-dory-reference-k1-goldens/README.md](benchmarks/2026-11-29-i7-8086k-dory-reference-k1-goldens/README.md).
 
+**D1 k=2 gate (2026-11-30): 3/4 exact, with p2 failing at its first token.** The same four prompts at `--k 2` (112 physical-layer applications) in one Arc gate: p1, p3 and p4 match all 32 reference tokens (520.4, 511.8 and 496.1 s), while p2 misses at token 0 (`1894 ' man'` against `3709 ' small'`, rank 2, 0.0839 behind) after 13.5 s. The k=2 function is therefore reproduced as closely as k=1 on three prompts; the remaining difference is still the last-bit forward arithmetic, now crossing p2's first-token boundary. The support contract's k=2 row (4/4) stays open. Page:
+[benchmarks/2026-11-29-i7-8086k-dory-reference-k1-goldens/README.md](benchmarks/2026-11-29-i7-8086k-dory-reference-k1-goldens/README.md).
+
 **Dory 1.0 generation settings (2026-11-29): one published sampler, and a corrected comparison target.**
 The model card and `generation_config.json` (`nvidia/NVIDIA-Nemotron-Labs-Dory1.0-4B-BF16`) give one sampler,
 not a different one per mode: **temperature 1.0, top_p 0.95, top_k 0, min_p 0, repeat_penalty 1**
