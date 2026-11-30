@@ -6,6 +6,27 @@ the report's prose. Verdicts: **fixed** (this branch), **closed** (false positiv
 or already handled, with the reason), **deferred** (real but not safely fixable
 here: needs a GPU, a C compiler, or a bigger blast radius than a review pass).
 
+## Standing performance corrections (read before filing a perf finding)
+
+These four numbers have now been re-reported by more than one external audit. They are measured,
+not assumptions; do not reopen them without a new A/B on the same card.
+
+- **The Arc 27B step does not spend ~200 ms in launch overhead.** The premise was 1,959 enqueues
+  x 0.1 ms. A submit measures **0.0147 ms**; the step spends **22.4 ms** in submits and 19.7 ms in
+  GEMV argument setup, so 1,959 enqueues are ~28.8 ms, not 85% of a 233.7 ms step. The
+  nesting-aware exclusive profile totals 224.6 ms.
+- **`pack_gemv_persist` is not a step win.** Grouping each layer phase's same-input GEMVs was
+  built and measured: 27B **241.70 -> 330.63 ms/step (+36.8%)**, 2B 65.82 -> 75.96 (+15.4%),
+  token-exact, then reverted. A whole-step work list cannot exist because every layer folds its
+  own input. Fewer submits are worth ~6.3 ms against ~95 ms more device time.
+- **58.5 / 61.5 / 46.4 ms are inclusive phase timers, not exclusive costs.** Exclusive:
+  `_norm_fold` **9.0 ms**, `_gdn_delta` **5.2 ms**, `_attn` **22.5 ms**. K1/K5/K6 and the K7-K10
+  attention path already exist on the device; device attention is opt-in because the fused path
+  loses at long context.
+- **MTP `0.213x` is the acceptance-derived model `E[1+a]/(k+1)`, not a wall-clock speedup.**
+  There is no verify loop. k=4 acceptance is 13/162 (8.0%), k=2 is 6.9% / 8.6%, int8 accepts
+  11/162 (a 0.85 share of q40), and 16/45 is row identity, not a 35.5% acceptance rate.
+
 ## Blockers
 
 | # | finding | verdict |
@@ -583,10 +604,13 @@ it quoted, not in the step.
 **What was fixed.** The report quoted three tracked lines that carried superseded numbers. The
 persist page's outcome said the walls were `_norm_fold` 58.5 / `_gdn_delta` 61.5 / `_attn` 46.4 ms;
 it now says those are inclusive and points at the exclusive 9.0 / 5.2 / 22.5. `AGENTS.md`'s current
-Arc bullet now gives the exclusive 224.6 ms split and labels `0.213x` as the acceptance-derived
-model, not a wall-clock result. `docs/MTP.md` now says the same about `0.213x`. No product code
-changed: the 200 ms launch premise and its persistent-GEMV fix were already measured wrong, and
-the remaining real gaps (GPU batched verify, MTP acceptance) are tracked, not silently fixed.
+Arc bullet gives the exclusive 224.6 ms split and labels `0.213x` as the acceptance-derived
+model, not a wall-clock result; its historical `1546bf6` bullet still carried the 200 ms premise
+and is corrected in the same pass on 2026-11-30, which is why the 07:49 report repeated it.
+`docs/MTP.md` says the same about `0.213x`. No product code changed on the performance side: the
+200 ms launch premise and its persistent-GEMV fix were already measured wrong, and the remaining
+real gaps (GPU batched verify, MTP acceptance) are tracked, not silently fixed. The only product
+change in this pass is the convert shape/group refusal recorded below.
 
 **Checks.** `tests/test_docs_links.py tests/test_agents_handoff.py` pass; `check_claims` unchanged;
 `git diff --check` clean. Fresh device check: `intel-run` on the 27B (2 tokens, Arc) reports
@@ -640,3 +664,197 @@ duplicate that made the q5k path easy to size wrongly. The remaining risk is ver
 QW-4 and QW-6 are pinned but the model-scale run and the aggregate coverage gate are still open,
 and H-2 stays a hardware dependency, not a code symptom. No finding was closed by changing a test
 or the quality baseline.
+
+## 2026-11-30: external architecture audit `nemotron-3-ultra_ReviewAudit_202611300749.txt` and MTP comparison `nemotron-3-ultra_MTP_Comparison_202611291850.txt`
+
+The 07:49 report was written read-only against `99b766a` and repeats the 2026-11-29 ArcSlow
+report's central premise and most of its levers; the MTP comparison is a status comparison, not a
+defect list. Both were re-checked at `82362c6` (two commits ahead of the audited tree). Duplicate
+report IDs are grouped below. **No step, cache, engine or server behaviour changed in this pass:**
+every claimed defect in those paths is already fixed or false at the current lines; the genuine
+remaining items are deferred features, not review fixes. The only product change is the convert
+shape/group refusal. The report's 100/50 ms and MTP 1.1-1.5x columns are projections, not
+measurements.
+
+### Cache, engine, server and convert
+
+| report IDs | finding | verdict | evidence |
+|---|---|---|---|
+| QW-1, QW-11, HIF-7 | `_kv_mode` raises `SystemExit` instead of `ValueError`, so a server request cannot get a 400 | **closed - startup config** | `engine.py:84-98`, called at 191 only from `Engine.__init__`. No request carries `kv`; a bad `KINDI_KV` is process configuration and the engine's convention is a clean `SystemExit` message, not an HTTP response. |
+| QW-2, HIF-11, HIF-13 | `KINDI_CKPT_PINNED` defaults to 1 on Windows/WSL2, can exhaust pinned memory and fall back silently | **closed - measured default** | `cache.py:49-71`: WDDM pinned copies took the first token from 1.52 to 0.98 s (issue #4). A failed allocation increments `PINNED_FALLBACKS`, exposed as `kindi_ckpt_pinned_fallback_total` at `server.py:2015`; the fallback is counted, not silent. |
+| QW-3, HIF-9, HIF-10, HIF-12, HIF-16, HIF-17, HIF-18 | keepalive is unvalidated, has no upper bound, no adaptive RTT scaling | **validation already fixed; bounds/adaptive deferred** | `server.py:71` uses `config.env_seconds` (`config.py:76-92`), which names the variable and refuses zero/negative/non-numeric. A maximum duration and RTT scaling are new features with no measured reconnection failure; 10 s is documented and is 30x shorter than Node's 300 s body timeout. |
+| QW-4, HIF-5, HIF-6, Additional in-place | `trits_from_raw`/`trits_from_slots` use Python loops over ~5.6M rows; `raw` is mutated across loops | **false** | The loops are 5+5+4 = 14 iterations total, each over a whole NumPy block array; there is no per-row Python loop. `raw` is only sliced, never assigned. The reported 5.6M iterations would require a loop over blocks/rows that does not exist. |
+| QW-5, Additional shape/group | no validation that a block has 28 bytes or that `group` fits the slot width | **fixed** | `trits_from_raw` now refuses a shape other than `(nb, 28)`; `trits_from_slots` refuses a non-positive/non-multiple-of-4 group and a width other than `2 + group/4`, naming label, group and shape. Three tests in `tests/test_convert.py`; the old failure was a bare NumPy reshape error. |
+| QW-6 | `KINDI_SPLIT_GROUPS` accepts zero/negative/oversized values and fails at launch | **closed - low** | `int()` already refuses non-numeric at startup. The value only gates the column-split heuristic (`engine.py:549`); <=0 disables the split, it does not size an allocation or launch. No measured failure. |
+| QW-7 | sort the 107-name `KERNELS` tuple alphabetically | **closed - style** | The names are grouped by family and every one is validated at load; sorting changes neither correctness nor performance. |
+| QW-8, HIF-12/14 | `KINDI_CKPT_STREAM` defaults on for multi-slot and can race or contend on a single-queue device | **closed** | The side stream exists only in `cache.py` and defaults on only when `KINDI_SLOTS > 1`; `intel_step`/`intel_run` do not import `cache.py`, so the Arc path never takes it. The copy is event-ordered on the null stream before the side stream waits (`cache.py:121-173`). |
+| QW-9, QW-12 | `ContextOverflow` leaks the exact context and prompt token count; docstring says so | **closed** | `gen_common.py:17-23` uses OpenAI's recognized wording; the same counts are already returned in `usage`, and no prompt text/structure is included. The server docstring describes the behavior and does not list `/v1/completions` or `/v1/embeddings`. |
+| QW-10, HIF-8 | `KERNELS` is not validated against `kindi.cu`, so a missing kernel fails on first use | **already fixed** | `Kernels.__init__` (`engine.py:126-130`) loops every name and calls `mod.get_function`, so a missing kernel fails at startup. |
+| HIF-1 | `_turn_state` is a predicate with a copy side effect, so checking it can corrupt/complete a checkpoint | **closed** | `_turn_state` (`cache.py:185-192`) uses `hasattr(st, "__iter__")`, which does not invoke `__iter__`; `_iter_state` is the explicit action, and `_State.__iter__` (`cache.py:1021-1027`) completes the slot only when iterated. |
+| HIF-2, HIF-13 | `_to_dev` copies the whole K/V prefix instead of only the delta | **closed** | `_to_dev` (`cache.py:194-202`) runs on resume. `dst[:pos]` may hold newer or other rows, so the full prefix must be overwritten; a delta would leave stale K/V. `Turns._check_turn` validates the row arithmetic and metadata before the restore. |
+| HIF-3, HIF-14 | side-stream event is recorded on the null stream, so the copy can start before compute finishes | **closed** | Recording on `cp.cuda.Stream.null` orders all work queued before the copy; the non-blocking side stream then waits on that event (`cache.py:121-173`). Later null-stream work is not an input to this copy. |
+| HIF-4, HIF-15 | `_host_many` silently falls back and masks CuPy errors | **already fixed** | Pinned allocation failures increment `PINNED_FALLBACKS`; `/metrics` exposes `kindi_ckpt_pinned_fallback_total` (`server.py:2015-2017`). Non-contiguous views take the documented `_host_rows` path, not a hidden error. |
+| Additional DEFAULT_DIMS | a missing/corrupt `kindi_pack.json` falls back to 2B dimensions and produces plausible wrong logits | **closed** | `load_json` raises before the dimensions are read when the file is missing/corrupt; the default is compatibility for old 2B packs, and `convert.py:322` writes dimensions for every new pack. A pack with wrong metadata is malformed input, not a supported model. |
+| Additional CU path | `kindi.cu` is located by source layout, so a pip install can miss it | **closed - no wheel** | Kindi ships as a source checkout/installer with `kindi.cu` beside `engine.py`; there is no built wheel in this tree. Revisit only if a wheel is added. |
+| Additional KERNELS LoRA/CPU | `k_lora`/`k_lora2` are in `KERNELS` but the CPU engine has no LoRA kernels | **closed** | The CPU engine is `kindi.cpu`/`kcpu.c` and never builds the CUDA `Kernels` namespace; LoRA is a GPU-only path. No CPU-LoRA call site reaches these names. |
+| Additional server endpoints | the docstring lists `/v1/completions` and `/v1/embeddings`, which return raw 404s | **closed** | The docstring (`server.py:1-33`) lists only implemented routes; those two are not mentioned. The 404/405 handlers (`server.py:1435-1450`) return the OpenAI error envelope, not HTML/text. |
+
+### Performance / MTP claims
+
+| report IDs | finding | verdict | evidence |
+|---|---|---|---|
+| SU-1, SU-5, SU-6, SU-7 | implement a CP1 GPU batched verify kernel; it is required for any MTP speedup | **deferred - real gap, no gate yet** | CPU `kc_step_batch` exists, is token-exact, but at 28.1% acceptance costs 0.51x (a 5-row pass is about 3 plain rows). The Arc has no T-row verify loop; a GPU batch needs batched GEMV, GDN snapshot/rollback and K/V rollback - a multi-week design with no measured gate. |
+| SU-2 | hook `pack_gemv_persist` into `intel_step`, removing ~200 ms of launch overhead | **false - measured negative** | Grouping same-input GEMVs was built: 27B **241.70 -> 330.63 ms/step (+36.8%)**, 2B 65.82 -> 75.96 (+15.4%), token-exact, then reverted. A submit is 0.0147 ms; 429 fewer submits are ~6.3 ms against ~95 ms more device time. A whole-step work list cannot exist because every layer folds its own input. |
+| SU-3, SU-4, SU-5, SU-8, SU-9 | move norm+fold, GDN delta and attention to the device; each is a 46-61 ms host cost | **false** | All three already launch device kernels (K1, K5/K6 and K7-K10). The exclusive costs are `_norm_fold` **9.0 ms**, `_gdn_delta` **5.2 ms**, `_attn` **22.5 ms**; the 58.5/61.5/46.4 phase rows are inclusive and overlap. Device attention is opt-in (`KINDI_INTEL_ATTN=1`) because the fused path wins 9% at pos 5 but loses 19% at pos 400. |
+| SU-6, SU-7 | seed the MTP head's K/V from the main model's rows `[pos-k:pos]`; acceptance 8% -> 25%+ | **false mechanism** | The head is its own gated-attention block with a 64-position ring; trunk K/V rows belong to another layer and cannot be copied into it. `mtp_cpu.Head.seed` exists (`seed_enabled` off by default) and measures 15/108 (13.9%), not 25%. |
+| SU-8 (device argmax) | K11 is missing; decode downloads 993 KB of logits every step | **already fixed** | K11 exists (`intel_step.py:1989`) and is on by default (`KINDI_INTEL_ARGMAX`, line 1041); `_argmax_device` costs 2.6 ms/step and leaves the row on the device, so the 993 KB download does not happen. |
+| SU-9 (device KV) | host-managed K/V writes cost each step; move to a device circular buffer with an atomic index | **deferred** | Host writes are priced at 23.1 ms/step. A device-side append/rollback is a real multi-week kernel and cache change with no measured gate; not a review fix. |
+| SU-10, SU-11 | add per-position acceptance tracking and per-card k policies | **already measured** | `score_drafts` counts every offer by position/depth (`stats["pos"]`); the F3 sweep has 16 settings, all exact: k=2 is 6.9% / 8.6%, depth 1 carries the rate (5/60, 7/60). No code change reaches the 25% bar. |
+| 5 / 6 | 233.7 -> ~100 -> ~50 ms and MTP 1.1-1.5x after the P0/P1 fixes | **false projections** | Estimates, not measurements. The only priced host levers are ~42 ms submit+setup and 23.1 ms writes; the persistent GEMV was negative. |
+| Top P0 | fix four CRITICAL cache bugs and sync the worktree to main at `99b766a` | **closed** | Each cache claim is a row above; the worktree is at `82362c6`, and `main` is also `82362c6` here. No sync defect. |
+| Top P1 | a CuPy arch-fix bug | **not reproducible** | The report gives no line or reproduction; `_cupy_arch_fix` clamps the requested compute capability to the device maximum and leaves the recorded install path intact. No change. |
+
+### MTP comparison (`nemotron-3-ultra_MTP_Comparison_202611291850.txt`)
+
+| claim | verdict |
+|---|---|
+| q40 45/45 identical, 2.098e-05 gap, 13/162 at k=4, i8 16/45 at 3.020 | **matches the tracked gate**; 16/45 is row identity, not acceptance |
+| int8 acceptance 35.5% | **false conflation**; int8 accepts 11/162 (6.8%), a 0.85 share of q40 |
+| CPU K/V seeding 8.3% -> 10.2% -> 13.9% | **real CPU variant**; seeding is off by default; there is no 25% measurement |
+| MTP speedup 0.213x | **acceptance-derived model** `E[1+a]/(k+1)`, not wall-clock; there is no verify loop |
+| CP1 GPU verify designed, not implemented; CP2 30.6%; CP3 AVX2 miss | **status only**; CP1 is deferred, CP2/CP3 are already recorded in `docs/MTP.md` |
+| official 0.8.1 has none of this | **unverified**; the upstream release notes do not establish MTP contents, and no product action follows |
+| "~6 months ahead" | **subjective**; no code action |
+
+### What changed
+
+- `kindi/convert.py`: `trits_from_raw` refuses a block that is not 28 bytes; `trits_from_slots`
+  refuses a non-positive/non-multiple-of-4 group and a width other than `2 + group/4`. The old
+  malformed-file failure was a bare NumPy reshape; the refusal now names the label, group and
+  shape. Pinned by three tests in `tests/test_convert.py` (one per refusal shape).
+- `AGENTS.md`: the historical `1546bf6` "1,959 x 0.1 ms ~= 200 ms" line and the `a3e8f09`
+  "remaining walls 58.5/61.5/46.4" line now carry the measured correction; the HEAD and worktree
+  cells name `82362c6`, and the review-round bullet points at this pass. This is the source the
+  07:49 report quoted.
+- `docs/development/AUDIT-TRIAGE-20261128.md`: the standing-correction block at the top and this
+  section.
+- No product code changed in the step, cache, engine or server paths; no new speed claim.
+
+### Checks
+
+- `python -m pytest -q tests/test_convert.py tests/test_mtp_cpu.py tests/test_agents_handoff.py tests/test_docs_links.py` -> **37 passed in 50.43 s**.
+- `python -m pytest -q tests/test_convert.py tests/test_agents_handoff.py tests/test_docs_links.py tests/test_no_secrets.py` -> **37 passed in 91.27 s** after the record was appended.
+- `python tools/check_claims.py` -> **OK, 72 gates / 778 numbers** re-derived.
+- `python tools/check_python_quality.py` -> **exit 0**: Ruff 189/189, mypy 53/53, Pyright 815/829, Pylint 245/245.
+- `python -m compileall -q kindi/convert.py` -> 0; `git diff --check` -> clean.
+- Not run: full CPU suite, full covered gate, any Arc/GPU run, or a model-scale conversion. The
+  report's runtime claims were checked against the tracked pages and the current code, not
+  re-executed.
+
+### Deepen
+
+The recurring ~200 ms premise was not a code bug; it was a stale handoff line that the audits
+quote. Correcting the source and putting the correction at the top of this record is the durable
+fix; the measured persistent-GEMV negative remains the answer. The convert guard is the only code
+change because the other "critical" findings were either already implemented (`Kernels`, the 404
+envelope, keepalive validation, fallback metrics) or false by construction (`_State`, `_to_dev`,
+the side stream, the convert loops). The real open performance items stay CP1 GPU verify and MTP
+acceptance; neither has a measured gate yet.
+
+## 2026-11-30: `Buffy_ReviewAudit_202611300939.txt` (session/server review)
+
+This is the fourth report from 2026-11-30; the 07:49 section above did not cover it. It was written
+read-only against `82362c6` and reproduced S4, S6 and S8 in a temporary store. Re-checked at the
+current tree. It is a session/server review, not a performance report: it does not revive the
+~200 ms launch premise (the standing measured correction at the top still applies).
+
+### Should fix
+
+| ID | finding | verdict | evidence |
+|---|---|---|---|
+| S0 | a non-loopback bind with no API key only warns and serves every route | **fixed** | `create_app` now refuses before building the engine unless the bind is loopback or `KINDI_ALLOW_NO_AUTH=1` is explicit; `install.sh` sets that override only for `--lan --api-key none`; `SECURITY.md` documents the policy. Tests cover the refusal (and that no engine was built) and the explicit override. |
+| S1 | the catch-all 500 handler discards the exception and the request id | **fixed** | `_unhandled` logs method, path and exception, prints the traceback, calls `_access(..., error=...)`, and preserves `X-Request-ID`. The generic body is unchanged. |
+| S2 | six route-level 500s returned raw exception text | **fixed** | one `_log_internal`/`_internal_message` pair is used on all six paths (Ollama NDJSON and buffered, OpenAI SSE and buffered, Anthropic SSE and buffered). Arbitrary exceptions become `internal server error`; `EngineFault` keeps its deliberate, path-free NaN diagnostic (the existing contract test). Streaming call sites pass the request's `meta` explicitly because the pump runs on the scheduler thread, where `_CURRENT` is empty. Tests force a path-bearing `RuntimeError` on both a buffered and a streaming request and check the client body, request id and server log. |
+| S3 | tokenize/detokenize ran on the event loop, without the limiter, over a 16 MiB body, with no id validation | **fixed** | both routes call `_rate_limited`; plain text tokenization and detokenization run in `run_in_executor`; text is capped at 1,000,000 characters and ids at 100,000; booleans are validated (JSON 0 is false); tokens must be a list of non-bool ints in the vocabulary; tokenizer index/key/value/type errors become 400. Tests cover the caps, flags, non-integer/bool/out-of-range ids and a successful call. |
+| S4 | `SessionStore.path()` trusted `sid`; the CLI passes argv straight in | **fixed** | `path()` now requires exactly 12 lowercase hex characters and raises `KeyError` otherwise, so the CLI and HTTP get the same invariant; `get()` goes through it. Tests try `../escape`, `..`, short/uppercase ids. |
+| S5 | POSIX session files used umask permissions and were not fsynced; exports were plain writes | **fixed** | the store directory is created/chmodded 0700, one `_write_text` helper creates a unique temp with `O_EXCL` 0600, flushes and fsyncs before `os.replace`, and removes the temp on failure; both `_save` and `export_file` use it. The POSIX mode test is skipped on this Windows host (it cannot exercise the bits); the writer path is exercised by every session test. |
+| S6 | the Markdown round trip promoted `## System`, changed the title and status from message text | **fixed** | each body is written inside a backtick fence longer than any run in it and labelled `kindi-message`; the parser treats that body as opaque. Titles are flattened at `create()` and again when exported, for every separator `str.splitlines()` recognizes (`\v`, `\f`, `\x1c-\x1e`, `\x85`, `\u2028`, `\u2029`) as well as CR/LF. Old unfenced exports remain readable, with metadata parsed only before the first message. Tests round-trip `## System`, `# not a title`, `- status: resolved` and a code fence inside an assistant message, and flatten the Unicode separators. |
+| S7 | session read-modify-write is safe only inside one server process; CLI and server can lose an update | **fixed** | every mutation (`add_message`, `mark_read`, `set_protected`, `append_messages`, `prune`, `set_status`, `add_tag`, `remove_tag`) holds `_store_lock`: a process-wide `RLock` plus a file lock next to the store (`fcntl.flock` on POSIX, `msvcrt.locking` on Windows) for the whole load-modify-save sequence, not just the atomic replace. `create()` now builds the whole session and writes it once under the same lock (a bad role leaves no file), instead of saving per message and then overwriting with a final unlocked save. A two-store threaded test with a widened save window and a two-interpreter test both keep both appends; the lock file is `.lock`, outside the `.json` scan. SQLite (W1) remains an optional structural replacement, not required for correctness now. |
+| S8 | a corrupt or non-object session file became a 500 and could take out the listing | **fixed** | one `_record_error` schema check now covers id, title, created/updated strings, status, message roles/content, tags, unread and protected; `list()` skips malformed records and filename mismatches, `get()` also refuses a record whose id differs from the requested filename, and `get()`/`_coerce` refuse malformed records with a named `ValueError`. `_session_or_none` logs a corrupt record and returns a generic 500 for one id. Tests write `[]`, invalid JSON, and valid ids with `messages: 3`, `tags: 3`, numeric `updated` and an unknown status beside a good session: the list stays 200, stats stay safe, and the bad read is the named 500. |
+| S9 | the NVIDIA container-toolkit key is imported without a fingerprint pin | **deferred - external pin** | fixing it requires the current full fingerprint from a trusted NVIDIA source; inventing or reading one from the same origin would not authenticate it. This is a privileged installer path, so it stays open with the installer owner rather than changing the pipeline on an unverified value. |
+| S10 | `create_app` is a 1,080-line closure with duplicated error paths | **partial - first slice fixed** | the shared 500 renderer, request-id logging and tokenizer helpers are now single owners (S1/S2/S3). Splitting the dialects/session router into modules is a mechanical follow-up, not needed to fix a live defect. |
+| S11 | `SessionStore` mixes repository, Markdown codec, retention and policy | **deferred - design debt** | the live correctness defects S4/S5/S6/S7/S8 are fixed inside the class. Splitting the repository/codec is a larger refactor with no measured failure; it belongs with an optional W1 migration, not before it. |
+
+### Nits
+
+| ID | finding | verdict |
+|---|---|---|
+| N1 | `relay_sse` submitted the pump before its `try`, leaking the gate slot if submit failed | **fixed** - the future is created inside the `try`; if it was never created the relay releases the slot itself. `tests/test_relay_slot.py` has a rejecting-scheduler test that fails against the old order. |
+| N2 | JSON `0` was treated as true for `add_special_tokens`/`return_tokens` | **fixed** - both are validated as booleans or 0/1, and `return_tokens` is checked before tokenization. |
+| N3 | a failed `json.dump` left a `.tmp` file in the store | **fixed** - `_write_text` unlinks its unique temp on any failure. |
+| N4 | `Turns` wrote `meta.json` without the fsync/rename helper | **fixed** - it now calls the existing `_dump_json` (temp + fsync + replace). |
+| N5 | `mtp_ready()`/`dspine_ready()` trust a `.sha256-ok` marker and never re-check the file | **deferred - installer hardening** - the main model path already checks size; doing the same here needs a marker format change and installer tests, not a server change. |
+| N6 | the Ubuntu rootfs checksum is fetched from the same origin as the tarball | **deferred with W7** - pinning a value in `install.ps1` before signing exists would only move the trust anchor; the release owner needs to publish signed artifacts. |
+| N7 | conversion writes pack files directly and can leave an old manifest beside partial data | **fixed** - `kindi.convert.convert_atomic` builds in a sibling `out.tmp-<id>`, renames an existing pack to `out.old-<id>`, swaps the complete new tree in, and only then removes the backup; any failure leaves the old pack and removes the temp. `cmd_convert` uses it. Three tests cover a failed build preserving the old pack, a failed swap restoring the backup, and a successful swap leaving no temp/backup. |
+| N8 | rate limiting is per uvicorn-resolved peer; `FORWARDED_ALLOW_IPS=*` allows spoofing | **documented** - `SECURITY.md` now says to keep `FORWARDED_ALLOW_IPS` to the proxy addresses and never `*`; the code does not read `X-Forwarded-For` itself. |
+| N9 | malformed GGUF metadata type indexes `_SCALAR` directly; tensor extents are not checked against EOF | **deferred - parser hardening** - packs are trusted input per `SECURITY.md`, and the loaders' short-read checks remain the second line. A named `ValueError` plus span validation is worthwhile but not a remote boundary; no change in this pass. |
+| N10 | a one-line `sse()` wrapper shadowed the generator named `_sse` | **fixed** - the OpenAI stream is `stream_chat`/`_chat_events`, the Anthropic stream is `stream_anthropic`; there is one name per stream. |
+
+### Big wins
+
+| ID | recommendation | verdict |
+|---|---|---|
+| W1 | replace the JSON store with SQLite or an append-only log | **deferred - optional now** | S7's cross-process lock and the schema check close the data-loss/corruption defects without a storage migration. SQLite would still remove the every-file scan and make future queries easier, but it is a structural change with no measured failure left to fix. |
+| W2 | split `create_app` and give every route one error renderer | **partial** - the renderer/logging/request-id slice is fixed (S1/S2); the router split is deferred with S10. |
+| W3 | move tokenization and grammar/schema compilation off the event loop with budgets | **tokenizer part fixed** - both tokenizer calls are in the executor with length/id caps and rate limits. Grammar/schema compilation already has its own bounded compile path and was not moved in this pass. |
+| W4 | make the network policy fail-closed and document proxy trust | **fixed** - S0 fail-closed with the explicit override, installer wiring and `SECURITY.md`; N8 documented. |
+| W5 | index the opening cache and session list; measure 1k/10k first | **deferred - no measurement** - no 1k/10k latency number exists, so an index would be an unmeasured change. Recorded as a benchmark-first item. |
+| W6 | make pack conversion atomic | **fixed with N7** - the sibling temp/backup swap is the same-volume solution; a failed conversion cannot publish a partial tree. |
+| W7 | signed release artifacts and a verifier | **deferred - release owner** - needs a signing key and a published verification command; not a code change this tree can authenticate alone. |
+| W8 | add regressions for the review's invariants | **done for the code paths** - traversal ids, `[]`/invalid JSON, malformed-field records, Markdown role promotion, POSIX permissions (test present, skipped on Windows), generic 500 + request id (buffered and streaming), tokenizer caps/flags and bad detokenize ids, the relay submit failure, and threaded/two-interpreter concurrent appends are pinned. The 16 MiB health-stall load test was not run; the tokenizer calls are off the event loop, but no load harness measured health latency. |
+
+### What changed
+
+- `kindi/sessions.py`: 12-hex `path()` guard; 0700 directory and 0600 atomic writer with
+  flush/fsync/replace and temp cleanup for sessions and exports; one `_record_error` schema check
+  in `get()`/`list()`/`_coerce`; process-wide plus file lock around every read-modify-save
+  mutation; `create()` builds and saves the whole session once under that lock; flattened titles
+  for all `splitlines()` separators; fenced `kindi-message`
+  export/import with old-format fallback and metadata only before the first message.
+- `kindi/server.py`: fail-closed non-loopback/no-key startup with `KINDI_ALLOW_NO_AUTH=1`
+  override; logged catch-all 500 with `X-Request-ID`; shared generic 500 renderer on all six
+  route paths (EngineFault keeps its safe NaN diagnostic), with streaming call sites passing
+  their request `meta` explicitly; corrupt session read becomes a logged generic 500; tokenizer
+  rate limits, caps, bool/ID validation and executor dispatch; relay submit inside the `try`;
+  one name per stream.
+- `kindi/cache.py`: `Turns` meta uses `_dump_json` (fsync before replace).
+- `kindi/convert.py` / `kindi/__main__.py`: `convert_atomic` builds a pack in a sibling temp
+  directory and swaps it in with a backup of the old pack; `cmd_convert` now calls it.
+- `install.sh`: passes `KINDI_ALLOW_NO_AUTH=1` only for `--lan --api-key none`; `SECURITY.md`
+  documents the policy and trusted-proxy setting; `docs/CONFIGURATION-REFERENCE.md` regenerated
+  for the new environment read.
+- Tests: `tests/test_sessions.py` (one locked create save, bad role leaves no file, traversal, corrupt/non-object/malformed-field files, fenced
+  round trip, title separators, concurrent stores, POSIX permissions), `tests/test_server_sessions.py`
+  (corrupt listing/single read), `tests/test_server.py` (bind refusal/override, generic 500/request
+  id on buffered and streaming paths, tokenizer caps/flags, detokenize ids), `tests/test_relay_slot.py`
+  (submit failure), `tests/test_installer_cards.py` (`--lan` no-key override),
+  `tests/test_convert.py` (failed build keeps the old pack; failed swap restores it; successful swap leaves no temp/backup).
+
+### Checks
+
+- `python -m pytest -q tests/test_convert.py tests/test_server.py tests/test_sessions.py tests/test_server_sessions.py tests/test_relay_slot.py tests/test_turn_durability.py tests/test_property_cache.py tests/test_cache_decisions.py tests/test_installer_cards.py tests/test_config_reference.py tests/test_ci_config.py tests/test_agents_handoff.py tests/test_docs_links.py tests/test_no_secrets.py` -> **274 passed, 1 skipped** (the POSIX permission test is the skip).
+- `python tools/check_claims.py` -> **OK, 72 gates / 778 numbers** re-derived, 9 docs keep their quotes, 15 benchmark citations listed as debt.
+- `python tools/check_python_quality.py` -> **exit 0**: Ruff 189/189, mypy 53/53, Pyright 815/829, Pylint 245/245.
+- `python -m kindi.config_reference --check` -> 0; `python -m compileall -q kindi/server.py kindi/sessions.py kindi/cache.py kindi/convert.py kindi/__main__.py` -> 0; `bash -n install.sh` -> 0; `git diff --check` -> clean.
+- Full CPU suite, covered gate, Arc/GPU run and any load test were **not** run. S5's POSIX permission test is skipped on Windows, so its mode bits are unverified on this host.
+
+### Deepen
+
+The report's three reproduced defects were the valuable part and are closed at their cause: the
+store, not just the HTTP router, now owns the id invariant; message text is opaque in the export
+format; and a bad file cannot take down the listing. The network fix removes the warning-only gap
+without making an implicit policy change: the installer's explicit `--api-key none --lan` path sets
+the override. What remains is the optional SQLite/structure work (W1/S11), an external NVIDIA
+fingerprint (S9), same-origin installer trust (N5/N6/W7), and GGUF/indexing hardening (N9/W5) -
+none of which is safe to fake in this pass. No finding was closed by weakening a test or the quality
+baseline.

@@ -16,7 +16,9 @@ import contextlib
 import hashlib
 import json
 import os
+import shutil
 import time
+import uuid
 
 import numpy as np
 
@@ -63,6 +65,9 @@ PACK_FORMAT = 1
 
 def trits_from_raw(raw):
     """raw (nb, 28) uint8 PTQ1_0 blocks -> (nb, 128) trits in {0,1,2} (ggml's staged element order)."""
+    if raw.ndim != 2 or raw.shape[1] != 28:
+        raise SystemExit("kindi convert: PQ1_0 blocks must be 28 bytes (got shape %r)"
+                         % (tuple(raw.shape),))
     nb = raw.shape[0]
     out = np.empty((nb, 128), dtype=np.uint8)
     for n in range(5):
@@ -82,7 +87,15 @@ def trits_from_slots(raw, group, label="Q2_0"):
 
     Both types use the same 2-bit codec: element j is byte 2 + j/4, bits 2*(j%4), and the code is
     round(w/d) + 1, so 0 = -d, 1 = 0, 2 = +d. Code 3 (+2d) has no ternary value: the pack stores
-    ternary weights only, so it is refused instead of being folded in."""
+    ternary weights only, so it is refused instead of being folded in.
+    """
+    if group <= 0 or group % 4:
+        raise SystemExit("kindi convert: %s group size must be a positive multiple of 4 (got %r)"
+                         % (label, group))
+    want = 2 + group // 4
+    if raw.ndim != 2 or raw.shape[1] != want:
+        raise SystemExit("kindi convert: %s blocks must be %d bytes for a group of %d (got shape %r)"
+                         % (label, want, group, tuple(raw.shape)))
     q = (raw[:, 2:, None] >> np.array([0, 2, 4, 6], dtype=np.uint8)) & 3
     q = q.reshape(raw.shape[0], group)
     if q.size and int(q.max()) > 2:
@@ -344,3 +357,39 @@ def convert(gguf_path, out_dir, log=print):
         json.dump(manifest, f, indent=2)
     log("pack written to %s (%.0f MB) in %.0fs" % (out_dir, (bc_off + dpm_off + f32_off) / 1e6, time.time() - t0))
     return manifest
+
+
+def convert_atomic(gguf_path, out_dir, log=print):
+    """Build into a sibling temporary directory, then swap it in as one unit.
+
+    A failed conversion used to leave newly written files beside the old manifest, so the directory
+    still looked like a valid pack. The old pack is kept until the new one is complete; the swap is
+    two same-volume renames, and the backup is removed only after the new pack is in place.
+    """
+    out = os.path.abspath(out_dir)
+    os.makedirs(os.path.dirname(out) or ".", exist_ok=True)
+    tmp = "%s.tmp-%s" % (out, uuid.uuid4().hex[:8])
+    backup = None
+    try:
+        manifest = convert(gguf_path, tmp, log=log)
+        if os.path.lexists(out):
+            backup = "%s.old-%s" % (out, uuid.uuid4().hex[:8])
+            os.replace(out, backup)
+        try:
+            os.replace(tmp, out)
+        except BaseException:
+            if backup is not None and not os.path.lexists(out):
+                os.replace(backup, out)
+            raise
+        if backup is not None:
+            if os.path.isdir(backup):
+                shutil.rmtree(backup, ignore_errors=True)
+            else:
+                os.remove(backup)
+        return manifest
+    finally:
+        if os.path.lexists(tmp):
+            if os.path.isdir(tmp):
+                shutil.rmtree(tmp, ignore_errors=True)
+            else:
+                os.remove(tmp)

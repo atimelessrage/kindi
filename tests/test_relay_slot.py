@@ -40,6 +40,13 @@ class _Sched(object):
         return self.pool.submit(fn)
 
 
+class _RejectingSched(object):
+    """A scheduler that is already shut down: submit raises before the pump exists."""
+
+    def submit(self, fn, prio=None):
+        raise RuntimeError("scheduler closed")
+
+
 def _run(coro):
     """A private event loop: asyncio.run() clears the process's current loop, which breaks later tests."""
     loop = asyncio.new_event_loop()
@@ -148,6 +155,26 @@ def test_a_producer_error_still_releases_the_slot_once():
 
     _run(scenario())
     sched.pool.shutdown(wait=True)
+
+
+def test_a_submit_failure_releases_the_slot_without_a_pump():
+    """submit() used to run before the try, so a closed scheduler leaked the request's slot forever."""
+    gate = _Gate()
+
+    async def scenario():
+        gen = server.relay_sse(lambda: iter(()), 0, lambda: {"n": 1}, threading.Event(), gate,
+                              keepalive_s=0.01, wait_s=0.05, sched=_RejectingSched())
+        try:
+            await gen.__anext__()
+        except RuntimeError as e:
+            assert "scheduler closed" in str(e)
+        else:
+            raise AssertionError("the submit failure was swallowed")
+        assert gate.releases == 1
+        await gen.aclose()
+        assert gate.releases == 1
+
+    _run(scenario())
 
 
 def test_a_finished_stream_releases_the_slot_once():

@@ -22,7 +22,8 @@ import os
 import numpy as np
 import pytest
 
-from kindi.convert import PQ2_0, PTQ1_0, Q2_0, mtp_head_block, phase_bytes, q2_groups, trits_from_slots
+import kindi.convert as convert_mod
+from kindi.convert import PQ2_0, PTQ1_0, Q2_0, mtp_head_block, phase_bytes, q2_groups, trits_from_raw, trits_from_slots
 
 
 def encode_slots(trits, group, d=None):
@@ -51,6 +52,67 @@ def test_the_slot_decoder_recovers_every_trit(group):
     assert np.array_equal(trits_from_slots(raw, group), trits.reshape(7, group))
 
 
+def test_an_atomic_convert_keeps_the_old_pack_when_building_fails(tmp_path, monkeypatch):
+    out = tmp_path / "pack"
+    out.mkdir()
+    (out / "kindi_pack.json").write_text("old", encoding="utf-8")
+
+    def fail(gguf, out_dir, log=print):
+        os.makedirs(out_dir)
+        with open(os.path.join(out_dir, "bcodes.bin"), "w", encoding="utf-8") as f:
+            f.write("partial")
+        raise RuntimeError("conversion died")
+
+    monkeypatch.setattr(convert_mod, "convert", fail)
+    with pytest.raises(RuntimeError, match="conversion died"):
+        convert_mod.convert_atomic("model.gguf", str(out))
+    assert (out / "kindi_pack.json").read_text(encoding="utf-8") == "old"
+    assert sorted(p.name for p in tmp_path.iterdir()) == ["pack"]
+
+
+def test_a_failed_swap_restores_the_old_pack(tmp_path, monkeypatch):
+    out = tmp_path / "pack"
+    out.mkdir()
+    (out / "kindi_pack.json").write_text("old", encoding="utf-8")
+
+    def fake(gguf, out_dir, log=print):
+        os.makedirs(out_dir)
+        with open(os.path.join(out_dir, "kindi_pack.json"), "w", encoding="utf-8") as f:
+            f.write("new")
+        return {"ok": True}
+
+    real_replace = os.replace
+
+    def fail_swap(src, dst):
+        if dst == str(out) and ".tmp-" in os.path.basename(src):
+            raise OSError("swap failed")
+        return real_replace(src, dst)
+
+    monkeypatch.setattr(convert_mod, "convert", fake)
+    monkeypatch.setattr(convert_mod.os, "replace", fail_swap)
+    with pytest.raises(OSError, match="swap failed"):
+        convert_mod.convert_atomic("model.gguf", str(out))
+    assert (out / "kindi_pack.json").read_text(encoding="utf-8") == "old"
+    assert sorted(p.name for p in tmp_path.iterdir()) == ["pack"]
+
+
+def test_an_atomic_convert_swaps_a_complete_pack_in(tmp_path, monkeypatch):
+    out = tmp_path / "pack"
+    out.mkdir()
+    (out / "kindi_pack.json").write_text("old", encoding="utf-8")
+
+    def fake(gguf, out_dir, log=print):
+        os.makedirs(out_dir)
+        with open(os.path.join(out_dir, "kindi_pack.json"), "w", encoding="utf-8") as f:
+            f.write("new")
+        return {"ok": True}
+
+    monkeypatch.setattr(convert_mod, "convert", fake)
+    assert convert_mod.convert_atomic("model.gguf", str(out)) == {"ok": True}
+    assert (out / "kindi_pack.json").read_text(encoding="utf-8") == "new"
+    assert sorted(p.name for p in tmp_path.iterdir()) == ["pack"]
+
+
 def test_the_element_order_is_slot_in_byte_not_strided():
     # element j = byte j//4, bits 2*(j%4): the first four trits are four slots of one byte
     trits = np.zeros(64, dtype=np.uint8)
@@ -67,6 +129,23 @@ def test_a_non_ternary_code_is_refused(group):
     raw[0, 2] = 3                                            # element 0 -> code 3
     with pytest.raises(SystemExit, match="code 3"):
         trits_from_slots(raw, group)
+
+
+def test_a_ptq1_block_must_be_28_bytes():
+    with pytest.raises(SystemExit, match="28 bytes"):
+        trits_from_raw(np.zeros((2, 27), dtype=np.uint8))
+
+
+@pytest.mark.parametrize("group", [64, 128])
+def test_a_slot_block_must_match_its_group_width(group):
+    raw = np.zeros((1, 1 + group // 4), dtype=np.uint8)      # one byte short of 2 + group/4
+    with pytest.raises(SystemExit, match="blocks must be"):
+        trits_from_slots(raw, group)
+
+
+def test_a_slot_group_must_be_a_positive_multiple_of_four():
+    with pytest.raises(SystemExit, match="multiple of 4"):
+        trits_from_slots(np.zeros((1, 2), dtype=np.uint8), 33)
 
 
 def test_q2_groups_fold_two_64_weight_halves_into_one_128_weight_group():

@@ -26,8 +26,12 @@ Please do not test against systems you do not own or have permission to test.
 ## Threat model and operational guidance
 
 - **Network exposure.** The API key is a bearer token, not transport encryption. The default bind is
-  `127.0.0.1`; if you set `host = 0.0.0.0`, put the server behind a TLS-terminating reverse proxy and
-  a firewall. `/health` always answers liveness, version, model and context; its detailed view
+  `127.0.0.1`; a non-loopback bind with no API key is refused at startup unless
+  `KINDI_ALLOW_NO_AUTH=1` is set explicitly (the installer sets it only for `--lan` with
+  `--api-key none`). If you set `host = 0.0.0.0`, put the server behind a TLS-terminating reverse
+  proxy and a firewall. Rate limiting uses the client address uvicorn resolves, so keep
+  `FORWARDED_ALLOW_IPS` limited to your proxy addresses (never `*`) if one sets `X-Forwarded-For`.
+  `/health` always answers liveness, version, model and context; its detailed view
   (GPU memory, queue, counters, live progress) is withheld unless the request carries the API key,
   or the bind is loopback. Do not expose it to an untrusted network either way.
 - **Image input.** The current text-only packs have no vision weights. Image content is rejected with

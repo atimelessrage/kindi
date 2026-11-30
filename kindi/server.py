@@ -42,6 +42,7 @@ import os
 import re
 import threading
 import time
+import traceback
 import uuid
 from typing import Any, NoReturn
 
@@ -64,7 +65,7 @@ from .gen_common import response_format_grammar as _response_format_grammar
 from .gen_common import response_format_schema as _response_format_schema
 from .grammar_prewarm import GrammarPrewarm
 from .jsonio import load_json
-from .sampling import Sampler
+from .sampling import EngineFault, Sampler
 
 # while a long prompt is read nothing else is sent: an SSE comment this often keeps the stream alive and tells the
 # client how far the read is (Node's fetch, which pi uses, drops a body that is silent for 300 s)
@@ -104,6 +105,11 @@ MAX_BODY_BYTES = MAX_BODY_MB * 1024 * 1024
 
 # One engine runs one request; this bounds how many clients may wait behind it (KINDI_QUEUE_MAX=0: no waiting).
 MAX_QUEUE = _env_int("KINDI_QUEUE_MAX", os.environ.get("KINDI_QUEUE_MAX", "8"), 0)
+
+# Tokenizer/detokenizer are host-only but still bounded work: a 16 MiB body of text or ids can block
+# the event loop far longer than any useful request. These caps keep a malformed or hostile body a 400.
+MAX_TOKENIZE_CHARS = 1_000_000
+MAX_DETOKENIZE_IDS = 100_000
 
 # The access-log record of the request on this task. The middleware sets it; the generator wrapper
 # receives the same dict because the engine runs on the GPU thread, where a context variable does not
@@ -1381,8 +1387,9 @@ async def relay_sse(produce, prio, progress_note, cancel, gate, keepalive_s=None
         finally:
             loop.call_soon_threadsafe(q.put_nowait, END)
             gate.release()
-    fut = asyncio.wrap_future(sched.submit(pump, prio))
+    fut = None
     try:
+        fut = asyncio.wrap_future(sched.submit(pump, prio))
         while True:
             try:
                 item = await asyncio.wait_for(q.get(), timeout=keepalive_s)
@@ -1394,12 +1401,22 @@ async def relay_sse(produce, prio, progress_note, cancel, gate, keepalive_s=None
             yield item
     finally:
         cancel.set()
-        await asyncio.wait([fut], timeout=wait_s)
+        if fut is None:
+            gate.release()             # sched.submit failed: the pump never ran, so it cannot release
+        else:
+            await asyncio.wait([fut], timeout=wait_s)
 
 def create_app(cfg, log=print):
     from fastapi import FastAPI, Request
     from fastapi.responses import JSONResponse, Response, StreamingResponse
 
+    host = cfg.get("host", "127.0.0.1")
+    if not cfg.get("api_key") and not _is_loopback(host):
+        if os.environ.get("KINDI_ALLOW_NO_AUTH") != "1":
+            raise SystemExit("refusing to serve on %s without an API key; bind 127.0.0.1 or set --api-key "
+                             "(KINDI_ALLOW_NO_AUTH=1 overrides)" % host)
+        log("warning: serving on %s without api_key because KINDI_ALLOW_NO_AUTH=1; every session and "
+            "completion route is open" % host)
     log("[kindi] building engine for %s ..." % cfg.get("model_name", "model"))
     try:
         K = GPU_THREAD.submit(_make_engine, cfg, log).result()
@@ -1419,17 +1436,20 @@ def create_app(cfg, log=print):
         log("warning: speculation off: %s" % _tensor_core_spec_reason(requested_spec))
     model_id = cfg["model_name"]
     image_error = _image_error(cfg.get("pack"))
-    if not cfg.get("api_key") and not _is_loopback(cfg.get("host", "127.0.0.1")):
-        log("warning: serving on %s without api_key; /health details are loopback-only - use loopback or set api_key"
-            % cfg.get("host"))
     app = FastAPI(title="Kindi", version=__version__)
     app.state.kindi = K                # so the serve() teardown can close the cold reader
 
     @app.exception_handler(Exception)
     async def _unhandled(request, exc):
+        meta = getattr(request.state, "kindi_meta", None) or _CURRENT.get()
+        _log_internal(exc, meta, "%s %s" % (request.method, request.url.path))
+        _access(meta, 500, error=repr(exc))
         status, body, headers = api_errors.response(
             api_errors.OpenAIError("internal server error", status=500,
                                    error_type="server_error", code="server_error"))
+        headers = dict(headers or {})
+        if meta and meta.get("id"):
+            headers.setdefault("X-Request-ID", meta["id"])
         return JSONResponse(body, status_code=status, headers=headers)
 
     @app.exception_handler(404)
@@ -1542,6 +1562,21 @@ def create_app(cfg, log=print):
             code = "unsupported_" + p if p in ("tool_choice", "response_format") else None
             return JSONResponse(api_errors.error_body(str(e), code=code, param=p), status_code=400)
         return _err(400, str(e))
+
+    def _log_internal(e, meta=None, where=""):
+        """Log an unexpected engine/route failure with its request context; clients get a generic body.
+
+        Streaming generators run on the scheduler thread, where _CURRENT is empty, so they pass the
+        request's meta explicitly instead of relying on the context variable.
+        """
+        meta = meta if meta is not None else _CURRENT.get() or {}
+        where = (" " + where) if where else ""
+        log("[kindi] request %s%s failed: %r" % (meta.get("id"), where, e))
+        traceback.print_exception(type(e), e, e.__traceback__)
+
+    def _internal_message(e):
+        """EngineFault is a deliberate, path-free diagnostic (NaN logits); everything else is opaque."""
+        return str(e) if isinstance(e, EngineFault) else "internal server error"
 
     def _auth(request):
         return bearer_matches(request.headers.get("authorization", ""), cfg["api_key"])
@@ -1691,7 +1726,8 @@ def create_app(cfg, log=print):
                 except (OverflowError, ValueError) as e:
                     yield json.dumps({"error": str(e)}, ensure_ascii=False) + "\n"
                 except Exception as e:  # noqa: BLE001 - report it on the stream, as the SSE path does
-                    yield json.dumps({"error": "kindi: %s" % e}, ensure_ascii=False) + "\n"
+                    _log_internal(e, meta)
+                    yield json.dumps({"error": _internal_message(e)}, ensure_ascii=False) + "\n"
                     _after_engine_error(K, e)
                 finally:
                     gate.release()
@@ -1721,8 +1757,9 @@ def create_app(cfg, log=print):
         except ValueError as e:
             return _err(400, str(e))
         except Exception as e:  # noqa: BLE001 - an engine failure, not a bad request
+            _log_internal(e, meta)
             _after_engine_error(K, e)
-            return _err(500, "kindi: %s" % e, "server_error")
+            return _err(500, _internal_message(e), "server_error")
         finally:
             gate.release()
 
@@ -1793,6 +1830,9 @@ def create_app(cfg, log=print):
     async def _tokenize(request: Request):
         if not _auth(request):
             return _err(401, "invalid API key", "authentication_error")
+        limited = _rate_limited(request)
+        if limited is not None:
+            return limited
         try:
             req = await _read_json_body(request)      # the same 16 MiB cap as the chat routes
         except RequestTooLarge as e:
@@ -1807,6 +1847,9 @@ def create_app(cfg, log=print):
             except RequestError as e:
                 return _err(400, str(e), param=getattr(e, "param", None))
         ctx = K.eng.ctx
+        return_tokens = req.get("return_tokens", True)
+        if not isinstance(return_tokens, bool) and return_tokens not in (0, 1):
+            return _err(400, "return_tokens must be a boolean", "invalid_request_error", param="return_tokens")
         try:
             if req.get("messages") is not None:   # a chat request: the whole prompt, as the chat endpoint builds it
                 ids = await asyncio.get_event_loop().run_in_executor(None, K.check_prompt, dict(req, stream=False))
@@ -1814,32 +1857,59 @@ def create_app(cfg, log=print):
                 text = req.get("content", req.get("prompt"))
                 if not isinstance(text, str):
                     return _err(400, "send content (text) or messages")
-                ids = K.encode_text(text, req.get("add_special_tokens", True) is not False)
+                if len(text) > MAX_TOKENIZE_CHARS:
+                    return _err(400, "content is too large to tokenize (max %d characters)" % MAX_TOKENIZE_CHARS,
+                                param="content")
+                special = req.get("add_special_tokens", True)
+                if not isinstance(special, bool) and special not in (0, 1):
+                    return _err(400, "add_special_tokens must be a boolean", "invalid_request_error",
+                                param="add_special_tokens")
+                ids = await asyncio.get_event_loop().run_in_executor(None, K.encode_text, text, bool(special))
         except ContextOverflow as e:              # counting still works: report the count and that it does not fit
             return {"count": e.n, "max_model_len": ctx, "fits": False, "tokens": []}
         except ValueError as e:
             return _err(400, str(e))
         out = {"count": len(ids), "max_model_len": ctx, "fits": len(ids) + 1 < ctx}
-        if req.get("return_tokens", True) is not False:
+        if bool(return_tokens):
             out["tokens"] = ids
         return out
 
     async def _detokenize(request: Request):
         if not _auth(request):
             return _err(401, "invalid API key", "authentication_error")
+        limited = _rate_limited(request)
+        if limited is not None:
+            return limited
         try:
             req = await _read_json_body(request)      # the same 16 MiB cap as the chat routes
         except RequestTooLarge as e:
             return _err(413, str(e), "request_too_large")
         except RequestError as e:
             return _err(400, str(e), param=getattr(e, "param", None))
+        if not isinstance(req, dict):
+            return _err(400, "the body must be a JSON object")
+        raw = req.get("tokens")
+        if not isinstance(raw, list):
+            return _err(400, "send tokens: a list of token ids", param="tokens")
+        if len(raw) > MAX_DETOKENIZE_IDS:
+            return _err(400, "too many token ids (max %d)" % MAX_DETOKENIZE_IDS, param="tokens")
+        if any(isinstance(i, bool) or not isinstance(i, int) for i in raw):
+            return _err(400, "send tokens: a list of integer token ids", param="tokens")
+        ids = list(raw)
+        vocab = getattr(getattr(K, "eng", None), "vocab", None)
+        if vocab is None:
+            vocab = getattr(getattr(K, "tok", None), "vocab", None)
+        if vocab is not None:
+            try:
+                n = len(vocab)
+            except TypeError:
+                n = 0
+            if n and any(i < 0 or i >= n for i in ids):
+                return _err(400, "token id outside the vocabulary", param="tokens")
         try:
-            if not isinstance(req, dict):
-                raise ValueError("the body must be a JSON object")
-            ids = [int(i) for i in req.get("tokens") or []]
-        except (TypeError, ValueError):
-            return _err(400, "send tokens: a list of token ids")
-        text = K.decode_ids(ids)
+            text = await asyncio.get_event_loop().run_in_executor(None, K.decode_ids, ids)
+        except (IndexError, KeyError, OverflowError, TypeError, ValueError):
+            return _err(400, "send decodable token ids", param="tokens")
         return {"prompt": text, "content": text}
 
     app.add_api_route("/tokenize", _tokenize, methods=["POST"])
@@ -1878,6 +1948,9 @@ def create_app(cfg, log=print):
             return _session_store().get(sid), None
         except KeyError:
             return None, _err(404, "no session %r" % sid, "not_found", param="id")
+        except ValueError as e:
+            log("[kindi] session %s is corrupt: %r" % (sid, e))
+            return None, _err(500, "session record is corrupt", "server_error")
 
     @app.get("/sessions")
     def sessions_list(request: Request, status: str = None, tag: str = None):
@@ -2174,11 +2247,11 @@ def create_app(cfg, log=print):
             except QueueFull as e:
                 return _busy(e)
 
-            def sse():
-                for item in _sse(K):
+            def stream_chat():
+                for item in _chat_events(K):
                     yield item
 
-            def _sse(V):
+            def _chat_events(V):
                 with V.lock:
                     mine["started"] = True
                     yield chunk({"role": "assistant", "content": ""})
@@ -2228,14 +2301,15 @@ def create_app(cfg, log=print):
                     except ValueError as e:
                         yield "data: " + json.dumps(api_errors.error_body(str(e))) + "\n\n"
                     except Exception as e:  # noqa: BLE001 - engine failure becomes an SSE error event, by design
-                        yield "data: " + json.dumps(api_errors.error_body("kindi: %s" % e, "server_error")) + "\n\n"
+                        _log_internal(e, meta)
+                        yield "data: " + json.dumps(api_errors.error_body(_internal_message(e), "server_error")) + "\n\n"
                         _after_engine_error(V, e)
                     yield "data: [DONE]\n\n"
                     if not cancel.is_set():
                         V.after_turn(locked=True)     # the client has its answer; the next request waits for this
             # the generator runs in a worker thread; on a client disconnect the relay's finally sets
             # `cancel` and the engine stops at its next token
-            return StreamingResponse(_relay(sse, prio, progress_note, cancel),
+            return StreamingResponse(_relay(stream_chat, prio, progress_note, cancel),
                                      media_type="text/event-stream")
 
         try:
@@ -2273,8 +2347,9 @@ def create_app(cfg, log=print):
                 return 400, api_errors.error_body(str(e), code="context_length_exceeded", param="messages")
             if isinstance(e, ValueError):
                 return 400, api_errors.error_body(str(e))
+            _log_internal(e, meta)
             _after_engine_error(K, e)
-            return 500, api_errors.error_body("kindi: %s" % e, "server_error")
+            return 500, api_errors.error_body(_internal_message(e), "server_error")
 
         # kindi_keepalive (or the header X-Kindi-Keepalive: 1): a non-streaming client behind a proxy with an idle
         # timeout gets a space every KEEPALIVE_S until the JSON answer. JSON allows whitespace before the value, but
@@ -2421,7 +2496,7 @@ def create_app(cfg, log=print):
             except QueueFull as e:
                 return _anthropic_error(429, str(e), "overloaded_error", {"Retry-After": "1"})
 
-            def sse():
+            def stream_anthropic():
                 with K.lock:
                     mine["started"] = True
                     try:
@@ -2434,11 +2509,12 @@ def create_app(cfg, log=print):
                     except ValueError as e:
                         yield anthropic.error_event(str(e))
                     except Exception as e:  # noqa: BLE001 - engine failure becomes an SSE error event
-                        yield anthropic.error_event("kindi: %s" % e)
+                        _log_internal(e, meta)
+                        yield anthropic.error_event(_internal_message(e))
                         _after_engine_error(K, e)
                     if not cancel.is_set():
                         K.after_turn(locked=True)
-            return StreamingResponse(_relay(sse, prio, progress_note, cancel),
+            return StreamingResponse(_relay(stream_anthropic, prio, progress_note, cancel),
                                      media_type="text/event-stream")
 
         try:
@@ -2469,8 +2545,9 @@ def create_app(cfg, log=print):
         except ValueError as e:
             return _anthropic_error(400, str(e))
         except Exception as e:  # noqa: BLE001
+            _log_internal(e, meta)
             _after_engine_error(K, e)
-            return _anthropic_error(500, "kindi: %s" % e, "api_error")
+            return _anthropic_error(500, _internal_message(e), "api_error")
         finally:
             gate.release()
         SCHED.submit(K.after_turn, PRIO_TURN)

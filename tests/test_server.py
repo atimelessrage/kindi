@@ -85,6 +85,7 @@ def test_the_server_refuses_cascade_and_external_backends_instead_of_building_de
 
 class _FakeEngine(object):
     ctx = 4096
+    vocab = list(range(256))
 
     def __init__(self):
         self.resets = 0
@@ -667,12 +668,23 @@ def test_logprobs_are_rejected_on_a_backend_that_does_not_support_them(app_clien
     assert K.last_req is None
 
 
-def test_non_loopback_without_api_key_warns(monkeypatch):
+def test_non_loopback_without_api_key_refuses(monkeypatch):
+    built = []
+    monkeypatch.setattr(server, "_make_engine", lambda cfg, log: built.append(cfg) or _FakeKindi())
+    monkeypatch.delenv("KINDI_ALLOW_NO_AUTH", raising=False)
+    with pytest.raises(SystemExit, match="refusing to serve on 0.0.0.0"):
+        server.create_app({"model_name": "bonsai2-2b", "api_key": "", "host": "0.0.0.0"},
+                          log=lambda *a: None)
+    assert built == [], "the engine was built before the bind policy was checked"
+
+
+def test_non_loopback_without_api_key_needs_the_explicit_override(monkeypatch):
     logs = []
     monkeypatch.setattr(server, "_make_engine", lambda cfg, log: _FakeKindi())
+    monkeypatch.setenv("KINDI_ALLOW_NO_AUTH", "1")
     server.create_app({"model_name": "bonsai2-2b", "api_key": "", "host": "0.0.0.0"},
                       log=logs.append)
-    assert any("without api_key" in message and "0.0.0.0" in message for message in logs)
+    assert any("KINDI_ALLOW_NO_AUTH=1" in message and "0.0.0.0" in message for message in logs)
 
 
 def _access_app(monkeypatch, tmp_path, **cfg):
@@ -941,6 +953,7 @@ def test_metrics_mode_gauge_matches_the_effective_method(monkeypatch, loaded):
 def test_keyless_non_loopback_health_gets_only_liveness_fields(monkeypatch):
     K = _FakeKindi()
     monkeypatch.setattr(server, "_make_engine", lambda cfg, log: K)
+    monkeypatch.setenv("KINDI_ALLOW_NO_AUTH", "1")
     app = server.create_app({"model_name": "bonsai2-2b", "api_key": "", "host": "0.0.0.0"},
                             log=lambda *a: None)
     with TestClient(app, client=("192.0.2.1", 12345)) as client:
@@ -1348,6 +1361,40 @@ def test_the_tokenize_routes_enforce_the_same_body_cap(app_client):
     assert good.json()["count"] == 5
 
 
+def test_tokenize_bounds_text_and_validates_flags(app_client):
+    """A huge string was tokenized synchronously on the event loop; the route now caps it first."""
+    client, K = app_client
+    seen = []
+    K.encode_text = lambda text, special=True: seen.append((text, special)) or [1, 2]
+    huge = client.post("/v1/tokenize", json={"content": "x" * (server.MAX_TOKENIZE_CHARS + 1)})
+    assert huge.status_code == 400, huge.text
+    assert huge.json()["error"]["param"] == "content"
+    assert seen == [], "the oversized text reached encode_text"
+    for key in ("return_tokens", "add_special_tokens"):
+        bad = client.post("/v1/tokenize", json={"content": "hi", key: "yes"})
+        assert bad.status_code == 400, (key, bad.text)
+        assert bad.json()["error"]["param"] == key
+    plain = client.post("/v1/tokenize", json={"content": "hi", "return_tokens": 0, "add_special_tokens": 0})
+    assert plain.status_code == 200, plain.text
+    assert "tokens" not in plain.json()
+    assert seen == [("hi", False)]
+
+
+def test_detokenize_rejects_bad_ids_and_caps_the_list(app_client):
+    """`int()` coercion accepted floats, bools and arbitrary strings; decode ran on the event loop."""
+    client, _ = app_client
+    for payload in ({"tokens": [1.5]}, {"tokens": [True]}, {"tokens": "1 2"}, {"tokens": [999]},
+                    {"tokens": [-1]}, {}):
+        r = client.post("/v1/detokenize", json=payload)
+        assert r.status_code == 400, (payload, r.text)
+        assert r.json()["error"]["param"] == "tokens"
+    too_many = client.post("/v1/detokenize", json={"tokens": [1] * (server.MAX_DETOKENIZE_IDS + 1)})
+    assert too_many.status_code == 400, too_many.text
+    good = client.post("/v1/detokenize", json={"tokens": [65, 66]})
+    assert good.status_code == 200, good.text
+    assert good.json()["content"] == "xx"
+
+
 def test_tokenize_validates_messages_and_tools_before_counting(app_client):
     """A malformed chat prompt is a 400, not a TypeError from the counting path."""
     client, K = app_client
@@ -1540,3 +1587,53 @@ def test_an_engine_fault_answers_500_server_error_not_400(monkeypatch, tmp_path)
         text = "".join(stream.iter_text())
     assert "api_error" in text and "NaN" in text, text[-400:]
     assert K.stats.get("errors") == 4
+
+
+def test_the_catch_all_500_logs_and_keeps_the_request_id(monkeypatch, tmp_path):
+    """An exception outside the route-level handlers must still be logged and carry its request id."""
+    app, _K, lines = _access_app(monkeypatch, tmp_path, log_json=1)
+
+    @app.get("/__boom")
+    def boom():
+        raise RuntimeError("cannot open C:\\secret\\model.bin")
+
+    with TestClient(app, raise_server_exceptions=False) as client:
+        response = client.get("/__boom", headers={"X-Request-ID": "req-test"})
+    assert response.status_code == 500
+    assert response.headers["x-request-id"] == "req-test"
+    assert response.json()["error"]["message"] == "internal server error"
+    assert "secret" not in response.text
+    assert any("req-test" in line and "failed" in line for line in lines)
+    assert any('"request_id": "req-test"' in line and '"status": 500' in line for line in lines)
+
+
+def test_a_streaming_engine_error_logs_the_originating_request_id(monkeypatch, tmp_path):
+    """The generator runs on the scheduler thread, where _CURRENT is empty; meta must be passed in."""
+    app, K, lines = _access_app(monkeypatch, tmp_path, log_json=1)
+
+    def boom(req, cancel=None):
+        raise RuntimeError("cannot open C:\\secret\\model.bin")
+
+    K.generate = boom
+    with TestClient(app) as client:
+        r = client.post("/v1/chat/completions",
+                        json={"messages": [{"role": "user", "content": "hi"}], "stream": True},
+                        headers={"X-Request-ID": "stream-request"})
+    assert r.status_code == 200, r.text
+    assert "internal server error" in r.text and "secret" not in r.text
+    assert any("stream-request" in line and "failed" in line for line in lines), lines
+
+
+def test_an_unexpected_engine_error_is_generic_and_keeps_the_request_id(app_client):
+    """A path or tensor name in an arbitrary exception is server-side only; the client gets the envelope."""
+    client, K = app_client
+
+    def boom(req, cancel=None):
+        raise RuntimeError("cannot open C:\\secret\\model.bin")
+
+    K.generate = boom
+    r = client.post("/v1/chat/completions", json={"messages": [{"role": "user", "content": "hi"}]})
+    assert r.status_code == 500, r.text
+    assert r.json()["error"]["message"] == "internal server error"
+    assert "secret" not in r.text and "model.bin" not in r.text
+    assert r.headers.get("x-request-id"), "the request id must survive the error path"

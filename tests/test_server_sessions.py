@@ -198,6 +198,21 @@ def test_sessions_concurrent_mutations_do_not_lose_updates(client):
     assert "concurrent" in rec["tags"]
 
 
+def test_a_corrupt_session_does_not_break_the_listing(client):
+    """One []/null file used to raise AttributeError in list() and make GET /sessions a 500."""
+    c, _, store = client
+    good = store.create(title="good")
+    sid = "0123456789ab"
+    with open(store.path(sid), "w", encoding="utf-8") as f:
+        f.write("[]")
+    listing = c.get("/sessions")
+    assert listing.status_code == 200, listing.text
+    assert [s["id"] for s in listing.json()["sessions"]] == [good["id"]]
+    one = c.get("/sessions/%s" % sid)
+    assert one.status_code == 500, one.text
+    assert one.json()["error"]["message"] == "session record is corrupt"
+
+
 def test_sessions_require_the_api_key(auth_client):
     c = auth_client
     assert c.get("/sessions").status_code == 401

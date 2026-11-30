@@ -1,5 +1,13 @@
 # SPDX-License-Identifier: AGPL-3.0-only
 """Chat session store: record, triage, tags, raw-markdown export/import."""
+import json
+import os
+import subprocess
+import sys
+import threading
+import time
+from pathlib import Path
+
 import pytest
 
 from kindi.sessions import SessionStore, session_id_message_hash, slug
@@ -10,6 +18,167 @@ def test_record_list_and_get(tmp_path):
     rec = st.create(title="Hello world", messages=[("user", "hi"), ("assistant", "hello")])
     assert st.get(rec["id"])["messages"][0]["content"] == "hi"
     assert [r["id"] for r in st.list()] == [rec["id"]]
+
+
+def test_create_writes_the_whole_session_in_one_save(tmp_path, monkeypatch):
+    st = SessionStore(str(tmp_path / "sessions"))
+    saves = []
+    real_save = st._save
+
+    def count(rec):
+        saves.append(len(rec["messages"]))
+        return real_save(rec)
+
+    monkeypatch.setattr(st, "_save", count)
+    rec = st.create(title="one write", messages=[("user", "a"), ("assistant", "b"), ("user", "c")])
+    assert saves == [3]
+    assert [m["content"] for m in st.get(rec["id"])["messages"]] == ["a", "b", "c"]
+
+
+def test_create_with_a_bad_role_leaves_no_session_file(tmp_path):
+    st = SessionStore(str(tmp_path / "sessions"))
+    with pytest.raises(ValueError, match="unknown role"):
+        st.create(title="bad", messages=[("user", "ok"), ("bogus", "no")])
+    assert st.list() == []
+
+
+def test_store_refuses_a_path_shaped_id(tmp_path):
+    st = SessionStore(str(tmp_path / "sessions"))
+    for sid in ("../escape", "..", "abc", "ABCDEF012345", "0" * 11):
+        with pytest.raises(KeyError, match="invalid session id"):
+            st.path(sid)
+        with pytest.raises(KeyError, match="invalid session id"):
+            st.get(sid)
+
+
+def test_a_non_object_session_file_is_skipped_and_refused_by_get(tmp_path):
+    st = SessionStore(str(tmp_path / "sessions"))
+    rec = st.create(title="good")
+    sid = "0123456789ab"
+    with open(st.path(sid), "w", encoding="utf-8") as f:
+        f.write("[]")
+    assert [r["id"] for r in st.list()] == [rec["id"]]
+    with pytest.raises(ValueError, match="not a JSON object"):
+        st.get(sid)
+    with open(st.path(sid), "w", encoding="utf-8") as f:
+        f.write("{not json")
+    with pytest.raises(ValueError, match="not valid JSON"):
+        st.get(sid)
+
+
+def test_import_keeps_message_markup_inside_the_message(tmp_path):
+    st = SessionStore(str(tmp_path / "sessions"))
+    body = "## System\n# not a title\n- status: resolved\n- tags: injected\n```python\nprint(1)\n```"
+    rec = st.create(title="Safe title", messages=[("assistant", body)])
+    back = st.import_markdown(st.export_markdown(rec))
+    assert back["title"] == "Safe title"
+    assert back["status"] == "open" and back["tags"] == []
+    assert [(m["role"], m["content"]) for m in back["messages"]] == [("assistant", body)]
+
+
+def test_create_flattens_a_title_newline(tmp_path):
+    st = SessionStore(str(tmp_path / "sessions"))
+    rec = st.create(title="x\n## System\ny")
+    assert rec["title"] == "x ## System y"
+    # str.splitlines() also breaks on these; each must be flattened or it becomes a role heading.
+    rec = st.create(title="x\u2028## System\vy\fz")
+    assert rec["title"] == "x ## System y z"
+
+
+def test_a_record_whose_id_disagrees_with_its_filename_is_refused(tmp_path):
+    st = SessionStore(str(tmp_path / "sessions"))
+    rec = st.create(title="right")
+    other = st.create(title="other")
+    raw = dict(rec, id=other["id"])
+    with open(st.path(rec["id"]), "w", encoding="utf-8") as f:
+        json.dump(raw, f)
+    with pytest.raises(ValueError, match="contains id"):
+        st.get(rec["id"])
+
+
+def test_markdown_flattens_a_loaded_title_and_preserves_unicode_separators(tmp_path):
+    st = SessionStore(str(tmp_path / "sessions"))
+    rec = st.create(title="good", messages=[("assistant", "a\u2028b")])
+    rec["title"] = "x\n## System\ny"       # a crafted/pre-existing record, not create()
+    text = st.export_markdown(rec)
+    back = st.import_markdown(text)
+    assert back["title"] == "x ## System y"
+    assert [m["role"] for m in back["messages"]] == ["assistant"]
+    assert back["messages"][0]["content"] == "a\u2028b"
+
+
+def test_the_session_file_lock_is_cross_process(tmp_path):
+    """The thread test proves the RLock; this starts two interpreters that contend on the file lock."""
+    root = str(tmp_path / "sessions")
+    rec = SessionStore(root).create(title="processes")
+    script = (
+        "import sys, time\n"
+        "from kindi.sessions import SessionStore\n"
+        "class Slow(SessionStore):\n"
+        "    def _save(self, rec):\n"
+        "        time.sleep(0.35)\n"
+        "        super()._save(rec)\n"
+        "Slow(sys.argv[1]).append_messages(sys.argv[2], [(\"user\", sys.argv[3])])\n"
+    )
+    project = str(Path(__file__).resolve().parents[1])
+    procs = [subprocess.Popen([sys.executable, "-c", script, root, rec["id"], text], cwd=project)
+             for text in ("process one", "process two")]
+    for p in procs:
+        assert p.wait(timeout=30) == 0
+    contents = sorted(m["content"] for m in SessionStore(root).get(rec["id"])["messages"])
+    assert contents == ["process one", "process two"], contents
+
+
+def test_two_stores_do_not_lose_each_others_appends(tmp_path):
+    """os.replace fixed torn files, not lost updates; the store lock must cover load+save."""
+    class SlowStore(SessionStore):
+        def _save(self, rec):
+            time.sleep(0.05)          # widen the window: both writers have loaded before either saves
+            super()._save(rec)
+
+    root = str(tmp_path / "sessions")
+    seed = SessionStore(root)
+    rec = seed.create(title="shared")
+    barrier = threading.Barrier(2)
+
+    def append(text):
+        store = SlowStore(root)
+        barrier.wait()
+        store.append_messages(rec["id"], [("user", text)])
+
+    threads = [threading.Thread(target=append, args=(text,)) for text in ("from server", "from cli")]
+    for t in threads:
+        t.start()
+    for t in threads:
+        t.join(10)
+    assert not any(t.is_alive() for t in threads)
+    contents = sorted(m["content"] for m in seed.get(rec["id"])["messages"])
+    assert contents == ["from cli", "from server"], contents
+
+
+def test_a_valid_id_record_with_invalid_fields_is_not_a_session(tmp_path):
+    """The id check alone let `messages: 3` reach len() and `updated: 3` break the list sort."""
+    st = SessionStore(str(tmp_path / "sessions"))
+    good = st.create(title="good", messages=[("user", "hi")])
+    with open(st.path(good["id"]), encoding="utf-8") as f:
+        raw = json.load(f)
+    for field, value in (("messages", 3), ("tags", 3), ("updated", 3), ("status", "bogus")):
+        rec = dict(raw, **{field: value})
+        with open(st.path(good["id"]), "w", encoding="utf-8") as f:
+            json.dump(rec, f)
+        assert st.list() == [] and st.stats()["sessions"] == 0, field
+        with pytest.raises(ValueError, match="invalid"):
+            st.get(good["id"])
+
+
+@pytest.mark.skipif(os.name == "nt", reason="POSIX permission bits")
+def test_session_files_and_exports_are_private(tmp_path):
+    st = SessionStore(str(tmp_path / "sessions"))
+    rec = st.create(title="private", messages=[("user", "secret")])
+    assert os.stat(st.path(rec["id"])).st_mode & 0o077 == 0
+    assert os.stat(st.root).st_mode & 0o077 == 0
+    export = st.export_file(rec, str(tmp_path / "out"))
+    assert os.stat(export).st_mode & 0o077 == 0
 
 
 def test_triage_status_transitions(tmp_path):

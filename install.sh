@@ -1194,6 +1194,9 @@ NS=${#SV_B[@]}
 profile_of() {
   local i=$1 B=${SV_B[$1]} M=${SV_M[$1]} CARDS=${SV_C[$1]} k V k2 V2 g5a g5b
   ENV=(); XPACKS=(); MEM=""; CPUS=""
+  # --lan with an explicit --api-key none is the operator's opt-in to an open network bind; the
+  # server refuses that combination otherwise (KINDI_ALLOW_NO_AUTH is the documented override).
+  if [ "${LAN:-0}" = 1 ] && [ -z "${KEY:-}" ]; then ENV+=(-e KINDI_ALLOW_NO_AUTH=1); fi
   if [ "$B" = cpu ]; then
     PROFILE=cpu
     th=$(lscpu -p=CORE,SOCKET 2>/dev/null | grep -v '^#' | awk -F, '$2 == 0' | sort -u | wc -l); [ "$th" -gt 0 ] || th=$CORES

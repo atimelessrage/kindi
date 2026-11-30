@@ -832,8 +832,7 @@ class Turns(object):
             meta = {"p": p, "used": now, "created": now, "blocks": job["blocks"]}
             if self.fp is not None:
                 meta["engine"] = self.fp[0]
-            with open(os.path.join(tmpd, "meta.json"), "w", encoding="utf-8") as f:
-                json.dump(meta, f)
+            _dump_json(os.path.join(tmpd, "meta.json"), meta)
             shutil.rmtree(d, ignore_errors=True)
             os.replace(tmpd, d)
         except BaseException:

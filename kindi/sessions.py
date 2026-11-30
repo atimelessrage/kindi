@@ -7,14 +7,102 @@ has a title, an ordered message list, tags, and a triage status
 message text, verbatim, with a small header — no rewriting, no reflowing —
 and `import_markdown` reads that same format back.
 """
+import contextlib
 import datetime
+import functools
 import hashlib
 import json
 import os
 import re
+import threading
 import uuid
 
 STATUSES = ("open", "needs-review", "resolved")
+_SID_RE = re.compile(r"[0-9a-f]{12}")
+
+
+def _message_fence(content):
+    """A backtick fence longer than any run in the message, so message text cannot close it."""
+    run = max((len(m.group(0)) for m in re.finditer(r"`+", content)), default=0)
+    return "`" * max(3, run + 1)
+
+
+_STORE_LOCK = threading.RLock()
+
+
+@contextlib.contextmanager
+def _store_lock(root):
+    """Serialize a read-modify-write across threads and processes.
+
+    os.replace made each file atomic, but two writers that both loaded the old record still lost
+    one update. The lock file is next to the store; POSIX uses flock, Windows msvcrt.locking. The
+    process-wide RLock is reentrant and keeps two stores in one process from contending on two
+    descriptors for the same file.
+    """
+    with _STORE_LOCK:
+        fd = os.open(os.path.join(root, ".lock"), os.O_RDWR | os.O_CREAT, 0o600)
+        try:
+            if os.fstat(fd).st_size == 0:
+                os.write(fd, b"\0")
+            os.lseek(fd, 0, os.SEEK_SET)
+            if os.name == "nt":
+                import msvcrt
+                msvcrt.locking(fd, msvcrt.LK_LOCK, 1)
+            else:
+                import fcntl
+                fcntl.flock(fd, fcntl.LOCK_EX)
+            yield
+        finally:
+            if os.name == "nt":
+                try:
+                    os.lseek(fd, 0, os.SEEK_SET)
+                    import msvcrt
+                    msvcrt.locking(fd, msvcrt.LK_UNLCK, 1)
+                except OSError:
+                    pass
+            os.close(fd)
+
+
+def _mutating(fn):
+    """Hold the store lock for the whole load-modify-save sequence, not just the write."""
+    @functools.wraps(fn)
+    def locked(self, *args, **kwargs):
+        with _store_lock(self.root):
+            return fn(self, *args, **kwargs)
+    return locked
+
+
+def _flatten_title(title):
+    """One line, using every separator str.splitlines() recognizes; a title cannot become a heading."""
+    return re.sub(r"[\r\n\v\f\x1c-\x1e\x85\u2028\u2029]", " ", str(title or "untitled")).strip() or "untitled"
+
+
+def _record_error(rec):
+    """Why a decoded record is not a session, or None. One schema check for get/list/stats/summaries."""
+    if not isinstance(rec, dict):
+        return "is not a JSON object"
+    rid = rec.get("id")
+    if not isinstance(rid, str) or _SID_RE.fullmatch(rid) is None:
+        return "has an invalid id"
+    if not isinstance(rec.get("title"), str):
+        return "has an invalid title"
+    if not isinstance(rec.get("created"), str) or not isinstance(rec.get("updated"), str):
+        return "has invalid timestamps"
+    if rec.get("status") not in STATUSES:
+        return "has an invalid status"
+    messages = rec.get("messages")
+    if not isinstance(messages, list):
+        return "has invalid messages"
+    for m in messages:
+        if (not isinstance(m, dict) or m.get("role") not in ("system", "user", "assistant", "tool")
+                or not isinstance(m.get("content"), str)):
+            return "has an invalid message"
+    tags = rec.get("tags") or []
+    if not isinstance(tags, list) or not all(isinstance(t, str) for t in tags):
+        return "has invalid tags"
+    if not isinstance(rec.get("unread", False), bool) or not isinstance(rec.get("protected", False), bool):
+        return "has invalid flags"
+    return None
 
 
 def slug(title, fallback="session"):
@@ -32,24 +120,42 @@ class SessionStore(object):
 
     def __init__(self, root):
         self.root = os.path.abspath(root)
-        os.makedirs(self.root, exist_ok=True)
+        os.makedirs(self.root, mode=0o700, exist_ok=True)
+        if os.name != "nt":
+            try:
+                os.chmod(self.root, 0o700)
+            except OSError:
+                pass
 
     def path(self, sid):
-        return os.path.join(self.root, str(sid) + ".json")
+        # The store is a public API (the CLI calls it directly), so the id invariant lives here and not
+        # only in the HTTP router: an id that is not exactly the 12 lowercase hex create() emits must
+        # never become a filesystem path. `_SID_RE.fullmatch` also rejects `..`, `/`, NUL and suffixes.
+        sid = str(sid)
+        if _SID_RE.fullmatch(sid) is None:
+            raise KeyError("invalid session id %r" % (sid,))
+        return os.path.join(self.root, sid + ".json")
 
     # ---- creation and messages ----
+    @_mutating
     def create(self, title="", messages=None, tags=None, status="open", protected=False):
         if status not in STATUSES:
             raise ValueError("status must be one of %s (got %r)" % (STATUSES, status))
         sid = uuid.uuid4().hex[:12]
-        rec = {"id": sid, "title": str(title or "untitled"), "created": _now(),
+        # splitlines() also breaks on these, so a title carrying one must be flattened or it becomes a
+        # heading/message on import; the fence protects message bodies, not the title.
+        title = _flatten_title(title)
+        rec = {"id": sid, "title": title, "created": _now(),
                "updated": _now(), "messages": [], "tags": sorted({slug(t) for t in (tags or []) if slug(t) != "session"}),
                "status": status, "protected": bool(protected), "unread": True}
         for role, content in (messages or []):
-            self.add_message(rec, role, content)
+            if role not in ("system", "user", "assistant", "tool"):
+                raise ValueError("unknown role %r" % role)
+            rec["messages"].append({"role": role, "content": str(content), "ts": _now()})
         self._save(rec)
         return rec
 
+    @_mutating
     def add_message(self, rec_or_id, role, content):
         rec = self._coerce(rec_or_id)
         if role not in ("system", "user", "assistant", "tool"):
@@ -60,6 +166,7 @@ class SessionStore(object):
         self._save(rec)
         return rec
 
+    @_mutating
     def mark_read(self, rec_or_id):
         """Clear the unread flag (a session that was just shown)."""
         rec = self._coerce(rec_or_id)
@@ -68,6 +175,7 @@ class SessionStore(object):
             self._save(rec)
         return rec
 
+    @_mutating
     def set_protected(self, rec_or_id, on=True):
         """Protect a record from destructive ops (prune treats it like a delete-refusal)."""
         rec = self._coerce(rec_or_id)
@@ -75,6 +183,7 @@ class SessionStore(object):
         self._save(rec)
         return rec
 
+    @_mutating
     def append_messages(self, rec_or_id, messages):
         """Append new turns to a stored session and save once (`kindi chat --resume` reuses the id)."""
         rec = self._coerce(rec_or_id)
@@ -110,6 +219,7 @@ class SessionStore(object):
                 "newest_updated": updates[-1] if updates else None}
 
     # ---- retention ----
+    @_mutating
     def prune(self, older_than_days=30, statuses=("resolved",), dry_run=False):
         """Delete (or list) sessions whose last update is older than the cutoff.
 
@@ -143,6 +253,7 @@ class SessionStore(object):
         return out
 
     # ---- triage and tags ----
+    @_mutating
     def set_status(self, rec_or_id, status):
         if status not in STATUSES:
             raise ValueError("status must be one of %s (got %r)" % (STATUSES, status))
@@ -152,6 +263,7 @@ class SessionStore(object):
         self._save(rec)
         return rec
 
+    @_mutating
     def add_tag(self, rec_or_id, tag):
         rec = self._coerce(rec_or_id)
         t = slug(tag) if str(tag or "").strip() else ""
@@ -162,6 +274,7 @@ class SessionStore(object):
             self._save(rec)
         return rec
 
+    @_mutating
     def remove_tag(self, rec_or_id, tag):
         rec = self._coerce(rec_or_id)
         t = slug(tag) if str(tag or "").strip() else ""
@@ -174,10 +287,20 @@ class SessionStore(object):
     # ---- lookup ----
     def get(self, sid):
         p = self.path(sid)
+        sid = str(sid)
         if not os.path.isfile(p):
             raise KeyError("no session %r in %s" % (sid, self.root))
-        with open(p, encoding="utf-8") as f:
-            return json.load(f)
+        try:
+            with open(p, encoding="utf-8") as f:
+                rec = json.load(f)
+        except ValueError as e:
+            raise ValueError("session %r is not valid JSON: %s" % (sid, e)) from e
+        err = _record_error(rec)
+        if err is not None:
+            raise ValueError("session %r %s" % (sid, err))
+        if rec["id"] != sid:
+            raise ValueError("session %r contains id %r" % (sid, rec["id"]))
+        return rec
 
     def list(self, status=None, tag=None):
         out = []
@@ -191,6 +314,9 @@ class SessionStore(object):
                     rec = json.load(f)
             except (OSError, ValueError):
                 continue
+            err = _record_error(rec)
+            if err is not None or name != rec["id"] + ".json":
+                continue                     # a malformed, non-object or renamed record is not a session
             if status is not None and rec.get("status") != status:
                 continue
             if tag is not None and slug(tag) not in (rec.get("tags") or []):
@@ -206,30 +332,32 @@ class SessionStore(object):
     # ---- raw-markdown export / import ----
     def export_markdown(self, rec_or_id):
         rec = self._coerce(rec_or_id)
-        lines = ["# %s" % rec["title"], "",
+        lines = ["# %s" % _flatten_title(rec["title"]), "",
                  "- id: %s" % rec["id"],
                  "- created: %s" % rec["created"],
                  "- status: %s" % rec["status"],
                  "- tags: %s" % (", ".join(rec.get("tags") or []) or "-"), ""]
         for m in rec.get("messages") or []:
+            content = str(m["content"])
+            fence = _message_fence(content)
             lines.append("## %s" % m["role"].capitalize())
-            lines.append("")
-            lines.append(m["content"])
+            lines.append(fence + "kindi-message")
+            lines.append(content)
+            lines.append(fence)
             lines.append("")
         return "\n".join(lines)
 
     def export_file(self, rec_or_id, directory):
         rec = self._coerce(rec_or_id)
         os.makedirs(directory, exist_ok=True)
-        stem = "%s-%s" % (rec["created"][:10], slug(rec["title"]) or rec["id"])
+        stem = "%s-%s" % (rec["created"][:10], slug(_flatten_title(rec["title"])) or rec["id"])
         path = os.path.join(directory, stem + ".md")
         if os.path.isfile(path) and self._exported_id(path) != rec["id"]:
             # two sessions with the same title on the same day used to overwrite each other's
             # export; the id disambiguates the second one (re-exporting a session still
             # rewrites its own file)
             path = os.path.join(directory, "%s-%s.md" % (stem, rec["id"]))
-        with open(path, "w", encoding="utf-8") as f:
-            f.write(self.export_markdown(rec))
+        self._write_text(path, self.export_markdown(rec))
         return path
 
     @staticmethod
@@ -245,41 +373,93 @@ class SessionStore(object):
         return None
 
     def import_markdown(self, text):
-        """Parse the format `export_markdown` writes."""
+        """Parse the format `export_markdown` writes.
+
+        New exports put every message body inside a fence chosen longer than any backtick run in it,
+        so a body line that looks like a heading or metadata is opaque. Line endings are normalized
+        to \n; other characters, including Unicode line separators, are preserved. Old exports (no
+        fence) are still accepted, but metadata is read only before the first message; a `## System`
+        body line in an old export remains inherently ambiguous, which is why new exports are fenced.
+        """
         title, tags, status, messages, cur = "imported", [], "open", [], None
-        for line in str(text).splitlines():
-            if line.startswith("# "):
-                title = line[2:].strip() or title
-            elif line.startswith("- tags:"):
-                tags = [t for t in re.split(r"[,\s]+", line.split(":", 1)[1].strip()) if t and t != "-"]
-            elif line.startswith("- status:"):
-                status = line.split(":", 1)[1].strip() or status
-            elif line.startswith("## "):
+        fence, in_messages = None, False
+        # split("\n") preserves Unicode line separators inside fenced message bodies; splitlines()
+        # would turn them into newlines and change the text. Normalize CRLF/CR first for old exports.
+        text = str(text).replace("\r\n", "\n").replace("\r", "\n")
+        for line in text.split("\n"):
+            if fence is not None:
+                if line == fence:
+                    cur, fence = None, None
+                elif cur is not None:
+                    cur["lines"].append(line)
+                continue
+            if line.startswith("## "):
                 role = line[3:].strip().lower()
                 # an exported transcript is untrusted input: a heading that is not a chat role
                 # starts no message, instead of carrying an unknown role into create()
-                cur = None if role not in ("system", "user", "assistant", "tool") else {"role": role, "content": ""}
-                if cur is not None:
+                if role in ("system", "user", "assistant", "tool"):
+                    cur = {"role": role, "lines": [], "fenced": False}
                     messages.append(cur)
-            elif cur is not None:
-                cur["content"] += line + "\n"
+                    in_messages = True
+                else:
+                    cur = None
+                continue
+            if cur is not None:
+                m = re.fullmatch(r"(`{3,})kindi-message", line)
+                if m:
+                    cur["fenced"] = True
+                    fence = m.group(1)
+                    continue
+            if not in_messages:
+                if line.startswith("# "):
+                    title = line[2:].strip() or title
+                elif line.startswith("- tags:"):
+                    tags = [t for t in re.split(r"[,\s]+", line.split(":", 1)[1].strip()) if t and t != "-"]
+                elif line.startswith("- status:"):
+                    status = line.split(":", 1)[1].strip() or status
+                continue
+            if cur is not None:
+                cur["lines"].append(line)
         if status not in STATUSES:
             status = "open"
-        msgs = [(m["role"], m["content"].strip("\n")) for m in messages]
+        msgs = []
+        for m in messages:
+            content = "\n".join(m["lines"])
+            if not m["fenced"]:
+                content = content.strip("\n")
+            msgs.append((m["role"], content))
         return self.create(title=title, messages=msgs, tags=tags, status=status)
 
     # ---- internals ----
+    def _write_text(self, path, text):
+        """Atomically replace path with text, mode 0600, fsynced before the rename.
+
+        The rename is atomic but does not order the data before the name; a power loss could leave
+        an empty or partial file. The temp is unique per write and removed on any failure.
+        """
+        tmp = "%s.%s.tmp" % (path, uuid.uuid4().hex[:8])
+        fd = os.open(tmp, os.O_WRONLY | os.O_CREAT | os.O_EXCL, 0o600)
+        try:
+            with os.fdopen(fd, "w", encoding="utf-8") as f:
+                f.write(text)
+                f.flush()
+                os.fsync(f.fileno())
+            os.replace(tmp, path)
+        except BaseException:
+            try:
+                os.unlink(tmp)
+            except OSError:
+                pass
+            raise
+
     def _save(self, rec):
-        # a unique tmp per write: two writers must never share one path, or one
-        # truncating it mid-write leaves a torn file behind that reads as nothing
-        tmp = "%s.%s.tmp" % (self.path(rec["id"]), uuid.uuid4().hex[:8])
-        with open(tmp, "w", encoding="utf-8") as f:
-            json.dump(rec, f, indent=2, sort_keys=True)
-            f.write("\n")
-        os.replace(tmp, self.path(rec["id"]))
+        self._write_text(self.path(rec["id"]), json.dumps(rec, indent=2, sort_keys=True) + "\n")
 
     def _coerce(self, rec_or_id):
         if isinstance(rec_or_id, dict):
+            err = _record_error(rec_or_id)
+            if err is not None:
+                raise ValueError("session record %s" % err)
             return rec_or_id
         return self.get(str(rec_or_id))
 

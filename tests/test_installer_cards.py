@@ -91,9 +91,10 @@ for m in 27b nemotron; do if pair_fits 0 1 "$m"; then echo "$m=yes"; else echo "
 """)
 
 
-def profile(names, mems, ccs, model="27b", cards="0,1"):
+def profile(names, mems, ccs, model="27b", cards="0,1", lan=0, key=""):
     return fields(names, mems, ccs, """
 SV_B=(cuda); SV_M=(%s); SV_C=("%s")
+LAN=%d; KEY="%s"
 CTX=auto; MEMORY=""; THREADS=""; CORES=16; RAM_MB=65536
 AGFX=(); AMEM=(); MTPF=""; XPACKS=(); ENV=(); NEED_MTP=0
 mtp_ready() { return 1; }
@@ -102,7 +103,7 @@ profile_of 0
 echo "profile=$PROFILE"
 echo "ctx=$C"
 echo "env=${ENV[*]}"
-""" % (model, cards))
+""" % (model, cards, lan, key))
 
 
 def test_rtx_4060_ti_8gb_is_tensor_core():
@@ -335,6 +336,16 @@ def test_unequal_pair_uses_the_proportional_tensor_split():
     # Equal-capacity pairs do not opt in to the proportional layout.
     same = profile(["NVIDIA GeForce RTX 4060 Ti"] * 2, [8188, 8188], ["8.9", "8.9"])
     assert "KINDI_TP_SPLIT=auto" not in same["env"], same
+
+
+def test_lan_without_an_api_key_sets_the_no_auth_override():
+    """The server refuses a keyless network bind; --lan --api-key none must pass the documented opt-in."""
+    info = profile(["NVIDIA GeForce RTX 4060 Ti"], [8188], ["8.9"], cards="0", lan=1)
+    if info is None:
+        return
+    assert "-e KINDI_ALLOW_NO_AUTH=1" in info["env"], info
+    local = profile(["NVIDIA GeForce RTX 4060 Ti"], [8188], ["8.9"], cards="0")
+    assert "KINDI_ALLOW_NO_AUTH" not in local["env"], local
 
 
 def test_tc2_profile_for_two_8gb_ada_cards():
