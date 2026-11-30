@@ -205,7 +205,7 @@ replacement backend for Kindi's ternary packs, `KINDI_DEVICE=intel`, the prompt 
   Q4_K_M file is 16.6 GB against this card's 15.93 GiB. The next real step is an OpenCL IQ2/IQ4 MoE
   dispatch plus the host expert lane, not a tokenizer or PagedAttention port.
 - **Dory 1.0:** the Q6_K `ffn_down` device path is the measured improvement; Q6_K attention-V stays
-  host-side because moving it moved p1's golden. The D1 4/4 gate remains open.
+  host-side and is outside that measured gate. The D1 4/4 gate remains open.
 
 No roadmap row is added by this review: the stable-prefix cache already has a roadmap gate, while a
 long-prompt tokenizer profile is only an unstarted measurement and has no pass/fail threshold yet;

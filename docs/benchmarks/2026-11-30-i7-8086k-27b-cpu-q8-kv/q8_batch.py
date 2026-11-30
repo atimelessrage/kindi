@@ -6,9 +6,10 @@ import os
 import sys
 import time
 
-ROOT = os.path.dirname(os.path.dirname(os.path.dirname(os.path.dirname(os.path.abspath(__file__)))))
+ROOT = os.path.dirname(os.path.dirname(os.path.dirname(
+    os.path.dirname(os.path.abspath(__file__)))))
 sys.path.insert(0, ROOT)
-from kindi import cpu, tokenizer
+from kindi import cpu, tokenizer  # noqa: E402
 
 
 def main():

@@ -43,9 +43,9 @@ python tools/dory_reference.py --model dory-q5_k_m.gguf --ids 1784,8961,1307,549
 The host and device rows use the same five prompt ids and one greedy step. Both device rows produce
 first token **6993** (`' Paris'`) and top-5 `[6993, 2549, 1957, 1603, 1605]`, the same as the current
 host path; the old Q5-only page's 1395/top-5 was captured before the flash-emulation correction.
-The Q6 device adds **4.3x at loops=1 and 4.0x at loops=4** over Q5-only. Peak RSS is 4,617 MiB
-device / 4,543 MiB host. The gate's 13.8 s `model loaded` line already includes device setup and the
-7.6 s upload; the device timing rows separately show 8.2 s load + 7.3 s upload, separate from the step.
+Peak RSS is 4,617 MiB device / 4,543 MiB host. The gate reports 13.8 s `model loaded`, which includes
+device setup and upload; the timing rows report 8.2 s load and 7.3 s upload separately. Those are
+different runs, not additive phases of one run.
 
 ## Golden gate
 

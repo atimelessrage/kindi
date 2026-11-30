@@ -677,7 +677,7 @@ def test_the_cli_closes_a_device_when_the_weight_load_fails(monkeypatch):
 
 
 def test_the_device_upload_keeps_q6_v_on_the_host(monkeypatch):
-    """Q6 ffn_down is the measured-safe speed path; Q6 V flips p1 and must not be uploaded."""
+    """Only Q6 ffn_down is routed; Q6 attention-V is outside the measured device gate."""
     import kindi.intel_q5k as q5mod
     import kindi.intel_q6k as q6mod
 

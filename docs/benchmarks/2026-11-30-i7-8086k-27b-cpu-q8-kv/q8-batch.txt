@@ -1,3 +1,2 @@
-   Bibliothek "C:\Users\ICH\.cache\kindi\libkcpu-f328eb9fe52de708-6be27184650a.lib" und Objekt "C:\Users\ICH\.cache\kindi\libkcpu-f328eb9fe52de708-6be27184650a.exp" werden erstellt.
 # pack=bonsai-2.5-27b ctx=64 threads=6 kv=q8_0 rows=8
 ids 8 batch 3.088s single 3.464s speedup 1.12x tokens equal True
