@@ -1,0 +1,5 @@
+blas: 6 thread(s)
+q5 device: Intel(R) Arc(TM) A770 Graphics, 252 Q5_K tensors, 1918.1 MiB, upload 7.3 s
+goldens: <TEMP>/dory-p4.json, k=1, 1 prompt(s), Emulation(q8k=True, bf16_head=True, f16_kv=True, flash=True), tokenizer gpt2, model loaded in 13.8 s
+  k1-p4 'The sky appears blue because': MATCH 32/32 tokens in 337.9 s
+summary: 1/1 prompts matched all reference tokens at k=1

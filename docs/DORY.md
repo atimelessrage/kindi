@@ -291,10 +291,28 @@ first five tokens are reproduced (`' Paris. The capital of'`), then ours is `127
 `8256 ' town'`, 0.0719 behind), p4 at token 5 (`2813 ' As'` against `1531 ' The'`, 0.0107 behind - the
 closest miss). The host path reproduced all four Arc rows token for token (439.7, 332.5, 2398.0 and
 437.5 s; p3 32/32 and p4 the same rank-2 miss at token 5); the four-prompt run is the Arc device path
-(66.5, 53.4, 364.3 and 65.0 s). Three quantization/cache differences remain and are not implemented here: Q5_K/Q6_K
-matmuls quantize activations to Q8_K in ggml (`vec_dot_type`); the BF16 `output.weight` head rounds the final
-hidden state to BF16 (`vec_dot_type = BF16`); and `llama_context_default_params` gives the binary an F16 K/V
-cache. All three are candidates for the near-ties. Page:
+(66.5, 53.4, 364.3 and 65.0 s). That run predates the four-stage emulation below. Page:
+[benchmarks/2026-11-29-i7-8086k-dory-reference-k1-goldens/README.md](benchmarks/2026-11-29-i7-8086k-dory-reference-k1-goldens/README.md).
+
+**D1 golden comparison (2026-11-30, CPU flash attention): 3/4 exact on the Arc, gate still open.**
+`Emulation` now carries four pinned-binary behaviours: Q8_K activations, the BF16 head activation, the
+F16 K/V cache, and CPU flash attention. The last is the one that moved the gate: the kernel converts Q
+to F16 for the score dot, keeps the weighted-V accumulator in F16 (rounding after every rescale and
+multiply-add), and multiplies by `1.0f/sqrtf(hd)` and `1/S` instead of dividing. `flash_attention`
+reproduces that order (F16 score operands with F32 accumulation, as `ggml_vec_dot_f16` sums; the
+1,024-token sliding-window mask follows `is_masked_swa`'s `key - query >= window` rule and is
+unit-tested, but it is inactive at 32 tokens and no long-context run has exercised it).
+p4 (`The sky appears blue because`) went from 5/10 to 10/10 at the token-5
+near-tie and then to **32/32** on the Arc; p3 is **32/32**, and the reciprocal-order correction also
+moved p1 from 5/32 to **32/32**. p2 still stops at token 4, now with its golden `' town'` at rank 2 and
+a 0.0247 gap (was 0.0894). A final one-process gate at this code matched p1, p3 and p4 in 343.8,
+363.7 and 371.6 s (p2 stops after 48.9 s with the same 0.0247 gap), so correcting the score dot
+from F16 to F32 accumulation did not move any of the four rows.
+The host path is **not** exact either, but it is much closer than the old token-5 probe
+suggested: the last full host p4 run (before the score-dot correction, which moved no Arc row)
+matches **15/32** and first misses at token 15 (`1319 ' ('` against the
+golden `1307 ' of'`, rank 2, 0.0760 behind) in 983.8 s, so the CPU row is 15/32 and still not a
+support claim; p1/p2/p3 were not re-run on the host at this code. Page:
 [benchmarks/2026-11-29-i7-8086k-dory-reference-k1-goldens/README.md](benchmarks/2026-11-29-i7-8086k-dory-reference-k1-goldens/README.md).
 
 **Dory 1.0 generation settings (2026-11-29): one published sampler, and a corrected comparison target.**

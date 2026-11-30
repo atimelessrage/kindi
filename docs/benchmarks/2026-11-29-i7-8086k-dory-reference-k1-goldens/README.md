@@ -1,10 +1,12 @@
 # Dory reference vs the four tracked k=1 goldens (2026-11-29)
 
-Status: **measured, gate open.** The 2026-11-29 run below matched 0 tokens per prompt at token 0. The
-2026-11-30 correction of the two provisional math points moves that to **1/4 prompts exact**:
-`def fibonacci(n):` matches all 32 reference tokens, and the other three match 5, 4 and 5 tokens before
-their first miss. The four-prompt table is the Arc device path; the host path reproduced all four
-rows token for token. The gate is not closed.
+Status: **measured, gate partially closed.** The 2026-11-29 run below matched 0 tokens per prompt at
+token 0. The 2026-11-30 NeoX/L2 correction moved that to 1/4 exact, and the same day's CPU
+flash-attention emulation plus its reciprocal-scale order moved it to **3/4 prompts exact**
+(re-measured in one four-prompt gate after the score dot was corrected to F32 accumulation): p1
+(`The capital of France is`), p3 (`def fibonacci(n):`) and p4 (`The sky appears blue because`)
+each match all 32 reference tokens on the Arc path. p2 stops at token 4. The host path is not
+exact on p4 and is reported separately; the gate is not closed.
 
 ## 2026-11-30: NeoX RoPE and the reference's L2 composition
 
@@ -25,6 +27,9 @@ ggml's running-theta angle sequence at 8- and 256-wide heads, and a bit-exact sc
 
 ### Result (k=1, `--goldens`, Arc A770 path)
 
+<details>
+<summary>Pre-flash 2026-11-30 result (1/4 exact)</summary>
+
 | prompt | matched | first miss | ours | golden | golden rank | gap to top |
 |---|---:|---:|---|---|---:|---:|
 | The capital of France is | 5/32 | token 5 | 1278 `' the'` | 9591 `' Canada'` | 4 | 0.1419 |
@@ -32,52 +37,113 @@ ggml's running-theta angle sequence at 8- and 256-wide heads, and a bit-exact sc
 | def fibonacci(n): | **32/32** | - | - | - | - | - |
 | The sky appears blue because | 5/32 | token 5 | 2813 `' As'` | 1531 `' The'` | 2 | **0.0107** |
 
-**First remaining mismatch: `k1-p1`, token 5.** The first five tokens are the golden's
-`6993, 1046, 1531, 8961, 1307` (`' Paris. The capital of'`). The next golden token, `9591 '
-Canada'`, is rank 4 at logit 13.3495 against 13.4914 for our `1278 ' the'`. The closest miss is
-p4, where the golden's `' The'` is 0.0107 nats behind our `' As'`; p2's `' town'` is 0.0719 behind
-`' village'`.
+</details>
 
-Run:
+The current result (3/4 exact) is in the flash-attention section below.
+
+### Current result: 3/4 exact (k=1, Arc A770)
+
+| prompt | matched | first miss | ours | golden | golden rank | gap to top |
+|---|---:|---:|---|---|---:|---:|
+| The capital of France is | **32/32** | - | - | - | - | - |
+| Once upon a time, there was a | 4/32 | token 4 | 11525 `' village'` | 8256 `' town'` | 2 | 0.0247 |
+| def fibonacci(n): | **32/32** | - | - | - | - | - |
+| The sky appears blue because | **32/32** | - | - | - | - | - |
+
+The final one-process gate takes 343.8, 363.7 and 371.6 s for the three exact prompts; p2 stops
+after 48.9 s. p2's golden token is rank 2 with a 0.0247 gap, down from rank 2 and 0.0894 before the
+reciprocal-scale fix. The earlier per-prompt runs (before the score dot moved from F16 to F32
+accumulation) measured the same four rows, so that correction did not move the gate. The host
+path is **not** exact on p4 either, but it is far past the old token-5 prediction: a full host run
+at the same `--emulate all` matches **15/32**, first missing at token 15 (`1319 ' ('` against the
+golden `1307 ' of'`, rank 2, 0.0760 behind) in 983.8 s. That run predates the score-dot
+correction (which moved no Arc row). The CPU p4 row is therefore **15/32**, not 5/32; it is still
+not claimed exact, and p1/p2/p3 were not re-run on the host.
+The Arc row is the only host/device row measured end-to-end on all four prompts.
 
 ```bash
 python tools/dory_reference.py --model <MODEL>/dory-q5_k_m.gguf \
-  --goldens docs/benchmarks/dory-d0/goldens/goldens.json --k 1 --device Arc
+  --goldens docs/benchmarks/dory-d0/goldens/goldens.json --k 1 --device Arc --emulate all
 ```
 
-Step times 66.5, 53.4, 364.3 and 65.0 s. The host path reproduced all four rows token for token,
-including p3's 32/32 and p4's rank-2 miss at token 5 (439.7, 332.5, 2398.0 and 437.5 s); the
-four-prompt table above is the Arc run, whose Q5_K GEMV was previously measured against the host
-logits at max |delta| 3.48e-05 (`../2026-11-29-i7-8086k-arc-a770-dory-q5k/`).
+### 2026-11-30: CPU flash attention (the stage that moved the gate)
+
+`Emulation` gained a fourth stage, `flash`, now part of `all`. The pinned CPU
+`ggml_compute_forward_flash_attn_ext_f16` is not a plain F32 softmax followed by a matmul:
+
+- Q is converted to F16 before the score dot (K's `vec_dot_type` is F16), while K and V come
+  from the F16 cache.
+- The softmax is online, and because V is F16 the weighted-V accumulator `VKQ16` is F16: every
+  rescale and every `ggml_vec_mad_f16` rounds back to F16.
+- The final output is the F16 accumulator cast to F32 and multiplied by `1/S` (F32; `S_inv = 1.0f/S`).
+- The score dot's *inputs* are F16, but `ggml_vec_dot_f16` widens them and accumulates in F32, so
+  `flash_attention` casts the F16-rounded operands to float32 before the dot. NumPy's float16
+  matmul would sum in F16 and overflow past 65,504, which the kernel does not.
+- The 1,024-token sliding-window mask is `llama-hparams.h`'s `is_masked_swa` rule (`key - query >=
+  n_swa` masked, so the key at `query - window + 1` stays visible). `attention_mask` mirrors it and
+  a unit test pins the boundary. It cannot change the 32-token gate below, and no long-context run
+  has exercised it yet.
+
+`tools/dory_reference.py::flash_attention` reproduces that order, including the kernel's
+`1.0f/sqrtf(hd)` score scale and final `1/S` reciprocal rather than a division. Adding flash
+alone moved p4's first ten tokens from **5/10 to 10/10**, then the full continuation to
+**32/32**. Matching the reciprocal order then moved p1 from 5/10 to **10/10** and full **32/32**,
+and shrank p2's golden-token gap from 0.0894 to 0.0247 without flipping its token. Without
+flash, Q8_K + BF16-head + F16-K/V still stop p4 at token 5 (`2813` vs `1531`, gap 0.0090).
+
+**Node trace.** A patched `dory-golden` wrote every layer-0 tensor and every `l_out` for p4's
+10-token prefix. Against the traced Python forward, taken before the `1/S` reciprocal correction
+(so the `kqv_out` and `l_out` rows compare the pre-reciprocal forward; the raw projections and
+`qnorm` do not depend on it):
+
+| node | max | result |
+|---|---:|---|
+| `Qcur-0`, `Kcur-0`, `Vcur-0` | 8.9e-08 | raw projections match |
+| `qnorm-0` | 1.22e-04 | at values ~572, i.e. 2 F32 ulp; 63/40,960 F16 Q values still differ by one F16 step |
+| `kqv_out-0` | 7.8e-05 | flash output; plain F32 softmax is 1.1e-04 |
+| `l_out-0`, `l_out-1` | 3.6e-06, 3.8e-06 | attention and first MLP |
+| `l_out-2` | 4.1e-04 | first amplified divergence: an input change of ~1 ulp crosses a Q8_K rounding boundary |
+
+The remaining 2 ulp in `qnorm` comes from RoPE (`sinf`/`cosf` and FMA contraction) and the L2
+sum order; converting Q to F16 then magnifies it to a full F16 step on 63 values. That is enough
+to move a near-tie through 72 layers. Reaching bit-exactness would require reproducing the
+pinned trig, RoPE FMA order and the Q5_K/Q6_K integer dot, not another algebra fix.
 
 ### What is still different
 
-Three quantization/cache differences remain between this host reference and the pinned CPU binary;
-none is implemented here. They are also the next experiments, in order:
+The four candidate differences from the earlier version of this page are now implemented in
+`Emulation`, and `--emulate all` is the default:
 
-| difference | next experiment | acceptance |
+| difference | implementation | measured effect |
 |---|---|---|
-| **BF16 head activation.** `GGML_TYPE_BF16` declares `vec_dot_type = GGML_TYPE_BF16`, so the untied `output.weight` matmul rounds the final hidden state to BF16 before the dot (the token embedding is a `get_rows` lookup and stays exact). | Round the final `h` to BF16 (round-to-nearest-even at bit 16, ggml's `GGML_FP32_TO_BF16`) in `forward` before the head matmul; one line, no other call site. Copy the p4 run object into a one-run `{"runs": [ ... ]}` goldens file; that row is 65 s on the Arc (the full file is about 9 min). | p4's rank-2 0.0107-nat gap shrinks or flips; then the four-golden run. |
-| **Q8_K activations.** `GGML_TYPE_Q5_K` and `GGML_TYPE_Q6_K` declare `vec_dot_type = GGML_TYPE_Q8_K`; `ggml_compute_forward_mul_mat` (and the tiled K-quant path) quantize every 256-value activation block to int8 before the dot. | Per token row, per 256 values: `max` is the signed value of largest magnitude, `iscale = -127/max`, `qs = nearest_int(iscale*x)` (round-half-even; clamp at 127), `d = 1/iscale`, and the kernel sees `d*qs`. Thread one boolean through `forward` -> `_mlp`/`_attn` -> `_mm`; all 288 per-block projections (five in an attention block, three in an MLP block) are Q5_K/Q6_K. | p1/p2/p4 gaps shrink; expected to be the largest cumulative difference. |
-| **F16 K/V.** `llama_context_default_params()` sets `type_k = type_v = GGML_TYPE_F16`, and the goldens never override them. | Round K (after RoPE/L2) and V before attention through `float16` in `_attn`; the cache stores and returns those values, so a re-prefill must do the same. | unchanged rows; 4/4. |
+| **BF16 head activation** | final hidden state rounded to BF16 before the head matmul | part of `all`; no isolated p4 run recorded |
+| **Q8_K activations** | every 256-value block quantized with `iscale = -127/max`, rounded half-even, reconstructed `d*q` | part of `all`; no isolated p4 run recorded |
+| **F16 K/V** | K after RoPE/L2 and V rounded through float16 | part of `all`; no isolated p4 run recorded |
+| **CPU flash attention** | Q to F16, online softmax, F16 V accumulator, reciprocal score/final scale | p4 5/10 -> 10/10 and 32/32; p1 5/10 -> 10/10 and 32/32; p2 gap 0.0894 -> 0.0247 |
+
+Still different: the pinned binary's exact Q5_K/Q6_K integer dot and bit-exact RoPE/trig. The
+Arc kernel's reduction order tracks the binary closely enough to reproduce p1, p3 and p4; the
+host BLAS path does not, which is why the CPU p4 row stops at 15/32.
 
 ### Next steps
 
-1. **All three.** If one alone does not close the gate, run them together; they are independent.
-2. **Node dump.** Only if all three do not reach 4/4: rebuild the pinned PR with
-   `llama-eval-callback` and diff node outputs against a traced `forward` to name the first
-   differing node. The 2026-11-30 result makes a gross weight-layout error unlikely: p3
-   matches 32/32, and the other three match 4-5 tokens before a near-tie.
-3. **Harness.** `greedy_match` already takes `limit`; wire `--limit N` through
-   `compare_goldens`, add a flushed per-token progress line, and print the golden-token gap in
-   the mismatch line, so a matching prompt cannot silently spend an hour, a long run is
-   observable, and an emulation that shrinks a gap without flipping the argmax still shows it.
-   None of this changes the reference math.
-4. **Then the gate.** Re-run k=1 and k=2 on the released file; both are required exactness rows
-   in `docs/DORY.md`'s support contract. k=3/k=4 follow the same path.
+1. **CPU host exactness.** Implement the Q5_K/Q6_K `x Q8_K` integer dot (the AVX2 layout is in
+   `ggml/src/ggml-cpu/arch/x86/quants.c`) or state plainly that the exact row is Arc-only. A
+   per-row Python integer dot is too slow for the 288 projections per token without a compiled
+   kernel.
+2. **k=2 gate.** Re-run the same four prompts at `--k 2`; both k=1 and k=2 are required rows
+   in `docs/DORY.md`'s contract.
+3. **Harness wiring.** `--limit` and the golden-gap line are already wired through
+   `compare_goldens`; keep them for the longer k=2 and k=3 runs so a first miss is observable.
 
-Artifacts: [`run-20261130-arc.txt`](run-20261130-arc.txt) and
-[`run-20261130-host.txt`](run-20261130-host.txt) are the Arc and host four-prompt runs' stdout.
+Artifacts: [`run-20261130-final-gate.txt`](run-20261130-final-gate.txt) is the final one-process
+four-prompt Arc gate's stdout (3/4). [`run-20261130-final-p1.txt`](run-20261130-final-p1.txt)
+through [`run-20261130-final-p4.txt`](run-20261130-final-p4.txt) are the four per-prompt runs from
+before the score-dot correction (same four rows), and
+[`run-20261130-host-p4-final.txt`](run-20261130-host-p4-final.txt) is the full host p4 run (15/32).
+[`run-20261130-flash-arc.txt`](run-20261130-flash-arc.txt) is the intermediate 2/4 four-prompt run;
+[`run-20261130-arc.txt`](run-20261130-arc.txt) and
+[`run-20261130-host.txt`](run-20261130-host.txt) are the pre-flash Arc and host runs.
 The `gap to top` column is `logit(top) - logit(golden)` from the 2026-11-30 last-position
 probes; [`logits/gaps.json`](logits/gaps.json) records the top and golden ids, full-precision
 logits, gap and rank, and the full 131072-value vectors are regenerated with `--logits-out`.

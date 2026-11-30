@@ -1,0 +1,5 @@
+blas: 6 thread(s)
+q5 device: Intel(R) Arc(TM) A770 Graphics, 252 Q5_K tensors, 1918.1 MiB, upload 7.2 s
+goldens: <TEMP>/dory-p2.json, k=1, 1 prompt(s), Emulation(q8k=True, bf16_head=True, f16_kv=True, flash=True), tokenizer gpt2, model loaded in 13.9 s
+  k1-p2 'Once upon a time, there was a': MISMATCH at token 4 (matched 4/32): got 11525 ' village' 13.4261, want 8256 ' town' 13.4014 (rank 2, gap 0.0247), top5 [11525, 8256, 5718, 14897, 1010], 45.5 s
+summary: 0/1 prompts matched all reference tokens at k=1

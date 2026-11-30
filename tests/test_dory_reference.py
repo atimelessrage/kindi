@@ -42,6 +42,50 @@ def test_bf16_widens_exactly():
     assert ref.dequantize(b"\x00\x00", ref.BF16, 1)[0] == pytest.approx(0.0)
 
 
+def test_bf16_head_rounding_is_nearest_with_even_ties():
+    one = np.float32(1.0)
+    bits = one.view(np.uint32)
+    # halfway between BF16 1.0 (0x3f80) and 1.0078125 (0x3f81): the even one wins
+    half = np.array([bits + 0x8000, bits + 0x8000 + 1], dtype=np.uint32).view(np.float32)
+    got = ref.f32_to_bf16(half)
+    assert got[0] == one
+    assert got[1] == np.float32(1.0078125)            # 0x3f81, the odd lower half rounded up
+    assert np.array_equal(ref.f32_to_bf16(np.array([-0.0, np.inf], np.float32)),
+                          np.array([-0.0, np.inf], np.float32))
+
+
+def test_f16_kv_rounding_is_nearest_even():
+    values = np.array([1.0 + 2.0 ** -11, 1.0 + 3.0 * 2.0 ** -11, 65504.0, 1e-8], np.float32)
+    got = ref.f32_to_f16(values)
+    assert got[0] == np.float32(1.0)                 # exact halfway, even mantissa
+    assert got[1] == np.float32(1.0 + 2.0 ** -9)     # next even mantissa upward
+    assert got[2] == np.float32(65504.0)
+    assert got[3] == np.float32(0.0)
+
+
+def test_q8k_matches_the_reference_quantizer_on_a_known_block():
+    # max is -2: iscale = 63.5, values map to [-127, 127] and back within one iscale step
+    x = np.zeros((2, 256), dtype=np.float32)
+    x[0, 0], x[0, 1] = -2.0, 1.0
+    x[1, 3] = 0.0
+    got = ref.quantize_q8k(x)
+    assert got[0, 0] == np.float32(-2.0)
+    assert got[0, 1] == np.float32(64.0 / 63.5)
+    assert np.array_equal(got[1], np.zeros(256, dtype=np.float32))   # zero block stays zero
+    assert np.allclose(got[0, 2:], 0.0)
+
+
+def test_q8k_rounds_each_256_block_independently():
+    x = np.zeros((1, 512), dtype=np.float32)
+    x[0, 0], x[0, 300] = -1.0, -4.0
+    got = ref.quantize_q8k(x)
+    # block 0 reconstructs -1 exactly; block 1's own max keeps -4 exact
+    assert got[0, 0] == np.float32(-1.0)
+    assert got[0, 300] == np.float32(-4.0)
+    unchanged = np.arange(12, dtype=np.float32)
+    assert np.array_equal(ref.quantize_q8k(unchanged), unchanged)      # not a K-quant width
+
+
 def test_f32_copies():
     raw = np.asarray([1.5, -2.0], dtype="<f4").tobytes()
     assert np.allclose(ref.dequantize(raw, ref.F32, 2), [1.5, -2.0])
@@ -193,6 +237,156 @@ def test_forward_is_deterministic_and_loop_count_changes_the_function():
     assert not np.allclose(once, other_k)
 
 
+def test_emulation_stages_are_independently_selectable():
+    spec = tiny_spec()
+    weights = ref.synthetic_weights(np.random.RandomState(41), spec)
+    ids = [1, 5, 9]
+    plain = ref.forward(ids, weights, spec, emulate=ref.Emulation.none())
+    assert np.array_equal(plain, ref.forward(ids, weights, spec, emulate=ref.Emulation.none()))
+    for stage in ({"bf16_head": True}, {"f16_kv": True},
+                  {"f16_kv": True, "flash": True}):
+        kwargs = {"q8k": False, "bf16_head": False, "f16_kv": False, "flash": False}
+        kwargs.update(stage)
+        assert not np.array_equal(ref.forward(ids, weights, spec, emulate=ref.Emulation(**kwargs)),
+                                  plain)
+    assert ref._emulation_from_names("q8k,f16-kv") == ref.Emulation(q8k=True, f16_kv=True,
+                                                                    bf16_head=False, flash=False)
+    assert ref._emulation_from_names("flash") == ref.Emulation(f16_kv=True, flash=True,
+                                                              q8k=False, bf16_head=False)
+    assert ref._emulation_from_names("none") == ref.Emulation.none()
+    assert ref._emulation_from_names("all") == ref.Emulation.all()
+    with pytest.raises(ValueError, match="unknown emulation"):
+        ref._emulation_from_names("q8")
+
+
+def test_flash_attention_rounds_q_and_accumulates_v_in_f16():
+    # One head, two values per head.  The first query sees only key 0, so its
+    # output is the F16-rounded V row regardless of Q/K.  Equal scores at the
+    # second query make every online weight 1, so the output is the sequential
+    # F16 accumulator divided by the (exactly representable) count.
+    q = np.array([[[3.0, -1.0]], [[1.0, 2.0]]], dtype=np.float32)
+    k = np.array([[[1.0, 0.0]], [[0.0, 1.0]]], dtype=np.float32)
+    v = np.array([[[0.5, 1.5]], [[2.5, -0.5]]], dtype=np.float32)
+    out = ref.flash_attention(q, k, v, heads=1, kv_heads=1, head_dim=2)
+    assert np.array_equal(out[0], ref.f32_to_f16(v[0, 0]))
+    # q=0 yields equal scores for both keys; online accumulation adds each V.
+
+    zero_q = np.zeros_like(q)
+    out = ref.flash_attention(zero_q, k, v, heads=1, kv_heads=1, head_dim=2)
+    acc = ref.f32_to_f16(np.zeros(2, dtype=np.float32))
+    for ic in range(2):
+        acc = ref.f32_to_f16(acc + ref.f32_to_f16(v[ic, 0]))
+    assert np.array_equal(out[1], acc / np.float32(2.0))
+
+
+def test_flash_attention_score_dot_accumulates_in_f32():
+    # 256 F16-exact Q values of 1000 against K=1 sum to 256,000, past F16's
+    # 65,504.  ggml_vec_dot_f16 widens both operands and accumulates in float,
+    # so the score stays finite; a float16 matmul would overflow to inf (and
+    # poison the online softmax) before the scale is applied.
+    q = np.full((1, 1, 256), 1000.0, dtype=np.float32)
+    k = np.ones((1, 1, 256), dtype=np.float32)
+    v = np.zeros((1, 1, 256), dtype=np.float32)
+    v[0, 0, 0], v[0, 0, 1] = 2.0, -3.0
+    out = ref.flash_attention(q, k, v, heads=1, kv_heads=1, head_dim=256)
+    assert np.isfinite(out).all()
+    assert np.array_equal(out[0], ref.f32_to_f16(v[0, 0]))
+
+
+def test_flash_attention_repeats_kv_heads_over_contiguous_query_groups():
+    q = np.zeros((1, 4, 2), dtype=np.float32)
+    k = np.array([[[1.0, 2.0], [3.0, 4.0]]], dtype=np.float32)
+    v = np.array([[[0.5, 1.0], [2.0, 4.0]]], dtype=np.float32)
+    out = ref.flash_attention(q, k, v, heads=4, kv_heads=2, head_dim=2)
+    want = np.concatenate([ref.f32_to_f16(v[0, 0]), ref.f32_to_f16(v[0, 0]),
+                           ref.f32_to_f16(v[0, 1]), ref.f32_to_f16(v[0, 1])])
+    assert np.array_equal(out[0], want)
+
+
+def test_attention_mask_is_causal_and_sliding():
+    mask = ref.attention_mask(np.arange(4), window=2)
+    assert mask[0].tolist() == [False, True, True, True]
+    assert mask[3].tolist() == [True, True, False, False]
+    assert np.array_equal(ref.attention_mask(np.arange(4)),
+                          np.triu(np.ones((4, 4), dtype=bool), 1))
+
+
+def test_flash_attention_uses_the_sliding_window():
+    q = np.zeros((4, 1, 2), dtype=np.float32)
+    k = np.zeros((4, 1, 2), dtype=np.float32)
+    v = np.array([[[1.0, 0.0]], [[2.0, 0.0]], [[4.0, 0.0]], [[8.0, 0.0]]],
+                 dtype=np.float32)
+    out = ref.flash_attention(q, k, v, heads=1, kv_heads=1, head_dim=2, window=2)
+    # token 3 sees only keys 2 and 3: (4 + 8) / 2, not the six-key average.
+    assert out[3, 0] == np.float32(6.0)
+
+
+def test_flash_attention_rounds_q_and_v_for_non_uniform_scores():
+    # V accumulator: 1.0 + 0.0001 rounds back to 1.0 in F16; an F32 accumulator
+    # would return ~0.50005 instead of exactly 0.5.
+    zero_q = np.zeros((2, 1, 2), dtype=np.float32)
+    k = np.zeros((2, 1, 2), dtype=np.float32)
+    small_v = np.array([[[1.0, 0.0]], [[0.0001, 0.0]]], dtype=np.float32)
+    out = ref.flash_attention(zero_q, k, small_v, heads=1, kv_heads=1, head_dim=2)
+    assert out[1, 0] == np.float32(0.5)
+
+    # Q score: 1.0001 rounds to 1.0 in F16 before the dot.  An F32 Q would
+    # shift the key-0 score and the returned weight.
+    q = np.array([[[0.0, 0.0]], [[1.0001, 0.0]]], dtype=np.float32)
+    k = np.array([[[1.0, 0.0]], [[0.0, 0.0]]], dtype=np.float32)
+    v = np.array([[[1.0, 0.0]], [[0.0, 0.0]]], dtype=np.float32)
+    out = ref.flash_attention(q, k, v, heads=1, kv_heads=1, head_dim=2)
+    score = np.float32(1.0) / np.sqrt(np.float32(2.0))
+    want = np.float32(1.0) / (np.float32(1.0) + np.exp(-score))
+    assert out[1, 0] == want
+
+
+def test_flash_attention_final_scale_is_the_reciprocal():
+    # Three equal-weight keys give S = 3 and an F16 accumulator of 2.5;
+    # 2.5 * (1/3) and 2.5 / 3 differ by one F32 ulp, and the kernel multiplies.
+    q = np.zeros((3, 1, 1), dtype=np.float32)
+    k = np.zeros((3, 1, 1), dtype=np.float32)
+    v = np.array([[[2.5]], [[0.0]], [[0.0]]], dtype=np.float32)
+    out = ref.flash_attention(q, k, v, heads=1, kv_heads=1, head_dim=1)
+    rec = np.float32(2.5) * (np.float32(1.0) / np.float32(3.0))
+    assert rec != np.float32(2.5) / np.float32(3.0)
+    assert out[2, 0] == rec
+
+
+def test_flash_scores_use_the_reciprocal_scale():
+    q = np.array([[[3.0, 0.0]]], dtype=np.float32)  # both F16-exact
+    k = np.array([[[1.0, 0.0]]], dtype=np.float32)
+    scores = ref.flash_scores(q, k, 2)
+    rec = np.float32(3.0) * (np.float32(1.0) / np.sqrt(np.float32(2.0)))
+    assert rec != np.float32(3.0) / np.sqrt(np.float32(2.0))
+    assert scores[0, 0, 0] == rec
+
+
+def test_flash_attention_refuses_mismatched_head_counts():
+    q = np.zeros((1, 2, 2), dtype=np.float32)
+    k = np.zeros((1, 1, 2), dtype=np.float32)
+    v = np.zeros((1, 1, 2), dtype=np.float32)
+    with pytest.raises(ValueError, match="do not match"):
+        ref.flash_attention(q, k, v, heads=4, kv_heads=1, head_dim=2)
+
+
+def test_emulation_refuses_flash_without_the_f16_kv_cache():
+    with pytest.raises(ValueError, match="F16 K/V"):
+        ref.Emulation(f16_kv=False, flash=True)
+
+
+def test_q8k_rounds_ties_to_even():
+    # max = 127/64 makes iscale exactly -64, so -62.5/64 maps to +62.5.
+    # Half-even gives +62 (-0.96875); rounding half up or away gives +63
+    # (-0.984375).
+    block = np.zeros(256, dtype=np.float32)
+    block[0] = np.float32(127.0) / np.float32(64.0)
+    block[1] = np.float32(-62.5) / np.float32(64.0)
+    out = ref.quantize_q8k(block)
+    assert out[0] == block[0]
+    assert out[1] == np.float32(-0.96875)
+
+
 class _FakeQ5(object):
     """The device seam without OpenCL: records keys and runs the same host matmul."""
 
@@ -242,14 +436,16 @@ def test_greedy_decode_returns_valid_ids_and_stops_at_eog():
 def test_greedy_match_stops_at_the_first_reference_difference():
     def forward_fn(ids):
         row = np.zeros(8, dtype=np.float32)
-        row[5], row[2], row[7] = 3.0, 2.0, 1.0
+        row[5], row[2], row[3] = 3.0, 2.0, 1.0
         return row[None, :]
 
     miss = ref.greedy_match([1, 2], [5, 5, 3], forward_fn)
     assert miss["matched"] == 2
     assert miss["first_mismatch"] == 2
     assert miss["got"] == [5, 5, 5] and miss["want"] == [5, 5, 3]
-    assert miss["top5"][:3] == [5, 2, 7]
+    assert miss["top5"][:3] == [5, 2, 3]
+    assert miss["top_logit"] == 3.0 and miss["golden_logit"] == 1.0
+    assert miss["gap"] == 2.0 and miss["golden_rank"] == 3
 
     hit = ref.greedy_match([1], [5, 5], forward_fn)
     assert hit["matched"] == 2 and hit["first_mismatch"] is None

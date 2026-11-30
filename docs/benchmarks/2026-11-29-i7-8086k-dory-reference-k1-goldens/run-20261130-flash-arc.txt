@@ -1,0 +1,8 @@
+blas: 6 thread(s)
+q5 device: Intel(R) Arc(TM) A770 Graphics, 252 Q5_K tensors, 1918.1 MiB, upload 7.3 s
+goldens: docs/benchmarks/dory-d0/goldens/goldens.json, k=1, 4 prompt(s), Emulation(q8k=True, bf16_head=True, f16_kv=True, flash=True), tokenizer gpt2, model loaded in 13.9 s
+  k1-p1 'The capital of France is': MISMATCH at token 5 (matched 5/32): got 1278 ' the' 13.3488, want 9591 ' Canada' 13.3154 (rank 2, gap 0.0334), top5 [1278, 9591, 10787, 16507, 16045], 53.6 s
+  k1-p2 'Once upon a time, there was a': MISMATCH at token 4 (matched 4/32): got 11525 ' village' 13.5028, want 8256 ' town' 13.4133 (rank 2, gap 0.0894), top5 [11525, 8256, 5718, 1010, 14897], 45.5 s
+  k1-p3 'def fibonacci(n):': MATCH 32/32 tokens in 338.5 s
+  k1-p4 'The sky appears blue because': MATCH 32/32 tokens in 336.8 s
+summary: 2/4 prompts matched all reference tokens at k=1

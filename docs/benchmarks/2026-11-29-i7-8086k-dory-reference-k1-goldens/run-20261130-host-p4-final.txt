@@ -1,0 +1,4 @@
+blas: 6 thread(s)
+goldens: <TEMP>/dory-p4.json, k=1, 1 prompt(s), Emulation(q8k=True, bf16_head=True, f16_kv=True, flash=True), tokenizer gpt2, model loaded in 13.8 s
+  k1-p4 'The sky appears blue because': MISMATCH at token 15 (matched 15/32): got 1319 ' (' 19.3725, want 1307 ' of' 19.2966 (rank 2, gap 0.0760), top5 [1319, 1307, 2081, 1046, 2479], 983.8 s
+summary: 0/1 prompts matched all reference tokens at k=1

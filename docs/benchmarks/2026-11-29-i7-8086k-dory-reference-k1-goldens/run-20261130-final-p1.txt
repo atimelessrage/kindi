@@ -1,0 +1,5 @@
+blas: 6 thread(s)
+q5 device: Intel(R) Arc(TM) A770 Graphics, 252 Q5_K tensors, 1918.1 MiB, upload 7.4 s
+goldens: <TEMP>/dory-p1.json, k=1, 1 prompt(s), Emulation(q8k=True, bf16_head=True, f16_kv=True, flash=True), tokenizer gpt2, model loaded in 13.8 s
+  k1-p1 'The capital of France is': MATCH 32/32 tokens in 340.8 s
+summary: 1/1 prompts matched all reference tokens at k=1
