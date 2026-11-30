@@ -387,7 +387,12 @@ def _pack_lock(out):
             if os.fstat(fd).st_size == 0:
                 os.write(fd, b"\0")
             os.lseek(fd, 0, os.SEEK_SET)
-            msvcrt.locking(fd, msvcrt.LK_LOCK, 1)
+            while True:                    # LK_LOCK gives up after ~10 s; a pack can take minutes
+                try:
+                    msvcrt.locking(fd, msvcrt.LK_NBLCK, 1)
+                    break
+                except OSError:
+                    time.sleep(0.1)
         else:
             import fcntl
             fcntl.flock(fd, fcntl.LOCK_EX)
