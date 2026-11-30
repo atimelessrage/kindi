@@ -183,7 +183,10 @@ def _iter_state(st):
 
 
 def _turn_state(st):
-    """True when `st` is a state `Turns.capture` can take: a (Ms, Cs) tuple, or a `_State` that completes itself.
+    """True when `st` is a state `Turns.capture` can take: a (Ms, Cs) tuple, or the VRAM slot's `_State`.
+
+    A predicate only: `hasattr` looks `__iter__` up without calling it, so checking a `_State` here does not
+    complete the slot's host copy. `_iter_state` is the action that does.
 
     The VRAM slot stores `_State` in `Runner.ckpt`, so a check for `tuple` alone silently discarded the one
     checkpoint a saved turn needs - the boundary checkpoint - and saved the reply's end instead.
@@ -194,7 +197,10 @@ def _turn_state(st):
 def _to_dev(dst, pos, src):
     """dst[:pos] = src[:pos] (a parked K/V block back into the engine), in place. A plain CuPy assignment from a
     host array first makes a temporary device copy, and on a full card there is no room for it (GTX 1080, 27B at
-    65,536 context: out of memory while a 41,873-token conversation was brought back)."""
+    65,536 context: out of memory while a 41,873-token conversation was brought back).
+
+    The whole prefix is the resume unit: the parked rows belong to this conversation and the rows already in
+    the engine belong to the previous request, so copying only a suffix delta would mix the two."""
     s = np.ascontiguousarray(src[:pos])
     if hasattr(dst, "set") and not hasattr(dst, "parts") and not isinstance(dst, np.ndarray):
         dst[:pos].set(s)                     # CuPy

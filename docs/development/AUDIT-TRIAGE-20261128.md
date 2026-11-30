@@ -862,3 +862,85 @@ the override. What remains is the optional SQLite/structure work (W1/S11), an ex
 fingerprint (S9), same-origin installer trust (N5/N6/W7), and GGUF/indexing hardening (N9/W5) -
 none of which is safe to fake in this pass. No finding was closed by weakening a test or the quality
 baseline.
+
+## 2026-11-30: `nemotron-3-ultra_ReviewAudit_202611301856.txt` (re-report of the 17:36 list)
+
+The report file itself is not in this worktree (`glob *ReviewAudit_202611301856*` finds nothing), so this
+triages its pasted backlog. Every blocker and should-fix is an item already verified in the 2026-11-29
+17:36 round above; its Big Wins restate the measured corrections at the top of this document. Re-checked
+at `11b853f` with the focused tests below: no behaviour change is warranted. The edits are documentation
+plus one test: `_turn_state`'s docstring said a `_State` "completes itself", which is what the report read
+as a side effect, so it now says the predicate only looks `__iter__` up; a real-`_State` test fails if the
+predicate ever iterates. `_kv_mode`, `_to_dev` and `trits_from_raw` now state their startup, resume and
+vectorization contracts.
+
+### Blockers
+
+| ID | finding | verdict | evidence |
+|---|---|---|---|
+| B-1 | `_kv_mode` raises `SystemExit` on a bad `KINDI_KV`, crashing the process instead of raising `ValueError` | **dismissed - startup contract** | `engine.py:84-102` is called only from `Engine.__init__`, which already refuses a missing CuPy, an unsupported pack format and a bad layer range the same way: a one-line message and exit 1, no traceback, before a model is loaded. `tests/test_plain_kv.py` pins the fp16 default, the q8_0 opt-in and the named `SystemExit` for `k8v4`/`fp32` from both the env and the argument. A `ValueError` here would traceback at server import unless every caller wrapped it; a library-API error type is a separate design, not a live crash. |
+| B-2 | `_turn_state` triggers `_State.__iter__`, a blocking host copy inside a predicate | **false positive; docstring fixed and pinned** | `hasattr(st, "__iter__")` looks the attribute up without calling it. `_State.__iter__` (`cache.py:1026-1033`) completes the slot only when `_iter_state` does `tuple(st)`. The new test builds a real `_State` whose slot raises on `complete` and asserts `_turn_state` is True, so a change to `tuple(st)` fails instead of completing a checkpoint inside a check. |
+| B-3 | `_to_dev` copies the full K/V prefix (2.1 GB for 27B) instead of a delta | **closed - resume contract** | `cache.py:197-209` restores `src[:pos]` in place. The parked rows are content-addressed to this conversation and the engine's rows at that point belong to the previous request, so a suffix delta would mix two conversations; the in-place `.set` is the fix for the temporary 2.1 GB copy (27B/65,536 context). |
+| B-4 | `KEEPALIVE_S` accepts 0/negative/non-numeric at runtime, no max bound | **already fixed** | both servers read `config.env_seconds` (`server.py:72`, `dsv41_server.py:73`), which names the variable and refuses a non-number or <= 0; `tests/test_env_seconds.py` covers unset/empty, a positive value, `abc` and `0`/`-1`/`-0.5`, and both servers' use of the helper. A maximum is a new policy knob, not the reported defect (a 0 timeout looped the relay). |
+
+### Should fix
+
+| ID | finding | verdict | evidence |
+|---|---|---|---|
+| S-1 | `PINNED` default ON on Windows/WSL2 can exhaust the pinned pool | **closed - measured default** | WDDM pinned copies took the first token from 1.52 to 0.98 s (issue #4); a failed allocation falls back to pageable and increments `PINNED_FALLBACKS`, exposed as `kindi_ckpt_pinned_fallback_total` (`server.py:2088-2090`). |
+| S-2 | `STREAM` default ON for multi-slot competes on a single-queue GPU | **closed - import isolation** | `cache.py:73-75` only defaults `STREAM` on when `KINDI_SLOTS` is neither `0` nor `1`; `STREAM` is off otherwise. The Arc path is `intel.py`/`intel_step.py`, and neither imports `cache.py` (only `server.py`, `spec.py` and `tandem.py` do), so it cannot put Arc copies on that stream. |
+| S-3 | `trits_from_raw` has Python loops, 5.6M iterations for 27B | **false positive** | `convert.py:67-87`: the three loops walk the 5/5/4 byte planes; each body is one NumPy operation over every block, so the work is 14 vector ops for any block count, not 128 Python steps per block. Values are pinned in `tests/test_convert.py`. |
+| S-4 | `trits_from_slots` allocates a temp array in a loop | **false positive** | `convert.py:90-118` has no loop: it validates the group and shape, then one shift/mask over the whole block array. Its exactness is pinned beside S-3's. |
+| S-5 | `KERNELS` tuple is unsorted (107 names) | **dismissed - cosmetic** | the tuple is a registration/list inventory; order is not read. Sorting it is churn with no behavioural effect. |
+| S-6 | `DEFAULT_DIMS` silently gives 27B packs 2B dimensions | **closed - legacy compatibility** | `load_json` raises before dimensions are read when the manifest is missing/corrupt; the default exists for old 2B packs that predate the key, and `convert.py:335` writes dimensions for every new pack. A pack whose metadata is wrong is malformed input, not a supported model. |
+| S-7 | `pack_gemv_persist` is implemented but not hooked (200 ms launch overhead) | **closed - measured negative** | grouping each phase's same-input GEMVs took the 27B from 241.70 to 330.63 ms/step (+36.8%) and the 2B from 65.82 to 75.96 (+15.4%), token-exact, then was reverted; `docs/benchmarks/2026-11-29-i7-8086k-arc-a770-step-persist-gemv/`. A submit is 0.0147 ms, so 429 fewer enqueues are worth ~6 ms against ~95 ms more device time. |
+| S-8 | fused attention loses +66% at 1,050 tokens | **documented / opt-in** | the fused path is default off and measured: +9% at position 5, -19% at position 400 on the A770; device attention stays opt-in until a long-context win exists. The report's own number is why it is not the default. |
+| S-9 | MTP acceptance 8% at k=4 (0.213x, negative) | **open milestone - not a defect** | k=4 is 13/162 (8.0%), k=1 is 3/45 (6.7%), and there is no batch verify loop, so no wall-clock speedup exists to regress. The verify kernel is BW-1, not a setting; tracked in the MTP comparison section above. |
+| S-10 | `ContextOverflow` leaks token counts in the HTTP 400 | **closed - client-known counts** | `gen_common.py:17-24` uses OpenAI's recognized `context_length_exceeded` wording; the two counts are the client's own prompt length and the model's published context, already present in `usage`, and no prompt text, ids or structure is included. Clients (litellm/OpenAI SDK) shorten the conversation on this message. |
+| S-11 | side-stream event on the null stream races | **closed - ordered events** | each side-stream copy is preceded by its event record in issue order, and the Arc path does not use `cache.py` (S-2), so there is no null-stream copy to race. |
+| S-12 | silent fallbacks mask CuPy errors | **already fixed** | allocation failures increment the exposed fallback counter; non-allocation CuPy errors propagate. Non-contiguous views take the documented `_host_rows` path, not a swallowed exception. |
+
+### Big wins
+
+| ID | recommendation | verdict |
+|---|---|---|
+| BW-1 | CP1 GPU batched verify kernel (`kc_step_batch` CUDA) | **deferred - device work** - the only path to a real MTP speedup is correct, but it needs a CUDA kernel and a CUDA host; no driver is attached here, and the Arc has no batch kernel either (k=1 3/45). |
+| BW-2 | hook `pack_gemv_persist` into `intel_step.py` | **closed - measured negative**, same evidence as S-7. |
+| BW-3, BW-4, BW-5 | fuse norm+fold, move GDN delta and attention to the device | **premise corrected** - K1/K5/K6 and the K7-K10 attention path already run on the device; 58.5/61.5/46.4 ms are inclusive phase timers, the exclusive costs are 9.0/5.2/22.5 ms, and device attention is opt-in because it loses at long context. |
+| BW-6 | MTP head K/V seeding for higher acceptance | **deferred - research** - needs the verify loop (BW-1) before an acceptance gain can become a speedup; no 25%+ measurement exists. |
+| BW-7 | device argmax | **deferred - below noise** - 0.05 ms/step against a 233.7 ms step and a 0.0147 ms submit; the 993 KiB PCIe saving does not move the step. |
+| BW-8 | device-side KV cache management | **deferred - structural** - belongs with the Arc device path and has no measured failure driving it now. |
+| BW-9 | per-position acceptance sweep | **done** - `score_drafts` counts every offer by position and depth; the 16-setting 2026-11-26 sweep is tracked, k=2 is 6.9% (family A) / 8.6% (B), all `exact: true`, no speed claim. |
+| BW-10 | Linux A770 16 GB host | **deferred - hardware** - acquisition/platform work, not code. |
+
+### Unassessed items
+
+| Item | verdict |
+|---|---|
+| CUDA kernels / CPU engine source | the audit says it did not receive them, so its rows about the 107 kernels are unassessed, not findings. The tree's kernel gates and claims check are the local evidence; no CUDA run is possible on this host. |
+| GPU CI runner | **deferred - infrastructure** - no GPU runner is attached; every device gate here is manual. |
+| Dory "token 0 1091 vs 1784" | **stale** - 1091 was a llama-cli UI marker, retracted; the current reference matches 3/4 Arc goldens at both k=1 and k=2 (p2 is token 4 at k=1 and token 0 at k=2; host p4 15/32), and the remaining gap is the forward pass, not the loader. |
+| Inkling 2 Mini on Arc | **deferred - VRAM/backend** - 16.6 GB against ~15.9 GiB, and there is no OpenCL path: it needs a MoE expert-dispatch kernel plus the host-RAM expert lane first. |
+| coverage 42.99% vs 46.36% | **not comparable** - 42.99% was the covered gate at `49ffcbb` (2,076 tests, 46 per-module floors green); the suite has since grown and the later covered round measured 43.76%. The enforceable gate is the per-module floors, not a percentage across different module sets. |
+
+### What changed
+
+- `kindi/cache.py`: `_turn_state` says it is a predicate and that `_iter_state` completes the copy; `_to_dev` says the whole prefix is the resume unit.
+- `kindi/engine.py` / `kindi/convert.py`: `_kv_mode` names the startup-`SystemExit` contract; `trits_from_raw` says its loops are the 14 bit-plane stages, each vectorized over all blocks.
+- `tests/test_turn_durability.py`: a real-`_State` purity test whose slot raises if `complete` is called.
+- This section, and the 18:56 round in `AGENTS.md`.
+
+### Checks
+
+- `python -m pytest -q tests/test_plain_kv.py tests/test_env_seconds.py tests/test_turn_durability.py tests/test_convert.py tests/test_agents_handoff.py` -> **60 passed** in 49.02 s.
+- `git diff --check` -> clean.
+- Not run: the full CPU suite, claims/quality/coverage gates and any Arc/GPU run. The changes are docstrings and one CPU-only test, so the targeted run is the relevant check.
+
+### Deepen
+
+The reports recur for a reason this round can act on: the closure evidence lives in a long ledger while
+the code said the opposite (`_turn_state` "completes itself") and the measured corrections sat
+mid-document. The docstring and its predicate test now state the cause-level truth, and the standing
+corrections remain the first section. The rest are not closable by prose: BW-1/BW-6 need a batch verify
+kernel and a measurement, and B-1's `SystemExit` is the constructor's contract unless this becomes a
+library API. No finding was closed by weakening a test.

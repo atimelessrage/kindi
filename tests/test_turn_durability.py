@@ -13,10 +13,11 @@ import threading
 import time
 from types import SimpleNamespace
 
+import numpy as np
 import pytest
 
 from kindi import server
-from kindi.cache import Turns
+from kindi.cache import Turns, _State, _turn_state
 
 
 def bare_turns():
@@ -30,6 +31,26 @@ def bare_turns():
 
 def job(*tokens):
     return {"tokens": list(tokens), "blocks": [], "new_blocks": {}, "tail": None, "state": None}
+
+
+def test_turn_state_is_a_pure_predicate_and_does_not_complete_the_checkpoint():
+    """The 18:56 report re-filed the 11/29 blocker: `_turn_state` must not trigger `_State.__iter__`.
+
+    A real `_State` whose slot raises on `complete` pins that the predicate only looks up `__iter__`; a
+    future change to `tuple(st)` (the documented action, `_iter_state`) fails here instead of completing a
+    checkpoint inside a check.
+    """
+    class Slot:
+        nM = 1
+
+        def complete(self, state):
+            raise AssertionError("_turn_state must not complete a checkpoint")
+
+    state = _State(Slot(), [np.zeros(4, np.float16), np.zeros(4, np.float16)], None)
+    assert _turn_state(state) is True
+    assert _turn_state((np.zeros(1), np.zeros(1))) is True
+    assert _turn_state(None) is False
+    assert _turn_state(object()) is False
 
 
 def test_two_captures_are_both_written():

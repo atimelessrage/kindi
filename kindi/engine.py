@@ -82,7 +82,11 @@ KERNELS = ("k_g4", "k_g4l", "k_fold_fwht", "k_rmsfold", "k_smfold", "k_l2w", "k_
 
 
 def _kv_mode(kv=None):
-    """The plain engine's K/V cache format: fp16 by default, q8_0 on request. See Engine.__init__."""
+    """The plain engine's K/V cache format: fp16 by default, q8_0 on request. See Engine.__init__.
+
+    Raises SystemExit like the constructor's other startup-config refusals: a bad value exits with the named
+    message before a model is loaded, not mid-request.
+    """
     if kv is not None:
         if kv not in ("f16", "q8_0"):
             raise SystemExit("kindi: kv must be f16 or q8_0 (got %r)" % (kv,))
