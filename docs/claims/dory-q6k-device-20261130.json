@@ -2,7 +2,7 @@
   "gate": "dory-q6k-device-20261130",
   "title": "Dory Q6_K ffn_down dequantizing GEMV on the Arc A770, with the k=1 golden gate",
   "measured": "2026-11-30",
-  "commit": "f7ae743",
+  "commit": "6de2ceb",
   "command": "python tools/dory_reference.py --model dory-q5_k_m.gguf --device Arc --ids 1784,8961,1307,5498,1395 --n-new 1 [--loops 4]",
   "notes": "Measured device-backend path for the released file, not a D1 exactness or support claim: the k=1 golden gate is 3/4, with p2 still a rank-2 near-tie. The Q6_K kernel is checked against the repo decoder by tests/test_intel_q6k.py; the gate is the same four-prompt command with --goldens. Only Q6_K ffn_down is routed; Q6_K attention-V is host-side and outside this gate.",
   "evidence": [
