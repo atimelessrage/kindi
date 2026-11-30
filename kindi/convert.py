@@ -67,8 +67,8 @@ PACK_FORMAT = 1
 def trits_from_raw(raw):
     """raw (nb, 28) uint8 PTQ1_0 blocks -> (nb, 128) trits in {0,1,2} (ggml's staged element order).
 
-    The three loops walk the 5/5/4 byte planes; each body is one NumPy operation over every block, so the
-    work is 14 vector ops for any nb, not 128 Python steps per block.
+    The three loops walk the 5/5/4 byte planes; each body is a block-wide NumPy stage (a few vector ops),
+    so the work is 14 stages for any nb, not 128 Python steps per block.
     """
     if raw.ndim != 2 or raw.shape[1] != 28:
         raise SystemExit("kindi convert: PQ1_0 blocks must be 28 bytes (got shape %r)"
