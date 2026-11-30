@@ -153,10 +153,11 @@ host BLAS path does not, which is why the CPU p4 row stops at 15/32.
    `ggml/src/ggml-cpu/arch/x86/quants.c`) or state plainly that the exact row is Arc-only. A
    per-row Python integer dot is too slow for the 288 projections per token without a compiled
    kernel.
-2. **k=2 gate.** Re-run the same four prompts at `--k 2`; both k=1 and k=2 are required rows
-   in `docs/DORY.md`'s contract.
+2. **k=3/k=4 gates.** k=1 and k=2 are both measured at 3/4; the contract still wants 4/4 at both,
+   then k=3 and k=4. Start with p2, whose first miss is the remaining near-tie at both loop
+   counts (token 4 at k=1, token 0 at k=2).
 3. **Harness wiring.** `--limit` and the golden-gap line are already wired through
-   `compare_goldens`; keep them for the longer k=2 and k=3 runs so a first miss is observable.
+   `compare_goldens`; keep them for the longer k=3 and k=4 runs so a first miss is observable.
 
 Artifacts: [`run-20261130-final-gate.txt`](run-20261130-final-gate.txt) is the final one-process
 four-prompt k=1 Arc gate's stdout (3/4);
