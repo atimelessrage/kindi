@@ -914,7 +914,7 @@ vectorization contracts.
 | N-6 | `work_lists` builds `soffs` in bytes but the kernel indexes elements | **fixed in `3cedac5`** | `intel_pack.py:133` documents element offsets, `:352` builds them from `rows * phases`, and the kernel at `:159` indexes by element. |
 | N-7 | drop Python 3.6 constraints in `backends/base.py` | **deferred - image constraint** | the CUDA image is Ubuntu 18.04 / Python 3.6 (`docs/DOCKER.md:13`), and `backends/base.py:9` names the constraint; dropping it is a release-image change, not a cleanup. |
 | N-8 | use `np.allclose` for the Q2_0 scale equality check | **dismissed - would hide a real mismatch** | `q2_groups` refuses two different 64-group scales because the pack stores one scale per 128 weights; a legacy group-128 file is exactly what the equality check catches, and `allclose` would accept a rounded mismatch and quantize wrong. |
-| N-9 | `_dir_bytes` follows symlinks when accounting a turn | **fixed** | `os.lstat` + `stat.S_ISREG`, so only regular files count; a symlink or subdirectory can no longer inflate the turn's disk accounting. Pinned by `test_dir_bytes_counts_only_regular_files` (skipped where symlinks are unavailable). |
+| N-9 | `_dir_bytes` follows symlinks when accounting a turn | **fixed** | one `_regular_size` helper (`os.lstat` + `stat.S_ISREG`) now owns the rule for `_dir_bytes` and both block scans (startup and post-write), so a symlink or subdirectory can neither inflate a turn's bytes nor enter the block map. Pinned by `test_dir_bytes_counts_only_regular_files` and `test_a_directory_in_blocks_is_not_a_saved_block`. |
 | N-10 | `_CURRENT` default `None` crashes `_log_internal` | **false positive** | `_log_internal` substitutes `_CURRENT.get() or {}` (`server.py:1572`), and the middleware sets a dict; the cited line predates that guard. |
 
 ### Big wins
@@ -942,14 +942,14 @@ vectorization contracts.
 
 ### What changed
 
-- `kindi/cache.py`: `_turn_state` says it is a predicate and that `_iter_state` completes the copy; `_to_dev` says the whole prefix is the resume unit; `_dir_bytes` counts only regular files (`os.lstat` + `stat.S_ISREG`), so a symlink or subdirectory cannot inflate a turn's disk accounting.
+- `kindi/cache.py`: `_turn_state` says it is a predicate and that `_iter_state` completes the copy; `_to_dev` says the whole prefix is the resume unit; `_regular_size` (`os.lstat` + `stat.S_ISREG`) now owns the regular-file rule for `_dir_bytes` and both block scans, so a symlink or subdirectory cannot inflate a turn's bytes or enter the block map.
 - `kindi/engine.py` / `kindi/convert.py`: `_kv_mode` names the startup-`SystemExit` contract; `trits_from_raw` says its loops are the 14 bit-plane stages, each vectorized over all blocks.
 - `tests/test_turn_durability.py`: a real-`_State` purity test whose slot raises if `complete` is called.
 - This section, and the 18:56 round in `AGENTS.md`.
 
 ### Checks
 
-- `python -m pytest -q tests/test_plain_kv.py tests/test_env_seconds.py tests/test_turn_durability.py tests/test_convert.py tests/test_agents_handoff.py` -> **60 passed, 1 skipped** (the N-9 symlink case needs a POSIX host or Windows developer mode, unavailable here).
+- `python -m pytest -q tests/test_plain_kv.py tests/test_env_seconds.py tests/test_turn_durability.py tests/test_convert.py tests/test_agents_handoff.py` -> **62 passed** (the N-9 symlink half runs only where link creation is permitted; the subdirectory and block-directory cases run here).
 - `git diff --check` -> clean.
 - Not run: the full CPU suite, claims/quality/coverage gates and any Arc/GPU run. The changes are docstrings and one CPU-only test, so the targeted run is the relevant check.
 

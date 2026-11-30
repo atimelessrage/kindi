@@ -499,17 +499,23 @@ def _host_rows(a, lo, hi):
     return np.asarray(_host(a[:hi]))[lo:hi]
 
 
+def _regular_size(path):
+    """st_size of a regular file, or None: a symlink, directory or missing entry is not cached state."""
+    try:
+        st = os.lstat(path)
+    except OSError:
+        return None
+    return st.st_size if stat.S_ISREG(st.st_mode) else None
+
+
 def _dir_bytes(d):
     """Regular files only: `os.path.getsize` follows a symlink, so a planted link or a subdirectory in a turn
     directory used to be counted as its state and could inflate the eviction accounting (N-9, 18:56 report)."""
     tot = 0
     for name in os.listdir(d):
-        try:
-            st = os.lstat(os.path.join(d, name))
-        except OSError:
-            continue
-        if stat.S_ISREG(st.st_mode):
-            tot += st.st_size
+        n = _regular_size(os.path.join(d, name))
+        if n is not None:
+            tot += n
     return tot
 
 
@@ -548,7 +554,9 @@ class Turns(object):
             os.makedirs(os.path.join(root, "turns"), exist_ok=True)
             for name in os.listdir(os.path.join(root, "blocks")):
                 if name.endswith(".npz"):
-                    self.blocks[name[:-4]] = os.path.getsize(os.path.join(root, "blocks", name))
+                    n = _regular_size(os.path.join(root, "blocks", name))
+                    if n is not None:
+                        self.blocks[name[:-4]] = n
             for key in os.listdir(os.path.join(root, "turns")):
                 d = os.path.join(root, "turns", key)
                 if key.endswith(".tmp"):        # a write that died (full disk, killed process): not a turn
@@ -823,7 +831,9 @@ class Turns(object):
             np.savez(tmp, **arrs)
             os.replace(tmp, os.path.join(bdir, k + ".npz"))
             with self.cv:
-                self.blocks[k] = os.path.getsize(os.path.join(bdir, k + ".npz"))
+                n = _regular_size(os.path.join(bdir, k + ".npz"))
+                if n is not None:
+                    self.blocks[k] = n
         d = os.path.join(self.root, "turns", key)
         tmpd = d + ".tmp"
         shutil.rmtree(tmpd, ignore_errors=True)

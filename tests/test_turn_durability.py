@@ -54,17 +54,34 @@ def test_turn_state_is_a_pure_predicate_and_does_not_complete_the_checkpoint():
 
 
 def test_dir_bytes_counts_only_regular_files(tmp_path):
-    """N-9: a symlink in a turn directory is not part of its on-disk state and must not be counted."""
+    """N-9: a subdirectory or symlink in a turn directory is not part of its on-disk state.
+
+    The subdirectory assertion runs everywhere; the symlink half runs where link creation is permitted (this
+    Windows host without developer mode returns before it).
+    """
     turn = tmp_path / "turn"
     turn.mkdir()
     (turn / "state.npz").write_bytes(b"x" * 10)
+    nested = turn / "nested"
+    nested.mkdir()
+    (nested / "payload.bin").write_bytes(b"y" * 4096)
+    assert _dir_bytes(str(turn)) == 10
     target = tmp_path / "outside.bin"
-    target.write_bytes(b"y" * 4096)
+    target.write_bytes(b"z" * 4096)
     try:
         os.symlink(target, turn / "link.npz")
     except (OSError, NotImplementedError):
-        pytest.skip("symlinks are unavailable on this host")
+        return
     assert _dir_bytes(str(turn)) == 10
+
+
+def test_a_directory_in_blocks_is_not_a_saved_block(tmp_path):
+    """The block scans use the same regular-file rule: a directory named `*.npz` must not enter the block map."""
+    root = tmp_path / "turns"
+    (root / "blocks" / "not-a-block.npz").mkdir(parents=True)
+    (root / "turns").mkdir()
+    turns = Turns(SimpleNamespace(ctx=4096), str(root), keep=4, disk_mb=64, log=lambda *a, **k: None)
+    assert "not-a-block" not in turns.blocks
 
 
 def test_two_captures_are_both_written():
