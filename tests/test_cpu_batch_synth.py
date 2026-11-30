@@ -54,7 +54,7 @@ VOCAB = 256
 CONV_CH = 2 * NK * HK + NV * HK
 
 
-def _write_pack(path, seed=7):
+def _write_pack(path, seed=7, layers=None, interval=4):
     """Write a pack in the layout `kindi/cpu.py:Engine.__init__` reads, and return the directory.
 
     `bcodes.bin` holds one byte per four input columns and row of 0..80 trit codes, `dpm.bin` the
@@ -63,6 +63,7 @@ def _write_pack(path, seed=7):
     code and scale is a valid matrix, so a seeded draw is a valid model -- not a trained one.
     """
     rng = np.random.default_rng(seed)
+    nlayers = LAYERS if layers is None else int(layers)
     mats, flats = [], []
 
     def ones(n):
@@ -71,12 +72,12 @@ def _write_pack(path, seed=7):
     def small(n):
         return (rng.standard_normal(n) * 0.05).astype(np.float32)
 
-    for il in range(LAYERS):
+    for il in range(nlayers):
         p = "blk.%d." % il
         mats += [(p + "ffn_gate.weight", NFF, D), (p + "ffn_up.weight", NFF, D),
                  (p + "ffn_down.weight", D, NFF)]
         flats += [(p + "attn_norm.weight", ones(D)), (p + "post_attention_norm.weight", ones(D))]
-        if (il + 1) % 4 == 0:
+        if (il + 1) % interval == 0:
             mats += [(p + "attn_q.weight", NH * HD, D), (p + "attn_k.weight", NHKV * HD, D),
                      (p + "attn_v.weight", NHKV * HD, D), (p + "attn_output.weight", D, NH * HD)]
             flats += [(p + "attn_q_norm.weight", ones(HD)), (p + "attn_k_norm.weight", ones(HD))]
@@ -129,10 +130,10 @@ def _write_pack(path, seed=7):
     with open(os.path.join(path, "kindi_pack.json"), "w") as f:
         json.dump({"model": "synthetic", "source_file": "synthetic.gguf", "format": "PTQ1_0",
                    "head": "output.weight", "hadamard_block": HB,
-                   "dimensions": {"layers": LAYERS, "width": D, "ffn": NFF, "heads": NH,
+                   "dimensions": {"layers": nlayers, "width": D, "ffn": NFF, "heads": NH,
                                   "kv_heads": NHKV, "groups": NK, "head_dim": HD, "rope_dim": 64,
                                   "state_size": HK, "gdn_inner": NV * HK, "rope_base": 1e7,
-                                  "full_attention_interval": 4}}, f)
+                                  "full_attention_interval": interval}}, f)
     with open(os.path.join(path, "vocab.json"), "w") as f:
         json.dump({"tokens": ["t%d" % i for i in range(VOCAB)]}, f)
     return path

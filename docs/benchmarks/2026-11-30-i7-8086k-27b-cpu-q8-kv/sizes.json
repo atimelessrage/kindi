@@ -1,0 +1,57 @@
+{
+  "dims": {
+    "layers": 64,
+    "width": 5120,
+    "ffn": 17408,
+    "heads": 24,
+    "kv_heads": 4,
+    "groups": 16,
+    "head_dim": 256,
+    "rope_dim": 64,
+    "state_size": 128,
+    "gdn_inner": 6144,
+    "rope_base": 10000000.0,
+    "full_attention_interval": 4
+  },
+  "attention_layers": 16,
+  "kv_heads": 4,
+  "head_dim": 256,
+  "f16_row_bytes": 512,
+  "q8_row_bytes": 272,
+  "f16_bytes_per_token": 65536,
+  "q8_bytes_per_token": 34816,
+  "contexts": [
+    {
+      "ctx": 2048,
+      "f16_bytes": 134217728,
+      "q8_bytes": 71303168,
+      "f16_mib": 128.0,
+      "q8_mib": 68.0,
+      "q8_fraction": 0.5312
+    },
+    {
+      "ctx": 8192,
+      "f16_bytes": 536870912,
+      "q8_bytes": 285212672,
+      "f16_mib": 512.0,
+      "q8_mib": 272.0,
+      "q8_fraction": 0.5312
+    },
+    {
+      "ctx": 32768,
+      "f16_bytes": 2147483648,
+      "q8_bytes": 1140850688,
+      "f16_mib": 2048.0,
+      "q8_mib": 1088.0,
+      "q8_fraction": 0.5312
+    },
+    {
+      "ctx": 65536,
+      "f16_bytes": 4294967296,
+      "q8_bytes": 2281701376,
+      "f16_mib": 4096.0,
+      "q8_mib": 2176.0,
+      "q8_fraction": 0.5312
+    }
+  ]
+}

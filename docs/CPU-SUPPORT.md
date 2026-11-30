@@ -56,6 +56,23 @@ now, not a measurement - evidence and method in
 
 Nemotron and Nanbeige are separate backends and are not part of this CPU goal.
 
+## q8_0 K/V cache (2026-11-30)
+
+`KINDI_KV=q8_0` now works on the CPU engine as well as the GPU and Arc paths.  A cache row is one
+int8 value per head dimension followed by one fp16 scale per 32 values, for each position and K/V
+head; `f16` (two bytes per value) remains the default.  The single-token and per-layer paths read
+both layouts, and the batched `step_batch` path refuses `q8_0` with a named error because its T-row
+kernel reads fp16 rows only.  The mode is refused for a head dimension that is not a multiple of
+32 and for `k8v4`, which the CPU kernel does not implement.
+
+The 27B geometry is 16 full-attention layers, 4 K/V heads and head dimension 256: 64 KiB/token f16
+against 34 KiB/token q8_0 (53.1%).  The CPU engine allocates the whole context once, so the K/V
+cache is 68/272/1,088/2,176 MiB at 2K/8K/32K/64K, against 128/512/2,048/4,096 MiB for f16.  A
+27B f16-vs-q8 greedy check and a 2B check are recorded in
+[benchmarks/2026-11-30-i7-8086k-27b-cpu-q8-kv](benchmarks/2026-11-30-i7-8086k-27b-cpu-q8-kv/README.md);
+the sizes there are allocation arithmetic verified against the engine's arrays, not a claim that
+q8_0 is exact against llama.cpp.
+
 ## Current backend reality
 
 | gate | current behaviour | consequence |
@@ -159,7 +176,7 @@ KINDI_DEVICE=cpu python3 -m kindi --pack <packs>/bonsai-27b verify
 | exit code | 0 |
 
 That is exactness against llama.cpp's q8_0-K/V reference for the same GGUF, on the CPU engine's own
-16-bit K/V. It is not a speed recommendation (3.7 tok/s against 34.8 tok/s for the same 27B on the
+fp16 K/V (the verify default; q8_0 is a separate option and is not compared with llama.cpp here). It is not a speed recommendation (3.7 tok/s against 34.8 tok/s for the same 27B on the
 RTX 4060 Ti) and it does not make the 27B a CPU target: the row exists so a host without a card can
 still prove a 27B pack is intact and its engine decodes faithfully. The 64-layer pack needs about
 13 GiB of host memory for the pair codes and scales on top of the 6.8 GiB on disk.

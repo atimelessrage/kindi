@@ -10,6 +10,9 @@ that is not on PATH is looked up in the standard LLVM install directories, see _
 are defined (AVX2/FMA/F16C, AVX2/F16C without FMA, AVX2/FMA without F16C, AVX2, AVX-only); the host's flags
 select one, it is built with explicit -m flags, and the loaded library reports its tier in kc_isa_name().
 KINDI_CPU_ISA=auto|avx2-fma-f16c|avx2-f16c-no-fma|avx2-fma|avx2|avx-only overrides the selection.
+K/V cache: fp16 by default; KINDI_KV=q8_0 stores one int8 value per head dimension and one fp16
+scale per 32 values.  The single-token and per-layer paths read both layouts; step_batch refuses
+q8_0 because its T-row kernel is fp16-only.
 Threads: OMP_NUM_THREADS, or one per physical core of this process's CPUs by default (OMP_PROC_BIND=close,
 OMP_PLACES=cores). The physical-core default is the portable choice; 8 threads (two SMT pairs) can be
 faster under WSL2/libgomp on the 2B/9B, but 10/12 and native Windows 8 are slower. See
@@ -42,7 +45,6 @@ F32 = np.float32
 _LIB: dict[str, Any] = {}                    # built library path -> loaded DLL; the path carries a source stamp, so a rebuild is a new path and can never return a stale handle
 PF = ctypes.POINTER(ctypes.c_float)
 PU8 = ctypes.POINTER(ctypes.c_uint8)
-PU16 = ctypes.POINTER(ctypes.c_uint16)
 
 # One library per ISA tier, built on demand with explicit flags so a cache can serve different CPUs.
 # The labels are also the cache tag and what kcpu.c:kc_isa_name() reports back.
@@ -74,7 +76,7 @@ class Layer(ctypes.Structure):
                 ("beta_w", PF), ("alpha_w", PF), ("dt_b", PF), ("ssm_a", PF), ("conv_w", PF), ("ssm_norm", PF),
                 ("M", PF), ("conv", PF),
                 ("q", Mat), ("k", Mat), ("v", Mat), ("o", Mat), ("q_norm", PF), ("k_norm", PF),
-                ("Kc", PU16), ("Vc", PU16),
+                ("Kc", ctypes.c_void_p), ("Vc", ctypes.c_void_p),
                 ("ffg", Mat), ("ffu", Mat), ("ffd", Mat)]
 
 
@@ -84,10 +86,27 @@ _SCR = ["h", "xn", "xp", "y", "qkv", "zv", "cs", "qk", "gout", "outn", "m", "qn"
 
 class Model(ctypes.Structure):
     _fields_ = ([(n, ctypes.c_int) for n in ("D", "NL", "NFF", "NH", "NHKV", "HD", "NK", "HK", "NV", "CONV_CH", "HB",
-                                             "rope_half", "ctx", "vocab")]
+                                             "rope_half", "ctx", "vocab", "kv_q8")]
                 + [("L", ctypes.POINTER(Layer)), ("emb", Mat), ("head", Mat)]
                 + [(n, PF) for n in ("out_norm", "sD", "sV", "sA", "sF", "cos_t", "sin_t")]
                 + [(n, PF) for n in _SCR] + [("red", ctypes.POINTER(ctypes.c_double))])
+
+
+def _kv_mode(kv=None):
+    """CPU K/V layout: ``f16`` (default) or ``q8_0`` (int8 values plus fp16 scales).
+
+    ``kv`` overrides ``KINDI_KV``.  The batched kernel reads fp16 rows only, so it refuses q8_0
+    rather than interpreting int8 bytes as fp16; the single-token kernel reads both.
+    """
+    env = os.environ.get("KINDI_KV", "").strip().lower()
+    mode = (kv if kv is not None else env).strip().lower()
+    if mode in ("", "f16", "fp16"):
+        return "f16"
+    if mode in ("q8", "q8_0"):
+        return "q8_0"
+    if mode == "k8v4":
+        raise SystemExit("kindi: KINDI_KV=k8v4 is not supported by the CPU engine; use f16 or q8_0")
+    raise SystemExit("kindi: KINDI_KV must be f16 or q8_0 for the CPU engine (got %r)" % mode)
 
 
 def _llvm_root(cc):
@@ -708,9 +727,10 @@ def _p(a, t: Any = PF) -> Any:
 
 class Engine(object):
     def __init__(self, pack, ctx=4096, clusters=None, log=print, threads=None, layers=None, embed=True, head=True,
-                 head_rows=None):
+                 head_rows=None, kv=None):
         t0 = time.time()
         self.pack = pack
+        self.kv = _kv_mode(kv)
         self.threads = _configure_threads(threads)
         self.lib = _lib()
         self.isa = getattr(self.lib, "kindi_isa", "native")
@@ -745,6 +765,8 @@ class Engine(object):
                 raise SystemExit("kindi: a partial tied head cannot also be the embedding")
             self.head_off, self.head_count = r0, r1 - r0
         NH, NHKV, HD = d["heads"], d["kv_heads"], d["head_dim"]
+        if self.kv == "q8_0" and HD % 32:
+            raise SystemExit("kindi: KINDI_KV=q8_0 needs a head dim that is a multiple of 32, not %d" % HD)
         NK, HK = d["groups"], d["state_size"]
         NV = d["gdn_inner"] // HK
         CC = 2 * NK * HK + NV * HK
@@ -815,11 +837,19 @@ class Engine(object):
                 L.q, L.k, L.v, L.o = (mats[p + "attn_q.weight"], mats[p + "attn_k.weight"], mats[p + "attn_v.weight"],
                                       mats[p + "attn_output.weight"])
                 L.q_norm, L.k_norm = f(p + "attn_q_norm.weight"), f(p + "attn_k_norm.weight")
-                Kc, Vc = z(self.ctx * NHKV * HD, np.uint16), z(self.ctx * NHKV * HD, np.uint16)
-                # token-major views ([ctx][NHKV][HD], as on the GPU engines) for the prompt cache; same memory
-                self.Kc.append(Kc.reshape(self.ctx, NHKV, HD))
-                self.Vc.append(Vc.reshape(self.ctx, NHKV, HD))
-                L.Kc, L.Vc = _p(Kc, PU16), _p(Vc, PU16)
+                if self.kv == "q8_0":
+                    row = HD + 2 * (HD // 32)          # [HD int8][HD/32 fp16 scales]
+                    Kc, Vc = z(self.ctx * NHKV * row, np.uint8), z(self.ctx * NHKV * row, np.uint8)
+                    # row-major ([ctx][NHKV][row], as on the GPU engines) for the prompt cache
+                    self.Kc.append(Kc.reshape(self.ctx, NHKV, row))
+                    self.Vc.append(Vc.reshape(self.ctx, NHKV, row))
+                    L.Kc, L.Vc = ctypes.c_void_p(Kc.ctypes.data), ctypes.c_void_p(Vc.ctypes.data)
+                else:
+                    Kc, Vc = z(self.ctx * NHKV * HD, np.uint16), z(self.ctx * NHKV * HD, np.uint16)
+                    # token-major views ([ctx][NHKV][HD], as on the GPU engines) for the prompt cache; same memory
+                    self.Kc.append(Kc.reshape(self.ctx, NHKV, HD))
+                    self.Vc.append(Vc.reshape(self.ctx, NHKV, HD))
+                    L.Kc, L.Vc = ctypes.c_void_p(Kc.ctypes.data), ctypes.c_void_p(Vc.ctypes.data)
             else:
                 L.qkv, L.gate, L.ssm_out = mats[p + "attn_qkv.weight"], mats[p + "attn_gate.weight"], mats[p + "ssm_out.weight"]
                 L.beta_w, L.alpha_w = f(p + "ssm_beta.weight"), f(p + "ssm_alpha.weight")
@@ -835,6 +865,7 @@ class Engine(object):
                      ("HK", HK), ("NV", NV), ("CONV_CH", CC), ("HB", self.HB), ("rope_half", d["rope_dim"] // 2),
                      ("ctx", self.ctx), ("vocab", VOCAB)):
             setattr(m, k, v)
+        m.kv_q8 = int(self.kv == "q8_0")
         m.L = ctypes.cast(Ls, ctypes.POINTER(Layer))
         _zero = Mat()
         m.emb = mats["token_embd.weight"] if self.need_embed and "token_embd.weight" in mats else _zero
@@ -866,8 +897,9 @@ class Engine(object):
         self.hsl, self.shortlist = None, 0
         self.shortlist = 0
         self.vocab = load_json(os.path.join(pack, "vocab.json"))
-        (log or (lambda *a: None))("kindi-cpu ready: %s, %s, %s threads, ctx %d (%.1fs)" % (
-            man.get("model"), self.isa, self.threads, self.ctx, time.time() - t0))
+        kv_note = ", kv q8_0" if self.kv == "q8_0" else ""
+        (log or (lambda *a: None))("kindi-cpu ready: %s, %s, %s threads, ctx %d%s (%.1fs)" % (
+            man.get("model"), self.isa, self.threads, self.ctx, kv_note, time.time() - t0))
 
     def reset(self):
         for a in self.M + self.conv + self.Kc + self.Vc:
@@ -977,6 +1009,9 @@ class Engine(object):
         n = len(toks)
         if n < 2:
             return [self.step(toks[0], pos)]
+        if self.kv == "q8_0":
+            raise RuntimeError("kindi: the batched CPU step reads f16 K/V only; use KINDI_KV=f16 "
+                               "(q8_0 is available for single-token decode)")
         if not hasattr(self.lib, "kc_step_batch"):
             raise RuntimeError("kindi: this CPU library has no batched step; rebuild it (roadmap CP1)")
         if pos < 0 or pos + n > self.ctx:

@@ -1,0 +1,39 @@
+{
+  "kv": "q8_0",
+  "model": "Ternary-Bonsai-2.5-27B",
+  "pack": "bonsai-2.5-27b",
+  "host": "i7-8086K",
+  "python": "3.13.6",
+  "threads": 6,
+  "isa": "avx2-fma-f16c",
+  "ctx": 512,
+  "prompt": "In one sentence: what is a ternary weight?",
+  "prompt_tokens": 23,
+  "reply_ids": [
+    32,
+    69184,
+    640,
+    4528,
+    369,
+    264,
+    4528,
+    303
+  ],
+  "reply_text": "A ternary weight is a weight in",
+  "fingerprint": "4f6fe38adea4ea6c",
+  "load_seconds": 60.159,
+  "generate_seconds": 13.121,
+  "kv_bytes": 17825792,
+  "kv_bytes_per_token": 34816,
+  "kv_layers": 16,
+  "kv_row_shape": [
+    512,
+    4,
+    272
+  ],
+  "kv_dtype": "uint8",
+  "load_log": [
+    "kindi-cpu ready: Ternary-Bonsai-2.5-27B, avx2-fma-f16c, 6 threads, ctx 512, kv q8_0 (59.7s)"
+  ],
+  "measured": "2026-11-30T21:22:35"
+}

@@ -1,7 +1,7 @@
 /* kcpu.c - Kindi CPU backend (Copyright (c) 2026 Amir Husain. SPDX-License-Identifier: AGPL-3.0-only): one token of a Ternary-Bonsai-2 (Qwen3.5 hybrid GDN/attention) model in C.
    The whole forward pass runs inside one OpenMP parallel region (barriers between the stages), so there is no
    Python or thread start-up cost per operation. Arithmetic plan as kindi/engine.py: fp64 norm sums, Hadamard folds
-   with the pack's sign vectors, 81-entry fp32 table GEMV for every ternary matrix, fp16 K/V cache. */
+   with the pack's sign vectors, 81-entry fp32 table GEMV for every ternary matrix, fp16 or q8_0 K/V cache. */
 #include <stdint.h>
 #include <stddef.h>
 #include <string.h>
@@ -38,13 +38,14 @@ typedef struct {
   /* attention */
   Mat q, k, v, o;
   const float *q_norm, *k_norm;
-  uint16_t *Kc, *Vc;                     /* [ctx][NHKV][HD] fp16 */
+  void *Kc, *Vc;                         /* [ctx][NHKV][row] fp16 ([HD] u16) or q8_0 ([HD] i8 + [HD/32] f16) */
   /* FFN */
   Mat ffg, ffu, ffd;
 } Layer;
 
 typedef struct {
   int D, NL, NFF, NH, NHKV, HD, NK, HK, NV, CONV_CH, HB, rope_half, ctx, vocab;
+  int kv_q8;                             /* 1: Kc/Vc are q8_0 rows; 0: fp16 rows */
   Layer* L;
   Mat emb, head;
   const float *out_norm, *sD, *sV, *sA, *sF, *cos_t, *sin_t;
@@ -353,9 +354,43 @@ static void gdn(Model* m, Layer* L, int add){
   gemv1(m, &L->ssm_out, m->y, m->xp);
 }
 
+/* A K/V row is HD fp16 values, or HD int8 values followed by HD/32 fp16 scales (q8_0).  A block
+   is 32 values: d = fp16(amax/127), q = rint(x/d) clamped to -127..127, matching
+   intel_step.q8_0_encode.  A zero block stores a zero scale and zero values. */
+static inline size_t kv_row(const Model* m){
+  return m->kv_q8 ? (size_t)m->HD + 2 * ((size_t)m->HD / 32) : (size_t)m->HD * 2;
+}
+
+static void kv_store_q8(uint8_t* K, uint8_t* V, const float* k, const float* v, int HD){
+  const int nb = HD / 32;
+  uint16_t* ks = (uint16_t*)(K + HD);
+  uint16_t* vs = (uint16_t*)(V + HD);
+  for(int b = 0; b < nb; ++b){
+    const float* kb = k + b * 32;
+    const float* vb = v + b * 32;
+    float ka = 0.f, va = 0.f;
+    for(int j = 0; j < 32; ++j){
+      const float x = fabsf(kb[j]); if(x > ka) ka = x;
+      const float y = fabsf(vb[j]); if(y > va) va = y;
+    }
+    ks[b] = f2h(ka / 127.0f); vs[b] = f2h(va / 127.0f);
+    const float ksd = h2f(ks[b]), vsd = h2f(vs[b]);
+    const float ki = ksd > 0.f ? 1.0f / ksd : 0.f;
+    const float vi = vsd > 0.f ? 1.0f / vsd : 0.f;
+    int8_t* kq = (int8_t*)(K + b * 32);
+    int8_t* vq = (int8_t*)(V + b * 32);
+    for(int j = 0; j < 32; ++j){
+      float qk = rintf(kb[j] * ki); qk = qk < -127.0f ? -127.0f : (qk > 127.0f ? 127.0f : qk);
+      float qv = rintf(vb[j] * vi); qv = qv < -127.0f ? -127.0f : (qv > 127.0f ? 127.0f : qv);
+      kq[j] = (int8_t)qk; vq[j] = (int8_t)qv;
+    }
+  }
+}
+
 static void attn(Model* m, Layer* L, int pos, int add){
   TS(4);
   const int NH = m->NH, NKV = m->NHKV, HD = m->HD, rh = m->rope_half, G = NH / NKV, n = pos + 1;
+  const size_t rb = kv_row(m);
   rmsfold(m, L->attn_norm, add);
   { const Mat* a[3] = {&L->q, &L->k, &L->v}; float* yy[3] = {m->qn, m->kr, m->vv}; gemv(m, 3, a, yy, m->xp); }
   const float* cs = m->cos_t + (size_t)pos * rh;
@@ -374,22 +409,36 @@ static void attn(Model* m, Layer* L, int pos, int add){
     for(int j = 2 * rh; j < HD; ++j) dst[j] = tmp[j];
     if(r >= NH){
       const int kv = r - NH;
-      uint16_t* K = L->Kc + ((size_t)pos * NKV + kv) * HD;
-      uint16_t* V = L->Vc + ((size_t)pos * NKV + kv) * HD;
-      for(int j = 0; j < HD; ++j){ K[j] = f2h(dst[j]); V[j] = f2h(m->vv[(size_t)kv * HD + j]); }
+      uint8_t* K = (uint8_t*)L->Kc + ((size_t)pos * NKV + kv) * rb;
+      uint8_t* V = (uint8_t*)L->Vc + ((size_t)pos * NKV + kv) * rb;
+      if(m->kv_q8) kv_store_q8(K, V, dst, m->vv + (size_t)kv * HD, HD);
+      else {
+        uint16_t* Kf = (uint16_t*)K; uint16_t* Vf = (uint16_t*)V;
+        for(int j = 0; j < HD; ++j){ Kf[j] = f2h(dst[j]); Vf[j] = f2h(m->vv[(size_t)kv * HD + j]); }
+      }
     }
   }
   /* scores sc[head][t] */
   #pragma omp for schedule(static)
   for(int t = 0; t < n; ++t){
     for(int kv = 0; kv < NKV; ++kv){
-      const uint16_t* K = L->Kc + ((size_t)t * NKV + kv) * HD;
-      float kf[512];
-      for(int j = 0; j < HD; ++j) kf[j] = h2f(K[j]);
+      const uint8_t* K = (const uint8_t*)L->Kc + ((size_t)t * NKV + kv) * rb;
+      const int8_t* kq = (const int8_t*)K;
+      const uint16_t* kd = (const uint16_t*)(K + HD);
       for(int g = 0; g < G; ++g){
         const float* q = m->qr + (size_t)(kv * G + g) * HD;
         float a = 0.f;
-        for(int j = 0; j < HD; ++j) a += kf[j] * q[j];
+        if(m->kv_q8){
+          for(int b = 0; b < HD / 32; ++b){
+            const float d = h2f(kd[b]);
+            const int8_t* kb = kq + b * 32;
+            const float* qb = q + b * 32;
+            for(int j = 0; j < 32; ++j) a += ((float)kb[j] * d) * qb[j];
+          }
+        } else {
+          const uint16_t* Kf = (const uint16_t*)K;
+          for(int j = 0; j < HD; ++j) a += h2f(Kf[j]) * q[j];
+        }
         m->sc[(size_t)(kv * G + g) * m->ctx + t] = a * 0.0625f;
       }
     }
@@ -412,9 +461,16 @@ static void attn(Model* m, Layer* L, int pos, int add){
     float acc[32];
     for(int j = 0; j < 32; ++j) acc[j] = 0.f;
     for(int t = 0; t < n; ++t){
-      const uint16_t* V = L->Vc + ((size_t)t * NKV + kv) * HD + d0;
+      const uint8_t* row = (const uint8_t*)L->Vc + ((size_t)t * NKV + kv) * rb;
       const float pt = p[t];
-      for(int j = 0; j < 32; ++j) acc[j] += pt * h2f(V[j]);
+      if(m->kv_q8){
+        const int8_t* vq = (const int8_t*)(row + d0);
+        const float vd = h2f(*(const uint16_t*)(row + HD + (size_t)(d0 / 32) * 2));
+        for(int j = 0; j < 32; ++j) acc[j] += pt * ((float)vq[j] * vd);
+      } else {
+        const uint16_t* V = (const uint16_t*)(row + (size_t)d0 * 2);
+        for(int j = 0; j < 32; ++j) acc[j] += pt * h2f(V[j]);
+      }
     }
     for(int j = 0; j < 32; ++j) m->att[(size_t)hh * HD + d0 + j] = acc[j] * sigm(m->qn[(size_t)hh * 2 * HD + HD + d0 + j]);
   }
@@ -487,6 +543,7 @@ static void embed(Model* m, int tok){
 KC_API int kc_step(Model* m, int tok, int pos, int head){
   int best = -1;
   if(!m || pos < 0 || pos >= m->ctx || tok < 0 || tok >= m->emb.R) return -1;
+  if(m->kv_q8 && (m->HD <= 0 || m->HD % 32)) return -1;   /* q8 blocks are 32 values wide */
   t_last = omp_get_wtime(); t_cur = 0;
   #pragma omp parallel
   {
@@ -516,7 +573,8 @@ KC_API void kc_embed(Model* m, int tok){
 }
 
 KC_API int kc_layer(Model* m, int il, int pos){
-  if(il < 0 || il >= m->NL || pos < 0 || pos >= m->ctx) return -1;
+  if(!m || il < 0 || il >= m->NL || pos < 0 || pos >= m->ctx) return -1;
+  if(m->kv_q8 && (m->HD <= 0 || m->HD % 32)) return -1;   /* q8 blocks are 32 values wide */
   t_last = omp_get_wtime(); t_cur = 0;
   #pragma omp parallel
   {
@@ -534,7 +592,8 @@ KC_API int kc_layer(Model* m, int il, int pos){
 /* The same layer without its FFN-down GEMV.  m->xp is left holding the folded FFN input;
    m->y is zero so a caller can fill the down rows from one or more backends. */
 KC_API int kc_layer_ffn_input(Model* m, int il, int pos){
-  if(il < 0 || il >= m->NL || pos < 0 || pos >= m->ctx) return -1;
+  if(!m || il < 0 || il >= m->NL || pos < 0 || pos >= m->ctx) return -1;
+  if(m->kv_q8 && (m->HD <= 0 || m->HD % 32)) return -1;   /* q8 blocks are 32 values wide */
   t_last = omp_get_wtime(); t_cur = 0;
   #pragma omp parallel
   {
@@ -999,8 +1058,8 @@ static void attn_b(Model* m, Layer* L, int nt, int pos0, int add){
     for(int j = 2 * rh; j < HD; ++j) dst[j] = tmp[j];
     if(r >= NH){
       const int kv = r - NH;
-      uint16_t* K = L->Kc + ((size_t)pos * NKV + kv) * HD;
-      uint16_t* V = L->Vc + ((size_t)pos * NKV + kv) * HD;
+      uint16_t* K = (uint16_t*)L->Kc + ((size_t)pos * NKV + kv) * HD;
+      uint16_t* V = (uint16_t*)L->Vc + ((size_t)pos * NKV + kv) * HD;
       const float* vv = B.VV + (size_t)t * KW + (size_t)kv * HD;
       for(int j = 0; j < HD; ++j){ K[j] = f2h(dst[j]); V[j] = f2h(vv[j]); }
     }
@@ -1012,7 +1071,7 @@ static void attn_b(Model* m, Layer* L, int nt, int pos0, int add){
     const float* q = B.QR + (size_t)t * AW + (size_t)hh * HD;
     float* s = B.SC + ((size_t)t * NH + hh) * m->ctx;
     for(int p = 0; p <= pos; ++p){
-      const uint16_t* K = L->Kc + ((size_t)p * NKV + kv) * HD;
+      const uint16_t* K = (const uint16_t*)L->Kc + ((size_t)p * NKV + kv) * HD;
       float a = 0.f;
       for(int j = 0; j < HD; ++j) a += h2f(K[j]) * q[j];
       s[p] = a * 0.0625f;
@@ -1033,7 +1092,7 @@ static void attn_b(Model* m, Layer* L, int nt, int pos0, int add){
     float acc[32];
     for(int j = 0; j < 32; ++j) acc[j] = 0.f;
     for(int q = 0; q <= pos; ++q){
-      const uint16_t* V = L->Vc + ((size_t)q * NKV + kv) * HD + d0;
+      const uint16_t* V = (const uint16_t*)L->Vc + ((size_t)q * NKV + kv) * HD + d0;
       const float pt = p[q];
       for(int j = 0; j < 32; ++j) acc[j] += pt * h2f(V[j]);
     }
@@ -1220,6 +1279,8 @@ static void gdn_state_row(Model* m, Layer* L, const float* qkv, const float* xn)
 /* A batch is only defined on a whole model: a layer this backend does not own has no matrices. */
 static int batch_check(Model* m){
   if(!m || m->NL <= 0) return -1;
+  /* attn_b() reads and writes fp16 rows only; the single-token attn() reads both layouts. */
+  if(m->kv_q8) return -6;
   /* attn_b() keeps one q/k row in `float tmp[512]` and gdn_b() the delta scratch in `float sk[128]`,
      so a pack past those widths would smash the stack. No such pack exists today; refuse, do not run. */
   if(m->HD > 512 || m->HK > 128) return -5;
@@ -1239,8 +1300,9 @@ static int batch_check(Model* m){
    (nothing has been advanced in that case).
 
    Every bound is checked before the arena or the weights are touched: 2 <= nt <= KC_MAXB, pos0 >= 0,
-   pos0 + nt <= ctx, and every token id inside the embedding rows (embed_b reads its W/S). A refused
-   call leaves the model state exactly as it was (tests/test_cpu_batch_arena.py pins each bound). */
+   pos0 + nt <= ctx, and every token id inside the embedding rows (embed_b reads its W/S).  A q8_0
+   cache is refused (attn_b reads fp16 only).  A refused call leaves the model state exactly as it was
+   (tests/test_cpu_batch_arena.py pins each bound). */
 KC_API int kc_step_batch(Model* m, const int* toks, int nt, int pos0, int* out){
   if(!toks || !out || nt < 2 || nt > KC_MAXB || pos0 < 0) return -1;
   if(!m || pos0 + nt > m->ctx) return -1;
