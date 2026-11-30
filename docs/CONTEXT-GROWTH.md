@@ -96,8 +96,8 @@ Cache only, in MiB:
 At 16K the 2B cache is 192 MiB and the 27B cache is 1 GiB; their fixed allocations are 19.7
 and 151.5 MiB. Only `G` layers grow with context.
 
-The CPU engine uses the same q8_0 rows (int8 values, then one fp16 scale per 32 values), so its
-K/V-only allocation is this table's, allocated once for the whole context. The exact CPU 27B
+The CPU engine uses the same q8_0 encoding (int8 values, then one fp16 scale per 32 values in each
+row), so its K/V-only allocation is this table's, allocated once for the whole context. The exact CPU 27B
 bytes at 2K, 8K, 32K and 64K are recorded in
 [benchmarks/2026-11-30-i7-8086k-27b-cpu-q8-kv](benchmarks/2026-11-30-i7-8086k-27b-cpu-q8-kv/README.md).
 

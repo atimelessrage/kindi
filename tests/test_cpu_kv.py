@@ -169,6 +169,38 @@ def test_q8_row_layout_decodes_to_the_f16_row(attn_pack):
         f.close()
 
 
+def test_openings_round_trip_a_q8_cache(tmp_path):
+    """The prompt-opening path, which a q8 CPU server uses, restores the uint8 rows too."""
+    row = HD + 2 * (HD // 32)
+    shape = (64, NHKV, row)
+    k = np.arange(64 * NHKV * row, dtype=np.uint8).reshape(shape)
+    v = (255 - k).astype(np.uint8)
+    eng = SimpleNamespace(ctx=64, kv="q8_0", Kc=[k.copy()], Vc=[v.copy()],
+                          M=[np.zeros(4, np.float32)], conv=[np.zeros(4, np.float32)])
+    openings = cache.Openings(eng, str(tmp_path / "openings"), 4, lambda *a, **k: None)
+    tokens = [1, 2, 3]
+    openings.save(tokens, [np.full(4, 7, np.float32)], [np.full(4, 8, np.float32)])
+    eng.Kc[0].fill(9)
+    eng.Vc[0].fill(9)
+    p, ms, cs = openings.load(openings.key_of(tokens))
+    assert p == 3 and float(ms[0][0]) == 7.0 and float(cs[0][0]) == 8.0
+    assert np.array_equal(eng.Kc[0][:p], k[:p]) and np.array_equal(eng.Vc[0][:p], v[:p])
+
+
+def test_q8_layer_entry_points_match_plain_decode(attn_pack):
+    """`feed_layers`/`step_layers` use attn() too, so q8 must match the single-region step."""
+    e = _engine(attn_pack, "q8_0")
+    try:
+        ids = [1, 2, 3, 4, 5]
+        e.reset()
+        plain = [e.step(t, i) for i, t in enumerate(ids)]
+        e.reset()
+        layered = [e.step_layers(t, i) for i, t in enumerate(ids)]
+        assert layered == plain
+    finally:
+        e.close()
+
+
 def test_kv_env_selects_q8(attn_pack, monkeypatch):
     monkeypatch.setenv("KINDI_KV", "q8_0")
     e = _engine(attn_pack, None)

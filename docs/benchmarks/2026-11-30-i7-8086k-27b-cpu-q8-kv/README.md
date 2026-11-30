@@ -58,8 +58,10 @@ The exact bytes are in `sizes.json`.
 
 ## What this shows
 
-- The CPU engine's q8_0 cache has the same int8-plus-fp16-scale layout as the GPU and Arc paths and
-  the same 53.1% footprint; f16 remains the default and its row layout is unchanged.
+- The CPU engine uses the same q8_0 encoding as the GPU and Arc paths (int8 values plus one fp16
+  scale per 32 values) and the same 53.1% footprint; the CPU packs both in one row, while those
+  paths keep separate value and scale arrays. f16 remains the default and its row layout is
+  unchanged.
 - On this 27B prompt the q8_0 cache is token-identical to f16 for 8 greedy tokens, and the 2B check
   is identical for 6 tokens. The single-token and per-layer decode paths read q8_0;
   `step_batch` refuses it with a named error because the T-row kernel reads fp16 only.
