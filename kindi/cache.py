@@ -200,7 +200,7 @@ def _to_dev(dst, pos, src):
     65,536 context: out of memory while a 41,873-token conversation was brought back).
 
     The whole prefix is the resume unit: the parked rows belong to this conversation and the rows already in
-    the engine belong to the previous request, so copying only a suffix delta would mix the two."""
+    the engine belong to whichever sequence ran last, so a suffix delta could mix two sequences."""
     s = np.ascontiguousarray(src[:pos])
     if hasattr(dst, "set") and not hasattr(dst, "parts") and not isinstance(dst, np.ndarray):
         dst[:pos].set(s)                     # CuPy

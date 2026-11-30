@@ -866,8 +866,9 @@ baseline.
 ## 2026-11-30: `nemotron-3-ultra_ReviewAudit_202611301856.txt` (re-report of the 17:36 list)
 
 The report file itself is not in this worktree (`glob *ReviewAudit_202611301856*` finds nothing), so this
-triages its pasted backlog. Every blocker and should-fix is an item already verified in the 2026-11-29
-17:36 round above; its Big Wins restate the measured corrections at the top of this document. Re-checked
+triages its pasted backlog. Every blocker and should-fix is an item already verified in the 2026-11-30
+07:49 external-audit section above (which re-triaged the 17:36 premise); its Big Wins restate the measured
+corrections at the top of this document and the Arc kernel history. Re-checked
 at `11b853f` with the focused tests below: no behaviour change is warranted. The edits are documentation
 plus one test: `_turn_state`'s docstring said a `_State` "completes itself", which is what the report read
 as a side effect, so it now says the predicate only looks `__iter__` up; a real-`_State` test fails if the
@@ -880,7 +881,7 @@ vectorization contracts.
 |---|---|---|---|
 | B-1 | `_kv_mode` raises `SystemExit` on a bad `KINDI_KV`, crashing the process instead of raising `ValueError` | **dismissed - startup contract** | `engine.py:84-102` is called only from `Engine.__init__`, which already refuses a missing CuPy, an unsupported pack format and a bad layer range the same way: a one-line message and exit 1, no traceback, before a model is loaded. `tests/test_plain_kv.py` pins the fp16 default, the q8_0 opt-in and the named `SystemExit` for `k8v4`/`fp32` from both the env and the argument. A `ValueError` here would traceback at server import unless every caller wrapped it; a library-API error type is a separate design, not a live crash. |
 | B-2 | `_turn_state` triggers `_State.__iter__`, a blocking host copy inside a predicate | **false positive; docstring fixed and pinned** | `hasattr(st, "__iter__")` looks the attribute up without calling it. `_State.__iter__` (`cache.py:1026-1032`) completes the slot only when `_iter_state` does `tuple(st)`. The new test builds a real `_State` whose slot raises on `complete` and asserts `_turn_state` is True, so a change to `tuple(st)` fails instead of completing a checkpoint inside a check. |
-| B-3 | `_to_dev` copies the full K/V prefix (2.1 GB for 27B) instead of a delta | **closed - resume contract** | `cache.py:197-209` restores `src[:pos]` in place. The parked rows are content-addressed to this conversation and the engine's rows at that point belong to the previous request, so a suffix delta would mix two conversations; the in-place `.set` is the fix for the temporary 2.1 GB copy (27B/65,536 context). |
+| B-3 | `_to_dev` copies the full K/V prefix (2.1 GB for 27B) instead of a delta | **closed - resume contract** | `cache.py:197-208` restores `src[:pos]` in place. The parked rows are content-addressed to this conversation and the engine's rows at that point belong to the previous request, so a suffix delta would mix two conversations; the in-place `.set` is the fix for the temporary 2.1 GB copy (27B/65,536 context). |
 | B-4 | `KEEPALIVE_S` accepts 0/negative/non-numeric at runtime, no max bound | **already fixed** | both servers read `config.env_seconds` (`server.py:72`, `dsv41_server.py:73`), which names the variable and refuses a non-number or <= 0; `tests/test_env_seconds.py` covers unset/empty, a positive value, `abc` and `0`/`-1`/`-0.5`, and both servers' use of the helper. A maximum is a new policy knob, not the reported defect (a 0 timeout looped the relay). |
 
 ### Should fix
@@ -908,7 +909,7 @@ vectorization contracts.
 | BW-2 | hook `pack_gemv_persist` into `intel_step.py` | **closed - measured negative**, same evidence as S-7. |
 | BW-3, BW-4, BW-5 | fuse norm+fold, move GDN delta and attention to the device | **premise corrected** - K1/K5/K6 and the K7-K10 attention path already run on the device; 58.5/61.5/46.4 ms are inclusive phase timers, the exclusive costs are 9.0/5.2/22.5 ms, and device attention is opt-in because it loses at long context. |
 | BW-6 | MTP head K/V seeding for higher acceptance | **deferred - research** - needs the verify loop (BW-1) before an acceptance gain can become a speedup; no 25%+ measurement exists. |
-| BW-7 | device argmax | **done on the Arc path** - `intel_step` defaults `KINDI_INTEL_ARGMAX=1` (`intel_step.py:1095`) and returns `_argmax_device` (`:1909`), so the logits row no longer crosses PCIe per step. The CUDA K11 kernel is not in this tree (no driver here), but the measured device path already realizes the 0.05 ms/993 KiB item. |
+| BW-7 | device argmax | **done on both engines** - the Arc defaults `KINDI_INTEL_ARGMAX=1` (`intel_step.py:1095`) and returns `_argmax_device` (`:1909`); K11 landed 2026-11-27 with 8 B back instead of 993 KiB and 586.314 -> 583.914/583.310 ms/step (`docs/INTEL-ARC-KERNELS.md`). The CUDA `k_argmax` (`kindi.cu:706`, registered in `KERNELS` at `engine.py:70`) is used by every head path (`engine.py:936-943`), so no logits row crosses PCIe there either. |
 | BW-8 | device-side KV cache management | **deferred - structural** - belongs with the Arc device path and has no measured failure driving it now. |
 | BW-9 | per-position acceptance sweep | **done** - `score_drafts` counts every offer by position and depth; the 16-setting 2026-11-26 sweep is tracked, k=2 is 6.9% (family A) / 8.6% (B), all `exact: true`, no speed claim. |
 | BW-10 | Linux A770 16 GB host | **deferred - hardware** - acquisition/platform work, not code. |
