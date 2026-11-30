@@ -147,6 +147,102 @@ def test_score_drafts_keeps_the_model_tokens_and_counts_matches():
     assert sum(sum(c["matched"]) for c in stats["pos"].values()) == stats["matched"]
 
 
+class _BatchEngine(object):
+    """A position-indexed fake with the batch contract `speculative_decode` calls.
+
+    `step(pos)`/`step_batch(q)` return the model's next token at each absolute position, so the
+    speculative output is the same sequence plain decode would produce and the test is about the
+    loop's bookkeeping, not a model.  `batch_rollback` rewinds the cursor to the kept row.
+    """
+
+    def __init__(self, seq, dim=4):
+        self.seq, self.dim = list(seq), int(dim)
+        self.lib = _Lib()            # exercises the batch_hidden branch the real engine takes
+        self.i = 0
+        self.q = 0
+        self.kept = []
+
+    def reset(self):
+        self.i = 0
+
+    def feed(self, tok, pos):
+        self.i = int(pos) + 1
+
+    def step(self, tok, pos):
+        self.i = int(pos) + 1
+        return self.seq[int(pos)]
+
+    def step_batch(self, rows, q):
+        self.q = int(q)
+        self.i = self.q + len(rows)
+        return [self.seq[self.q + j] for j in range(len(rows))]
+
+    def batch_rollback(self, keep):
+        self.kept.append(int(keep))
+        self.i = self.q + int(keep)
+        return int(keep)
+
+    def batch_hidden(self, row):
+        return np.zeros(self.dim, dtype=np.float32)
+
+    def get_hidden(self):
+        return np.zeros(self.dim, dtype=np.float32)
+
+
+class _Lib(object):
+    """Marker only: the loop checks ``hasattr(eng.lib, "kc_batch_hidden")`` before the read."""
+
+    kc_batch_hidden = object()
+
+
+class _NextDrafter(object):
+    """Draft the fake's own next token (always accepted) or a fixed miss."""
+
+    def __init__(self, seq, miss=False):
+        self.seq, self.miss, self.calls = seq, bool(miss), []
+
+    def reset(self):
+        self.calls = []
+
+    def draft(self, prefix, hin, k=None):
+        self.calls.append((len(prefix), int(k or 1)))
+        if self.miss:
+            return [999] * int(k or 1)
+        return [self.seq[len(prefix) - 1]] * int(k or 1)
+
+
+def test_speculative_decode_k1_accepts_one_guessed_token_exactly():
+    """CP1 at k=1: one draft, a 2-row verify, and the same tokens as plain decode.
+
+    The `3/45 (6.7%)` 2.5 27B k=1 figure is measured by `tools/mtp_k1_bench.py` on the real
+    pack; this pins the loop's k=1 shape (one offer per round, depth length 1, 2 rows
+    verified, rollback to the accepted prefix) without a multi-gigabyte download.
+    """
+    seq = [20 + i for i in range(32)]
+    eng, dr = _BatchEngine(seq), _NextDrafter(seq)
+    out, stats = mtp_cpu.speculative_decode(eng, [1, 2, 3], 6, dr, k=1)
+    assert out == seq[2:8]                      # the first pending token is seq[len(ids)-1]
+    assert stats["offered"] == stats["matched"] == stats["rounds"]
+    assert stats["depth"] == [stats["rounds"]]
+    assert stats["rows"] == 2 * stats["rounds"]
+    assert stats["kept"] == 2 * stats["rounds"]
+    assert all(k == 2 for k in eng.kept)
+    assert all(k == 1 for _, k in dr.calls)
+
+
+def test_speculative_decode_k1_miss_still_returns_plain_decode():
+    """A rejected guess costs a 2-row pass but never changes the token stream."""
+    seq = [40 + i for i in range(32)]
+    eng, dr = _BatchEngine(seq), _NextDrafter(seq, miss=True)
+    out, stats = mtp_cpu.speculative_decode(eng, [1, 2, 3], 5, dr, k=1)
+    assert out == seq[2:7]
+    assert stats["matched"] == 0
+    assert stats["offered"] == stats["rounds"] == 5
+    assert stats["depth"] == [0]
+    assert stats["rows"] == 10 and stats["kept"] == 5
+    assert eng.kept == [1] * 5
+
+
 def test_seed_last_seeds_the_whole_prompt():
     """A seeded window covers every prompt row; with ``seed_last`` it also covers the last one, whose
     next token is the first the model generated (the row the first draft reads)."""

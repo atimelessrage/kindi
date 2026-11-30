@@ -39,9 +39,9 @@ generate, not exactness: nothing here is a token-for-token comparison with anoth
 without a card, `kindi models` lists both 27B releases as `CPU engine (~32 GiB RAM)` and `kindi plan`
 prints CPU follow-up commands rather than the GPU split this engine cannot build (2026-11-26).
 
-**What to expect on a first run:** the 27B pack is 6.75 GB of packed weights, so the load spends
-340-500 s before the first token on the measured host (2026-11-25 figures; the pack decoder got
-5.5x faster on 2026-11-26, see below), host RAM has to hold the pack plus the per-token scratch
+**What to expect on a first run:** the 27B pack is 6.75 GB of packed weights. The load measured
+60.0 s on 2026-11-30 (111.7 s on a later one-token run, so 60-112 s) after the 2026-11-26 5.5x pair-code decoder; the older 340-500 s figures
+predate that decoder, host RAM has to hold the pack plus the per-token scratch
 (~32 GiB), and a long-context run is slower per token than the ctx-2,048 numbers above - no 27B CPU
 figure on this page is a long-context figure.
 

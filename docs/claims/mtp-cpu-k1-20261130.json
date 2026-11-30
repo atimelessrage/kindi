@@ -1,0 +1,92 @@
+{
+ "gate": "mtp-cpu-k1-20261130",
+ "title": "Bonsai 2.5 27B MTP at k=1: 3/45 accepted, token-exact, 0.27x on the CPU batch verifier",
+ "measured": "2026-11-30",
+ "commit": "9c1b705",
+ "command": "python tools/mtp_k1_bench.py --pack <27B pack> --gguf <27B -mtp GGUF> --tokens 16 --threads 6 --ctx 2048 --out k1.json",
+ "notes": "Direct k=1 run with mtp_cpu.Head and mtp_cpu.speculative_decode; the verifier is kc_step_batch. The tool is added in the commit that registers this claim, on top of 9c1b705. results.json is sanitized (machine paths replaced by the pack/file basenames). Every prompt is token-exact against eng.generate; no speedup is claimed. The 2-row calibration compares one plain step and one distinct-row 2-row pass at the same position on the same engine, three reps per prompt; two_row_cost_mean is emitted by the tool.",
+ "evidence": [
+  "docs/benchmarks/2026-11-30-i7-8086k-27b-cpu-mtp-k1/results.json",
+  "docs/benchmarks/2026-11-30-i7-8086k-27b-cpu-mtp-k1/RESULTS.md"
+ ],
+ "numbers": [
+  {
+   "id": "exact",
+   "display": "3/3",
+   "quoted_in": [
+    "docs/benchmarks/2026-11-30-i7-8086k-27b-cpu-mtp-k1/RESULTS.md",
+    "docs/MTP.md",
+    "docs/ROADMAP.md"
+   ],
+   "check": {"kind": "json", "file": "docs/benchmarks/2026-11-30-i7-8086k-27b-cpu-mtp-k1/results.json", "pointer": "/exact", "expect": 3}
+  },
+  {
+   "id": "accepted",
+   "display": "3/45",
+   "quoted_in": [
+    "docs/benchmarks/2026-11-30-i7-8086k-27b-cpu-mtp-k1/RESULTS.md",
+    "docs/MTP.md",
+    "docs/ROADMAP.md"
+   ],
+   "check": {"kind": "json", "file": "docs/benchmarks/2026-11-30-i7-8086k-27b-cpu-mtp-k1/results.json", "pointer": "/matched", "expect": 3}
+  },
+  {
+   "id": "offered",
+   "display": "45",
+   "quoted_in": ["docs/benchmarks/2026-11-30-i7-8086k-27b-cpu-mtp-k1/RESULTS.md"],
+   "check": {"kind": "json", "file": "docs/benchmarks/2026-11-30-i7-8086k-27b-cpu-mtp-k1/results.json", "pointer": "/offered", "expect": 45}
+  },
+  {
+   "id": "rate",
+   "display": "6.7%",
+   "quoted_in": [
+    "docs/benchmarks/2026-11-30-i7-8086k-27b-cpu-mtp-k1/RESULTS.md",
+    "docs/MTP.md",
+    "docs/ROADMAP.md"
+   ],
+   "check": {"kind": "json", "file": "docs/benchmarks/2026-11-30-i7-8086k-27b-cpu-mtp-k1/results.json", "pointer": "/rate", "expect": 0.0667}
+  },
+  {
+   "id": "mean-speedup",
+   "display": "0.27x",
+   "quoted_in": [
+    "docs/benchmarks/2026-11-30-i7-8086k-27b-cpu-mtp-k1/RESULTS.md",
+    "docs/MTP.md",
+    "docs/ROADMAP.md"
+   ],
+   "tolerance": 0.02,
+   "check": {"kind": "json", "file": "docs/benchmarks/2026-11-30-i7-8086k-27b-cpu-mtp-k1/results.json", "pointer": "/mean_speedup", "expect": 0.2717}
+  },
+  {
+   "id": "mean-plain",
+   "display": "1.55",
+   "quoted_in": ["docs/benchmarks/2026-11-30-i7-8086k-27b-cpu-mtp-k1/RESULTS.md"],
+   "tolerance": 0.01,
+   "check": {"kind": "json", "file": "docs/benchmarks/2026-11-30-i7-8086k-27b-cpu-mtp-k1/results.json", "pointer": "/mean_plain_tok_s", "expect": 1.5457}
+  },
+  {
+   "id": "mean-spec",
+   "display": "0.42",
+   "quoted_in": ["docs/benchmarks/2026-11-30-i7-8086k-27b-cpu-mtp-k1/RESULTS.md"],
+   "tolerance": 0.02,
+   "check": {"kind": "json", "file": "docs/benchmarks/2026-11-30-i7-8086k-27b-cpu-mtp-k1/results.json", "pointer": "/mean_spec_tok_s", "expect": 0.4183}
+  },
+  {
+   "id": "two-row-mean",
+   "display": "2.24",
+   "quoted_in": [
+    "docs/benchmarks/2026-11-30-i7-8086k-27b-cpu-mtp-k1/RESULTS.md",
+    "docs/MTP.md",
+    "docs/ROADMAP.md"
+   ],
+   "tolerance": 0.02,
+   "check": {"kind": "json", "file": "docs/benchmarks/2026-11-30-i7-8086k-27b-cpu-mtp-k1/results.json", "pointer": "/two_row_cost_mean", "expect": 2.2440}
+  },
+  {
+   "id": "load",
+   "display": "60.0",
+   "quoted_in": ["docs/benchmarks/2026-11-30-i7-8086k-27b-cpu-mtp-k1/RESULTS.md"],
+   "check": {"kind": "json", "file": "docs/benchmarks/2026-11-30-i7-8086k-27b-cpu-mtp-k1/results.json", "pointer": "/load_s", "expect": 60.0}
+  }
+ ]
+}

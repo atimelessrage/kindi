@@ -25,16 +25,18 @@ head's own 64-position window are NumPy at 5,120/24 heads, and the argmax is the
 output head through `Engine.gemv_rows` (the input is folded with the pack's own signs and Hadamard
 block, which is what makes the pack's folded matrix and the head's float32 output agree).
 
-**On the CPU this drafts and scores, it does not yet accelerate.** `kindi/cpu.py` decodes one row per
-forward pass, so confirming a draft costs exactly the pass plain decoding would have run; there is
-nothing for a speculative loop to skip. `kindi.mtp_cpu.score_drafts` therefore decodes exactly
-`Engine.generate` and compares the head's drafts with the model's own tokens: that is the
-acceptance measurement, and the tokens are asserted identical to plain greedy decoding. The road map
-carries the missing piece (a batched T-row verify in `kcpu.c`: one weight pass for T rows, per-row
-attention and GDN scan, T-row head) with the gate it has to clear. Until then, use the head for
-acceptance studies; `tools/mtp_cpu_bench.py --pack PACK --gguf <the -mtp file>` is the tool. Every
-2.5 27B CPU number on this page is at `--ctx 2048` (and the 27B load alone takes 340-500 s on the
-measured host, `docs/CPU-SUPPORT.md`); a long-context number is not implied by any of them. The
+**On the CPU the batched verifier exists, and it does not accelerate.** `kc_step_batch` confirms T
+rows in one pass and is exact, but on this AVX2 host a 5-row pass costs ~3 plain rows and a 2-row
+pass 2.24, so the k=1 loop measures 0.27x (the k=4 gate was 0.51x). `kindi.mtp_cpu.score_drafts`
+also decodes exactly `Engine.generate` and compares drafts with the model's own tokens for the
+acceptance measurement. The missing piece is not a T-row loop but a cheaper kernel (CP3's byte-lane
+or AVX-512 VBMI form) **and** a cheaper head; either alone leaves k=1 below 1x. The road map carries
+that reopen with the gate it has to clear. Until then,
+use the head for acceptance studies; `tools/mtp_cpu_bench.py --pack PACK --gguf <the -mtp file>` is
+the tool. Every 2.5 27B CPU number on this page is at `--ctx 2048` (the 27B load measured 60.0 s on
+2026-11-30 and 111.7 s on a later one-token run, so treat it as 60-112 s; the older 340-500 s
+figures predate the 2026-11-26 pair-code decoder); a
+long-context number is not implied by any of them. The
 2026-11-25 run is a tracked evidence page ([docs/benchmarks/2026-11-25-i7-8086k-27b-cpu-mtp](benchmarks/2026-11-25-i7-8086k-27b-cpu-mtp/RESULTS.md),
 claim `mtp-cpu-20261125`): it records the head's cost and its acceptance, and the acceptance is not
 yet good enough to wire the head as a win (road map CP1).
@@ -197,9 +199,45 @@ margin and is what `tools/mtp_same_rows.py replay --mode i8` uses by default; pr
 `I8_ACCEPT_SHARE` (0.75) of the f32 arm's acceptances, measured 11/162 vs 13/162 = 0.85. The
 default stays `q40`.
 [2026-11-27 page](benchmarks/2026-11-27-i7-8086k-arc-a770-mtp-accept/README.md).
-Still no verify loop, so still no speed claim. The `0.213x` figure quoted for k=4 is the
-acceptance-derived model `E[1+a]/(k+1)` from `rescore_prompt`, not a measured wall time - with no
-verify loop there is nothing to time.
+That page had no verify loop. CP1's CPU loop now exists and measures 0.27x at k=1 (2.24 rows for
+two rows); the Arc still has no loop. There is still no speed claim. The `0.213x` figure quoted for
+k=4 is the acceptance-derived model `E[1+a]/(k+1)` from `rescore_prompt`, not a measured wall time.
+
+### One guessed token on the 27B CPU (2026-11-30)
+
+The k=4 Arc acceptance above implied a 3/45 k=1 rate; this is the direct k=1 run, with the
+real `blk.64` head, the CPU engine and the existing batched verifier (`kc_step_batch`). On three
+prompts and 16 greedy tokens each it is **3/45 accepted (6.7%)** and **3/3 prompts token-exact**
+against plain decode, at **1.55 -> 0.42 tok/s (0.27x mean)**. The direct count matches the implied
+one, so the earlier derivation was right but had not been run at k=1.
+
+The loop cannot pay on this kernel even at a perfect guess: a `[pending, draft]` verify is one
+2-row pass, and the measured 2-row cost is **2.24 plain rows** (distinct rows, three reps). With a
+free head, 100% acceptance would emit two tokens per 2.24 rows = **0.89x**, and 6.7% is
+`(1 + 0.067) / 2.24 = 0.48x`; the integrated head's ~1.5-1.6 s of draft work per round brings the
+measured run to 0.27x. Both costs block: even a perfect T=2 kernel at one plain row is 1.07x
+before the head, and the head alone is ~3 plain steps. A k=1 speedup needs CP3's cheaper verify
+kernel **and** a cheaper head, not a different k or drafter. **No speed claim.** Evidence [the 2026-11-30 page](benchmarks/2026-11-30-i7-8086k-27b-cpu-mtp-k1/RESULTS.md),
+claim `mtp-cpu-k1-20261130`; the loop's k=1 shape is pinned by `tests/test_mtp_cpu.py`. The P5
+Arc gate is unaffected: no Arc/GPU k=1 verify loop exists, so this is a CPU measurement only.
+
+### One guessed token on the Arc (2026-11-30)
+
+The Arc has no batched verify kernel, so this is a teacher-forced greedy walk with one draft
+scored per round, not a speed run. It is **3/45 accepted (6.7%)**, and its 16 greedy tokens are
+**3/3 prompts exact** against the CPU run's plain decode. The head costs **64.8 ms per draft**
+and the trunk **240.0 ms/token** (256.0 ms per round) in this loop (the 240.0 includes the extra accepted-row step a
+batch would fold into one pass); a plain Arc step is 222.2 ms.
+
+That 64.8 ms is enough to kill k=1 even with a perfect verifier. A round emits 1.067 tokens at
+6.7%, so the break-even budget is 237 ms; the head leaves 172 ms for a 2-row pass (0.78 of a
+plain step), and a hypothetical T=2 kernel at exactly 1.0 plain step still gives
+`(222 + 64.8) / 1.067 = 269 ms/token = 0.83x`. Break-even needs acceptance
+`(222 + 64.8) / 222 - 1 = 29.2%` with that free-perfect verifier. **A batched Arc kernel is necessary but not sufficient at this
+drafter's rate**; the 2B's measured 30.6% is the candidate that could pay, or the head must get
+cheaper. No speed claim and P5's 5 tok/s gate stays open. Evidence
+[the Arc k=1 page](benchmarks/2026-11-30-i7-8086k-arc-a770-mtp-k1/RESULTS.md), claim
+`arc-a770-mtp-k1-20261130`; `tools/mtp_arc_k1.py` is the tool.
 
 ### Which drafter, on the 27B CPU (2026-11-25)
 
@@ -216,8 +254,9 @@ prompts, `k=4`, 16 tokens and 6 threads on this host:
 
 The external 2B drafter is the better draft source by about five times the acceptance, and **still
 slower than plain decode**: every round replays the known prefix through the 2B engine (O(n) forwards)
-and the 27B verifies one row per pass, so no draft removes work. Neither route is a speedup until
-CP1's batched T-row verify exists; what the measurement settles is which drafter CP1 should be built
+and the 27B verified one row per pass at the time, so no draft removed work. CP1's batched T-row
+verify exists now, but it costs 2.24 plain rows at T=2 and the loop is 0.27x at k=1, so neither route
+is a speedup; what the measurement settles is which drafter a cheaper kernel should be built
 against - the 2B pack, not the head. Per prompt the 2B accepted 23/54 (43%) on the first and 10/54
 (19%) on the second. Both numbers come from the tracked [2026-11-25 evidence page](benchmarks/2026-11-25-i7-8086k-27b-cpu-mtp/RESULTS.md)
 (claim `mtp-cpu-20261125`, sanitized from the two `bench-logs/` runs), and both asserted their tokens
@@ -286,10 +325,12 @@ from the `-mtp` GGUF (7,242 MB each), same two prompts and `k=4`:
 The 2B drafter accepts 23/54 and 10/54 on **both** packs: drafts are scored against the model's own
 tokens and the 2B's drafts come from the 2B engine, so `blk.64`'s presence changes neither. The
 `-mtp` file buys a `draft2b` deployment nothing and costs 239 MB, so the base file is the one to
-ship until CP1. The head measured here is the one `Head()` loads, not the ladder's best row: it still
+ship until a verify loop pays (CP1's exact kernel is 0.27x at k=1, 0.51x at k=4). The head measured
+here is the one `Head()` loads, not the ladder's best row: it still
 defaults to the raw residual, so a deployment gets 9/108 (8.3%) - 2/54 and 7/54 per prompt - depth [1, 1, 4, 3], at 0.10 tok/s
 with its 120 head rows costing 159 s and 156 s against 13-14 s for a 2B-drafted prompt. Neither
-route beats plain decode, because the CPU engine verifies one row per pass. Tracked at the
+route beat plain decode then: the CPU engine verified one row per pass. CP1's T-row pass is exact
+but costs 2.24 rows at T=2, so it still loses. Tracked at the
 [route comparison page](benchmarks/2026-11-26-i7-8086k-bonsai25-27b-cpu-drafter-routes/RESULTS.md),
 claim `mtp-cpu-routes-20261126`.
 

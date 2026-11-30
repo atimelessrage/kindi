@@ -1,5 +1,18 @@
 # Changelog
 
+## Unreleased
+
+- The Bonsai 2.5 27B MTP head is measured at **k=1**, not inferred from the k=4 depth histogram.
+  `tools/mtp_k1_bench.py` reports 3/45 accepted (6.7%), 3/3 prompts token-exact, 0.27x plain
+  decode; a 2-row `kc_step_batch` verify costs 2.24 plain rows and the head ~1.5 s/round. Both
+  costs block: a perfect 1-row verifier would still be 1.07x before the head. No speed claim.
+  Evidence `docs/benchmarks/2026-11-30-i7-8086k-27b-cpu-mtp-k1/`, claim `mtp-cpu-k1-20261130`.
+- On the Arc, `tools/mtp_arc_k1.py` measures the same 3/45 (6.7%) acceptance and the same greedy
+  tokens as CPU plain decode, with a 64.8 ms draft head. There is still no Arc batched verifier;
+  even a hypothetical 2-row pass at one plain step is 0.83x at this acceptance, so a kernel alone
+  does not pay. Evidence `docs/benchmarks/2026-11-30-i7-8086k-arc-a770-mtp-k1/`, claim
+  `arc-a770-mtp-k1-20261130`.
+
 ## 0.8.1-fork (2026-11-29)
 
 - `kindi convert` now decides from the file's own metadata before it looks at the destination. A Dory GGUF
