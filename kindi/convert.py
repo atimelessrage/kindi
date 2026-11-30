@@ -391,7 +391,9 @@ def _pack_lock(out):
                 try:
                     msvcrt.locking(fd, msvcrt.LK_NBLCK, 1)
                     break
-                except OSError:
+                except OSError as e:
+                    if e.errno not in (11, 13, 35) and getattr(e, "winerror", None) != 33:
+                        raise                  # a real permission/filesystem failure must not hang
                     time.sleep(0.1)
         else:
             import fcntl
@@ -421,9 +423,11 @@ def _recover_pack(out):
     if os.path.lexists(marker):
         if os.path.lexists(old):
             if os.path.lexists(out):
-                _remove_path(old)          # the new pack won the race; the backup is stale
+                _remove_path(old)      # the new pack won the race; the backup is stale
+                if os.path.lexists(old):
+                    raise SystemExit("kindi convert: could not remove %s; retry after fixing its permissions" % old)
             else:
-                os.replace(old, out)       # the process died between the two renames
+                os.replace(old, out)   # the process died between the two renames
         _remove_path(marker)
     elif os.path.lexists(old):
         raise SystemExit("kindi convert: %s exists without a swap marker; remove it before rebuilding" % old)
@@ -451,7 +455,7 @@ def convert_atomic(gguf_path, out_dir, log=print):
             manifest = convert(gguf_path, tmp, log=log)
             if os.path.lexists(out):
                 with open(marker, "w", encoding="ascii") as f:
-                    f.write(backup)
+                    f.write("swap\n")      # the content is never read; a path here breaks non-ASCII roots
                     f.flush()
                     os.fsync(f.fileno())
                 try:

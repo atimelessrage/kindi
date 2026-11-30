@@ -125,6 +125,47 @@ def test_a_crash_between_pack_swaps_is_recovered(tmp_path, monkeypatch):
     assert _pack_siblings(tmp_path) == ["pack"]
 
 
+def test_an_atomic_convert_handles_a_non_ascii_output_path(tmp_path, monkeypatch):
+    out = tmp_path / "päck" / "pack"
+
+    def fake(gguf, out_dir, log=print):
+        os.makedirs(out_dir)
+        with open(os.path.join(out_dir, "kindi_pack.json"), "w", encoding="utf-8") as f:
+            f.write("ok")
+        return {"ok": True}
+
+    monkeypatch.setattr(convert_mod, "convert", fake)
+    assert convert_mod.convert_atomic("model.gguf", str(out)) == {"ok": True}
+    assert (out / "kindi_pack.json").read_text(encoding="utf-8") == "ok"
+
+
+def test_recovery_keeps_its_marker_when_backup_cleanup_fails(tmp_path, monkeypatch):
+    out = tmp_path / "pack"
+    out.mkdir()
+    (out / "kindi_pack.json").write_text("new", encoding="utf-8")
+    old = tmp_path / "pack.kindi-old"
+    old.mkdir()
+    (old / "kindi_pack.json").write_text("old", encoding="utf-8")
+    marker = tmp_path / "pack.kindi-swap"
+    marker.write_text("swap\n", encoding="ascii")
+
+    real_remove = convert_mod._remove_path
+
+    def keep_old(path):
+        if os.path.abspath(path) != os.path.abspath(str(old)):
+            real_remove(path)
+
+    monkeypatch.setattr(convert_mod, "_remove_path", keep_old)
+    with pytest.raises(SystemExit, match="could not remove"):
+        convert_mod._recover_pack(str(out))
+    assert old.is_dir() and marker.is_file()
+
+    monkeypatch.setattr(convert_mod, "_remove_path", real_remove)
+    convert_mod._recover_pack(str(out))
+    assert not old.exists() and not marker.exists()
+    assert (out / "kindi_pack.json").read_text(encoding="utf-8") == "new"
+
+
 def test_two_conversions_to_one_output_serialize(tmp_path):
     out = tmp_path / "pack"
     script = "\n".join([
