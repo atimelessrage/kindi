@@ -125,6 +125,26 @@ def test_existing_bad_catalog_file_is_redownloaded_and_checked(tmp_path, monkeyp
     assert (pack / "kindi_pack.json").is_file()
 
 
+def test_a_failed_catalog_build_keeps_the_old_pack(tmp_path, monkeypatch):
+    good = b"good"
+    monkeypatch.setitem(catalog.MODELS, "lightning-30b", _entry(good))
+    gguf, pack = _gguf(tmp_path, good)
+    pack.mkdir(parents=True)
+    (pack / "old.bin").write_bytes(b"old")
+
+    def fake_convert(path, out, log=None):
+        Path(out).mkdir(parents=True)
+        (Path(out) / "kindi_pack.json").write_text("{}")
+        raise RuntimeError("build died")
+
+    monkeypatch.setattr("kindi.convert.convert", fake_convert)
+    with pytest.raises(RuntimeError, match="build died"):
+        catalog.use(_cfg(tmp_path), "lightning-30b", log=lambda line: None)
+    assert (pack / "old.bin").read_bytes() == b"old"
+    assert not (pack / "kindi_pack.json").exists()
+    assert sorted(p.name for p in pack.parent.iterdir()) == ["lightning-30b"]
+
+
 def test_existing_good_catalog_file_is_trusted_without_download(tmp_path, monkeypatch):
     good = b"good"
     monkeypatch.setitem(catalog.MODELS, "lightning-30b", _entry(good))

@@ -795,7 +795,7 @@ current tree. It is a session/server review, not a performance report: it does n
 | N4 | `Turns` wrote `meta.json` without the fsync/rename helper | **fixed** - it now calls the existing `_dump_json` (temp + fsync + replace). |
 | N5 | `mtp_ready()`/`dspine_ready()` trust a `.sha256-ok` marker and never re-check the file | **deferred - installer hardening** - the main model path already checks size; doing the same here needs a marker format change and installer tests, not a server change. |
 | N6 | the Ubuntu rootfs checksum is fetched from the same origin as the tarball | **deferred with W7** - pinning a value in `install.ps1` before signing exists would only move the trust anchor; the release owner needs to publish signed artifacts. |
-| N7 | conversion writes pack files directly and can leave an old manifest beside partial data | **fixed** - `kindi.convert.convert_atomic` builds in a sibling `out.tmp-<id>`, renames an existing pack to `out.old-<id>`, swaps the complete new tree in, and only then removes the backup; any failure leaves the old pack and removes the temp. `cmd_convert` uses it. Three tests cover a failed build preserving the old pack, a failed swap restoring the backup, and a successful swap leaving no temp/backup. |
+| N7 | conversion writes pack files directly and can leave an old manifest beside partial data | **fixed** - `kindi.convert.convert_atomic` builds in a sibling `out.tmp-<id>`, writes a swap marker, renames an existing pack to `out.kindi-old`, swaps the complete new tree in, and only then removes the marker/backup; any exception leaves the old pack and removes the temp, and `_recover_pack` restores an interrupted swap on the next conversion. `cmd_convert` and `kindi catalog use` both use it. Four atomic tests cover a failed build, a failed swap restore, crash recovery, and a successful swap; a catalog test proves a failed `use` build keeps the old pack. |
 | N8 | rate limiting is per uvicorn-resolved peer; `FORWARDED_ALLOW_IPS=*` allows spoofing | **documented** - `SECURITY.md` now says to keep `FORWARDED_ALLOW_IPS` to the proxy addresses and never `*`; the code does not read `X-Forwarded-For` itself. |
 | N9 | malformed GGUF metadata type indexes `_SCALAR` directly; tensor extents are not checked against EOF | **deferred - parser hardening** - packs are trusted input per `SECURITY.md`, and the loaders' short-read checks remain the second line. A named `ValueError` plus span validation is worthwhile but not a remote boundary; no change in this pass. |
 | N10 | a one-line `sse()` wrapper shadowed the generator named `_sse` | **fixed** - the OpenAI stream is `stream_chat`/`_chat_events`, the Anthropic stream is `stream_anthropic`; there is one name per stream. |
@@ -828,8 +828,9 @@ current tree. It is a session/server review, not a performance report: it does n
   rate limits, caps, bool/ID validation and executor dispatch; relay submit inside the `try`;
   one name per stream.
 - `kindi/cache.py`: `Turns` meta uses `_dump_json` (fsync before replace).
-- `kindi/convert.py` / `kindi/__main__.py`: `convert_atomic` builds a pack in a sibling temp
-  directory and swaps it in with a backup of the old pack; `cmd_convert` now calls it.
+- `kindi/convert.py` / `kindi/__main__.py` / `kindi/catalog.py`: `convert_atomic` builds a pack
+  in a sibling temp directory, writes a swap marker, and swaps it in with a recoverable backup;
+  both `cmd_convert` and `kindi catalog use` call it.
 - `install.sh`: passes `KINDI_ALLOW_NO_AUTH=1` only for `--lan --api-key none`; `SECURITY.md`
   documents the policy and trusted-proxy setting; `docs/CONFIGURATION-REFERENCE.md` regenerated
   for the new environment read.
@@ -838,11 +839,13 @@ current tree. It is a session/server review, not a performance report: it does n
   (corrupt listing/single read), `tests/test_server.py` (bind refusal/override, generic 500/request
   id on buffered and streaming paths, tokenizer caps/flags, detokenize ids), `tests/test_relay_slot.py`
   (submit failure), `tests/test_installer_cards.py` (`--lan` no-key override),
-  `tests/test_convert.py` (failed build keeps the old pack; failed swap restores it; successful swap leaves no temp/backup).
+  `tests/test_convert.py` (failed build keeps the old pack; failed swap restores it; crash recovery;
+successful swap leaves no temp/backup), `tests/test_catalog_use.py` (the existing verification cases plus a failed `use` build that
+keeps the old pack).
 
 ### Checks
 
-- `python -m pytest -q tests/test_convert.py tests/test_server.py tests/test_sessions.py tests/test_server_sessions.py tests/test_relay_slot.py tests/test_turn_durability.py tests/test_property_cache.py tests/test_cache_decisions.py tests/test_installer_cards.py tests/test_config_reference.py tests/test_ci_config.py tests/test_agents_handoff.py tests/test_docs_links.py tests/test_no_secrets.py` -> **274 passed, 1 skipped** (the POSIX permission test is the skip).
+- `python -m pytest -q tests/test_convert.py tests/test_catalog_use.py tests/test_server.py tests/test_sessions.py tests/test_server_sessions.py tests/test_relay_slot.py tests/test_turn_durability.py tests/test_property_cache.py tests/test_cache_decisions.py tests/test_installer_cards.py tests/test_config_reference.py tests/test_ci_config.py tests/test_agents_handoff.py tests/test_docs_links.py tests/test_no_secrets.py` -> **283 passed, 1 skipped** (the POSIX permission test is the skip).
 - `python tools/check_claims.py` -> **OK, 72 gates / 778 numbers** re-derived, 9 docs keep their quotes, 15 benchmark citations listed as debt.
 - `python tools/check_python_quality.py` -> **exit 0**: Ruff 189/189, mypy 53/53, Pyright 815/829, Pylint 245/245.
 - `python -m kindi.config_reference --check` -> 0; `python -m compileall -q kindi/server.py kindi/sessions.py kindi/cache.py kindi/convert.py kindi/__main__.py` -> 0; `bash -n install.sh` -> 0; `git diff --check` -> clean.

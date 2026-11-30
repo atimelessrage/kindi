@@ -13,6 +13,7 @@ Vocabulary and BPE merges come from the GGUF tokenizer metadata.
 Pack files: bcodes.bin, dpm.bin, f32.bin, signs_2048.f32, signs_6144.f32, vocab.json, merges.txt, index.json,
 bcodes_index.json, kindi_pack.json."""
 import contextlib
+import glob
 import hashlib
 import json
 import os
@@ -359,37 +360,81 @@ def convert(gguf_path, out_dir, log=print):
     return manifest
 
 
+def _remove_path(path):
+    """Best-effort removal of a file, symlink or tree; a recovered pack must not fail on cleanup."""
+    if not os.path.lexists(path):
+        return
+    try:
+        if os.path.islink(path) or not os.path.isdir(path):
+            os.remove(path)
+        else:
+            shutil.rmtree(path)
+    except OSError:
+        pass
+
+
+def _recover_pack(out):
+    """Finish or roll back an interrupted swap before building a new pack.
+
+    `<out>.kindi-swap` marks the only window in which `<out>` may be absent: the old pack has been
+    renamed to `<out>.kindi-old` and the new one is not in place yet. A process killed there is
+    recovered on the next conversion. Without the marker the backup is not ours, so it is left
+    alone rather than deleted. Stale build directories are discarded.
+    """
+    old = out + ".kindi-old"
+    marker = out + ".kindi-swap"
+    if os.path.lexists(marker):
+        if os.path.lexists(old):
+            if os.path.lexists(out):
+                _remove_path(old)          # the new pack won the race; the backup is stale
+            else:
+                os.replace(old, out)       # the process died between the two renames
+        _remove_path(marker)
+    elif os.path.lexists(old):
+        raise SystemExit("kindi convert: %s exists without a swap marker; remove it before rebuilding" % old)
+    for tmp in glob.glob(glob.escape(out) + ".tmp-*"):
+        _remove_path(tmp)
+
+
 def convert_atomic(gguf_path, out_dir, log=print):
     """Build into a sibling temporary directory, then swap it in as one unit.
 
     A failed conversion used to leave newly written files beside the old manifest, so the directory
     still looked like a valid pack. The old pack is kept until the new one is complete; the swap is
-    two same-volume renames, and the backup is removed only after the new pack is in place.
+    two same-volume renames, and the backup is removed only after the new pack is in place. A hard
+    crash between those renames is recovered by `_recover_pack` on the next conversion.
     """
     out = os.path.abspath(out_dir)
     os.makedirs(os.path.dirname(out) or ".", exist_ok=True)
+    _recover_pack(out)
     tmp = "%s.tmp-%s" % (out, uuid.uuid4().hex[:8])
-    backup = None
+    backup = out + ".kindi-old"
+    marker = out + ".kindi-swap"
+    moved_old = False
     try:
         manifest = convert(gguf_path, tmp, log=log)
         if os.path.lexists(out):
-            backup = "%s.old-%s" % (out, uuid.uuid4().hex[:8])
-            os.replace(out, backup)
+            with open(marker, "w", encoding="ascii") as f:
+                f.write(backup)
+                f.flush()
+                os.fsync(f.fileno())
+            try:
+                os.replace(out, backup)
+            except BaseException:
+                _remove_path(marker)
+                raise
+            moved_old = True
         try:
             os.replace(tmp, out)
         except BaseException:
-            if backup is not None and not os.path.lexists(out):
+            if moved_old and not os.path.lexists(out):
                 os.replace(backup, out)
+                _remove_path(marker)
             raise
-        if backup is not None:
-            if os.path.isdir(backup):
-                shutil.rmtree(backup, ignore_errors=True)
-            else:
-                os.remove(backup)
+        if moved_old:
+            _remove_path(backup)
+            if not os.path.lexists(backup):       # keep the marker if cleanup failed, so recovery retries
+                _remove_path(marker)
         return manifest
     finally:
-        if os.path.lexists(tmp):
-            if os.path.isdir(tmp):
-                shutil.rmtree(tmp, ignore_errors=True)
-            else:
-                os.remove(tmp)
+        _remove_path(tmp)

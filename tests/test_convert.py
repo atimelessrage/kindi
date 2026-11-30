@@ -96,6 +96,29 @@ def test_a_failed_swap_restores_the_old_pack(tmp_path, monkeypatch):
     assert sorted(p.name for p in tmp_path.iterdir()) == ["pack"]
 
 
+def test_a_crash_between_pack_swaps_is_recovered(tmp_path, monkeypatch):
+    out = tmp_path / "pack"
+    old = tmp_path / "pack.kindi-old"
+    marker = tmp_path / "pack.kindi-swap"
+    old.mkdir()
+    (old / "kindi_pack.json").write_text("old", encoding="utf-8")
+    marker.write_text(str(old), encoding="ascii")
+    stale = tmp_path / "pack.tmp-dead"
+    stale.mkdir()
+
+    def fake(gguf, out_dir, log=print):
+        assert (out / "kindi_pack.json").read_text(encoding="utf-8") == "old"
+        os.makedirs(out_dir)
+        with open(os.path.join(out_dir, "kindi_pack.json"), "w", encoding="utf-8") as f:
+            f.write("new")
+        return {"ok": True}
+
+    monkeypatch.setattr(convert_mod, "convert", fake)
+    assert convert_mod.convert_atomic("model.gguf", str(out)) == {"ok": True}
+    assert (out / "kindi_pack.json").read_text(encoding="utf-8") == "new"
+    assert sorted(p.name for p in tmp_path.iterdir()) == ["pack"]
+
+
 def test_an_atomic_convert_swaps_a_complete_pack_in(tmp_path, monkeypatch):
     out = tmp_path / "pack"
     out.mkdir()

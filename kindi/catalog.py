@@ -298,9 +298,9 @@ def use(cfg, mid, gguf=None, log=print):
                 log("downloading %s (%.1f GB)" % (m["file"], m["size"] / 1e9))
             _download("%s/%s/resolve/main/%s" % (HF, m["repo"], m["file"]), gguf, m["size"], m["sha"], log)
     pack = os.path.join(os.path.dirname(model_dir(cfg)), "packs", mid)
-    from .convert import convert
+    from .convert import convert_atomic
     if not os.path.isfile(os.path.join(pack, "kindi_pack.json")):
-        convert(gguf, pack, log=log)
+        convert_atomic(gguf, pack, log=log)
     _select(cfg, pack, log)
     log("restart kindi serve to load %s" % mid)
     return 0
