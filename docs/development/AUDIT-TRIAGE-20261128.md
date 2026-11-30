@@ -865,9 +865,10 @@ baseline.
 
 ## 2026-11-30: `nemotron-3-ultra_ReviewAudit_202611301856.txt` (re-report of the 17:36 list)
 
-The report file itself is not in this worktree (`glob *ReviewAudit_202611301856*` finds nothing), so this
-triages its pasted backlog. Every blocker and should-fix is an item already verified in the 2026-11-30
-07:49 external-audit section above (which re-triaged the 17:36 premise); its Big Wins restate the measured
+The report is present at the worktree root but ignored by `*_ReviewAudit_*.txt` (`.gitignore:40`), so the
+ignore-aware `glob` missed it; this triages the file's full content, including the Nits section the pasted
+backlog omitted. Every blocker and should-fix is an item already verified in the 2026-11-30 07:49
+external-audit section above (which re-triaged the 17:36 premise); its Big Wins restate the measured
 corrections at the top of this document and the Arc kernel history. Re-checked
 at `11b853f` with the focused tests below: no behaviour change is warranted. The edits are documentation
 plus one test: `_turn_state`'s docstring said a `_State` "completes itself", which is what the report read
@@ -901,6 +902,21 @@ vectorization contracts.
 | S-11 | side-stream event on the null stream races | **closed - ordered events** | each side-stream copy is preceded by its event record in issue order, and the Arc path does not use `cache.py` (S-2), so there is no null-stream copy to race. |
 | S-12 | silent fallbacks mask CuPy errors | **already fixed** | allocation failures increment the exposed fallback counter; non-allocation CuPy errors propagate. Non-contiguous views take the documented `_host_rows` path, not a swallowed exception. |
 
+### Nits
+
+| ID | finding | verdict | evidence |
+|---|---|---|---|
+| N-1 | `KINDI_SPLIT_GROUPS` accepts zero/negative/oversized values | **closed - low** | `engine.py:247` uses `int()`, so a non-number exits at startup; `:553` uses the value only as a column-split threshold, so <=0 disables the split and a large value only widens the heuristic. It sizes no allocation or launch. |
+| N-2 | `KERNELS` is unsorted | **dismissed - duplicate** | the same item as S-5; registration order is not read anywhere. |
+| N-3 | `_iter_state` returns a tuple of `_State` objects | **false positive** | `_State.__iter__` returns `(host[:n], host[n:])` arrays (`cache.py:1026-1032`), and `_iter_state` returns `(st[0], st[1])` for a tuple or `tuple(st)` otherwise, so the result is always arrays. |
+| N-4 | the server docstring describes old overflow behavior | **false positive** | the docstring only says a too-long prompt is a 400 with `context_length_exceeded`; that is still the behavior. The count wording is S-10, closed. |
+| N-5 | device attention's refusal does not name the workaround | **already fixed** | `intel_step.py:264` says `KINDI_KV=%s needs host attention; unset KINDI_INTEL_ATTN ...`. |
+| N-6 | `work_lists` builds `soffs` in bytes but the kernel indexes elements | **fixed in `3cedac5`** | `intel_pack.py:133` documents element offsets, `:352` builds them from `rows * phases`, and the kernel at `:159` indexes by element. |
+| N-7 | drop Python 3.6 constraints in `backends/base.py` | **deferred - image constraint** | the CUDA image is Ubuntu 18.04 / Python 3.6 (`docs/DOCKER.md:13`), and `backends/base.py:9` names the constraint; dropping it is a release-image change, not a cleanup. |
+| N-8 | use `np.allclose` for the Q2_0 scale equality check | **dismissed - would hide a real mismatch** | `q2_groups` refuses two different 64-group scales because the pack stores one scale per 128 weights; a legacy group-128 file is exactly what the equality check catches, and `allclose` would accept a rounded mismatch and quantize wrong. |
+| N-9 | `_dir_bytes` follows symlinks when accounting a turn | **fixed** | `os.lstat` + `stat.S_ISREG`, so only regular files count; a symlink or subdirectory can no longer inflate the turn's disk accounting. Pinned by `test_dir_bytes_counts_only_regular_files` (skipped where symlinks are unavailable). |
+| N-10 | `_CURRENT` default `None` crashes `_log_internal` | **false positive** | `_log_internal` substitutes `_CURRENT.get() or {}` (`server.py:1572`), and the middleware sets a dict; the cited line predates that guard. |
+
 ### Big wins
 
 | ID | recommendation | verdict |
@@ -926,14 +942,14 @@ vectorization contracts.
 
 ### What changed
 
-- `kindi/cache.py`: `_turn_state` says it is a predicate and that `_iter_state` completes the copy; `_to_dev` says the whole prefix is the resume unit.
+- `kindi/cache.py`: `_turn_state` says it is a predicate and that `_iter_state` completes the copy; `_to_dev` says the whole prefix is the resume unit; `_dir_bytes` counts only regular files (`os.lstat` + `stat.S_ISREG`), so a symlink or subdirectory cannot inflate a turn's disk accounting.
 - `kindi/engine.py` / `kindi/convert.py`: `_kv_mode` names the startup-`SystemExit` contract; `trits_from_raw` says its loops are the 14 bit-plane stages, each vectorized over all blocks.
 - `tests/test_turn_durability.py`: a real-`_State` purity test whose slot raises if `complete` is called.
 - This section, and the 18:56 round in `AGENTS.md`.
 
 ### Checks
 
-- `python -m pytest -q tests/test_plain_kv.py tests/test_env_seconds.py tests/test_turn_durability.py tests/test_convert.py tests/test_agents_handoff.py` -> **60 passed** in 49.02 s.
+- `python -m pytest -q tests/test_plain_kv.py tests/test_env_seconds.py tests/test_turn_durability.py tests/test_convert.py tests/test_agents_handoff.py` -> **60 passed, 1 skipped** (the N-9 symlink case needs a POSIX host or Windows developer mode, unavailable here).
 - `git diff --check` -> clean.
 - Not run: the full CPU suite, claims/quality/coverage gates and any Arc/GPU run. The changes are docstrings and one CPU-only test, so the targeted run is the relevant check.
 

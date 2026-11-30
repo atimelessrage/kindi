@@ -17,7 +17,7 @@ import numpy as np
 import pytest
 
 from kindi import server
-from kindi.cache import Turns, _State, _turn_state
+from kindi.cache import Turns, _State, _dir_bytes, _turn_state
 
 
 def bare_turns():
@@ -51,6 +51,20 @@ def test_turn_state_is_a_pure_predicate_and_does_not_complete_the_checkpoint():
     assert _turn_state((np.zeros(1), np.zeros(1))) is True
     assert _turn_state(None) is False
     assert _turn_state(object()) is False
+
+
+def test_dir_bytes_counts_only_regular_files(tmp_path):
+    """N-9: a symlink in a turn directory is not part of its on-disk state and must not be counted."""
+    turn = tmp_path / "turn"
+    turn.mkdir()
+    (turn / "state.npz").write_bytes(b"x" * 10)
+    target = tmp_path / "outside.bin"
+    target.write_bytes(b"y" * 4096)
+    try:
+        os.symlink(target, turn / "link.npz")
+    except (OSError, NotImplementedError):
+        pytest.skip("symlinks are unavailable on this host")
+    assert _dir_bytes(str(turn)) == 10
 
 
 def test_two_captures_are_both_written():

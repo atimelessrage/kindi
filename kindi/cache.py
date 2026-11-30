@@ -22,6 +22,7 @@ import hashlib
 import json
 import os
 import shutil
+import stat
 import threading
 import time
 from typing import Any
@@ -499,12 +500,16 @@ def _host_rows(a, lo, hi):
 
 
 def _dir_bytes(d):
+    """Regular files only: `os.path.getsize` follows a symlink, so a planted link or a subdirectory in a turn
+    directory used to be counted as its state and could inflate the eviction accounting (N-9, 18:56 report)."""
     tot = 0
     for name in os.listdir(d):
         try:
-            tot += os.path.getsize(os.path.join(d, name))
+            st = os.lstat(os.path.join(d, name))
         except OSError:
-            pass
+            continue
+        if stat.S_ISREG(st.st_mode):
+            tot += st.st_size
     return tot
 
 
