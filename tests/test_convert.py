@@ -18,6 +18,8 @@ PTQ1_0 one - is `bench-logs/convert_pq2_q2.py`.
 """
 import hashlib
 import os
+import subprocess
+import sys
 
 import numpy as np
 import pytest
@@ -52,6 +54,10 @@ def test_the_slot_decoder_recovers_every_trit(group):
     assert np.array_equal(trits_from_slots(raw, group), trits.reshape(7, group))
 
 
+def _pack_siblings(path):
+    return sorted(p.name for p in path.iterdir() if not p.name.endswith(".kindi-lock"))
+
+
 def test_an_atomic_convert_keeps_the_old_pack_when_building_fails(tmp_path, monkeypatch):
     out = tmp_path / "pack"
     out.mkdir()
@@ -67,7 +73,7 @@ def test_an_atomic_convert_keeps_the_old_pack_when_building_fails(tmp_path, monk
     with pytest.raises(RuntimeError, match="conversion died"):
         convert_mod.convert_atomic("model.gguf", str(out))
     assert (out / "kindi_pack.json").read_text(encoding="utf-8") == "old"
-    assert sorted(p.name for p in tmp_path.iterdir()) == ["pack"]
+    assert _pack_siblings(tmp_path) == ["pack"]
 
 
 def test_a_failed_swap_restores_the_old_pack(tmp_path, monkeypatch):
@@ -93,7 +99,7 @@ def test_a_failed_swap_restores_the_old_pack(tmp_path, monkeypatch):
     with pytest.raises(OSError, match="swap failed"):
         convert_mod.convert_atomic("model.gguf", str(out))
     assert (out / "kindi_pack.json").read_text(encoding="utf-8") == "old"
-    assert sorted(p.name for p in tmp_path.iterdir()) == ["pack"]
+    assert _pack_siblings(tmp_path) == ["pack"]
 
 
 def test_a_crash_between_pack_swaps_is_recovered(tmp_path, monkeypatch):
@@ -116,7 +122,40 @@ def test_a_crash_between_pack_swaps_is_recovered(tmp_path, monkeypatch):
     monkeypatch.setattr(convert_mod, "convert", fake)
     assert convert_mod.convert_atomic("model.gguf", str(out)) == {"ok": True}
     assert (out / "kindi_pack.json").read_text(encoding="utf-8") == "new"
-    assert sorted(p.name for p in tmp_path.iterdir()) == ["pack"]
+    assert _pack_siblings(tmp_path) == ["pack"]
+
+
+def test_two_conversions_to_one_output_serialize(tmp_path):
+    out = tmp_path / "pack"
+    script = "\n".join([
+        "import os, sys, time",
+        "sys.path.insert(0, sys.argv[1])",
+        "import kindi.convert as cv",
+        "out, parent = sys.argv[2], sys.argv[3]",
+        "def fake(gguf, out_dir, log=print):",
+        "    with open(os.path.join(parent, 'start-%d' % os.getpid()), 'w') as f:",
+        "        f.write('x')",
+        "    os.makedirs(out_dir)",
+        "    time.sleep(0.6)",
+        "    with open(os.path.join(out_dir, 'kindi_pack.json'), 'w') as f:",
+        "        f.write('ok')",
+        "    return {}",
+        "cv.convert = fake",
+        "cv.convert_atomic('x', out)",
+    ])
+    root = os.path.dirname(os.path.dirname(os.path.abspath(__file__)))
+    procs = [subprocess.Popen([sys.executable, "-c", script, root, str(out), str(tmp_path)],
+                              stdout=subprocess.PIPE, stderr=subprocess.PIPE, text=True)
+             for _ in range(2)]
+    for proc in procs:
+        _, err = proc.communicate(timeout=20)
+        assert proc.returncode == 0, err
+    starts = sorted(p.stat().st_mtime for p in tmp_path.glob("start-*"))
+    assert len(starts) == 2
+    assert starts[1] - starts[0] >= 0.4          # the second build waited for the first
+    assert (out / "kindi_pack.json").read_text(encoding="utf-8") == "ok"
+    assert not any(p.name.startswith("pack.tmp-") or p.name.startswith("pack.kindi-old")
+                   for p in tmp_path.iterdir())
 
 
 def test_an_atomic_convert_swaps_a_complete_pack_in(tmp_path, monkeypatch):
@@ -133,7 +172,7 @@ def test_an_atomic_convert_swaps_a_complete_pack_in(tmp_path, monkeypatch):
     monkeypatch.setattr(convert_mod, "convert", fake)
     assert convert_mod.convert_atomic("model.gguf", str(out)) == {"ok": True}
     assert (out / "kindi_pack.json").read_text(encoding="utf-8") == "new"
-    assert sorted(p.name for p in tmp_path.iterdir()) == ["pack"]
+    assert _pack_siblings(tmp_path) == ["pack"]
 
 
 def test_the_element_order_is_slot_in_byte_not_strided():

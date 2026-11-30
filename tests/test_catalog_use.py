@@ -142,7 +142,7 @@ def test_a_failed_catalog_build_keeps_the_old_pack(tmp_path, monkeypatch):
         catalog.use(_cfg(tmp_path), "lightning-30b", log=lambda line: None)
     assert (pack / "old.bin").read_bytes() == b"old"
     assert not (pack / "kindi_pack.json").exists()
-    assert sorted(p.name for p in pack.parent.iterdir()) == ["lightning-30b"]
+    assert sorted(p.name for p in pack.parent.iterdir() if not p.name.endswith(".kindi-lock")) == ["lightning-30b"]
 
 
 def test_existing_good_catalog_file_is_trusted_without_download(tmp_path, monkeypatch):

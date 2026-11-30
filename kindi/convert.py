@@ -373,6 +373,36 @@ def _remove_path(path):
         pass
 
 
+@contextlib.contextmanager
+def _pack_lock(out):
+    """One converter per output directory, across threads and processes.
+
+    Recovery deletes stale `<out>.tmp-*` trees, so two simultaneous conversions would otherwise
+    delete each other's work. The lock file stays beside the pack; it carries no state.
+    """
+    fd = os.open(out + ".kindi-lock", os.O_RDWR | os.O_CREAT, 0o600)
+    try:
+        if os.name == "nt":
+            import msvcrt
+            if os.fstat(fd).st_size == 0:
+                os.write(fd, b"\0")
+            os.lseek(fd, 0, os.SEEK_SET)
+            msvcrt.locking(fd, msvcrt.LK_LOCK, 1)
+        else:
+            import fcntl
+            fcntl.flock(fd, fcntl.LOCK_EX)
+        yield
+    finally:
+        if os.name == "nt":
+            try:
+                os.lseek(fd, 0, os.SEEK_SET)
+                import msvcrt
+                msvcrt.locking(fd, msvcrt.LK_UNLCK, 1)
+            except OSError:
+                pass
+        os.close(fd)
+
+
 def _recover_pack(out):
     """Finish or roll back an interrupted swap before building a new pack.
 
@@ -406,35 +436,36 @@ def convert_atomic(gguf_path, out_dir, log=print):
     """
     out = os.path.abspath(out_dir)
     os.makedirs(os.path.dirname(out) or ".", exist_ok=True)
-    _recover_pack(out)
-    tmp = "%s.tmp-%s" % (out, uuid.uuid4().hex[:8])
-    backup = out + ".kindi-old"
-    marker = out + ".kindi-swap"
-    moved_old = False
-    try:
-        manifest = convert(gguf_path, tmp, log=log)
-        if os.path.lexists(out):
-            with open(marker, "w", encoding="ascii") as f:
-                f.write(backup)
-                f.flush()
-                os.fsync(f.fileno())
-            try:
-                os.replace(out, backup)
-            except BaseException:
-                _remove_path(marker)
-                raise
-            moved_old = True
+    with _pack_lock(out):
+        _recover_pack(out)
+        tmp = "%s.tmp-%s" % (out, uuid.uuid4().hex[:8])
+        backup = out + ".kindi-old"
+        marker = out + ".kindi-swap"
+        moved_old = False
         try:
-            os.replace(tmp, out)
-        except BaseException:
-            if moved_old and not os.path.lexists(out):
-                os.replace(backup, out)
-                _remove_path(marker)
-            raise
-        if moved_old:
-            _remove_path(backup)
-            if not os.path.lexists(backup):       # keep the marker if cleanup failed, so recovery retries
-                _remove_path(marker)
-        return manifest
-    finally:
-        _remove_path(tmp)
+            manifest = convert(gguf_path, tmp, log=log)
+            if os.path.lexists(out):
+                with open(marker, "w", encoding="ascii") as f:
+                    f.write(backup)
+                    f.flush()
+                    os.fsync(f.fileno())
+                try:
+                    os.replace(out, backup)
+                except BaseException:
+                    _remove_path(marker)
+                    raise
+                moved_old = True
+            try:
+                os.replace(tmp, out)
+            except BaseException:
+                if moved_old and not os.path.lexists(out):
+                    os.replace(backup, out)
+                    _remove_path(marker)
+                raise
+            if moved_old:
+                _remove_path(backup)
+                if not os.path.lexists(backup):   # keep the marker if cleanup failed, so recovery retries
+                    _remove_path(marker)
+            return manifest
+        finally:
+            _remove_path(tmp)
