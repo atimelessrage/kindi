@@ -33,7 +33,8 @@ load included a first-use C library build, so the two load times are observation
 comparison.
 
 The synthetic test pack (four layers, one attention layer) also compares f16 and q8 greedily and
-pins the dtype/shape and the `step_batch` refusal. The opt-in real-pack test did the same on the 2B:
+pins the dtype/shape and the q8 head-dim guard. The q8 batch test compares every row's full logits
+with single-token decode. The opt-in real-pack test did the same on the 2B:
 the prompt `The capital of France is` produced `[11751, 13, 198, 760, 6511, 314]` under both
 layouts, with 1,572,864 bytes f16 against 835,584 bytes q8 at ctx 128.
 
