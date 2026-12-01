@@ -2,7 +2,7 @@
   "gate": "bonsai-27b-cpu-q8-batch-20261130",
   "title": "Bonsai 2 27B CPU q8_0 8-row batch against single-token decode",
   "measured": "2026-11-30",
-  "commit": "426fb04",
+  "commit": "5806f4e",
   "command": "python docs/benchmarks/2026-11-30-i7-8086k-27b-cpu-q8-kv/q8_batch.py",
   "notes": "One 27B pack at ctx=64 with 6 threads: eight prompt rows through step_batch and the same rows decoded one at a time. The retained log records equal tokens; the synthetic q8 batch regression checks full logits against single-token decode. This is one prompt and one run, not a throughput claim.",
   "evidence": [
