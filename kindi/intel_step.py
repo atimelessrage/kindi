@@ -977,11 +977,12 @@ class _Device(object):
         program = self.lib.clCreateProgramWithSource(self.context, 1, strings, ctypes.byref(lengths),
                                                      ctypes.byref(code))
         self.report["returncodes"]["clCreateProgramWithSource"] = _hex(code.value)
+        if program:
+            # registered as soon as the driver returns one: a failed create can still leave a
+            # non-null program, and `__init__` only releases what the device already owns
+            self.programs.append(program)
         if not program or code.value != CL_SUCCESS:
             raise ValueError("clCreateProgramWithSource returned %s" % _hex(code.value))
-        # registered before the build: a failed build raises out of `_setup`, and `__init__` only
-        # releases what the device already owns - an unregistered program would stay on the driver
-        self.programs.append(program)
         build = int(self.lib.clBuildProgram(program, 1, self.handles, options, None, None))
         self.report["returncodes"]["clBuildProgram"] = _hex(build)
         if build != CL_SUCCESS:

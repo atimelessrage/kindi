@@ -117,18 +117,21 @@ def test_a_pack_without_a_readable_manifest_is_refused_by_name(tmp_path, monkeyp
                         lambda *a, **k: pytest.fail("the gateway built the dense engine"))
     missing = tmp_path / "missing"
     missing.mkdir()
-    with pytest.raises(SystemExit, match="no readable kindi_pack.json"):
+    with pytest.raises(SystemExit, match="no readable kindi_pack.json") as caught:
         engine.make_engine(str(missing))
+    assert str(missing) in str(caught.value)
     corrupt = tmp_path / "corrupt"
     corrupt.mkdir()
     (corrupt / "kindi_pack.json").write_text("{not json", encoding="utf-8")
-    with pytest.raises(SystemExit, match="no readable kindi_pack.json"):
+    with pytest.raises(SystemExit, match="no readable kindi_pack.json") as caught:
         engine.make_engine(str(corrupt))
+    assert str(corrupt) in str(caught.value)
     array = tmp_path / "array"
     array.mkdir()
     (array / "kindi_pack.json").write_text("[]", encoding="utf-8")
-    with pytest.raises(SystemExit, match="not a JSON object"):
+    with pytest.raises(SystemExit, match="not a JSON object") as caught:
         engine.make_engine(str(array))
+    assert str(array) in str(caught.value)
 
 
 def test_a_manifest_with_neither_family_nor_dense_weights_is_refused(tmp_path, monkeypatch):
