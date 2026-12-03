@@ -729,13 +729,11 @@ def test_build_hands_the_attn_option_to_clbuildprogram():
     assert dev._build("source", "k", options=b"-DKINDI_NO_HALF8=1") == 5
     dev._build("source", "k")                       # the default still passes no options
     assert dev.lib.builds == [b"-DKINDI_NO_HALF8=1", None]
+    assert dev.programs == [5, 5]                   # one registration per build, never a duplicate
 
 
-class _FailedBuildLib(object):
-    """A program object that is created but does not build; `clReleaseProgram` is recorded."""
-
-    def __init__(self):
-        self.calls = []
+class _FailedBuildLib(_ClLib):
+    """A program object that is created but does not build; `_ClLib` records the release."""
 
     def clCreateProgramWithSource(self, _ctx, _n, _strings, _lengths, code):
         code._obj.value = 0
@@ -746,12 +744,6 @@ class _FailedBuildLib(object):
 
     def clGetProgramBuildInfo(self, *_args):
         return -30                                   # no log to read; the message still names the build
-
-    def __getattr__(self, name):
-        def call(*args, **kwargs):
-            self.calls.append(name)
-            return 0
-        return call
 
 
 def test_a_program_that_fails_to_build_is_registered_before_release():
@@ -773,6 +765,27 @@ def test_a_program_that_fails_to_build_is_registered_before_release():
     assert dev.release() == 1
     assert dev.lib.calls == ["clReleaseProgram"]
     assert dev.programs == []
+
+
+def test_a_build_failure_during_setup_is_released_by_the_constructor():
+    """The production cleanup path, not just its two units.
+
+    `_Device.__init__` catches a failed `_setup`, calls `release()` and re-raises, because the caller
+    never receives the half-built device. A `_setup` that reaches a failing `_build` must therefore
+    leave the program registered for `release()` and no OpenCL object behind.
+    """
+    lib = _FailedBuildLib()
+
+    class _Probe(intel_step._Device):
+        def _setup(self, _loader, _opener, _device, _device_name):
+            self.lib, self.handles, self.device_handle = lib, (1,), 1
+            self.queue = self.context = None
+            self._build("source", "rms_sum")
+
+    with pytest.raises(ValueError, match="did not build"):
+        _Probe(None, None, 0, None, {"returncodes": {}})
+    assert lib.calls == ["clReleaseProgram"]
+
 
 def test_the_device_initialises_its_counters_before_setup():
     """`_Device.__init__` must set its counters before `_setup` runs.

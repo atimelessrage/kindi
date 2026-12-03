@@ -1160,6 +1160,11 @@ def make_engine(pack, ctx=4096, clusters=None, log=print, tandem="off", cpu_laye
         log("kindi: %s declares no backend and no adapter claims it (model %r): the legacy dense "
             "builder, which has no registry identity - check the manifest's `model`/`source_file`"
             % (pack, man.get("model")))
+    else:
+        # the docstring promises every path is logged; an unreadable manifest still falls through to
+        # the legacy builder, whose pack error names the file, so say which path is being tried first
+        log("kindi: %s has no readable kindi_pack.json: the legacy dense engine builder, no backend "
+            "adapter" % (pack,))
     return make_engine_legacy(
         pack, ctx=ctx, clusters=clusters, log=log, tandem=tandem,
         cpu_layers=cpu_layers, gpu=gpu, lora=lora,

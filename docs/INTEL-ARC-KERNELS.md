@@ -270,9 +270,6 @@ backend - not to stand up SYCL first.
   Keep a host numpy reference for every new kernel - tolerance 0 for matvec/argmax, about 1e-5 for the
   FWHT/norm chain (fp32 reassociation only).
 - Record ReBAR state, PCIe link and clock with every number, as the pack page already does.
-- **Device setup is all-or-nothing:** `_Device.__init__` releases the context, queue, kernels, programs and
-  buffers when `_setup` raises, and `_build` registers a program before `clBuildProgram`, so a failed build is
-  freed too. `test_a_program_that_fails_to_build_is_registered_before_release` pins the build half without a GPU.
 
 ## 9. Risks
 
@@ -282,6 +279,10 @@ backend - not to stand up SYCL first.
 - **Launch tax**: 8.78 us per enqueue, about 22 ms of ramp/idle across 401 small launches. Fusion is where the
   last 40% lives, not in a faster matvec.
 - **ReBAR off** invalidates comparisons; it is a required field in the report, not a footnote.
+- **Setup failure ownership:** `_Device.__init__` releases the context, queue, kernels, programs and buffers
+  when `_setup` raises, and `_build` registers a program before `clBuildProgram`, so a failed build is freed
+  too; `test_a_program_that_fails_to_build_is_registered_before_release` and
+  `test_a_build_failure_during_setup_is_released_by_the_constructor` pin it without a GPU.
 
 The A/B harness for the blocked layout is `bench-logs/arc_layout_probe.py`, which is not tracked, as with the
 overhead sweep's harness.

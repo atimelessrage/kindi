@@ -996,12 +996,12 @@ host-testable and is pinned without a GPU. No other product behaviour changed.
 | HIF-3 | the side-stream event is recorded on the null stream, so the copy can race compute | **closed - ordered events** | `cache.py:138-142`: the event is recorded on `cp.cuda.Stream.null` after the work queued so far, and each side stream waits on it before copying. Later null-stream work is not an input to that copy. The Arc path does not import `cache.py` (QW-3), so there is no null-stream copy there. |
 | HIF-4 | `_host_many` catches all exceptions and silently falls back | **false premise** | `cache.py:122-168` has no `try/except`: the only fallbacks are the documented ones (STREAM off, a non-contiguous view, a pinned allocation failure), and the pinned failure is counted in `PINNED_FALLBACKS`. Non-allocation CuPy errors propagate. |
 | HIF-5 | a 27B pack without `dimensions` silently loads with 2B dimensions | **closed - legacy compatibility** | `engine.py:177` merges `DEFAULT_DIMS` with the manifest's `dimensions`; `load_json` raises before this when `kindi_pack.json` is missing or corrupt, and every current converter writes the key. The fallback exists for old 2B packs that predate it; a pack with wrong metadata is malformed input, not a supported model. |
-| HIF-6 | `make_engine` routing is a 98-line monolith with a silent legacy fallback | **deferred - structural refactor; the fallback is logged** | `engine.py:1067-1167` resolves a manifest's family through the backend registry and logs which path every pack took; the one remaining dense fallback (a placeholder `model`, the "Hf" 27B case) is explicitly the case the docstring says must be visible, and it is logged. Extracting an `EngineRouter` is a multi-family refactor with no reproduced defect. |
+| HIF-6 | `make_engine` routing is a 98-line monolith with a silent legacy fallback | **deferred - structural refactor; the fallback is logged** | `engine.py:1067-1167` resolves a manifest's family through the backend registry and logs which path every pack took; an unreadable manifest now logs the legacy fallback too (`:1163-1167`), and the remaining dense fallback (a placeholder `model`, the "Hf" 27B case) was already the case the docstring says must be visible. Extracting an `EngineRouter` is a multi-family refactor with no reproduced defect. |
 | HIF-7 | `generate()` is a 244-line monolith mixing seven concerns | **deferred - structural refactor** | the HTTP contract is covered by the server tests; splitting validation, templating, sampling, stops and streaming into objects is a multi-day refactor with no failing behaviour to fix. It would also churn the most performance-sensitive request path in the tree. |
 | HIF-8 | `_Yield` couples scheduler state to request phase and can starve background work | **deferred - structural; no reproduction** | `server.py:1271-1333` yields only while the request is reading its prompt and only when chat requests are waiting; the prompt read then completes and the slot is taken. A pluggable `YieldPolicy` and a yield counter are design work, not a fix for a measured failure. |
 | HIF-9 | a failed `clBuildProgram` leaks the program created by `clCreateProgramWithSource` | **fixed** | `_build` now appends the program immediately after a successful create and before the build (`intel_step.py:981-987`). `_Device.__init__` already calls `release()` on any `BaseException` from `_setup`, and `release()` frees every registered program, so the failed build is cleaned up. The new host-only test makes a fake program fail to build, asserts it is in `self.programs`, and asserts `release()` calls `clReleaseProgram` once. `_setup` builds four programs, not the report's three; the count does not change the leak. |
 | HIF-10 | `convert()` is a 192-line monolith over six families | **deferred - structural refactor** | the family converters (`gemma4`, `lightning`, `dory`, `qwen4exp`, ...) already live in their own modules and `convert()` is the dispatcher; a registry would be a naming refactor with no reproduced failure. The real converter defects found earlier (shape/group validation, Dory refusal order) are already fixed. |
-| HIF-11 | `Engine.__init__` allocates buffers before the context fit and may not free them when the fit fails | **closed - startup failure; the big window has its cleanup** | the pre-fit allocations are activation buffers, and a fit below 1024 tokens raises `SystemExit` from the constructor, so the process exits and the OS reclaims the pools (`engine.py:369-377`). The large weight/pinned upload window already has `except BaseException: free_all_blocks(); raise` (`:330-338`). There is no long-lived engine that survives this failure. |
+| HIF-11 | `Engine.__init__` allocates buffers before the context fit and may not free them when the fit fails | **closed - startup failure; the big window has its cleanup** | the pre-fit allocations are activation buffers, and a fit below 1024 tokens raises `SystemExit` from the constructor, so the process exits and the OS reclaims the pools (`engine.py:369-377`). The large weight/pinned upload window already has `except BaseException: free_all_blocks(); raise` (`:327-334`). There is no long-lived engine that survives this failure. |
 | HIF-12 | `Turns._gc` deletes hundreds of MB while holding the condition lock | **already fixed** | `cache.py:881-908`: entries are popped and blocks chosen under `self.cv`, then `rmtree` and `os.remove` run after the `with` block; the docstring states the reason. |
 
 ### Strategic upgrades
@@ -1019,7 +1019,7 @@ host-testable and is pinned without a GPU. No other product behaviour changed.
 | SU-11 | Dory exactness (p2 gap) | **open milestone, not a review fix** - the reference matches 3/4 goldens token-for-token at k=1 and k=2; p2 stops at token 4 / token 0 with 0.0247 / 0.0839-nat gaps. The next step is a patched llama.cpp logits dump, not a source edit here. |
 | SU-12 | Inkling 2 Mini on Arc | **deferred - VRAM/backend** - 16.6 GB against ~15.93 GiB, and the 35 kernels are CUDA/NVRTC with no OpenCL path; it needs an MoE expert-dispatch kernel and the host-RAM expert lane first. |
 | SU-13 | register a GPU CI runner | **deferred - infrastructure** - no runner is attached; every device gate in this tree is manual and tracked in the benchmark pages. |
-| SU-14 | coverage regression 42.99% vs 46.36% | **not comparable** - 42.99% was the covered gate at `49ffcbb` over that tree's module set; the suite has grown since and the enforceable gate is the 46 per-module floors, all green. The newer `intel_*`/`mtp_*` modules have their own focused tests; a percentage across different module sets is not a regression signal. |
+| SU-14 | coverage regression 42.99% vs 46.36%; new modules unmeasured | **percentage not comparable; missing floors are a real, deferred gap** | 42.99% was the covered gate at `49ffcbb` over that tree's module set; the current gate has **48** per-module floors, all green, and a percentage across different module sets is not a regression signal. The report's second half is valid: `intel_step`, `intel_cl`, `intel_pack`, `intel_layer`, `intel_ternary`, `mtp_cpu` and `intel_mtp` have focused tests but no floor (only `intel_q5k`, `mtp` and `mtp_heads` are in `tests/coverage_floors.json`). Adding floors needs a covered run over those modules; recorded as follow-up work, not done here. |
 | SU-15 | Python 3.6 -> 3.10+ modernization | **deferred - image constraint** - the CUDA image is Ubuntu 18.04 / Python 3.6 (`docs/DOCKER.md:13`), and `backends/base.py:9` names the constraint; dropping it is a release-image change, not a cleanup. |
 
 ### What changed
@@ -1027,19 +1027,24 @@ host-testable and is pinned without a GPU. No other product behaviour changed.
 - `kindi/intel_step.py`: `_build` registers the program with `self.programs` immediately after a successful
   `clCreateProgramWithSource` and before `clBuildProgram`, with a comment naming the ownership rule. A failed
   build now leaves the program owned by the device, so `_Device.__init__`'s existing `release()` frees it.
+- `kindi/engine.py`: an unreadable/missing `kindi_pack.json` now logs that it is taking the legacy dense
+  builder, so `make_engine`'s "logs which path every pack took" is true on the fallback path too.
 - `tests/test_intel_step.py`: `_FailedBuildLib` and
   `test_a_program_that_fails_to_build_is_registered_before_release` run the failure path on the host: create
   succeeds, build returns `CL_BUILD_PROGRAM_FAILURE`, the program is registered, and `release()` calls
-  `clReleaseProgram` once.
-- `docs/INTEL-ARC-KERNELS.md`: section 8 records the all-or-nothing setup rule and the test that pins it.
-- This section and the 2026-12-01 review-round bullet in `AGENTS.md`.
+  `clReleaseProgram` once. `test_a_build_failure_during_setup_is_released_by_the_constructor` exercises the
+  production `__init__` cleanup, and the build-option test now asserts one registration per build (`[5, 5]`).
+- `docs/INTEL-ARC-KERNELS.md`: section 9 records the all-or-nothing setup rule and both tests.
+- This section and the 2026-12-01 paragraph appended to the 2026-11-30 review-round bullet in `AGENTS.md`.
 
 ### Checks
 
-- `python -m pytest -q tests/test_intel_step.py` -> **32 passed, 4 skipped** (the 4 live tests need
+- `python -m pytest -q tests/test_intel_step.py` -> **33 passed, 4 skipped** (the 4 live tests need
   `KINDI_INTEL_LIVE=1` and an Arc).
-- `python -m pytest -q tests/test_intel_step.py -k "build or release"` -> **5 passed** (the new failure-path
-  test plus the three release tests and the build-option test).
+- `python -m pytest -q tests/test_intel_step.py -k "build or release"` -> **6 passed** (the two new
+  failure-path tests, the three release tests and the build-option test).
+- `python -m pytest -q tests/test_agents_handoff.py tests/test_docs_links.py tests/test_project_memory.py`
+  -> **12 passed**; `python tools/project_memory.py --check` -> clean.
 - `git diff --check` -> clean.
 - Not run: the full CPU suite, claims/quality/coverage gates, and any Arc/GPU run. The change is host-side
   setup ownership and a fake-device test; no kernel, pack or token number changed.
