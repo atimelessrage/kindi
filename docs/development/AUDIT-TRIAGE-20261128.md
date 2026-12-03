@@ -1022,7 +1022,7 @@ a missing, corrupt or non-object manifest by name instead of letting a raw trace
 | SU-11 | Dory exactness (p2 gap) | **open milestone, not a review fix** - the reference matches 3/4 goldens token-for-token at k=1 and k=2; p2 stops at token 4 / token 0 with 0.0247 / 0.0839-nat gaps. The next step is a patched llama.cpp logits dump, not a source edit here. |
 | SU-12 | Inkling 2 Mini on Arc | **deferred - VRAM/backend** - 16.6 GB against ~15.93 GiB, and the 35 kernels are CUDA/NVRTC with no OpenCL path; it needs an MoE expert-dispatch kernel and the host-RAM expert lane first. |
 | SU-13 | register a GPU CI runner | **deferred - infrastructure** - no runner is attached; every device gate in this tree is manual and tracked in the benchmark pages. |
-| SU-14 | coverage regression 42.99% vs 46.36%; new modules unmeasured | **percentage not comparable; missing floors added** | 42.99% was the covered gate at `49ffcbb` over that tree's module set; the current gate now has **55** per-module floors, seven of them measured here: `intel_cl` 88, `intel_layer` 16, `intel_mtp` 87, `intel_pack` 41, `intel_step` 34, `intel_ternary` 44 and `mtp_cpu` 58. A synthetic-GGUF test now keeps `extract_blk64` reachable without the 27B file, so the clean-CI condition (the host-only real-file test deselected) measures `intel_mtp` **87.61** and every floor still passes; the other six are lower bounds because the full suite also touches them. The percentage across different module sets is still not a regression signal, but the report's underlying concern - these modules had no floor - is closed. |
+| SU-14 | coverage regression 42.99% vs 46.36%; new modules unmeasured | **percentage not comparable; missing floors added** | 42.99% was the covered gate at `49ffcbb` over that tree's module set; the current gate now has **55** per-module floors, seven of them measured here: `intel_cl` 88, `intel_layer` 16, `intel_mtp` 87, `intel_pack` 41, `intel_step` 33, `intel_ternary` 44 and `mtp_cpu` 58. `intel_step` keeps one point below its 34.08 measurement for the Linux/Python 3.11 CI. A synthetic-GGUF test now keeps `extract_blk64` reachable without the 27B file, so the clean-CI condition (the host-only real-file test deselected) measures `intel_mtp` **87.61** and every floor still passes; the other six are lower bounds because the full suite also touches them. The percentage across different module sets is still not a regression signal, but the report's underlying concern - these modules had no floor - is closed. |
 | SU-15 | Python 3.6 -> 3.10+ modernization | **deferred - image constraint** - the CUDA image is Ubuntu 18.04 / Python 3.6 (`docs/DOCKER.md:13`), and `backends/base.py:9` names the constraint; dropping it is a release-image change, not a cleanup. |
 
 ### What changed
@@ -1042,12 +1042,18 @@ a missing, corrupt or non-object manifest by name instead of letting a raw trace
   succeeds, build returns `CL_BUILD_PROGRAM_FAILURE`, the program is registered, and `release()` calls
   `clReleaseProgram` once. `test_a_build_failure_during_setup_is_released_by_the_constructor` exercises the
   production `__init__` cleanup, and the build-option test now asserts one registration per build (`[5, 5]`).
-- `tests/test_intel_mtp.py`: a synthetic-GGUF test builds the 15 head tensors (8 Q4_0 matrices, 7 F32
-  norms) at the module's synthetic dims, so `extract_blk64` is exercised on a host without the 27B file;
-  the clean-CI condition measures `intel_mtp` 87.61 instead of 68.88.
+- `tests/test_intel_mtp.py`: a synthetic-GGUF test builds the head's 16 tensors (8 Q4_0 matrices, 7 F32
+  norms and `output_norm`) at the module's synthetic dims, so `extract_blk64` is exercised on a host without
+  the 27B file; the clean-CI condition measures `intel_mtp` 87.61 instead of 68.88. The same helper omits
+  `eh_proj` to pin the no-head refusal, and the happy path asserts the extracted `out_norm_w`.
 - `tests/coverage_floors.json`: seven floors added from a focused covered run over the Intel/MTP tests
-  (`intel_cl` 88, `intel_layer` 16, `intel_mtp` 87, `intel_pack` 41, `intel_step` 34, `intel_ternary` 44,
-  `mtp_cpu` 58). The full suite is a superset of that run, so the six non-model floors are lower bounds.
+  (`intel_cl` 88, `intel_layer` 16, `intel_mtp` 87, `intel_pack` 41, `intel_step` 33, `intel_ternary` 44,
+  `mtp_cpu` 58). `intel_step` keeps one point below its 34.08 measurement for the Linux/Python 3.11 CI; the
+  other six are lower bounds because the full suite also touches them.
+- `docs/CONFIGURATION-REFERENCE.md`: regenerated after the `engine.py` line shifts; `--check` is green.
+- `tools/secret_history_baseline.json`: eight reviewed historical path rows recorded at their measured
+  counts (four step-persist logs, the q8 batch log under two detectors, the Dory logits log and three
+  `tests/test_server.py` drive-path hits); the tree copies are sanitized, and the history gate is clean.
 - `docs/INTEL-ARC-KERNELS.md`: section 9 records the all-or-nothing setup rule and both tests.
 - This section and the 2026-12-01 paragraph appended to the 2026-11-30 review-round bullet in `AGENTS.md`.
 
@@ -1059,15 +1065,21 @@ a missing, corrupt or non-object manifest by name instead of letting a raw trace
   failure-path tests, the three release tests and the build-option test).
 - `python -m pytest -q tests/test_intel_step.py tests/test_engine_gateway.py tests/test_agents_handoff.py tests/test_docs_links.py tests/test_project_memory.py`
   -> **59 passed, 4 skipped**; `python tools/project_memory.py --check` -> clean.
+- `python -m pytest -q tests/test_intel_mtp.py` -> **17 passed, 1 skipped**; `python -m kindi.config_reference
+  --check` -> clean; `python tools/check_secret_history.py` -> no new hit (3,364 recorded hits, 191 rows);
+  `python -m pytest -q tests/test_secret_history.py` -> **6 passed**.
 - The focused covered run over the nine Intel/MTP test files
   (`--cov=kindi --cov-branch --cov-report=json:coverage-focus.json`) -> **114 passed, 5 skipped**; every new
   floor is at or below its measured value (88.2 / 16.38 / 87.92 / 41.79 / 34.08 / 44.32 / 58.39).
 - The same run with the host-only real-file test deselected (the clean-CI condition) -> **114 passed,
   5 skipped, 1 deselected**; `intel_mtp` measures **87.61** and all seven floors pass.
 - `git diff --check` -> clean.
-- Not run: the full CPU suite, the full `tools/check_coverage.py` gate (it needs full-suite coverage rather
-  than the focused report), claims/quality gates, and any Arc/GPU run. The change is host-side setup
-  ownership, a fake-device test and a focused coverage ratchet; no kernel, pack or token number changed.
+- The final audit ran the full CPU suite with coverage at `783c98b`: **2,272 passed, 55 skipped, 2 failed**;
+  both failures (the stale config reference and the history baseline) are fixed and their focused tests are
+  green above, and all 55 floors passed at that tree. The suite was not rerun after these doc/test fixes.
+- Not run here: claims/quality gates and any Arc/GPU run. The change is host-side setup ownership, a
+  fake-device test, a focused coverage ratchet and reviewed documentation/baseline rows; no kernel, pack or
+  token number changed.
 
 ### Deepen
 

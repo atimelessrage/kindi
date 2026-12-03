@@ -167,10 +167,11 @@ def test_i8_from_sidecar_verifies_the_file(tmp_path):
                                       np.zeros(32, np.float32), 8, log=lambda *a: None)
 
 
-def test_extract_refuses_a_file_without_the_head(tmp_path):
-    with pytest.raises((ValueError, OSError, SystemExit)):
-        intel_mtp.extract_blk64(str(tmp_path / "nope.gguf"), str(tmp_path / "out.npz"),
-                                log=lambda *a: None)
+def test_extract_refuses_a_gguf_without_the_head(tmp_path):
+    """A valid GGUF with no ``eh_proj`` reaches the no-head refusal instead of an OSError."""
+    gguf = _synthetic_mtp_gguf(tmp_path / "nohead.gguf", include_head=False)
+    with pytest.raises(ValueError, match="carries no MTP head"):
+        intel_mtp.extract_blk64(gguf, str(tmp_path / "out.npz"), log=lambda *a: None)
 
 
 def _gguf():
@@ -178,11 +179,12 @@ def _gguf():
     return p if os.path.isfile(p) else None
 
 
-def _synthetic_mtp_gguf(path):
-    """A tiny valid GGUF carrying exactly the blk.64 head tensors at the synthetic dims.
+def _synthetic_mtp_gguf(path, include_head=True):
+    """A tiny valid GGUF carrying the blk.64 head tensors at the synthetic dims.
 
     The real extraction test needs the 27B ``-mtp`` file, which CI does not have; this keeps
-    ``extract_blk64`` reachable there instead of skipping its whole 60-line body.
+    ``extract_blk64`` reachable there instead of skipping its whole 60-line body. With
+    ``include_head=False`` the ``eh_proj`` tensor is omitted, so ``find_block`` sees no head.
     """
     kv = [
         (b"qwen35.embedding_length", 4, struct.pack("<I", DIMS["D"])),
@@ -195,6 +197,8 @@ def _synthetic_mtp_gguf(path):
     ]
     tensors = []
     for i, (key, suffix) in enumerate(mtp_cpu.MATS):
+        if not include_head and suffix == "nextn.eh_proj.weight":
+            continue
         rows, cols = SHAPES[key]
         tensors.append(((b"blk.64." + suffix.encode()), [cols, rows], mtp_cpu.Q4_0,
                         _q4_raw(rows, cols, 30 + i).tobytes()))
@@ -232,8 +236,9 @@ def _synthetic_mtp_gguf(path):
 
 
 def test_extract_blk64_reads_a_synthetic_gguf(tmp_path):
-    """The extraction path must not depend on the 27B file: a tiny GGUF with the same 15
-    tensors pins the parser, the Q4_0/F32 checks, the dims and the written sidecar."""
+    """The extraction path must not depend on the 27B file: a tiny GGUF with the head's 16
+    tensors (15 head tensors plus output_norm) pins the parser, the Q4_0/F32 checks, the dims
+    and the written sidecar."""
     gguf = _synthetic_mtp_gguf(tmp_path / "mtp.gguf")
     out = tmp_path / "mtp_blk64.npz"
     assert intel_mtp.extract_blk64(gguf, str(out), log=lambda *a: None) == str(out)
@@ -243,6 +248,7 @@ def test_extract_blk64_reads_a_synthetic_gguf(tmp_path):
         assert json.loads(str(z["dims_json"])) == DIMS
         assert int(z["n_q_norm"].size) == 8 and int(z["n_e_norm"].size) == 32
         assert np.array_equal(z["n_e_norm"], np.arange(32, dtype=np.float32) + 0.5)
+        assert np.array_equal(z["out_norm_w"], np.arange(DIMS["D"], dtype=np.float32) + 0.25)
         assert json.loads(str(z["meta_json"]))["block"] == 64
 
 
