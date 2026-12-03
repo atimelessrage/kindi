@@ -1120,45 +1120,44 @@ def make_engine(pack, ctx=4096, clusters=None, log=print, tandem="off", cpu_laye
             "placement (`--dcache` sizes its report; `kindi bench --dcache` or KINDI_LT_DCACHE sizes a run)."
             % (pack, family, pack))
         tandem = "off"
-    if isinstance(man, dict):
-        model_id = adapter_model_id(man)
-        if model_id:
-            from .backends import resolve
+    model_id = adapter_model_id(man)
+    if model_id:
+        from .backends import resolve
 
-            backend = resolve(
-                model_id,
-                config=dict(
-                    pack=pack, ctx=ctx, clusters=clusters, log=log, tandem=tandem,
-                    cpu_layers=cpu_layers, gpu=gpu, kv_cache=kv_cache, lora=lora,
-                ),
-            )
-            log("kindi: %s -> the %s backend (%s)" % (pack, backend.capabilities.name, model_id))
-            return backend.engine
-        if family not in DENSE_BACKENDS:
-            proxy = _contract_only_backend(family)
-            if proxy is not None:
-                hint = ""
-                if proxy.name == "llamacpp":
-                    hint = (" It forwards generation to a running `llama-server`: talk to that server "
-                            "directly (it already speaks the OpenAI API), or convert the model into "
-                            "a Kindi pack.")
-                raise SystemExit(
-                    "kindi: %s is a %r pack. That backend (`%s`) implements the backend contract but "
-                    "has no engine object, so `kindi serve` and `kindi verify` cannot build it. Being "
-                    "resolvable by the registry is not HTTP serving; see docs/BACKENDS.md, \"Serving "
-                    "boundary\".%s" % (pack, family, proxy.name, hint))
+        backend = resolve(
+            model_id,
+            config=dict(
+                pack=pack, ctx=ctx, clusters=clusters, log=log, tandem=tandem,
+                cpu_layers=cpu_layers, gpu=gpu, kv_cache=kv_cache, lora=lora,
+            ),
+        )
+        log("kindi: %s -> the %s backend (%s)" % (pack, backend.capabilities.name, model_id))
+        return backend.engine
+    if family not in DENSE_BACKENDS:
+        proxy = _contract_only_backend(family)
+        if proxy is not None:
+            hint = ""
+            if proxy.name == "llamacpp":
+                hint = (" It forwards generation to a running `llama-server`: talk to that server "
+                        "directly (it already speaks the OpenAI API), or convert the model into "
+                        "a Kindi pack.")
             raise SystemExit(
-                "kindi: %s is a %r pack and no backend adapter serves that family, so the gateway "
-                "would build the dense Bonsai engine for it (the wrong engine). `kindi serve` and "
-                "`kindi verify` route by `backend`." % (pack, family))
-        if "bcodes_bytes" not in man:
-            raise SystemExit(
-                "kindi: %s has no `backend` field and no dense Bonsai weight fields "
-                "(bcodes_bytes): it is not a pack this version can build - re-run "
-                "`kindi convert` or `kindi use`" % (pack,))
-        log("kindi: %s declares no backend and no adapter claims it (model %r): the legacy dense "
-            "builder, which has no registry identity - check the manifest's `model`/`source_file`"
-            % (pack, man.get("model")))
+                "kindi: %s is a %r pack. That backend (`%s`) implements the backend contract but "
+                "has no engine object, so `kindi serve` and `kindi verify` cannot build it. Being "
+                "resolvable by the registry is not HTTP serving; see docs/BACKENDS.md, \"Serving "
+                "boundary\".%s" % (pack, family, proxy.name, hint))
+        raise SystemExit(
+            "kindi: %s is a %r pack and no backend adapter serves that family, so the gateway "
+            "would build the dense Bonsai engine for it (the wrong engine). `kindi serve` and "
+            "`kindi verify` route by `backend`." % (pack, family))
+    if "bcodes_bytes" not in man:
+        raise SystemExit(
+            "kindi: %s has no `backend` field and no dense Bonsai weight fields "
+            "(bcodes_bytes): it is not a pack this version can build - re-run "
+            "`kindi convert` or `kindi use`" % (pack,))
+    log("kindi: %s declares no backend and no adapter claims it (model %r): the legacy dense "
+        "builder, which has no registry identity - check the manifest's `model`/`source_file`"
+        % (pack, man.get("model")))
     return make_engine_legacy(
         pack, ctx=ctx, clusters=clusters, log=log, tandem=tandem,
         cpu_layers=cpu_layers, gpu=gpu, lora=lora,

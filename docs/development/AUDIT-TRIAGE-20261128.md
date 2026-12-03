@@ -999,7 +999,7 @@ a missing, corrupt or non-object manifest by name instead of letting a raw trace
 | HIF-3 | the side-stream event is recorded on the null stream, so the copy can race compute | **closed - ordered events** | `cache.py:138-142`: the event is recorded on `cp.cuda.Stream.null` after the work queued so far, and each side stream waits on it before copying. Later null-stream work is not an input to that copy. The Arc path does not import `cache.py` (QW-3), so there is no null-stream copy there. |
 | HIF-4 | `_host_many` catches all exceptions and silently falls back | **false premise** | `cache.py:122-168` has no `try/except`: the only fallbacks are the documented ones (STREAM off, a non-contiguous view, a pinned allocation failure), and the pinned failure is counted in `PINNED_FALLBACKS`. Non-allocation CuPy errors propagate. |
 | HIF-5 | a 27B pack without `dimensions` silently loads with 2B dimensions | **closed - legacy compatibility** | `engine.py:177` merges `DEFAULT_DIMS` with the manifest's `dimensions`; `load_json` raises before this when `kindi_pack.json` is missing or corrupt, and every current converter writes the key. The fallback exists for old 2B packs that predate it; a pack with wrong metadata is malformed input, not a supported model. |
-| HIF-6 | `make_engine` routing is a 98-line monolith with a silent legacy fallback | **deferred - structural refactor; unreadable manifests are refused by name** | `engine.py:1066-1162` resolves a manifest's family through the backend registry and logs which path every pack took. A missing, corrupt or non-object `kindi_pack.json` is now read once and refused by name before `packcheck` (`:1092-1097`), instead of escaping as a raw `FileNotFoundError`/`JSONDecodeError`; the remaining dense fallback (a placeholder `model`, the "Hf" 27B case) was already the case the docstring says must be visible. Extracting an `EngineRouter` is a multi-family refactor with no reproduced defect. |
+| HIF-6 | `make_engine` routing is a 100-line monolith with a silent legacy fallback | **deferred - structural refactor; unreadable manifests are refused by name** | `engine.py:1066-1164` resolves a manifest's family through the backend registry and logs which path every pack took. A missing, corrupt or non-object `kindi_pack.json` is now read once and refused by name before `packcheck` (`:1092-1097`), instead of escaping as a raw `FileNotFoundError`/`JSONDecodeError`; the remaining dense fallback (a placeholder `model`, the "Hf" 27B case) was already the case the docstring says must be visible. Extracting an `EngineRouter` is a multi-family refactor with no reproduced defect. |
 | HIF-7 | `generate()` is a 244-line monolith mixing seven concerns | **deferred - structural refactor** | the HTTP contract is covered by the server tests; splitting validation, templating, sampling, stops and streaming into objects is a multi-day refactor with no failing behaviour to fix. It would also churn the most performance-sensitive request path in the tree. |
 | HIF-8 | `_Yield` couples scheduler state to request phase and can starve background work | **deferred - structural; no reproduction** | `server.py:1271-1333` yields only while the request is reading its prompt and only when chat requests are waiting; the prompt read then completes and the slot is taken. A pluggable `YieldPolicy` and a yield counter are design work, not a fix for a measured failure. |
 | HIF-9 | a failed `clBuildProgram` leaks the program created by `clCreateProgramWithSource` | **fixed** | `_build` now registers a non-null program as soon as the driver returns it, before the create return code is checked and before the build (`intel_step.py:980-985`). `_Device.__init__` already calls `release()` on any `BaseException` from `_setup`, and `release()` frees every registered program, so the failed build is cleaned up. The new host-only test makes a fake program fail to build, asserts it is in `self.programs`, and asserts `release()` calls `clReleaseProgram` once. `_setup` builds four programs, not the report's three; the count does not change the leak. |
@@ -1022,7 +1022,7 @@ a missing, corrupt or non-object manifest by name instead of letting a raw trace
 | SU-11 | Dory exactness (p2 gap) | **open milestone, not a review fix** - the reference matches 3/4 goldens token-for-token at k=1 and k=2; p2 stops at token 4 / token 0 with 0.0247 / 0.0839-nat gaps. The next step is a patched llama.cpp logits dump, not a source edit here. |
 | SU-12 | Inkling 2 Mini on Arc | **deferred - VRAM/backend** - 16.6 GB against ~15.93 GiB, and the 35 kernels are CUDA/NVRTC with no OpenCL path; it needs an MoE expert-dispatch kernel and the host-RAM expert lane first. |
 | SU-13 | register a GPU CI runner | **deferred - infrastructure** - no runner is attached; every device gate in this tree is manual and tracked in the benchmark pages. |
-| SU-14 | coverage regression 42.99% vs 46.36%; new modules unmeasured | **percentage not comparable; missing floors are a real, deferred gap** | 42.99% was the covered gate at `49ffcbb` over that tree's module set; the current gate has **48** per-module floors, all green, and a percentage across different module sets is not a regression signal. The report's second half is valid: `intel_step`, `intel_cl`, `intel_pack`, `intel_layer`, `intel_ternary`, `mtp_cpu` and `intel_mtp` have focused tests but no floor (only `intel_q5k`, `mtp` and `mtp_heads` are in `tests/coverage_floors.json`). Adding floors needs a covered run over those modules; recorded as follow-up work, not done here. |
+| SU-14 | coverage regression 42.99% vs 46.36%; new modules unmeasured | **percentage not comparable; missing floors added** | 42.99% was the covered gate at `49ffcbb` over that tree's module set; the current gate now has **55** per-module floors, seven of them measured here: `intel_cl` 88, `intel_layer` 16, `intel_mtp` 87, `intel_pack` 41, `intel_step` 34, `intel_ternary` 44 and `mtp_cpu` 58 (focused covered run: 114 passed / 5 skipped). Each is the truncated measured value and a lower bound, because the full suite also touches these modules. The percentage across different module sets is still not a regression signal, but the report's underlying concern - these modules had no floor - is closed. |
 | SU-15 | Python 3.6 -> 3.10+ modernization | **deferred - image constraint** - the CUDA image is Ubuntu 18.04 / Python 3.6 (`docs/DOCKER.md:13`), and `backends/base.py:9` names the constraint; dropping it is a release-image change, not a cleanup. |
 
 ### What changed
@@ -1033,7 +1033,8 @@ a missing, corrupt or non-object manifest by name instead of letting a raw trace
   device, so `_Device.__init__`'s existing `release()` frees it.
 - `kindi/engine.py`: `make_engine` now reads `kindi_pack.json` once and refuses a missing, corrupt or
   non-object manifest with a named `SystemExit` before `packcheck`, then passes the parsed manifest into
-  `check`, so the raw `FileNotFoundError`/`JSONDecodeError` path is gone and there is no second read (HIF-6).
+  `check`, so the raw `FileNotFoundError`/`JSONDecodeError` path is gone and there is no second read; the
+  now-redundant `isinstance(man, dict)` guard is removed and its block dedented (HIF-6).
 - `tests/test_engine_gateway.py`: one test covers the missing, corrupt and non-object manifests and asserts
   the named refusal, so the fallback cannot become unreachable again.
 - `tests/test_intel_step.py`: `_FailedBuildLib` and
@@ -1041,6 +1042,9 @@ a missing, corrupt or non-object manifest by name instead of letting a raw trace
   succeeds, build returns `CL_BUILD_PROGRAM_FAILURE`, the program is registered, and `release()` calls
   `clReleaseProgram` once. `test_a_build_failure_during_setup_is_released_by_the_constructor` exercises the
   production `__init__` cleanup, and the build-option test now asserts one registration per build (`[5, 5]`).
+- `tests/coverage_floors.json`: seven floors added from a focused covered run over the Intel/MTP tests
+  (`intel_cl` 88, `intel_layer` 16, `intel_mtp` 87, `intel_pack` 41, `intel_step` 34, `intel_ternary` 44,
+  `mtp_cpu` 58). The full suite is a superset of that run, so each is a lower bound.
 - `docs/INTEL-ARC-KERNELS.md`: section 9 records the all-or-nothing setup rule and both tests.
 - This section and the 2026-12-01 paragraph appended to the 2026-11-30 review-round bullet in `AGENTS.md`.
 
@@ -1052,9 +1056,13 @@ a missing, corrupt or non-object manifest by name instead of letting a raw trace
   failure-path tests, the three release tests and the build-option test).
 - `python -m pytest -q tests/test_intel_step.py tests/test_engine_gateway.py tests/test_agents_handoff.py tests/test_docs_links.py tests/test_project_memory.py`
   -> **59 passed, 4 skipped**; `python tools/project_memory.py --check` -> clean.
+- The focused covered run over the nine Intel/MTP test files
+  (`--cov=kindi --cov-branch --cov-report=json:coverage-focus.json`) -> **114 passed, 5 skipped**; every new
+  floor is at or below its measured value (88.2 / 16.38 / 87.92 / 41.79 / 34.08 / 44.32 / 58.39).
 - `git diff --check` -> clean.
-- Not run: the full CPU suite, claims/quality/coverage gates, and any Arc/GPU run. The change is host-side
-  setup ownership and a fake-device test; no kernel, pack or token number changed.
+- Not run: the full CPU suite, the full `tools/check_coverage.py` gate (it needs full-suite coverage rather
+  than the focused report), claims/quality gates, and any Arc/GPU run. The change is host-side setup
+  ownership, a fake-device test and a focused coverage ratchet; no kernel, pack or token number changed.
 
 ### Deepen
 
