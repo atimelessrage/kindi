@@ -109,6 +109,28 @@ def test_a_contradictory_manifest_is_refused(tmp_path, monkeypatch):
         engine.make_engine(pack)
 
 
+def test_a_pack_without_a_readable_manifest_is_refused_by_name(tmp_path, monkeypatch):
+    """A missing, corrupt or non-object `kindi_pack.json` must not reach `packcheck` or the legacy
+    builder: those raised a raw `FileNotFoundError`/`JSONDecodeError`/`AttributeError` before the
+    gateway named the file. Every case is refused with `SystemExit` and the manifest's path."""
+    monkeypatch.setattr(engine, "make_engine_legacy",
+                        lambda *a, **k: pytest.fail("the gateway built the dense engine"))
+    missing = tmp_path / "missing"
+    missing.mkdir()
+    with pytest.raises(SystemExit, match="no readable kindi_pack.json"):
+        engine.make_engine(str(missing))
+    corrupt = tmp_path / "corrupt"
+    corrupt.mkdir()
+    (corrupt / "kindi_pack.json").write_text("{not json", encoding="utf-8")
+    with pytest.raises(SystemExit, match="no readable kindi_pack.json"):
+        engine.make_engine(str(corrupt))
+    array = tmp_path / "array"
+    array.mkdir()
+    (array / "kindi_pack.json").write_text("[]", encoding="utf-8")
+    with pytest.raises(SystemExit, match="not a JSON object"):
+        engine.make_engine(str(array))
+
+
 def test_a_manifest_with_neither_family_nor_dense_weights_is_refused(tmp_path, monkeypatch):
     monkeypatch.setattr(engine, "make_engine_legacy",
                         lambda *a, **k: pytest.fail("the gateway built the dense engine"))

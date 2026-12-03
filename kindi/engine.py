@@ -7,7 +7,6 @@ Arithmetic follows llama.cpp's reference for this model (fp64 norm sums, fp16 K/
 it token for token (kindi verify). The K/V cache can also be q8_0 (KINDI_KV=q8_0, or kv="q8_0", which the
 tandem's plain GPU owner uses): the same kernels and arithmetic as the plan engine's q8_0 cache (k_store_q8,
 k_q8row, k_attn_sq8t, k_attn_vq8w), half the memory, and a different - lossy - cache than the fp16 reference,"""
-import json
 import os
 import time
 from typing import Any
@@ -1090,16 +1089,16 @@ def make_engine(pack, ctx=4096, clusters=None, log=print, tandem="off", cpu_laye
                          "the CPU engine or the default CUDA/ROCm path for a discrete GPU.")
     from .packcheck import PackError, check
     try:
-        check(pack, "size")             # B16: a pack file that changed size after `kindi convert` stops here
+        man = load_json(os.path.join(pack, "kindi_pack.json"))
+    except (OSError, ValueError) as exc:
+        raise SystemExit("kindi: %s has no readable kindi_pack.json: %s" % (pack, exc)) from None
+    if not isinstance(man, dict):
+        raise SystemExit("kindi: %s/kindi_pack.json is not a JSON object" % (pack,))
+    try:
+        check(pack, "size", man)        # B16: a pack file that changed size after `kindi convert` stops here
     except PackError as e:
         raise SystemExit("kindi: %s" % e) from None
-    man = None
-    try:
-        with open(os.path.join(pack, "kindi_pack.json")) as f:
-            man = json.load(f)
-    except Exception:  # noqa: BLE001 - leave broken packs to the legacy builder's error
-        man = None
-    family = man.get("backend") if isinstance(man, dict) else None
+    family = man.get("backend")
     if os.environ.get("KINDI_LEGACY_ENGINE_PATH") == "1":
         if family not in DENSE_BACKENDS:
             raise SystemExit(
@@ -1160,11 +1159,6 @@ def make_engine(pack, ctx=4096, clusters=None, log=print, tandem="off", cpu_laye
         log("kindi: %s declares no backend and no adapter claims it (model %r): the legacy dense "
             "builder, which has no registry identity - check the manifest's `model`/`source_file`"
             % (pack, man.get("model")))
-    else:
-        # the docstring promises every path is logged; an unreadable manifest still falls through to
-        # the legacy builder, whose pack error names the file, so say which path is being tried first
-        log("kindi: %s has no readable kindi_pack.json: the legacy dense engine builder, no backend "
-            "adapter" % (pack,))
     return make_engine_legacy(
         pack, ctx=ctx, clusters=clusters, log=log, tandem=tandem,
         cpu_layers=cpu_layers, gpu=gpu, lora=lora,
