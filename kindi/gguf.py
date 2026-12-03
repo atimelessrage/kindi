@@ -20,11 +20,13 @@ def _left(f):
 
 
 class GGUF(object):
-    def __init__(self, path):
+    def __init__(self, path, f=None):
+        """path: the file; f: an open binary file object to read instead (kindi.fingerprint: a header prefix or an
+        HTTP range reader). Only the header and the tensor table are read."""
         self.path = path
         self.kv = {}
         self.tensors = []                  # [(name, ne (fastest first), type, offset)] in file order
-        with open(path, "rb") as f:
+        with (open(path, "rb") if f is None else _Keep(f)) as f:
             if f.read(4) != b"GGUF":
                 raise ValueError("%s is not a GGUF file" % path)
             self.version = self._u(f, "I")
@@ -48,6 +50,7 @@ class GGUF(object):
             if not 1 <= align <= 65536:
                 raise ValueError("%s: general.alignment %d is not a sane alignment" % (path, align))
             pos = f.tell()
+            self.header_end = pos              # the header and tensor table end here (before the alignment padding)
             self.data_start = (pos + align - 1) // align * align
 
     @staticmethod
@@ -89,3 +92,15 @@ class GGUF(object):
                                  % (self.path, n, size, left))
             return list(struct.unpack("<%d%s" % (n, fmt), f.read(size * n)))
         return self._u(f, _SCALAR[ty])
+
+
+class _Keep(object):
+    """a with-block over a caller's file object that leaves it open"""
+    def __init__(self, f):
+        self.f = f
+
+    def __enter__(self):
+        return self.f
+
+    def __exit__(self, *a):
+        return False

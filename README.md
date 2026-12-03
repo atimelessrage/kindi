@@ -29,6 +29,13 @@ draft head is recorded, not used to draft, and no GPU row is measured); on Intel
 probes run - OpenCL kernels and the pack probe, 219-228 GB/s over a real 27B pack - with no engine
 path and no support claim.
 
+**Kindi 0.9** adds Qwen3.6-35B-A3B and Ornith-1.5-35B-A3B (ornith-ai, MIT) on one card with the CPU for the experts, and on the CPU alone, both with an MTP head
+([docs/A3B.md](docs/A3B.md)). Bonsai 4B and 9B use the tensor cores by default and write 2.0 to 2.2 times faster on an
+RTX 3080. Experimental: Qwen3.8-27B dense ([docs/QWEN27B-DENSE.md](docs/QWEN27B-DENSE.md)), LoRA adapters
+([docs/LORA.md](docs/LORA.md)), MiniCPM5-2B and LFM3-1.7B ([docs/NEW-MODELS-0.9.md](docs/NEW-MODELS-0.9.md)). The server
+adds the OpenAI Responses API, structured output and chat sessions (`kindi chat` saves sessions in `~/.kindi/state/sessions/` by default; `--no-record` turns this off). The CPU
+engine runs on CPUs without AVX. See the [CHANGELOG](CHANGELOG.md) and the [0.9 speed tests](docs/SPEED.md).
+
 ### Measured speed
 
 Kindi and llama.cpp on the same card, with the same model file and the same context. Tokens per second, one stream,
@@ -66,8 +73,20 @@ Two more results:
 | NVIDIA GeForce RTX 20, 30, 40 and 50 series | Bonsai 2B to 27B (DSpine for the 27B on tensor-core cards), Lightning, AH-Nanbeige4.3-33B (RTX 30 and later) |
 | NVIDIA CMP 170HX, 40 GB | Bonsai 27B, AH-Nanbeige4.3-33B |
 | AMD Radeon 780M, 840M, 8060S | Bonsai 2B to 27B (the 27B needs 32 GB of system memory or more) |
-| x86-64 CPU with AVX2 | Bonsai 2B, 4B and 9B (the CPU engine) |
+| x86-64 CPU | Bonsai 2B, 4B and 9B, Qwen3.6-35B-A3B and Ornith-1.5-35B-A3B (the CPU engine; AVX2 for the fast path, and CPUs without AVX also work) |
+| One NVIDIA card (4 GB or more) and 32 GB of RAM or more | Qwen3.6-35B-A3B and Ornith-1.5-35B-A3B ([docs/A3B.md](docs/A3B.md)) |
+| Experimental, NVIDIA cards | Qwen3.8-27B dense, MiniCPM5-2B, LFM3-1.7B, LoRA adapters |
 | One NVIDIA card with 12 GB or more and 512 GB of RAM (or less RAM and an NVMe drive) | DeepSeek-V4.1-Flash |
+
+Cards that pass, by model (0.9 models):
+
+| Model | NVIDIA families |
+|---|---|
+| Qwen3.6-35B-A3B | Pascal, Turing, Ampere, Ada, Blackwell; AVX2 CPUs (CPU only) |
+| Ornith-1.5-35B-A3B | Pascal, Turing, Ampere, Ada, Blackwell; AVX2 CPUs (CPU only) |
+| Qwen3.8-27B dense (experimental) | Pascal, Ampere, Ada, Blackwell |
+| LFM3-1.7B (experimental) | Pascal, Turing, Ampere, Ada, Blackwell |
+| MiniCPM5-2B (experimental) | Pascal, Turing, Ampere, Ada |
 
 The measured cards and the per-card settings: [docs/CARDS.md](docs/CARDS.md).
 
@@ -104,7 +123,7 @@ DeepSeek-V4.1-Flash has its own installer ([docs/DEEPSEEK.md](docs/DEEPSEEK.md))
 - [docs/BENCHMARKS.md](docs/BENCHMARKS.md) and [docs/CARDS.md](docs/CARDS.md): the measurements and the settings
 - [docs/TROUBLESHOOTING.md](docs/TROUBLESHOOTING.md): the failures new users hit first, with the knob that fixes each
 - [WHY.md](WHY.md): the one-page summary
-- The manual: [How to get work done with Kindi](https://amirhusain.com/software/kindi/How-To-Get-Work-Done-with-Kindi-0.8.0.pdf)
+- The manual: [How to get work done with Kindi](https://amirhusain.com/software/kindi/How-To-Get-Work-Done-with-Kindi-0.9.0.pdf)
 - Project page: [amirhusain.com/kindi](https://amirhusain.com/kindi/)
 
 By [Amir Husain](https://www.amirhusain.com).
@@ -128,6 +147,10 @@ By [Amir Husain](https://www.amirhusain.com).
 - [Troubleshooting](#troubleshooting)
 - [License](#license)
 - [Inkling 2 Mini (experimental)](#inkling-2-mini-experimental)
+- [Qwen3.6-35B-A3B and Ornith-1.5-35B-A3B](docs/A3B.md)
+- [LoRA adapters (experimental)](docs/LORA.md)
+- [Qwen3.8-27B dense (experimental)](docs/QWEN27B-DENSE.md)
+- [MiniCPM5 and LFM3 (experimental)](docs/NEW-MODELS-0.9.md)
 - [Acknowledgements](#acknowledgements)
 
 ## First steps after the install
@@ -467,6 +490,7 @@ It is a strong model for coding work, and it can do even better on a slightly fa
 - Get the model: `kindi use nanbeige-33b`, or `install.sh --model nanbeige`. Both check the sha256 of the file after
   the download.
 - `kindi verify` compares the output with llama.cpp. A prompt can end at a llama.cpp tie; that is not a failure.
+  See [TROUBLESHOOTING.md](docs/TROUBLESHOOTING.md) for the near-tie rule.
 - Prompt lookup is on by default. When the model copies or edits text, it writes about 2 times as fast.
 
 Speed, same cards and same file as llama.cpp. On two RTX 3080 cards (190 W, PCIe x1), Kindi writes 45.5, 44.3, 40.7
@@ -546,6 +570,18 @@ kindi serve
 On a GTX 1080 (8 GB, full VRAM, 2,048-token context), a 512-token prompt reads at 120.9 tokens/s and the model writes
 at 19.8 tokens/s. A context of 14,336 tokens fits in 8 GB. On an RTX 3080 10 GB, a context of 32,768 tokens fits.
 
+Kindi 0.9 decodes Inkling 2 Mini with CUDA graphs on one card. It also drafts with the DSpark head on the GPU when
+`dspark-Inkling-2-Mini-Q8_0.gguf` is beside the model. Drafting covers greedy requests only. On an RTX 3080 10 GB
+(IQ2_M, the whole model in VRAM, 12,288 context, greedy, 256 tokens), the write speeds are:
+
+| Prompt | 0.8 | 0.9, CUDA graphs | 0.9, graphs and drafting (3 tokens) |
+|---|---:|---:|---:|
+| Code | 36.3 | 41.9 | **56.3** |
+| Prose | 37.3 | 41.3 | **46.0** |
+| Code after a 7,832-token prompt | 25.9 | 28.2 | **42.2** |
+
+Through `kindi serve`, an agent tool call wrote at 82.5 tokens/s with drafting and at 39.9 without it (same card).
+
 ## Acknowledgements
 
 Kindi exists because of the models it runs. Thank you to the teams that release their models openly:
@@ -566,6 +602,15 @@ Kindi exists because of the models it runs. Thank you to the teams that release 
   for the GSQ-RCO IQ3_S GGUF that Kindi runs.
 - Thinking Machines Lab for Inkling 2 Mini and its DSpark drafter, and Unsloth for the Inkling 2 Mini GGUF conversion.
 
+- The [Qwen](https://huggingface.co/Qwen/Qwen3.6-35B-A3B) team at Alibaba Cloud for Qwen3.6-35B-A3B (Apache-2.0) and
+  Qwen3.8-27B, and for the MTP head of Qwen3.6-35B-A3B. Thank you to
+  [ggml-org](https://huggingface.co/ggml-org/Qwen3.6-35B-A3B-GGUF) and
+  [lmstudio-community](https://huggingface.co/lmstudio-community) for the GGUF conversions of these models.
+- [ornith-ai](https://huggingface.co/ornith-ai/Ornith-1.5-35B-A3B-GGUF) for Ornith-1.5-35B-A3B (MIT).
+- [OpenBMB](https://huggingface.co/openbmb/MiniCPM5-2B) for MiniCPM5-2B and
+  [Liquid AI](https://huggingface.co/LiquidAI/LFM3-1.7B) for LFM3-1.7B.
+- [harness-hub](https://huggingface.co/harness-hub) for the OpenCode LoRA adapter that we test LoRA support with.
+
 Thank you to slavalevski-tech, who first ran Nemotron 3.5 Lightning on Kindi, on a Quadro K6000. Thank you to
 atimelessrage for the contributions in 0.7.0: the container RAM limit (#48), the tokenizer pack check (#49), one MTP
 draft by default (#72) and exact tensor-core activations for Hadamard-4096 packs (#76). Thank you to everyone whose
@@ -577,7 +622,8 @@ Kindi's output against.
 ## Contributors
 
 - [atimelessrage](https://github.com/atimelessrage): server admission limits, the Anthropic Messages API, OpenAI error
-  format, VRAM sampling in bench, Turing tensor-core path (experimental)
+  format, VRAM sampling in bench, Turing tensor-core path (experimental); in 0.9, the Responses API, structured
+  output, chat sessions, `kindi caps`, `kindi io`, BF16 and FP8 codecs, the Ollama GGUF linker and the stock-parity gate
 
 ## Contributions
 

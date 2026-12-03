@@ -23,6 +23,15 @@ The installer also selects the models and the settings for your cards, so it is 
 computer. Once published, the images are for Compose, Podman, automated installs and servers.
 [DOCKER.md](DOCKER.md) tells how to build the images yourself.
 
+The cuda image has two paths, and the entry point selects one for each model. The ROCm images have only the CuPy path.
+
+| Path | Software | Models | Cards and driver |
+|---|---|---|---|
+| CuPy | Python 3.6, CuPy 9.6, NVRTC 10.2 | Bonsai, Nanbeige, Inkling, Lightning and the other CuPy engines | Kepler and newer, driver 470 or newer |
+| qwen | Python 3.11 and PyTorch 2.6.0 for CUDA 12.4, NVRTC 12.4 | Qwen3.8-Flash-Next, Qwen3.6-35B-A3B, Ornith-1.5, Qwen3.8-27B dense | Pascal (sm_60) to Hopper (sm_90), a driver for CUDA 12 (525 or newer) |
+
+Give a qwen model as a GGUF file in the volume (`KINDI_MODEL=/data/models/<file>.gguf`). The entry point reads the GGUF or the pack and starts the qwen path. It stops with one line that names the reason if the driver or a card cannot run it: a 470 driver, a Kepler or Maxwell card, or an RTX 50 card (sm_120; the CUDA 12.4 build has no kernels for it). Use `install.sh --model flashnext`, `--model a3b` or `--model ornith` on those hosts. Each path logs one line that names its NVRTC, for example `CuPy path: Python 3.6, CuPy; NVRTC 10.2 ...` or `qwen path: Python 3.11, PyTorch; NVRTC 12.4 ...`. The images do not run DeepSeek V4.1 Flash. Its installer sets it up natively. See [QWEN27B-DENSE.md](QWEN27B-DENSE.md) for the 27B. See [DOCKER.md](DOCKER.md).
+
 ## Host requirements
 
 - **NVIDIA:** the NVIDIA driver (the 470 branch for Kepler cards; a current driver for later cards) and the NVIDIA
@@ -132,8 +141,16 @@ folder:
 
 ## Podman
 
-`podman-compose up -d` uses the same compose files. GPU access in rootless Podman is best effort in this release.
-Full Podman support (the installer, and rootless GPU access on all cards) is planned for a later release.
+The installer runs on Podman: `bash install.sh --runtime podman` (or `--runtime auto`, the default, which takes Podman
+when Docker is missing or does not answer). It uses rootless Podman as your user (`-u 0:0` inside the container). For NVIDIA
+cards it gives them through CDI (`--device nvidia.com/gpu=all`), and offers to make `/etc/cdi/nvidia.yaml` with
+`nvidia-ctk cdi generate`. AMD cards go in with `--device`. This path has had a syntax check and a dry run; it has not yet
+run on a Podman host in our tests, so tell us what you find. `podman-compose up -d` uses the same compose files. GPU access in
+rootless Podman is best effort.
+
+To use Kindi from another computer, publish the port on the network and set an API key: `bash install.sh --lan`, or the
+commands in [DOCKER.md](DOCKER.md#serve-your-local-network) with `podman` for `docker` and `--device nvidia.com/gpu=all` for
+`--gpus all`. Open the port in the firewall for your own network only (`sudo firewall-cmd --add-port=8093/tcp` on Fedora, `sudo ufw allow from <your network> to any port 8093` on Ubuntu).
 
 - **NVIDIA:** Podman gives the cards through CDI. Make the CDI file once with `sudo nvidia-ctk cdi generate --output
   /etc/cdi/nvidia.yaml`. podman-compose 1.1 and later convert the GPU part of `compose.yaml` to a CDI device. With an

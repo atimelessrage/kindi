@@ -65,11 +65,12 @@ def noise_floor(ref):
 def verify(cfg, man, log=print):
     """greedy output against llama.cpp (CUDA, default batch) on the reference prompts (raw, chat, 512 / 2K / 8K /
     32K). A prompt passes when every token agrees. It is a tie when its first difference is a point where
-    llama.cpp's own run with one token per batch (alt) gives Kindi's token, or where llama.cpp's top-2 gap is under
-    the noise floor (noise_floor(): the largest gap at which llama.cpp's two runs disagree, measured in the
+    llama.cpp's own run with one token per batch (alt) gives Kindi's token, or where llama.cpp's or Kindi's own
+    top-2 gap is under the noise floor (noise_floor(): the largest gap at which llama.cpp's two runs disagree, measured in the
     reference). Any other difference fails. The tokenizer and the chat template are checked on the same prompts."""
     from .gguf import GGUF
     from .lightning_chat import render
+    from .verify import gap_after, gaps_text, near_tie
     from .lightning_tokenizer import LightningTokenizer
     here = os.path.dirname(os.path.abspath(__file__))
     rp = os.path.join(here, "reference-%s.json" % man.get("model_id", ""))

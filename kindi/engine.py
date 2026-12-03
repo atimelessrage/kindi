@@ -1235,4 +1235,12 @@ def make_engine_legacy(pack, ctx=4096, clusters=None, log=print, tandem="off", c
             raise SystemExit("kindi: LoRA adapters need the single-card engine (not the plan engine yet); "
                              "set KINDI_TP=0")
         return TPEngine(pack, ctx=ctx, log=log)
-    return Engine(pack, ctx=ctx, clusters=clusters, log=log, lora=lora)
+    # U3: a card another process holds stops here with the holders named, not as a CuPy traceback
+    from . import vramguard
+    vramguard.check((weights >> 20) + vramguard.MARGIN_MIB, "this model's weights", log=log)
+    try:
+        return Engine(pack, ctx=ctx, clusters=clusters, log=log, lora=lora)
+    except cp.cuda.memory.OutOfMemoryError as e:
+        free = cp.cuda.runtime.memGetInfo()
+        vramguard.check(10 ** 9, "the weights and a %d-token context (%s)" % (ctx, str(e).split(".")[0]), log=log)
+        raise SystemExit("kindi: out of GPU memory loading the model (%d MiB free): %s" % (free[0] >> 20, e))

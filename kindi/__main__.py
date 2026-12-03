@@ -320,6 +320,12 @@ def cmd_turbo(cfg, a):
     return 0
 
 
+def cmd_io(cfg, a):
+    from . import io_probe
+    mib = a.mib if a.mib is not None else io_probe.DEFAULT_MIB
+    return io_probe.run(mib, a.disk_dir, a.skip, a.json)
+
+
 def cmd_serve(cfg, a):
     _require_pack(cfg)
     from . import turbo
@@ -847,7 +853,10 @@ def _build_parser():
     p.add_argument("--pack")
     p.add_argument("--state-dir", dest="state_dir")
     p.add_argument("--ctx", type=int)
-    p.add_argument("--lora", help="LoRA adapter: a PEFT folder, or the hash of one converted into the pack")
+    p.add_argument("--lora", action="append",
+                   help="LoRA adapter: [name=]FILE[:scale] (a GGUF LoRA, a PEFT folder, or the hash of one converted "
+                        "into the pack); repeat for more adapters (A3B / Flash-Next engine: chosen per request by "
+                        "the adapter field or the model alias MODEL+NAME)")
     p.add_argument("--version", action="version", version="kindi " + __version__)
     sub = p.add_subparsers(dest="cmd")
     s = sub.add_parser("convert", help="build the weight pack from the GGUF")

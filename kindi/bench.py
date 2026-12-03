@@ -146,7 +146,7 @@ def _run(cfg, log=print):
     pack = cfg["pack"]
     mp = os.path.join(pack, "kindi_pack.json")
     man = __import__("json").load(open(mp)) if os.path.exists(mp) else {}
-    if man.get("backend") == "kindi_nanbeige":
+    if man.get("backend") in ("kindi_nanbeige", "kindi_kq"):
         if cp is None:
             log("kindi bench: the Nanbeige backend runs only on an NVIDIA GPU (KINDI_DEVICE=cpu is set or CuPy is missing)")
             return 2

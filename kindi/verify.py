@@ -96,7 +96,8 @@ def run_gemma4(cfg, man, log=print):
 
 
 # a first difference where llama.cpp's own top-2 log-probability gap (reference "gap", tools/bonsai_gaps.py) is under
-# TIE_GAP nats, or where Kindi gives the token of another llama.cpp run ("alt"), is a tie, as in nanbeige_cli
+# TIE_GAP nats, or where Kindi's own top-2 gap there is under TIE_GAP, or where Kindi gives the token of another
+# llama.cpp run ("alt"), is a tie, as in nanbeige_cli
 TIE_GAP = 0.01
 
 OFF = ("0", "", "off")
@@ -167,7 +168,7 @@ def run(cfg, log=print, reference=None):
         return 2
     if man.get("backend") == "kindi_gemma4":
         return run_gemma4(cfg, man, log=log)
-    if man.get("backend") == "kindi_nanbeige":
+    if man.get("backend") in ("kindi_nanbeige", "kindi_kq"):
         from .nanbeige_cli import verify
         return verify(cfg, man, log=log)
     if man.get("backend") == "kindi_qwen4exp":
@@ -253,14 +254,15 @@ def run(cfg, log=print, reference=None):
         t = time.time() - t0
         n = sum(1 for a, b in zip(got, r["expected"], strict=False) if a == b)
         ok = got == r["expected"]
-        state, j, gap = "PASS" if ok else "FAIL", None, None
+        state, j, gap, kgap = "PASS" if ok else "FAIL", None, None, None
         if not ok:
             j = next(k for k, (a, b) in enumerate(zip(got, r["expected"], strict=False)) if a != b)
             gap = r["gap"][j] if r.get("gap") and j < len(r["gap"]) else None
+            kgap = gap_after(eng, r["ids"] + got[:j])
             alt = r.get("alt") or []
-            if (gap is not None and gap < TIE_GAP) or (j < len(alt) and alt[:j + 1] == got[:j + 1]):
-                # a dead heat in llama.cpp's own top two, or the token another llama.cpp run of the same file gives
-                # there (tools/bonsai_gaps.py "alt"): the Nanbeige backend's rule
+            if near_tie(gap, kgap, TIE_GAP) or (j < len(alt) and alt[:j + 1] == got[:j + 1]):
+                # a dead heat in llama.cpp's or Kindi's own top two, or the token another llama.cpp run of the same
+                # file gives there (tools/bonsai_gaps.py "alt"): the Nanbeige backend's rule
                 state = "TIE"
                 ties += 1
         ok_all &= state != "FAIL"

@@ -694,6 +694,8 @@ class Kindi(GrammarPrewarm):
         kw=dict(req.get("chat_template_kwargs") or {})
         kw["enable_thinking"]=bool(kw.get("enable_thinking",req.get("enable_thinking",False)))
         kw["conversational_mode"]=bool(kw.get("conversational_mode",False))
+        if is_structured(req.get("response_format") or {}):
+            kw["enable_thinking"]=False       # a structured reply is the whole reply
         prompt=render_gemma(self.model_path,messages,tools,kw,True)
         jgrammar=jstate=None
         rf=req.get("response_format") or {}
@@ -845,6 +847,21 @@ class Kindi(GrammarPrewarm):
           "timing":{"prompt_s":round(prompt_done-started,2),"prompt_new_tokens":len(ids),
                     "gen_s":round(elapsed,2),"gen_tok_s":round(len(generated)/elapsed,2)}}
 
+    def check_adapter(self, req):
+        """a request's LoRA adapter (Flash-Next / A3B backend): ValueError (HTTP 400) for an unknown one"""
+        f = getattr(self.nanbeige, "adapter_for", None)
+        if f is not None:
+            f(req)
+        elif req.get("adapter") not in (None, "base", "none"):
+            raise ValueError("adapter %r: this model's engine has no per-request adapters" % req.get("adapter"))
+
+    def adapters(self):
+        bank = getattr(self.nanbeige, "lora", None)
+        if bank is None:
+            return None
+        return {"loaded": bank.names(), "active": bank.active, "scale": bank.active_scale,
+                "default": self.nanbeige.lora_default[0]}
+
     def check_prompt(self, req):
         """Renders and counts the prompt of a request without the GPU or the lock, and returns its token ids. Raises
         ContextOverflow (the prompt does not fit the context) or ValueError (the prompt is not valid), so that a
@@ -971,6 +988,8 @@ class Kindi(GrammarPrewarm):
             # constrained vocabulary into reasoning and spend the answer's tokens on it
             think = False
         forced = oai.forced_call_prefix(force) if force is not None else ""
+        if grammar is not None:
+            think = False                                # a structured reply is the whole reply
         budget = req.get("thinking_budget_tokens") or req.get("thinking_budget") or cfg.get("thinking_budget") or 0
         budget = int(budget) if think else 0
         from .profiles import sampling_defaults
@@ -1823,9 +1842,13 @@ def create_app(cfg, log=print):
             return _err(401, "invalid API key", "authentication_error")
         ctx = K.eng.ctx
         # the real window under every name that agent harnesses read (vLLM, llama.cpp, LM Studio, OpenRouter style)
-        return {"object": "list", "data": [{"id": model_id, "object": "model", "created": int(K.t0),
+        ad = K.adapters()
+        ids = [model_id] + (["%s+%s" % (model_id, n) for n in ad["loaded"]] + ["%s+base" % model_id] if ad else [])
+        # the real window under every name that agent harnesses read (vLLM, llama.cpp, LM Studio, OpenRouter style);
+        # with LoRA adapters, one alias per adapter (<model>+<adapter>, and <model>+base for none)
+        return {"object": "list", "data": [{"id": i, "object": "model", "created": int(K.t0),
                                             "owned_by": "kindi", "context_length": ctx, "max_model_len": ctx,
-                                            "max_context_length": ctx, "meta": {"n_ctx": ctx}}]}
+                                            "max_context_length": ctx, "meta": {"n_ctx": ctx}} for i in ids]}
 
     async def _tokenize(request: Request):
         if not _auth(request):
@@ -2552,6 +2575,209 @@ def create_app(cfg, log=print):
             gate.release()
         SCHED.submit(K.after_turn, PRIO_TURN)
         return anthropic.message(info, model_id, msg_id)
+
+    # ------------------------------------------------------------------ the OpenAI Responses API (PR #62)
+    # Stateless: the request is translated to a chat request and run by completions() above, streamed, so it shares
+    # the slots, the queue, priorities, the prompt cache and tool calls; kindi/api/responses.py maps the chunks back.
+    @app.post("/v1/responses")
+    async def responses(request: Request):
+        if not _auth(request):
+            return _err(401, "invalid API key", "authentication_error")
+        try:
+            body = await request.json()
+        except Exception:  # noqa: BLE001
+            return _err(400, "the body is not JSON")
+        try:
+            chat_req = responses_api.to_chat(body)
+        except ValueError as e:
+            return _err(400, str(e))
+        want_stream = bool(chat_req.pop("stream", False))
+        r = await _a_chat(request, dict(chat_req, stream=True, stream_options={"include_usage": True}))
+        if not isinstance(r, StreamingResponse):
+            return r                                 # the chat endpoint's own error body (too long, busy, ...)
+        tr = responses_api.Stream(body.get("model") or model_id, chat_req)
+
+        async def events():
+            it = r.body_iterator
+            try:
+                for e in tr.start():
+                    yield e
+                async for item in it:
+                    for ln in (item.decode() if isinstance(item, bytes) else item).split("\n"):
+                        for e in tr.line(ln):
+                            yield e
+                for e in tr.end():
+                    yield e
+            finally:
+                await it.aclose()                     # a client that went away: the chat relay stops the engine
+        if want_stream:
+            return StreamingResponse(events(), media_type="text/event-stream")
+        gen = events()
+        task = asyncio.ensure_future(_drain(gen))
+        while not task.done():
+            done, _ = await asyncio.wait([task], timeout=1.0)
+            if not done and await request.is_disconnected():
+                task.cancel()
+                await gen.aclose()
+                return _err(400, "request cancelled")
+        if tr.failed:
+            return JSONResponse(tr.failed[1], status_code=tr.failed[0])
+        return tr.object()
+
+    # Chat sessions (REQ-0016): the host-only store `kindi chat` records and the `kindi sessions` CLI reads.
+    # These routes never touch the engine, the GPU or the prompt cache.
+    from .sessions import STATUSES as SESSION_STATUSES
+    from .sessions import SessionStore
+    from .sessions import slug as session_slug
+
+    # Each request gets its own store, so the lock must live in the app: two concurrent
+    # status/tag posts would otherwise race their read-modify-write.
+    _SESSIONS_LOCK = threading.Lock()
+
+    def _session_store():
+        root = cfg.get("state_dir") or os.path.join(os.getcwd(), ".kindi")
+        return SessionStore(os.path.join(root, "sessions"))
+
+    def _session_summary(rec):
+        return {"id": rec.get("id"), "title": rec.get("title"), "status": rec.get("status"),
+                "tags": rec.get("tags") or [], "created": rec.get("created"), "updated": rec.get("updated"),
+                "unread": bool(rec.get("unread")), "protected": bool(rec.get("protected")),
+                "message_count": len(rec.get("messages") or [])}
+
+    def _valid_session_id(sid):
+        return isinstance(sid, str) and len(sid) == 12 and all(c in "0123456789abcdef" for c in sid)
+
+    def _session_or_none(sid):
+        """The record for sid, or an error response. Only the store's 12-hex ids reach a file read."""
+        if not _valid_session_id(sid):
+            return None, _err(400, "invalid session id", "invalid_request_error", param="id")
+        try:
+            return _session_store().get(sid), None
+        except KeyError:
+            return None, _err(404, "no session %r" % sid, "not_found", param="id")
+
+    @app.get("/sessions")
+    def sessions_list(request: Request, status: str = None, tag: str = None):
+        if not _auth(request):
+            return _err(401, "invalid API key", "authentication_error")
+        if status is not None and status not in SESSION_STATUSES:
+            return _err(400, "status must be one of %s (got %r)" % (list(SESSION_STATUSES), status),
+                        "invalid_request_error", param="status")
+        with _SESSIONS_LOCK:
+            rows = _session_store().list(status=status, tag=tag)
+        return {"sessions": [_session_summary(r) for r in rows]}
+
+    @app.post("/sessions", status_code=201)
+    async def sessions_create(request: Request):
+        if not _auth(request):
+            return _err(401, "invalid API key", "authentication_error")
+        try:
+            body = await request.json()
+        except Exception:  # noqa: BLE001
+            return _err(400, "the body is not JSON")
+        if not isinstance(body, dict):
+            return _err(400, "the body must be a JSON object")
+        title = body.get("title", "")
+        if not isinstance(title, str):
+            return _err(400, "title must be a string", "invalid_request_error", param="title")
+        tags = body.get("tags", [])
+        if not isinstance(tags, list) or any(not isinstance(t, str) for t in tags):
+            return _err(400, "tags must be a list of strings", "invalid_request_error", param="tags")
+        status = body.get("status", "open")
+        if status not in SESSION_STATUSES:
+            return _err(400, "status must be one of %s (got %r)" % (list(SESSION_STATUSES), status),
+                        "invalid_request_error", param="status")
+        protected = body.get("protected", False)
+        if not isinstance(protected, bool):
+            return _err(400, "protected must be true or false", "invalid_request_error", param="protected")
+        raw_messages = body.get("messages", [])
+        if not isinstance(raw_messages, list):
+            return _err(400, "messages must be a list", "invalid_request_error", param="messages")
+        messages = []
+        for i, message in enumerate(raw_messages):
+            if not isinstance(message, dict):
+                return _err(400, "messages[%d] must be an object" % i, "invalid_request_error", param="messages")
+            role, content = message.get("role"), message.get("content")
+            if role not in ("system", "user", "assistant", "tool"):
+                return _err(400, "messages[%d].role must be system, user, assistant or tool" % i,
+                            "invalid_request_error", param="messages")
+            if not isinstance(content, str):
+                return _err(400, "messages[%d].content must be a string" % i,
+                            "invalid_request_error", param="messages")
+            messages.append((role, content))
+        with _SESSIONS_LOCK:
+            rec = _session_store().create(title=title, messages=messages, tags=tags,
+                                          status=status, protected=protected)
+        return rec
+
+    @app.get("/sessions/{sid}")
+    def sessions_show(request: Request, sid: str):
+        if not _auth(request):
+            return _err(401, "invalid API key", "authentication_error")
+        with _SESSIONS_LOCK:
+            rec, err = _session_or_none(sid)
+        if err is not None:
+            return err
+        return rec
+
+    @app.get("/sessions/{sid}/export")
+    def sessions_export(request: Request, sid: str):
+        if not _auth(request):
+            return _err(401, "invalid API key", "authentication_error")
+        with _SESSIONS_LOCK:
+            rec, err = _session_or_none(sid)
+            if err is not None:
+                return err
+            text = _session_store().export_markdown(rec)
+            name = "%s-%s.md" % (rec["created"][:10], session_slug(rec["title"]) or rec["id"])
+        return Response(text, media_type="text/markdown; charset=utf-8",
+                        headers={"Content-Disposition": 'attachment; filename="%s"' % name})
+
+    async def _sessions_post(request: Request, sid: str, action):
+        if not _auth(request):
+            return _err(401, "invalid API key", "authentication_error")
+        if action == "read":
+            with _SESSIONS_LOCK:
+                rec, err = _session_or_none(sid)
+                if err is not None:
+                    return err
+                return _session_summary(_session_store().mark_read(rec["id"]))
+        try:
+            body = await request.json()
+        except Exception:  # noqa: BLE001
+            return _err(400, "the body is not JSON")
+        if not isinstance(body, dict):
+            return _err(400, "the body must be a JSON object")
+        if action == "status":
+            status = body.get("status")
+            if status not in SESSION_STATUSES:
+                return _err(400, "status must be one of %s (got %r)" % (list(SESSION_STATUSES), status),
+                            "invalid_request_error", param="status")
+        else:
+            tag = body.get("tag")
+            if not isinstance(tag, str) or not tag.strip():
+                return _err(400, "tag must be a non-empty string", "invalid_request_error", param="tag")
+        with _SESSIONS_LOCK:
+            rec, err = _session_or_none(sid)
+            if err is not None:
+                return err
+            store = _session_store()
+            if action == "status":
+                return _session_summary(store.set_status(rec["id"], body.get("status")))
+            return _session_summary(store.add_tag(rec["id"], body.get("tag")))
+
+    async def _sessions_status(request: Request, sid: str):
+        return await _sessions_post(request, sid, "status")
+
+    async def _sessions_tags(request: Request, sid: str):
+        return await _sessions_post(request, sid, "tags")
+
+    async def _sessions_read(request: Request, sid: str):
+        return await _sessions_post(request, sid, "read")
+
+    app.add_api_route("/sessions/{sid}/status", _sessions_status, methods=["POST"])
+    app.add_api_route("/sessions/{sid}/tags", _sessions_tags, methods=["POST"])
+    app.add_api_route("/sessions/{sid}/read", _sessions_read, methods=["POST"])
 
     return app
 

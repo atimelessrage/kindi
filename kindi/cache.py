@@ -245,6 +245,41 @@ def _free_device_pool():
         pass
 
 
+class _StallWatch(object):
+    """K2: while a request is matched against the cache (nothing is read yet, the GPU is idle), every `every` seconds the
+    log says what the engine thread is doing, so a stall names its call instead of showing "matching cache" only"""
+
+    def __init__(self, log, what, every=None):
+        import threading
+        self.log, self.what, self.t0 = log, what, time.time()
+        self.every = float(os.environ.get("KINDI_STALL_LOG_S", "30")) if every is None else every
+        self.tid, self.done, self.timer = threading.get_ident(), False, None
+        if self.every > 0:
+            self._arm()
+
+    def _arm(self):
+        import threading
+        self.timer = threading.Timer(self.every, self._fire)
+        self.timer.daemon = True
+        self.timer.start()
+
+    def _fire(self):
+        if self.done:
+            return
+        import sys
+        import traceback
+        fr = sys._current_frames().get(self.tid)
+        where = " <- ".join("%s:%d %s" % (os.path.basename(f.filename), f.lineno, f.name)
+                            for f in reversed(traceback.extract_stack(fr)[-5:])) if fr is not None else "?"
+        self.log("still %s after %.0f s: %s" % (self.what, time.time() - self.t0, where))
+        self._arm()
+
+    def stop(self):
+        self.done = True
+        if self.timer is not None:
+            self.timer.cancel()
+
+
 class Cancelled(Exception):
     """The client disconnected; the engine state is consistent (every processed token is in Runner.tokens)."""
 
@@ -1354,6 +1389,13 @@ class Runner(object):
         requests part before that point (+ a few tokens): a new session, or an agent that edits its system prompt -
         not the next turn of the same conversation, which always parts near its own end."""
         tp0 = time.time()
+        watch = _StallWatch(self.log, "matching the prompt cache")
+        try:
+            return self._prepare(T, boundary, opening_end, cancel, session, tp0, watch)
+        finally:
+            watch.stop()
+
+    def _prepare(self, T, boundary, opening_end, cancel, session, tp0, watch):
         self._tsave = 0.0
         self._boundary = boundary if 0 < boundary < len(T) else None      # the end of the messages (turn_end)
         if self.slot is not None:
@@ -1455,6 +1497,7 @@ class Runner(object):
             known(T[:start])                      # the drafters' history: the tokens of the state just restored
         tp1 = time.time()
         self.log("cache: %d prompt tokens, %d shared with the last request, resumed at %d" % (len(T), L, start))
+        watch.stop()
         nxt = None
         self.progress.update(phase="reading prompt", cached=start, read=0)
         ck = lambda p: p > start and (p % self.every == 0 or p == boundary or p == opening_end  # noqa: E731
