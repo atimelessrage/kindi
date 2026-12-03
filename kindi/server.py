@@ -39,7 +39,6 @@ import contextvars
 import json
 import math
 import os
-import re
 import threading
 import time
 import traceback
@@ -52,6 +51,7 @@ from . import COMMIT, __version__, chat, config
 from . import runtime as runtime_view
 from .api import anthropic
 from .api import errors as api_errors
+from .api import responses as responses_api
 from .api.auth import bearer_matches
 from .cache import Cancelled, Runner, pinned_fallbacks
 from .constrained import STRUCTURED_TYPES, is_structured
@@ -95,7 +95,7 @@ def _env_int(name, raw, minimum=0):
     try:
         value = int(raw)
     except (TypeError, ValueError):
-        raise SystemExit("kindi: %s must be an integer (got %r)" % (name, raw))
+        raise SystemExit("kindi: %s must be an integer (got %r)" % (name, raw)) from None
     if value < minimum:
         raise SystemExit("kindi: %s must be at least %d (got %d)" % (name, minimum, value))
     return value
@@ -234,7 +234,7 @@ async def _read_json_body(request):
     try:
         return json.loads(body.decode("utf-8"))
     except (UnicodeDecodeError, ValueError):
-        raise RequestError("the body is not JSON")
+        raise RequestError("the body is not JSON") from None
 
 _IMAGE_UNSUPPORTED = "this pack has no vision weights; image input is not supported"
 _IMAGE_NO_PROJECTOR = ("this pack declares vision weights (mmproj), but no Kindi build implements a "
@@ -874,8 +874,9 @@ class Kindi(GrammarPrewarm):
         bank = getattr(self.nanbeige, "lora", None)
         if bank is None:
             return None
+        default = getattr(self.nanbeige, "lora_default", (None, None))[0]
         return {"loaded": bank.names(), "active": bank.active, "scale": bank.active_scale,
-                "default": self.nanbeige.lora_default[0]}
+                "default": default}
 
     def check_prompt(self, req):
         """Renders and counts the prompt of a request without the GPU or the lock, and returns its token ids. Raises
@@ -1955,123 +1956,6 @@ def create_app(cfg, log=print):
     app.add_api_route("/detokenize", _detokenize, methods=["POST"])
     app.add_api_route("/v1/detokenize", _detokenize, methods=["POST"])
 
-    # Chat sessions (REQ-0016): the same host-only store `kindi chat` records and the `kindi sessions` CLI reads.
-    # These routes never touch the engine, the GPU or the prompt cache.
-    from .sessions import STATUSES as SESSION_STATUSES
-    from .sessions import SessionStore
-    from .sessions import slug as session_slug  # filename-safe title fragment, same as the CLI export
-
-    # Each request gets its own store (so list/show see the latest files), so the lock must live here,
-    # not on the store: two concurrent status/tag posts would otherwise race their read-modify-write
-    # and one update would silently overwrite the other.
-    _SESSIONS_LOCK = threading.Lock()
-
-    def _session_store():
-        return SessionStore(os.path.join(cfg.get("state_dir") or os.path.join(os.getcwd(), ".kindi"), "sessions"))
-
-    def _session_summary(rec):
-        return {"id": rec.get("id"), "title": rec.get("title"), "status": rec.get("status"),
-                "tags": rec.get("tags") or [], "created": rec.get("created"), "updated": rec.get("updated"),
-                "unread": bool(rec.get("unread")), "protected": bool(rec.get("protected")),
-                "message_count": len(rec.get("messages") or [])}
-
-    _SID_RE = re.compile(r"^[0-9a-f]{12}$")
-
-    def _session_or_none(sid):
-        """The record for sid, or an error response. Ids are the store's own 12-hex ids, so a path-shaped id is
-        refused here rather than becoming a file outside the sessions directory."""
-        if not _SID_RE.match(sid or ""):
-            return None, _err(400, "invalid session id", "invalid_request_error", param="id")
-        try:
-            return _session_store().get(sid), None
-        except KeyError:
-            return None, _err(404, "no session %r" % sid, "not_found", param="id")
-        except ValueError as e:
-            log("[kindi] session %s is corrupt: %r" % (sid, e))
-            return None, _err(500, "session record is corrupt", "server_error")
-
-    @app.get("/sessions")
-    def sessions_list(request: Request, status: str = None, tag: str = None):
-        if not _auth(request):
-            return _err(401, "invalid API key", "authentication_error")
-        if status is not None and status not in SESSION_STATUSES:
-            return _err(400, "status must be one of %s (got %r)" % (list(SESSION_STATUSES), status),
-                        "invalid_request_error", param="status")
-        with _SESSIONS_LOCK:
-            rows = _session_store().list(status=status, tag=tag)
-        return {"sessions": [_session_summary(r) for r in rows]}
-
-    @app.get("/sessions/{sid}")
-    def sessions_show(request: Request, sid: str):
-        if not _auth(request):
-            return _err(401, "invalid API key", "authentication_error")
-        with _SESSIONS_LOCK:
-            rec, err = _session_or_none(sid)
-        if err is not None:
-            return err
-        return rec
-
-    @app.get("/sessions/{sid}/export")
-    def sessions_export(request: Request, sid: str):
-        if not _auth(request):
-            return _err(401, "invalid API key", "authentication_error")
-        with _SESSIONS_LOCK:
-            rec, err = _session_or_none(sid)
-            if err is not None:
-                return err
-            text = _session_store().export_markdown(rec)
-            name = "%s-%s.md" % (rec["created"][:10], session_slug(rec["title"]) or rec["id"])
-        return Response(text, media_type="text/markdown; charset=utf-8",
-                        headers={"Content-Disposition": 'attachment; filename="%s"' % name})
-
-    async def _sessions_post(request: Request, sid: str, action):
-        if not _auth(request):
-            return _err(401, "invalid API key", "authentication_error")
-        if action == "read":
-            # clearing the unread flag needs no body fields (an empty request clears it)
-            with _SESSIONS_LOCK:
-                rec, err = _session_or_none(sid)
-                if err is not None:
-                    return err
-                return _session_summary(_session_store().mark_read(rec["id"]))
-        try:
-            body = await _read_json_body(request)
-        except RequestTooLarge as e:
-            return _err(413, str(e), "request_too_large")
-        except RequestError as e:
-            return _err(400, str(e), param=getattr(e, "param", None))
-        if not isinstance(body, dict):
-            return _err(400, "the body must be a JSON object")
-        if action == "status":
-            status = body.get("status")
-            if status not in SESSION_STATUSES:
-                return _err(400, "status must be one of %s (got %r)" % (list(SESSION_STATUSES), status),
-                            "invalid_request_error", param="status")
-        else:
-            tag = body.get("tag")
-            if not isinstance(tag, str) or not tag.strip():
-                return _err(400, "tag must be a non-empty string", "invalid_request_error", param="tag")
-        with _SESSIONS_LOCK:
-            rec, err = _session_or_none(sid)
-            if err is not None:
-                return err
-            store = _session_store()
-            if action == "status":
-                return _session_summary(store.set_status(rec["id"], body.get("status")))
-            return _session_summary(store.add_tag(rec["id"], body.get("tag")))
-
-    async def _sessions_status(request: Request, sid: str):
-        return await _sessions_post(request, sid, "status")
-
-    async def _sessions_tags(request: Request, sid: str):
-        return await _sessions_post(request, sid, "tags")
-
-    async def _sessions_read(request: Request, sid: str):
-        return await _sessions_post(request, sid, "read")
-
-    app.add_api_route("/sessions/{sid}/status", _sessions_status, methods=["POST"])
-    app.add_api_route("/sessions/{sid}/tags", _sessions_tags, methods=["POST"])
-    app.add_api_route("/sessions/{sid}/read", _sessions_read, methods=["POST"])
 
     @app.get("/metrics")
     def metrics(request: Request):
@@ -2594,14 +2478,40 @@ def create_app(cfg, log=print):
     # ------------------------------------------------------------------ the OpenAI Responses API (PR #62)
     # Stateless: the request is translated to a chat request and run by completions() above, streamed, so it shares
     # the slots, the queue, priorities, the prompt cache and tool calls; kindi/api/responses.py maps the chunks back.
+    from starlette.requests import Request as _Request
+
+    async def _a_chat(request, chat):
+        """run a chat request through completions() as if it came over HTTP; the outer request's disconnect
+        reaches it, so a client that goes away stops the engine as on the chat endpoint"""
+        raw = json.dumps(chat).encode()
+        hs = [(k, v) for k, v in request.scope["headers"] if k not in (b"content-length", b"authorization",
+                                                                         b"x-api-key", b"content-type")]
+        hs += [(b"content-length", str(len(raw)).encode()), (b"content-type", b"application/json")]
+        if cfg["api_key"]:
+            hs.append((b"authorization", ("Bearer " + cfg["api_key"]).encode()))
+        sent = [False]
+
+        async def receive():
+            if not sent[0]:
+                sent[0] = True
+                return {"type": "http.request", "body": raw, "more_body": False}
+            return await request.receive()
+        return await completions(_Request(dict(request.scope, headers=hs, path="/v1/chat/completions"), receive))
+
+    async def _drain(gen):
+        async for _ in gen:
+            pass
+
     @app.post("/v1/responses")
     async def responses(request: Request):
         if not _auth(request):
             return _err(401, "invalid API key", "authentication_error")
         try:
-            body = await request.json()
-        except Exception:  # noqa: BLE001
-            return _err(400, "the body is not JSON")
+            body = await _read_json_body(request)
+        except RequestTooLarge as e:
+            return _err(413, str(e), "request_too_large")
+        except RequestError as e:
+            return _err(400, str(e), param=getattr(e, "param", None))
         try:
             chat_req = responses_api.to_chat(body)
         except ValueError as e:
@@ -2618,13 +2528,16 @@ def create_app(cfg, log=print):
                 for e in tr.start():
                     yield e
                 async for item in it:
-                    for ln in (item.decode() if isinstance(item, bytes) else item).split("\n"):
+                    text = item if isinstance(item, str) else bytes(item).decode()
+                    for ln in text.split("\n"):
                         for e in tr.line(ln):
                             yield e
                 for e in tr.end():
                     yield e
             finally:
-                await it.aclose()                     # a client that went away: the chat relay stops the engine
+                close = getattr(it, "aclose", None)
+                if close is not None:
+                    await close()                     # a client that went away: the chat relay stops the engine
         if want_stream:
             return StreamingResponse(events(), media_type="text/event-stream")
         gen = events()
@@ -2690,9 +2603,11 @@ def create_app(cfg, log=print):
         if not _auth(request):
             return _err(401, "invalid API key", "authentication_error")
         try:
-            body = await request.json()
-        except Exception:  # noqa: BLE001
-            return _err(400, "the body is not JSON")
+            body = await _read_json_body(request)
+        except RequestTooLarge as e:
+            return _err(413, str(e), "request_too_large")
+        except RequestError as e:
+            return _err(400, str(e), param=getattr(e, "param", None))
         if not isinstance(body, dict):
             return _err(400, "the body must be a JSON object")
         title = body.get("title", "")
@@ -2761,9 +2676,11 @@ def create_app(cfg, log=print):
                     return err
                 return _session_summary(_session_store().mark_read(rec["id"]))
         try:
-            body = await request.json()
-        except Exception:  # noqa: BLE001
-            return _err(400, "the body is not JSON")
+            body = await _read_json_body(request)
+        except RequestTooLarge as e:
+            return _err(413, str(e), "request_too_large")
+        except RequestError as e:
+            return _err(400, str(e), param=getattr(e, "param", None))
         if not isinstance(body, dict):
             return _err(400, "the body must be a JSON object")
         if action == "status":

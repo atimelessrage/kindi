@@ -8,19 +8,17 @@ layers), one cache per execution, two-stream mHC on layers 4..27, entering and l
 Every weight matrix stays in the file's quantization on the card (Q4_K / Q6_K); the fused GGUF tensors
 (attn_qkv_gate, ssm_beta_alpha) are split by rows at load. The prompt and one-token steps share the code of the
 qwen35 engine (prompt chunks: dequantize + GEMM; one token: k_dense*)."""
-import math
 import mmap
-import os
 import time
 
 import numpy as np
 import torch
 import torch.nn.functional as F
 
+from kindi import loop9b_ref as LR
 from kindi import qwen4exp_gpu as G
 from kindi import qwen4exp_quant as Q
 from kindi import qwen35moe_gpu as A
-from kindi import loop9b_ref as LR
 from kindi.gguf import GGUF
 
 
@@ -199,8 +197,7 @@ class LoopDecoder(object):
         self.T = n
 
     def _gdn(self, b, x):
-        g, m = self.g, self.m
-        L = G.lib()
+        g = self.g
         p = "blk.%d." % b
         qkv, zz = g.mv(p + "attn_qkv.weight", x), g.mv(p + "attn_gate.weight", x)
         bb, aa = g.mv(p + "ssm_beta.weight", x), g.mv(p + "ssm_alpha.weight", x)
@@ -229,7 +226,7 @@ class LoopDecoder(object):
         p = "blk.%d." % b
         nh, nkv, hd = m.nh, m.nkv, m.hd
         qg = g.mv(p + "attn_q.weight", x).view(1, nh, 2 * hd)
-        q, gate = qg[..., :hd], qg[..., hd:].reshape(1, nh * hd)
+        q, _gate = qg[..., :hd], qg[..., hd:].reshape(1, nh * hd)
         q = G.rms(q, g.vec[p + "attn_q_norm.weight"], m.eps)
         k = G.rms(g.mv(p + "attn_k.weight", x).view(1, nkv, hd), g.vec[p + "attn_k_norm.weight"], m.eps)
         vv = g.mv(p + "attn_v.weight", x).view(1, nkv, hd)

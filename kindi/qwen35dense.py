@@ -23,14 +23,14 @@ import numpy as np
 import torch
 import torch.nn.functional as F
 
-from kindi import qwen35moe_ref as QR
 from kindi import qwen4exp_ref as R
+from kindi import qwen35moe_ref as QR
 from kindi.gguf import GGUF
 
 
 # ------------------------------------------------------------------------------------------------ reference
 class RefModel(QR.Model):
-    usage_file = None
+    usage_file = ""                    # no shipped routing counts for the dense model
 
     def __init__(self, path, mtp=None):
         self.w = W = R.Weights(path, ())
@@ -142,7 +142,7 @@ def _classes():
             self.times = {"cpu_experts": 0.0}
             self.hotset_path = None
             per = {}
-            for name, (w, _, _, _) in self.mat.items():
+            for _name, (w, _, _, _) in self.mat.items():
                 per[w.device] = per.get(w.device, 0) + w.numel()
             log("Qwen3.8 dense: %d layers on %s (split at %s), %s GB of weights on the cards (%.0f s)" % (
                 self.L, [str(d) for d in self.devices],
@@ -187,7 +187,7 @@ def _classes():
             nv, dk = m.ssm_heads, m.ssm_state
             for l in range(m.L):
                 dv = gm.devices[gm.dev_of[l]]
-                z = lambda *s: torch.zeros(s, dtype=torch.float32, device=dv)   # noqa: E731
+                z = lambda *s, _dv=dv: torch.zeros(s, dtype=torch.float32, device=_dv)   # noqa: E731
                 self.hin[l] = z(1, G.H) if l == 0 or gm.dev_of[l] != gm.dev_of[l - 1] else None
                 if (l + 1) % m.interval == 0:
                     self.kc[l], self.vc[l] = z(lmax, m.nkv, m.hd), z(lmax, m.nkv, m.hd)

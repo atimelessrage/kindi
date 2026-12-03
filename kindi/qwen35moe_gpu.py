@@ -16,8 +16,8 @@ import time
 import torch
 
 from kindi import qwen4exp_gpu as G
-from kindi.qwen35moe_ref import norm_name
 from kindi.gguf import GGUF
+from kindi.qwen35moe_ref import norm_name
 
 # with every expert on the cards: one decode graph per card for all its layers (KINDI_A3B_CARDGRAPH, 1) instead
 # of three graphs per layer replayed from Python

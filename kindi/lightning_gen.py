@@ -228,7 +228,7 @@ class LightningBackend(GrammarPrewarm):
     # The engine is built in __init__ and released by close(); see the server's matching annotation.
     eng: Any
     name = "Lightning"                  # (the log's prefix; the Flash-Next backend reuses this class)
-    render_kw = {}                      # extra arguments of lightning_chat.render (kq_gen: the template's bos_token)
+    render_kw: dict[str, Any] = {}       # extra arguments of lightning_chat.render (kq_gen: the template's bos_token)
     translate = None                    # f(token, piece) -> piece before the sorter (kq_gen: MiniCPM5's call syntax)
 
     def __init__(self, man, cfg, log=print):

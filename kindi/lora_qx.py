@@ -226,7 +226,7 @@ class LoraBank(object):
             if T <= LMAXT:
                 return self._add_fused(names, x, outs, T)
         xs = None
-        for n, y in zip(names, outs):
+        for n, y in zip(names, outs, strict=False):
             sl = self.slots.get(n)
             if sl is None:
                 continue
@@ -239,7 +239,7 @@ class LoraBank(object):
 
     def _add_fused(self, names, x, outs, T):
         """k_lora_down + k_lora_up for the adapted outputs of one call (groups of four)"""
-        sel = [(self.slots[n], y) for n, y in zip(names, outs) if n in self.slots]
+        sel = [(self.slots[n], y) for n, y in zip(names, outs, strict=False) if n in self.slots]
         if not sel:
             return
         x = x.contiguous()

@@ -45,12 +45,14 @@ PYLINT_PY_VERSION = "3.10"          # Ruff/mypy/Pyright target 3.10; Pylint woul
 # a GPU run makes them part of the served surface (AGENTS.md records the decision). Ruff and mypy do
 # cover them; this tuple gates only the two tools whose findings are torch/CUDA false positives.
 VENDORED_UNWIRED = ("kindi/qwen4exp_", "kindi/qx_")
-# 0.7.1's Inkling 2 Mini engine was merged from the official release and is wired into server.py
-# (`kindi_inkling2`), but no pack or GPU on this host can run it, so its own modules have never been
-# executed here. Its Pyright/Pylint findings are upstream's duck-typed idioms (the same reason as
-# VENDORED_UNWIRED); Ruff and mypy still cover them, and the exclusion is one line to delete once a
-# pack run verifies the engine. `kindi/server.py`, the fork's own file, stays fully in scope.
-UPSTREAM_UNVERIFIED = ("kindi/inkling2",)
+# 0.7.1's Inkling 2 Mini engine and 0.9's new model engines (A3B/Qwen3.5, KQ/LFM3, Loop9B, LoRA)
+# were merged from upstream and are wired into server.py, but no pack, torch install or GPU on this
+# host can run them, so their modules have never been executed here. Their Pyright/Pylint findings
+# are upstream's duck-typed torch/NumPy idioms (the same reason as VENDORED_UNWIRED); Ruff and mypy
+# still cover them, and the exclusion is one line to delete once a pack run verifies the engine.
+# `kindi/server.py`, the fork's own file, stays fully in scope.
+UPSTREAM_UNVERIFIED = ("kindi/inkling2", "kindi/a3b_cpu", "kindi/kq_gen", "kindi/lfm3",
+                       "kindi/loop9b", "kindi/qwen35", "kindi/fn_cpu", "kindi/lora_qx")
 
 
 def _dedupe_targets(targets: tuple[str, ...]) -> tuple[str, ...]:

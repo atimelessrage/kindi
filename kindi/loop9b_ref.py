@@ -25,8 +25,8 @@ import sys
 
 import torch
 
-from kindi import qwen35moe_ref as A
 from kindi import qwen4exp_ref as R
+from kindi import qwen35moe_ref as A
 from kindi.qwen4exp_ref import rms
 
 # layouts of the fused tensors (fixed by the token gate)

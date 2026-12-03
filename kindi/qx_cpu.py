@@ -231,14 +231,13 @@ class Experts(object):
         # one RAM budget with the engine's page locks (locked: bytes of experts and tables locked, taken or planned;
         # kindi.memfit.qx_copies): the nibble copy is dropped first, then the down copy; KINDI_QX_NIB/DNCOPY=0/1 win
         nib = os.environ.get("KINDI_QX_NIB", "auto")
-        if xs_gb > 0 or nib == "0":
-            on = False
-        else:
-            need = 0
-            for name, (_ptr, ne, ty) in t.items():
-                if name.endswith(("ffn_gate_exps.weight", "ffn_up_exps.weight")) and ty in (18, 21, 22):
-                    need += ne[0] // 256 * ne[1] * ne[2] * 146
-            on = nib == "1" or _mem_available() > 1.5 * need + 8e9
+        dnc = os.environ.get("KINDI_QX_DNCOPY", "auto")
+        need = 0
+        for name, (_ptr, ne, ty) in t.items():
+            if name.endswith(("ffn_gate_exps.weight", "ffn_up_exps.weight")) and ty in (18, 21, 22):
+                need += ne[0] // 256 * ne[1] * ne[2] * 146
+        dneed = sum(Q_nbytes(ty, ne) for name, (ptr_, ne, ty) in t.items() if name.endswith("ffn_down_exps.weight"))
+        on, dn_on = _copy_plan(nib, dnc, need, dneed, xs_gb, locked)
         ctypes.c_int.in_dll(L, "qx_nib").value = 1 if on else 0
         ctypes.c_int.in_dll(L, "qx_collapse").value = int(os.environ.get("KINDI_QX_COLLAPSE", "1"))
         # the down matrices in anonymous memory (KINDI_QX_DNCOPY, auto: when the RAM holds them beside the nibble

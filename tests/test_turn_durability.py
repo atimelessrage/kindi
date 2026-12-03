@@ -17,7 +17,7 @@ import numpy as np
 import pytest
 
 from kindi import server
-from kindi.cache import Turns, _State, _dir_bytes, _turn_state
+from kindi.cache import Turns, _dir_bytes, _State, _turn_state
 
 
 def bare_turns():

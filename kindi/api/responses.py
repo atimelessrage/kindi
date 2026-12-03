@@ -14,6 +14,7 @@ CPU-only host and on Python 3.6.
 import json
 import time
 import uuid
+from typing import Any
 
 _REJECTED = {
     "previous_response_id": "stateless: send the previous turns in input",
@@ -103,12 +104,14 @@ def messages(body):
                 out.append({"role": "tool", "tool_call_id": call_id,
                             "content": _text(item.get("content"), where + ".content")})
             else:
-                msg = {"role": role, "content": _text(item.get("content"), where + ".content")}
+                msg: dict[str, Any] = {"role": role, "content": _text(item.get("content"), where + ".content")}
                 if role == "assistant" and item.get("tool_calls"):
                     calls = []
                     for j, tc in enumerate(item["tool_calls"]):
                         fn = tc.get("function") if isinstance(tc, dict) else None
-                        if not isinstance(fn, dict) or not fn.get("name"):
+                        if not isinstance(fn, dict):
+                            raise ValueError("%s.tool_calls[%d] needs a function object" % (where, j))
+                        if not fn.get("name"):
                             raise ValueError("%s.tool_calls[%d] needs a function name" % (where, j))
                         calls.append({"id": tc.get("id") or "call_%d" % j, "type": "function",
                                       "function": {"name": fn["name"],
@@ -139,7 +142,9 @@ def tools(value):
             raise ValueError("tools[%d] must be an object" % i)
         if tool.get("type") != "function":
             raise ValueError("tools[%d]: only function tools are supported" % i)
-        fn = tool.get("function") if isinstance(tool.get("function"), dict) else tool
+        fn = tool.get("function")
+        if not isinstance(fn, dict):
+            fn = tool
         name = fn.get("name")
         if not isinstance(name, str) or not name:
             raise ValueError("tools[%d] needs a name" % i)

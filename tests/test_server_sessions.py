@@ -78,6 +78,18 @@ def test_sessions_empty_list(client):
     assert r.json() == {"sessions": []}
 
 
+def test_a_session_can_be_created_over_http(client):
+    c, _, _ = client
+    r = c.post("/sessions", json={"title": "New chat", "tags": ["agent"],
+                                    "messages": [{"role": "user", "content": "hello"}]})
+    assert r.status_code == 201, r.text
+    rec = r.json()
+    assert rec["title"] == "New chat" and rec["tags"] == ["agent"]
+    full = c.get("/sessions/%s" % rec["id"])
+    assert full.status_code == 200, full.text
+    assert [m["content"] for m in full.json()["messages"]] == ["hello"]
+
+
 def test_sessions_list_get_filter_and_export(client):
     c, _, store = client
     rec = store.create(title="Demo chat",

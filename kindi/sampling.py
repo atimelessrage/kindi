@@ -26,6 +26,7 @@ class Sampler(object):
         self.gpu = cp is not None and hasattr(eng, "k") and hasattr(eng, "aout")
         if not self.gpu:                 # the CPU engine: the logits are a NumPy array
             return
+        assert cp is not None
         self.ci = cp.zeros(CAP, dtype=cp.int32)
         self.cv = cp.zeros(CAP, dtype=cp.float32)
         self.cn = cp.zeros(1, dtype=cp.int32)
@@ -52,10 +53,12 @@ class Sampler(object):
         if not self.gpu:
             return self._pick(np.asarray(ymap[:nl]).astype(np.int64) if ymap is not None else np.arange(nl),
                               np.asarray(yl[:nl]).astype(np.float64), temperature, top_p, kk, rng, min_p)
+        assert cp is not None
         with cp.cuda.Device(self.dev):                   # K3: whatever card a chunked read or a restore left current
             return self._gpu_pick(temperature, top_p, kk, rng, min_p)
 
     def _gpu_pick(self, temperature, top_p, kk, rng, min_p):
+        assert cp is not None
         e = self.eng
         yl, nl, ymap = e.ylog, int(e.ylog_n), e.ylog_map
         self.cn.fill(0)
@@ -83,7 +86,11 @@ class Sampler(object):
         """every candidate token and its logit, on the host"""
         e = self.eng
         yl, nl, ymap = e.ylog, int(e.ylog_n), e.ylog_map
-        host = cp.asnumpy if self.gpu else np.asarray
+        if self.gpu:
+            assert cp is not None
+            host = cp.asnumpy
+        else:
+            host = np.asarray
         cand = host(ymap[:nl]).astype(np.int64) if ymap is not None else np.arange(nl)
         z = host(yl[:nl]).astype(np.float64)
         ok = cand >= 0

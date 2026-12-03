@@ -386,7 +386,9 @@ class CPUDecode:
         from .gguf import GGUF
         from .qwen4exp_ref import shards
         if GGUF(shards(path)[0]).kv.get("general.architecture") == "qwen35moe":
-            from .a3b_cpu import Model             # Qwen3.6-35B-A3B on the CPU alone (FM_A3B; Ornith-1.5 with its in-file MTP block too)
+            from .a3b_cpu import (
+                Model,  # Qwen3.6-35B-A3B on the CPU alone (FM_A3B; Ornith-1.5 with its in-file MTP block too)
+            )
         selected = os.environ.get("KINDI_FN_CPUS")
         self.model = Model(path, ctx=ctx or 8192, cpus=parse_list(selected) if selected else None, log=log)
         self.ctx = self.model.ctx
@@ -498,7 +500,7 @@ class FlashNextBackend(LightningBackend):
             try:
                 scale = float(scale)
             except (TypeError, ValueError):
-                raise ValueError("adapter_scale must be a number")
+                raise ValueError("adapter_scale must be a number") from None
         if name is None:
             if self.lora is None:
                 return None, None

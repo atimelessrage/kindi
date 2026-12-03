@@ -140,7 +140,7 @@ class BPETokenizer(object):
         self.bos = kv.get("tokenizer.ggml.bos_token_id")
         self.eos = int(kv.get("tokenizer.ggml.eos_token_id", 2))
         self.add_bos = bool(kv.get("tokenizer.ggml.add_bos_token", False))
-        whole = [s for s, t in zip(self.vocab, self.types) if t in (3, 4)]
+        whole = [s for s, t in zip(self.vocab, self.types, strict=False) if t in (3, 4)]
         self.special = set(whole)
         self.split_re = re.compile("(" + "|".join(re.escape(s) for s in sorted(whole, key=len, reverse=True)) + ")")
         self.u2b = {v: k for k, v in _B2U.items()}

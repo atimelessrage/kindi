@@ -47,7 +47,7 @@ def chat_ids(tok, model_path, messages, tools=None, enable_thinking=True):
     """the prompt ids of a chat as llama.cpp's server makes them: Nanbeige's own renderer (its leading <|im_start|> is
     the BOS), else the GGUF's chat template through jinja2"""
     if tok.__class__.__name__ == "SPM":
-        from .nanbeige_chat import render, prompt_ids
+        from .nanbeige_chat import prompt_ids, render
         return prompt_ids(tok, render(messages, tools=tools, enable_thinking=enable_thinking))
     from .lightning_chat import render
     return tok.encode(render(model_path, messages, tools=tools, enable_thinking=enable_thinking, special=True))
@@ -102,8 +102,7 @@ def verify(cfg, man, log=print):
     TIE_GAP) is a tie and
     ends there. Any other difference fails. The tokenizer and the chat template are checked on the same prompts."""
     from .gguf import GGUF
-    from .nanbeige_chat import prompt_ids, render
-    from .spm import SPM
+    from .verify import gap_after, gaps_text, near_tie
     here = os.path.dirname(os.path.abspath(__file__))
     want_kv = (cfg or {}).get("kv_cache") or os.environ.get("KINDI_KV_CACHE") or ""
     rp = _reference(here, man, want_kv if want_kv in ("f16", "q8_0") else "f16")

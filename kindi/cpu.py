@@ -29,7 +29,7 @@ import struct
 import subprocess
 import sys
 import time
-from typing import Any
+from typing import Any, cast
 
 import numpy as np
 
@@ -317,7 +317,7 @@ def _lib():
     if isa is not None and built != isa:
         raise SystemExit("kindi: the CPU library at %s reports %s, expected %s; delete it and retry"
                          % (so, built, isa))
-    lib.kindi_isa = built
+    cast(Any, lib).kindi_isa = built
     lib.kc_step.argtypes = [ctypes.POINTER(Model), ctypes.c_int, ctypes.c_int, ctypes.c_int]
     lib.kc_step.restype = ctypes.c_int
     lib.kc_embed.argtypes = [ctypes.POINTER(Model), ctypes.c_int]
@@ -788,7 +788,7 @@ class Engine(object):
                 return self.need_head
             if name.startswith("blk."):
                 try:
-                    return int(name.split(".")[1]) in self.layers_set
+                    return int(name.split(".")[1]) in (self.layers_set or ())
                 except (IndexError, ValueError):
                     return False
             return False
@@ -821,11 +821,14 @@ class Engine(object):
             off = rec["f32_off"] // 4
             return _p(fl[off:off + rec["rows"] * rec["ne0"]])
         sg = lambda w: keep(np.fromfile(os.path.join(pack, "signs_%d.f32" % w), dtype=F32))  # noqa: E731
-        z = lambda n, t=F32: keep(np.zeros(n, dtype=t))  # noqa: E731
+
+        def z(n, t=None):
+            return keep(np.zeros(n, dtype=t if t is not None else F32))
         Ls = (Layer * NL)()
         self.M, self.conv, self.Kc, self.Vc = [], [], [], []
+        owned = self.layers_set or ()
         for il in range(NL):
-            if self.layers is not None and il not in self.layers_set:
+            if self.layers is not None and il not in owned:
                 continue                    # unowned layer: zero Layer, never called on this backend
             p = "blk.%d." % il
             L = Ls[il]
@@ -840,14 +843,14 @@ class Engine(object):
                     row = HD + 2 * (HD // 32)          # [HD int8][HD/32 fp16 scales]
                     Kc, Vc = z(self.ctx * NHKV * row, np.uint8), z(self.ctx * NHKV * row, np.uint8)
                     # row-major ([ctx][NHKV][row], as on the GPU engines) for the prompt cache
-                    self.Kc.append(Kc.reshape(self.ctx, NHKV, row))
-                    self.Vc.append(Vc.reshape(self.ctx, NHKV, row))
+                    self.Kc.append(Kc.reshape((self.ctx, NHKV, row)))
+                    self.Vc.append(Vc.reshape((self.ctx, NHKV, row)))
                     L.Kc, L.Vc = ctypes.c_void_p(Kc.ctypes.data), ctypes.c_void_p(Vc.ctypes.data)
                 else:
                     Kc, Vc = z(self.ctx * NHKV * HD, np.uint16), z(self.ctx * NHKV * HD, np.uint16)
                     # token-major views ([ctx][NHKV][HD], as on the GPU engines) for the prompt cache; same memory
-                    self.Kc.append(Kc.reshape(self.ctx, NHKV, HD))
-                    self.Vc.append(Vc.reshape(self.ctx, NHKV, HD))
+                    self.Kc.append(Kc.reshape((self.ctx, NHKV, HD)))
+                    self.Vc.append(Vc.reshape((self.ctx, NHKV, HD)))
                     L.Kc, L.Vc = ctypes.c_void_p(Kc.ctypes.data), ctypes.c_void_p(Vc.ctypes.data)
             else:
                 L.qkv, L.gate, L.ssm_out = mats[p + "attn_qkv.weight"], mats[p + "attn_gate.weight"], mats[p + "ssm_out.weight"]

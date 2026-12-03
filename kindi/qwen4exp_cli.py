@@ -154,6 +154,7 @@ def bench(cfg, man, log=print):
     each row with the CPU cores of the expert pool (C1b) and the drafted and accepted token counts of the run (C1c).
     The random prompt is seeded, so two processes read the same tokens."""
     import random
+
     from .cores import cores_used, spec_text
     cpu = os.environ.get("KINDI_DEVICE", "gpu").lower() == "cpu"
     from .qwen4exp_gen import CPUDecode, Engine

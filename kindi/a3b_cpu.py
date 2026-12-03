@@ -64,8 +64,8 @@ class Model(F.Model):
     """qwen35moe on the CPU: the interface of kindi.fn_cpu.Model (forward, logits, drafted, prof)"""
 
     def __init__(self, path, ctx=8192, cpus=None, log=print, mtp=None):
-        from .gguf import GGUF
         from . import qwen4exp_quant as Q
+        from .gguf import GGUF
         from .qwen4exp_ref import shards
         t0 = time.time()
         if F._lib is not None and F.VARIANT != "qwen35moe":
@@ -180,7 +180,7 @@ class Model(F.Model):
         filled by direct reads of the file, with the next layer's predicted experts read ahead"""
         L = self.L
         files = {}
-        for name, (ty, ne, mm, off) in t.items():
+        for _name, (_ty, _ne, mm, _off) in t.items():
             if id(mm) not in files:
                 files[id(mm)] = mm
                 L.xs_add_file(mm.ctypes.data, mm.size, mm.filename.encode())
@@ -211,7 +211,7 @@ class Model(F.Model):
             self.L.xs_stats(v.ctypes.data, sec.ctypes.data)
             keys = ["acquires", "hits", "pf_hits", "misses", "waits_pf", "fallbacks", "pf_issued", "pf_wasted",
                     "evictions", "reads", "read_fail", "bytes", "chunks", "slots", "pinned", "resident"]
-            out.update(dict(zip(keys, v.tolist())))
+            out.update(dict(zip(keys, v.tolist(), strict=False)))
             out["wait_s"], out["read_s"] = float(sec[0]), float(sec[1])
         return out
 

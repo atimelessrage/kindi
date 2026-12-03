@@ -164,7 +164,7 @@ def _resume_chat(cfg, sid):
     try:
         rec = st.get(sid)
     except KeyError:
-        raise SystemExit("kindi chat --resume: no session %s (kindi sessions list)" % sid)
+        raise SystemExit("kindi chat --resume: no session %s (kindi sessions list)" % sid) from None
     return rec, [{"role": m["role"], "content": m["content"]}
                   for m in rec.get("messages", [])
                   if m.get("role") in ("system", "user", "assistant")]
@@ -714,10 +714,6 @@ def cmd_loop_info(cfg, a):
     return 1 if (report.missing or report.unexpected) else 0
 
 
-def cmd_io(cfg, a):
-    from . import io_probe
-    return io_probe.run(a.mib, a.disk_dir, a.skip, a.json)
-
 def cmd_autotune(cfg, a):
     from . import autotune
     return autotune.run(cfg, a, log=log)
@@ -800,7 +796,7 @@ def _split_at_arg(text):
     try:
         split_prompts({"split_at": text})
     except ValueError as exc:
-        raise argparse.ArgumentTypeError(str(exc))
+        raise argparse.ArgumentTypeError(str(exc)) from exc
     return text
 
 
@@ -809,7 +805,7 @@ def _tandem_layers_arg(text):
     try:
         _parse_layers(text)
     except ValueError as exc:
-        raise argparse.ArgumentTypeError(str(exc))
+        raise argparse.ArgumentTypeError(str(exc)) from exc
     return text
 
 
@@ -1160,8 +1156,9 @@ def _apply_overrides(a):
                                        "lora")}
     if getattr(a, "serve_lora", None):
         ov["lora"] = (ov.get("lora") or []) + a.serve_lora
-    if isinstance(ov.get("lora"), list):
-        ov["lora"] = ",".join(ov["lora"])
+    lora = ov.get("lora")
+    if isinstance(lora, list):
+        ov["lora"] = ",".join(str(x) for x in lora)
     cfg = C.load(a.config, ov)
     if getattr(a, "tandem", None) is not None:
         cfg["tandem"] = a.tandem
@@ -1237,7 +1234,7 @@ def _dispatch(cfg, a):
 def main(argv=None):
     args = sys.argv[1:] if argv is None else list(argv)
     if args and args[0] == "plan" and len(args) > 1 and not args[1].startswith("-"):
-        from . import fingerprint                 # kindi plan FILE: the model-family fingerprint
+        from . import fingerprint  # kindi plan FILE: the model-family fingerprint
         return fingerprint.main(args[1:])
     if args and args[0] in ("place", "route"):     # their own options (kindi place --help), no config needed
         if args[0] == "place":

@@ -213,7 +213,7 @@ def _synthetic_mtp_gguf(path, include_head=True):
         out = bytearray(b"GGUF" + struct.pack("<IQQ", 3, len(tensors), len(kv)))
         for name, ty, payload in kv:
             out += struct.pack("<Q", len(name)) + name + struct.pack("<I", ty) + payload
-        for (name, ne, ty, _blob), off in zip(tensors, offsets):
+        for (name, ne, ty, _blob), off in zip(tensors, offsets, strict=False):
             out += struct.pack("<Q", len(name)) + name + struct.pack("<I", len(ne))
             out += b"".join(struct.pack("<Q", n) for n in ne)
             out += struct.pack("<I", ty) + struct.pack("<Q", off)
@@ -229,7 +229,7 @@ def _synthetic_mtp_gguf(path, include_head=True):
     with open(path, "wb") as f:
         f.write(head)
         f.write(b"\0" * (data_start - len(head)))
-        for (_name, _ne, _ty, blob), off in zip(tensors, offsets):
+        for (_name, _ne, _ty, blob), off in zip(tensors, offsets, strict=False):
             f.seek(data_start + off)
             f.write(blob)
     return str(path)

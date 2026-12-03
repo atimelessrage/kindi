@@ -40,7 +40,7 @@ def environment():
     return env
 
 
-_special = {}
+_special: dict[str, dict[str, str]] = {}
 
 
 def _template(model_path):

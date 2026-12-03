@@ -14,7 +14,7 @@ import os
 import numpy as np
 
 from . import nanbeige as N
-from .nanbeige import NULL, NSPLIT, Engine, Weight
+from .nanbeige import NSPLIT, NULL, Engine
 
 
 class LfmEngine(Engine):
@@ -63,7 +63,7 @@ class LfmEngine(Engine):
 
     def _load_card(self, c, first, last):
         cp = self.cp
-        E, F, ld = self.n_embd, self.n_ff, self.n_embd + 2 * self.n_kv * self.hd
+        E = self.n_embd
         with cp.cuda.Device(c.dev):
             c.w["embd"] = self._upload(c, "token_embd.weight")
             # the head is tied to the token table; the cards without dp4a (before sm_61, c.k35) read matrices in the

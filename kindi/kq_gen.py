@@ -130,8 +130,8 @@ class KQBackend(LightningBackend):
     name = "Kindi"
 
     def __init__(self, man, cfg, log=print):
-        from .gguf import GGUF
         from .bpe_tok import BPETokenizer
+        from .gguf import GGUF
         self.log = log
         self.path = man["model_path"]
         kv = GGUF(self.path).kv

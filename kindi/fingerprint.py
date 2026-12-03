@@ -426,7 +426,7 @@ def kernel_check(fp, engine):
             out[where] = None
             continue
         miss = {}
-        for name, (ne, ty) in sorted(fp["_tensors"].items()):
+        for name, (_ne, ty) in sorted(fp["_tensors"].items()):
             role = "experts" if "_exps" in name else "*"
             ok = cov.get(role, cov.get("*"))
             if ok is None:
@@ -611,7 +611,9 @@ def classify(fp, refs=None):
         for v in refs.get(fam["id"], []):
             must, may = compare(fp, v)
             key = (len(must), v.get("header_sha256") != fp["header_sha256"], len(may))
-            if best is None or key < best[0]:
+            if best is None:
+                best = (key, fam, v, must, may)
+            elif key < best[0]:
                 best = (key, fam, v, must, may)
     if best is None:
         return cands[0], None, [], []
@@ -656,7 +658,7 @@ def cache_lookup(fp, ident):
     if ident and ident in c:
         return dict(c[ident], matched="sha256")
     hk = header_key(fp)
-    for k, e in c.items():
+    for _k, e in c.items():
         if e.get("header_key") == hk:
             return dict(e, matched="header digest and size")
     return None
@@ -738,6 +740,7 @@ def fast_path_gate(man, log=print):
         if fp is None:
             return "fast"
         fam, ref, must, _may = classify(fp)
+        ref = ref or {}
         if fam and "KINDI_MTP" not in os.environ and fp.get("mtp_declared_missing"):
             log("kindi: %s declares an MTP block but holds none of its tensors: no in-file MTP head"
                 % os.path.basename(man.get("model_path") or "the model file"))
@@ -979,7 +982,7 @@ def save_header(spec, out):
     heads = read_headers(src)
     meta = {"source": src.label, "name": src.shards[0]["name"], "size": src.shards[0]["size"],
             "sha256": src.shards[0].get("sha256"), "mmproj": src.mmproj, "shards": []}
-    for i, ((g, raw), s) in enumerate(zip(heads, src.shards)):
+    for i, ((_g, raw), s) in enumerate(zip(heads, src.shards, strict=False)):
         p = out if i == 0 else "%s.%d" % (out, i + 1)
         with open(p, "wb") as f:
             f.write(raw)

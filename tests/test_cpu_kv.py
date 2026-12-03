@@ -13,9 +13,9 @@ from types import SimpleNamespace
 
 import numpy as np
 import pytest
+from test_cpu_batch_synth import HD, NHKV, VOCAB, _write_pack
 
 from kindi import cache, cpu
-from test_cpu_batch_synth import HD, NHKV, VOCAB, _write_pack
 
 
 @pytest.fixture(scope="module")

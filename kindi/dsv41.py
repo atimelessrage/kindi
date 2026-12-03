@@ -30,7 +30,7 @@ from typing import Any, cast
 
 import numpy as np
 
-from .cores import default_cpu_list
+from .cores import cores_used, default_cpu_list
 from .dsv41_tokenizer import Tok
 from .gguf import GGUF
 from .jsonio import load_json

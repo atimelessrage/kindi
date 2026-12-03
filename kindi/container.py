@@ -33,6 +33,7 @@ import os
 import shutil
 import sys
 import time
+from typing import Any, cast
 
 PREPARE_FOR = ("serve", "verify", "bench", "kld", "calibrate", "chat", "info", "fast-head")
 SIDE = ".kindi-container.json"
@@ -331,7 +332,8 @@ def log_nvrtc():
         return
     try:
         from cupy.cuda import nvrtc
-        log("CuPy path: Python %d.%d, CuPy; NVRTC %d.%d %s" % (sys.version_info[:2] + nvrtc.getVersion() + (OLD_NVRTC,)))
+        version = cast(Any, nvrtc).getVersion()
+        log("CuPy path: Python %d.%d, CuPy; NVRTC %d.%d %s" % (sys.version_info[:2] + tuple(version) + (OLD_NVRTC,)))
     except Exception as e:                        # noqa: BLE001
         log("CuPy path: Python %d.%d; no card or NVRTC (%s)" % (sys.version_info[:2] + ((str(e).splitlines() or [""])[0],)))
 
