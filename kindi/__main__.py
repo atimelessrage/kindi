@@ -237,9 +237,10 @@ def cmd_verify(cfg, a):
     _setup_gpu_env(cfg)
     from .verify import run
     rc = run(cfg, log=log, reference=getattr(a, "reference", None))
-    if rc in (0, 1):                     # PASS or FAIL (2: no reference): kept for kindi plan (the verify-once cache)
+    pack = cfg.get("pack")
+    if rc in (0, 1) and pack:            # PASS or FAIL (2: no reference): kept for kindi plan (the verify-once cache)
         from .fingerprint import record_verify
-        record_verify(cfg["pack"], rc, log=log)
+        record_verify(pack, rc, log=log)
     return rc
 
 

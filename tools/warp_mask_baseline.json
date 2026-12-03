@@ -21,7 +21,7 @@
         "reason": "same d_warp8 reduction (offset 1); lanes 0-7 only."
       },
       {
-        "line": 1501,
+        "line": 1505,
         "intrinsic": "__shfl_xor_sync",
         "mask": "0x0000FFFFu",
         "reason": "d_rel_clip: IK_NREL = 16, so only lanes 0-15 enter the branch and the 16-lane mask matches them exactly."
@@ -29,19 +29,19 @@
     ],
     "qx_gpu.cu": [
       {
-        "line": 236,
+        "line": 245,
         "intrinsic": "__shfl_sync",
         "mask": "mask",
         "reason": "Flash-Next row_dot: mask = __activemask() taken once before the reduction, and each lane reads its own 8-lane group (base = lane & ~7). Correct while all 8 lanes of a group are active, which is the row_dot call contract (one 8-lane group per row); a partial group would read an inactive lane."
       },
       {
-        "line": 261,
+        "line": 270,
         "intrinsic": "__shfl_sync",
         "mask": "mask",
         "reason": "row_dot2, first row: same activemask() 8-lane-group reduction as row_dot."
       },
       {
-        "line": 264,
+        "line": 273,
         "intrinsic": "__shfl_sync",
         "mask": "mask",
         "reason": "row_dot2, second row: same activemask() 8-lane-group reduction as row_dot."

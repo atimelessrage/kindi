@@ -100,6 +100,64 @@ def run_gemma4(cfg, man, log=print):
 # llama.cpp run ("alt"), is a tie, as in nanbeige_cli
 TIE_GAP = 0.01
 
+
+def top2_gap(v):
+    """Kindi's own top-2 gap: the difference between the two largest logits of one position (a numpy, cupy or torch
+    vector). A logit difference is the log-probability difference, the unit of the reference gaps. None: no vector."""
+    import numpy as np
+    if v is None:
+        return None
+    if hasattr(v, "detach"):
+        v = v.detach().float().cpu().numpy()
+    elif hasattr(v, "get") and not isinstance(v, dict):
+        v = v.get()
+    v = np.asarray(v, np.float64).ravel()
+    v = v[np.isfinite(v) & (v > -1e30)]                # masked slots (a head shortlist) hold -inf or -3e38
+    if v.size < 2:
+        return None
+    a = np.partition(v, -2)[-2:]
+    return float(a[1] - a[0])
+
+
+def near_tie(ref_gap, kindi_gap, limit, inclusive=False):
+    """a miss is a near-tie when EITHER engine's top-2 gap at it is within the family's limit (Amir, 2026-11-29):
+    the reference's (llama.cpp's) gap, or Kindi's own gap at the same position"""
+    def within(g):
+        return g is not None and (abs(g) <= limit if inclusive else abs(g) < limit)
+    return within(ref_gap) or within(kindi_gap)
+
+
+def gaps_text(ref_gap, kindi_gap, who="llama.cpp"):
+    def f(g):
+        return "%.4f" % g if g is not None else "?"
+    return "%s top-2 gap %s, Kindi top-2 gap %s" % (who, f(ref_gap), f(kindi_gap))
+
+
+def gap_after(eng, seq):
+    """Kindi's top-2 gap at the token after seq: one more prefill of the prompt and Kindi's tokens before the miss
+    (only on a miss). None when the engine does not give its logits."""
+    seq = [int(t) for t in seq]
+    try:
+        if hasattr(eng, "candidates"):                 # Lightning: the tokens within 10 of the best
+            eng.reset()
+            eng.prefill(seq, 0)
+            c = eng.candidates(10.0)
+            if c is None:
+                return None
+            return float(c[1][0] - c[1][1]) if len(c[1]) >= 2 else 10.0
+        if hasattr(eng, "prefill_batch") and callable(getattr(eng, "logits", None)):   # Nanbeige, LFM3
+            if hasattr(eng, "reset"):
+                eng.reset()
+            eng.prefill_batch(seq)
+            return top2_gap(eng.logits())
+        eng.generate(seq, 1)                           # the ternary engine leaves the logits in ylog
+        if getattr(eng, "ylog", None) is not None:
+            return top2_gap(eng.ylog[:eng.ylog_n])
+    except Exception:
+        return None
+    return None
+
+
 OFF = ("0", "", "off")
 
 

@@ -87,6 +87,10 @@ STATUS = {
     "nemotron-e4b": ["separate backend", "n/a", "n/a", "n/a"],
     "nanbeige-33b": ["separate backend", "n/a", "n/a", "n/a"],
     "lightning-30b": ["separate backend", "n/a", "n/a", "n/a"],
+    # 0.9 KQ models: their token gates pass on the publishers' Q4_K_M files over the cards named
+    # in docs/NEW-MODELS-0.9.md; no PQ2 conversion, K8/V4 run or speed result is claimed here.
+    "minicpm5-2b": ["token gate, separate backend", "n/a", "n/a", "n/a"],
+    "lfm3-1.7b": ["token gate, separate backend", "n/a", "n/a", "n/a"],
 }
 
 # The configuration each recorded verify row was measured against: the reference configuration
@@ -114,6 +118,10 @@ REF = {
     "nemotron-e4b": "separate backend; no `kindi verify` reference configuration recorded",
     "nanbeige-33b": "separate backend; no `kindi verify` reference configuration recorded",
     "lightning-30b": "separate backend; no `kindi verify` reference configuration recorded",
+    "minicpm5-2b": "separate KQ backend; the publisher's Q4_K_M file passes the 0.9 token gates"
+                   " (docs/NEW-MODELS-0.9.md); no `kindi verify` reference configuration recorded",
+    "lfm3-1.7b": "separate KQ backend; the publisher's Q4_K_M file passes the 0.9 token gates"
+                 " (docs/NEW-MODELS-0.9.md); no `kindi verify` reference configuration recorded",
 }
 
 EVIDENCE = [

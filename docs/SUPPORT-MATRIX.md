@@ -30,6 +30,8 @@ From `kindi/catalog.py`; card memory is the catalog's own fit estimate.
 | `nemotron-e4b` | NVIDIA Nemotron 3.5 Bolt E4B (Gemma 4), UD-Q3_K_XL | `NVIDIA-Nemotron-3.5-Bolt-E4B-UD-Q3_K_XL.gguf` | 4.2 | 3300 MiB | 2400 MiB |
 | `nanbeige-33b` | AH-Nanbeige4.3-33B, IQ3_XXS | `AH-Nanbeige4.3-33B-IQ3_XXS.gguf` | 13.1 | 16200 MiB | no split |
 | `lightning-30b` | Nemotron 3.5 Lightning 30B-A3B, ternary (Nota AI), Q2_0 | `Ternary-Nemotron-3.5-Lightning-30B-A3B-GGUF.gguf` | 9.5 | 5800 MiB | no split |
+| `minicpm5-2b` | OpenBMB MiniCPM5-2B, Q4_K_M (Apache-2.0) | `MiniCPM5-2B-Q4_K_M.gguf` | 1.6 | 2400 MiB | no split |
+| `lfm3-1.7b` | Liquid AI LFM3-1.7B, Q4_K_M (LFM Open License v1.0) | `LFM3-1.7B-Q4_K_M.gguf` | 1.1 | 1500 MiB | no split |
 
 ## Pack formats
 
@@ -76,6 +78,8 @@ feature is behind its explicit experimental switch.
 | `nemotron-e4b` | separate backend | n/a | n/a | n/a |
 | `nanbeige-33b` | separate backend | n/a | n/a | n/a |
 | `lightning-30b` | separate backend | n/a | n/a | n/a |
+| `minicpm5-2b` | token gate, separate backend | n/a | n/a | n/a |
+| `lfm3-1.7b` | token gate, separate backend | n/a | n/a | n/a |
 
 ## Reference configuration
 
@@ -95,6 +99,8 @@ delta from this, not as the reference itself.
 | `nemotron-e4b` | separate backend; no `kindi verify` reference configuration recorded |
 | `nanbeige-33b` | separate backend; no `kindi verify` reference configuration recorded |
 | `lightning-30b` | separate backend; no `kindi verify` reference configuration recorded |
+| `minicpm5-2b` | separate KQ backend; the publisher's Q4_K_M file passes the 0.9 token gates (docs/NEW-MODELS-0.9.md); no `kindi verify` reference configuration recorded |
+| `lfm3-1.7b` | separate KQ backend; the publisher's Q4_K_M file passes the 0.9 token gates (docs/NEW-MODELS-0.9.md); no `kindi verify` reference configuration recorded |
 
 ## Cards
 
