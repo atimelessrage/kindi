@@ -1076,7 +1076,9 @@ a missing, corrupt or non-object manifest by name instead of letting a raw trace
 - `git diff --check` -> clean.
 - The final audit ran the full CPU suite with coverage at `783c98b`: **2,272 passed, 55 skipped, 2 failed**;
   both failures (the stale config reference and the history baseline) are fixed and their focused tests are
-  green above, and all 55 floors passed at that tree. The suite was not rerun after these doc/test fixes.
+  green above, and all 55 floors passed at that tree. The suite was rerun after these fixes without coverage:
+  **2,274 passed, 55 skipped, 0 failed in 395.94 s** (`python -m pytest -q tests/`, exit 0); the added test
+  only raises `intel_mtp` coverage, so the audited floor report stays a lower bound.
 - Not run here: claims/quality gates and any Arc/GPU run. The change is host-side setup ownership, a
   fake-device test, a focused coverage ratchet and reviewed documentation/baseline rows; no kernel, pack or
   token number changed.
