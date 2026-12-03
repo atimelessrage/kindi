@@ -117,6 +117,8 @@ class _FakeKindi(object):
         self.stats = {"requests": 0, "prompt_tokens": 0, "cached_tokens": 0, "completion_tokens": 0}
         self.calls = 0
         self.t0 = 0.0
+        self.reply = "ok"
+        self.tool_calls = []
 
     def head_active(self):
         return "exact"
@@ -146,9 +148,10 @@ class _FakeKindi(object):
         cached = len(self.runner.tokens)
         self.calls += 1
         self.last_req = req
-        yield "text", "ok"
+        yield "text", self.reply
         yield "done", {
-            "content": "ok", "tool_calls": [], "reasoning": "", "finish": "stop", "logprobs": None,
+            "content": self.reply, "tool_calls": self.tool_calls, "reasoning": "",
+            "finish": "tool_calls" if self.tool_calls else "stop", "logprobs": None,
             "usage": {"prompt_tokens": cached, "completion_tokens": 1, "total_tokens": cached + 1,
                       "prompt_tokens_details": {"cached_tokens": cached}},
             "timing": {"prompt_s": 0.0, "gen_s": 0.0, "gen_tok_s": 0.0},
@@ -1622,6 +1625,39 @@ def test_a_streaming_engine_error_logs_the_originating_request_id(monkeypatch, t
     assert r.status_code == 200, r.text
     assert "internal server error" in r.text and "secret" not in r.text
     assert any("stream-request" in line and "failed" in line for line in lines), lines
+
+
+def test_responses_returns_a_non_streaming_object(app_client):
+    client, _ = app_client
+    r = client.post("/v1/responses", json={"model": "bonsai2-2b", "input": "hello"})
+    assert r.status_code == 200, r.text
+    body = r.json()
+    assert body["object"] == "response" and body["status"] == "completed"
+    assert body["output"][0]["content"][0]["text"] == "ok"
+    assert body["usage"]["input_tokens"] == 3
+
+
+def test_responses_streams_the_translated_events(app_client):
+    client, _ = app_client
+    r = client.post("/v1/responses", json={"input": "hello", "stream": True})
+    assert r.status_code == 200, r.text
+    assert "event: response.output_text.delta" in r.text
+    assert "event: response.completed" in r.text
+    assert '"text": "ok"' in r.text
+
+
+def test_responses_maps_a_chat_tool_call_to_a_function_call(app_client):
+    client, K = app_client
+    K.tool_calls = [{"id": "call_1", "type": "function", "function": {
+        "name": "get_weather", "arguments": "{\"city\": \"Paris\"}"}}]
+    r = client.post("/v1/responses", json={
+        "input": "weather?", "tools": [{"type": "function", "name": "get_weather",
+                                          "parameters": {"type": "object"}}]})
+    assert r.status_code == 200, r.text
+    calls = [item for item in r.json()["output"] if item["type"] == "function_call"]
+    assert len(calls) == 1
+    assert calls[0]["name"] == "get_weather"
+    assert json.loads(calls[0]["arguments"]) == {"city": "Paris"}
 
 
 def test_an_unexpected_engine_error_is_generic_and_keeps_the_request_id(app_client):

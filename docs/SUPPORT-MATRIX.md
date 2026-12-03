@@ -5,7 +5,8 @@
 What Kindi runs and where. The model list is read from `kindi/catalog.py`, the pack formats from
 `kindi/convert.py`, the K/V cache modes from `kindi/tp.py` and the CPU requirements from
 `kindi/kcpu.c`; the verification columns repeat the recorded evidence linked at the bottom and are
-not re-measured here. `tests/test_support_matrix.py` and `python -m kindi.support_matrix --check`
+not re-measured here. Models installed by their own tools (Qwen3.6 A3B/Ornith, Qwen3.8 dense and the
+KQ packs) are not catalog rows; their status is on their model pages and the README, not this table. `tests/test_support_matrix.py` and `python -m kindi.support_matrix --check`
 fail when the code changes and this file is stale.
 
 Regenerate with:

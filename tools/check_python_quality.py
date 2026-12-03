@@ -40,9 +40,10 @@ PYRIGHT_CONFIG = ROOT / "pyrightconfig.json"
 PYRIGHT_TARGETS = MYPY_TARGETS
 PYLINT_TARGETS = MYPY_TARGETS
 PYLINT_PY_VERSION = "3.10"          # Ruff/mypy/Pyright target 3.10; Pylint would otherwise use the host Python
-# Modules that are merged and wired into server.py but have never run on this host (no pack, torch
-# install or suitable GPU): Inkling 2 Mini, the 0.9 A3B/KQ/LFM3/Loop9B/LoRA engines, the qwen4exp
-# Flash-Next backend and the qx_* kernels it calls. Their Pyright/Pylint findings are upstream's
+# Modules that are merged but have never run on this host (no pack, torch install or suitable
+# GPU): Inkling 2 Mini, the 0.9 A3B/KQ/LFM3/LoRA engines, the qwen4exp Flash-Next backend and the
+# qx_* kernels it calls. Loop9B is reference-only with no serve path; the others are wired where a
+# compatible backend exists. Their Pyright/Pylint findings are upstream's
 # duck-typed torch/NumPy idioms, so those two analysers stay off them; Ruff and mypy still cover
 # them. This is a review scope, not a support claim: the README says these engines are experimental
 # and unverified here. `kindi/server.py`, the fork's own file, stays fully in scope.

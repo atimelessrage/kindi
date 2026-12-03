@@ -13,14 +13,15 @@ supports AMD Radeon 780M, 840M and 8060S graphics, and x86-64 CPUs. The OpenAI-c
 cache, tool calls, a thinking mode and speculative decoding. With the exact head, the greedy output is the same as
 the output of llama.cpp for the same model file, token for token. Version 0.9.0-fork is this fork's release, based
 on official Kindi 0.9.0 (`c71b77a`): it carries the 0.9 model engines (Qwen3.6-35B-A3B, Qwen3.8-27B dense,
-MiniCPM5-2B, LFM3-1.7B, Loop9B and LoRA), the OpenAI Responses API and chat sessions, plus the fork's own
-CPU engine, Intel Arc/OpenCL work, plan/tensor-core/tandem backends and server hardening. It is not an official
+MiniCPM5-2B, LFM3-1.7B and LoRA), the OpenAI Responses API and chat sessions, plus the fork's own
+CPU engine, Intel Arc/OpenCL probe and reference work, plan/tensor-core/tandem backends and server hardening. It is not an official
 release.
 
 **What the 0.9.0 merge adds:** official Kindi 0.9.0 is in this tree by content - the A3B/Qwen3.5 engines
-(`kindi_qwen4exp`), the KQ/LFM3 and MiniCPM5 engines (`kindi_kq`), the Loop9B and LoRA paths, the Responses
-API, `kindi plan`, the verify-once cache and `kindi serve --lora`. The fork keeps its own CPU, Intel Arc and
-Dory code authoritative where the two implementations overlap. Upstream's SSE2 CPU tier is **not** merged:
+(`kindi_qwen4exp`), the KQ/LFM3 and MiniCPM5 engines (`kindi_kq`), the LoRA paths and Loop9B's reference-only
+modules (present but not wired into serve), the Responses
+API, `kindi plan`, the verify-once cache and `kindi serve --lora`. The fork keeps its own CPU, Intel Arc
+probe/reference and Dory code authoritative where the two implementations overlap. Upstream's SSE2 CPU tier is **not** merged:
 that kernel rewrite conflicts with the fork's batched CPU engine, so x86-64 still requires AVX (AVX2/F16C is
 the fast path). The new CUDA engines are merged and wired where a compatible backend exists, but they have not
 been run on this host (no weights, CUDA install or suitable GPU), so they are experimental here and this tree
@@ -28,8 +29,9 @@ makes no speed claim for them. Every speed number in the upstream release notes 
 their cards ([docs/SPEED.md](docs/SPEED.md)).
 
 **What works today:** Ternary-Bonsai-2.5 27B converts and runs on the CPU engine (the `-mtp` file's draft head is
-recorded, not used to draft). The fork's Intel Arc path runs the 27B ternary engine and Dory's Q5_K/Q6_K
-projections over OpenCL ([docs/INTEL-ARC.md](docs/INTEL-ARC.md)); the 0.9 CUDA engines have no Arc path yet.
+recorded, not used to draft). The fork's Intel Arc work has device-level OpenCL measurements: a 27B pack probe and
+Dory's Q5_K/Q6_K reference GEMVs ([docs/INTEL-ARC.md](docs/INTEL-ARC.md), [docs/DORY.md](docs/DORY.md)). There is
+no Intel engine path and no Intel support claim, and the 0.9 CUDA engines have no Arc path.
 
 **Kindi 0.9** adds Qwen3.6-35B-A3B and Ornith-1.5-35B-A3B (ornith-ai, MIT) on one card with the CPU for the experts, and on the CPU alone, both with an MTP head
 ([docs/A3B.md](docs/A3B.md)). Bonsai 4B and 9B use the tensor cores by default and write 2.0 to 2.2 times faster on an
@@ -158,10 +160,11 @@ By [Amir Husain](https://www.amirhusain.com).
 ## What this fork adds on top of official 0.9.0
 
 The fork keeps the implementations that its own measurements cover: the batched CPU engine, the Intel Arc/OpenCL
-path (27B ternary and Dory's Q5_K/Q6_K projections), the plan/tensor-core/tandem backends, the session store and
+probe and reference kernels (not an engine path), the plan/tensor-core/tandem backends, the session store and
 the server's grammar, auth and body-limit hardening. Upstream 0.9.0's engines are merged and wired where a
-compatible backend exists; the new CUDA engines are experimental here until a pack run verifies them. The SSE2 CPU
-tier is deliberately absent, because AVX is the fork's supported CPU baseline.
+compatible backend exists; Loop9B is reference-only with no serve path, and the new CUDA engines are experimental
+here until a pack run verifies them. The SSE2 CPU tier is deliberately absent, because AVX is the fork's supported
+CPU baseline.
 
 ## First steps after the install
 
@@ -195,7 +198,7 @@ connections only from the same computer (see [Run the server](#run-the-server)).
 
 | | |
 |---|---|
-| GPU | NVIDIA, compute capability 3.0 (Kepler) or later. Tested: Quadro K420 (1 GB and 2 GB), Quadro K1200 (one card, or two in tensor parallel), Quadro K6000, Tesla P100 16 GB, GeForce GTX 1080, GeForce RTX 3080. Supported, and `kindi verify` passes: the GeForce RTX 20, 30, 40 and 50 series (speed numbers are only for the cards in the tables below). AMD: Radeon 780M (RDNA3, gfx1103) with 32 GB of computer memory or more; Radeon 840M and Radeon 8060S (RDNA 3.5, gfx1152 and gfx1151); see [docs/AMD.md](docs/AMD.md). With no GPU, the CPU engine runs on x86-64 with AVX2. |
+| GPU | NVIDIA, compute capability 3.0 (Kepler) or later. Tested: Quadro K420 (1 GB and 2 GB), Quadro K1200 (one card, or two in tensor parallel), Quadro K6000, Tesla P100 16 GB, GeForce GTX 1080, GeForce RTX 3080. Supported, and `kindi verify` passes: the GeForce RTX 20, 30, 40 and 50 series (speed numbers are only for the cards in the tables below). AMD: Radeon 780M (RDNA3, gfx1103) with 32 GB of computer memory or more; Radeon 840M and Radeon 8060S (RDNA 3.5, gfx1152 and gfx1151); see [docs/AMD.md](docs/AMD.md). With no GPU, the CPU engine runs on x86-64 with AVX; AVX2/F16C is the fast path. |
 | Driver | Kepler: the NVIDIA **470** series (the last driver branch with Kepler support). Later cards: a current driver. The image has CUDA 10.2; the host needs only the driver. AMD: the `amdgpu` driver of Linux and the kernel option `amdgpu.cwsr_enable=0`; ROCm 6.3 is in the `kindi-rocm` image, and ROCm 7 (for RDNA 3.5) is in the `kindi-rocm7` image. |
 | OS | Linux x86-64 (developed on Ubuntu 24.04 with Docker; the image itself is Ubuntu 18.04) |
 | RAM / disk | 2B: 4 GB RAM, ~1.5 GB disk. 27B: ~14 GB of free RAM for its first start (two K1200 cards: ~5 GB) and ~19 GB of disk. The Docker image takes ~4 GB more. |
