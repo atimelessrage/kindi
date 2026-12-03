@@ -961,3 +961,94 @@ mid-document. The docstring and its predicate test now state the cause-level tru
 corrections remain the first section. The rest are not closable by prose: BW-1 needs a CUDA batch verify
 kernel (the CPU one exists and is 0.51x) and BW-6 needs it before acceptance can pay off; B-1's
 `SystemExit` is the constructor's contract unless this becomes a library API. No finding was closed by weakening a test.
+
+## 2026-12-01: `nemotron-3-ultra_ReviewAudit_202612010635.txt` (principal-architect re-report)
+
+The report was written read-only against `5806f4e` (the last content tip; the handoff commit `787c5c9`
+was one above it) and is the third re-report of the 2026-11-30 lists. Its line numbers have drifted - it
+cites `_Device` at `intel_step.py:1073-1101`, where the class starts at 895 and `_build` at 972 - so the
+evidence below cites the current tree at `787c5c9`. Every QW/HIF row except one is already fixed, a
+deliberate contract, or a false premise; the SU list is the same strategic backlog. **HIF-9 is a real,
+new defect** and is fixed in this pass: a program object leaked when `clBuildProgram` failed. The fix is
+host-testable and is pinned without a GPU. No other product behaviour changed.
+
+### Quick wins
+
+| ID | finding | verdict | evidence |
+|---|---|---|---|
+| QW-1 | `_kv_mode` raises `SystemExit` on a bad `KINDI_KV` instead of `ValueError` | **dismissed - startup contract** | `engine.py:84-102` is reached only from `Engine.__init__`, which refuses a missing CuPy, an unsupported pack format and a bad layer range the same way: a named one-line message and exit 1 before a model is loaded. `tests/test_plain_kv.py` pins the fp16 default, the q8_0 opt-in and the named `SystemExit` from both the env and the argument. A `ValueError` here would traceback at server import unless every caller wrapped it; a library error type is a separate design. |
+| QW-2 | `KINDI_CKPT_PINNED` defaults on under WDDM and can exhaust the pinned pool silently | **closed - measured default** | WDDM pinned copies took the first token from 1.52 to 0.98 s (issue #4). A failed allocation falls back to pageable and increments `PINNED_FALLBACKS`, exposed as `kindi_ckpt_pinned_fallback_total`. An alert threshold is new policy; the fallback is already counted, not silent. |
+| QW-3 | `KINDI_CKPT_STREAM` defaults on for multi-slot and contends on a single-queue device | **closed - import isolation** | `cache.py:84` enables `STREAM` only when `KINDI_SLOTS` is neither `0` nor `1`. The Arc path is `intel_step`/`intel_run`, and neither imports `cache.py`, so the A770's single compute queue never takes the side stream; the CUDA path records an event before each side-stream wait (`cache.py:138-142`). |
+| QW-4 | `KEEPALIVE_S` accepts 0, negative or non-numeric; no upper bound | **validation already fixed; upper bound deferred** | `config.py:76-92` names the variable and refuses a non-number and `<= 0`; `tests/test_env_seconds.py` covers unset/empty, a positive value, `abc`, `0`, `-1` and both servers' use. The 10 s default is 30x shorter than Node's 300 s body timeout. A 3600 s cap is a new policy knob with no measured failure; the reported defect (a zero timeout looping the relay) is already refused. |
+| QW-5 | `KINDI_SPLIT_GROUPS` accepts zero/negative/oversized values | **closed - low** | `engine.py:247` uses `int()`, so a non-number exits at startup. `:553` uses the value only as a column-split threshold: `<= 0` disables the split and a large value only widens the heuristic. It sizes no allocation or launch. |
+| QW-6 | the 107-name `KERNELS` tuple is unsorted | **dismissed - cosmetic** | the tuple is a registration/inventory list; nothing reads its order, and every name is resolved at startup. Sorting is churn with no behavioural effect. |
+| QW-7 | `_CURRENT` defaults to `None`, so `_log_internal` crashes on `meta.get("id")` | **false positive** | `server.py:117` does default to `None`, but every read substitutes `_CURRENT.get() or {}` (`:1572`, `:1703`, `:2232`, `:2483`) or falls back from `request.state` (`:1444`), and the middleware sets a dict (`:1540`). The cited crash path predates the guard. |
+| QW-8 | the Q2_0 scale check should use `np.allclose` | **dismissed - would hide a real mismatch** | `q2_groups` refuses two different 64-group scales because the pack stores one scale per 128 weights. A legacy group-128 file is exactly what the equality check catches; `allclose` would accept a rounded mismatch and quantize wrong. |
+| QW-9 | `_turn_state`'s `hasattr` triggers `_State.__iter__`, a blocking host copy | **false positive; docstring and test fixed 2026-11-30** | `hasattr` looks `__iter__` up without calling it. `_turn_state` is the predicate (`cache.py:186-195`); `_iter_state` is the action that completes the copy (`cache.py:176-183`). `tests/test_turn_durability.py` builds a real `_State` whose slot raises on `complete` and asserts the predicate is True, so a change to `tuple(st)` fails instead of completing a checkpoint inside a check. |
+| QW-10 | `_kv_mode` is duplicated and the Arc message does not name the workaround | **closed - separate mode sets; message already names it** | `engine.py:84` serves the plain engine (`f16`/`q8_0`), `intel_step.py:244` serves the Arc host cache (`f16`/`q8_0`/`k8v4` plus the experimental gate and the 32-value block rule), and the CUDA cache has its own mode set. Consolidating them would merge different legal values and error policies. The Arc refusal at `:264` already says `KINDI_KV=%s needs host attention; unset KINDI_INTEL_ATTN`. The report's `cache.py:_kv_mode` does not exist. |
+
+### High-impact structural fixes
+
+| ID | finding | verdict | evidence |
+|---|---|---|---|
+| HIF-1 | `_iter_state`/`_turn_state` silently trigger a blocking host copy; the return type varies | **false positive** | same evidence as QW-9. The return type does not vary: `_iter_state` returns `(st[0], st[1])` for a tuple and `tuple(st)` otherwise, and `_State.__iter__` yields `(host[:n], host[n:])` arrays. A real-`_State` purity test pins the predicate. |
+| HIF-2 | `_to_dev` copies the whole K/V prefix (~2.1 GB at 27B/65K) instead of a delta | **closed - resume contract** | `cache.py:198-209` restores `src[:pos]` in place. The parked rows belong to this conversation and the rows already in the engine belong to whichever sequence ran last, so a suffix delta could mix two sequences. The in-place `.set` is the fix for the temporary device copy, and the docstring states the contract. |
+| HIF-3 | the side-stream event is recorded on the null stream, so the copy can race compute | **closed - ordered events** | `cache.py:138-142`: the event is recorded on `cp.cuda.Stream.null` after the work queued so far, and each side stream waits on it before copying. Later null-stream work is not an input to that copy. The Arc path does not import `cache.py` (QW-3), so there is no null-stream copy there. |
+| HIF-4 | `_host_many` catches all exceptions and silently falls back | **false premise** | `cache.py:122-168` has no `try/except`: the only fallbacks are the documented ones (STREAM off, a non-contiguous view, a pinned allocation failure), and the pinned failure is counted in `PINNED_FALLBACKS`. Non-allocation CuPy errors propagate. |
+| HIF-5 | a 27B pack without `dimensions` silently loads with 2B dimensions | **closed - legacy compatibility** | `engine.py:177` merges `DEFAULT_DIMS` with the manifest's `dimensions`; `load_json` raises before this when `kindi_pack.json` is missing or corrupt, and every current converter writes the key. The fallback exists for old 2B packs that predate it; a pack with wrong metadata is malformed input, not a supported model. |
+| HIF-6 | `make_engine` routing is a 98-line monolith with a silent legacy fallback | **deferred - structural refactor; the fallback is logged** | `engine.py:1067-1167` resolves a manifest's family through the backend registry and logs which path every pack took; the one remaining dense fallback (a placeholder `model`, the "Hf" 27B case) is explicitly the case the docstring says must be visible, and it is logged. Extracting an `EngineRouter` is a multi-family refactor with no reproduced defect. |
+| HIF-7 | `generate()` is a 244-line monolith mixing seven concerns | **deferred - structural refactor** | the HTTP contract is covered by the server tests; splitting validation, templating, sampling, stops and streaming into objects is a multi-day refactor with no failing behaviour to fix. It would also churn the most performance-sensitive request path in the tree. |
+| HIF-8 | `_Yield` couples scheduler state to request phase and can starve background work | **deferred - structural; no reproduction** | `server.py:1271-1333` yields only while the request is reading its prompt and only when chat requests are waiting; the prompt read then completes and the slot is taken. A pluggable `YieldPolicy` and a yield counter are design work, not a fix for a measured failure. |
+| HIF-9 | a failed `clBuildProgram` leaks the program created by `clCreateProgramWithSource` | **fixed** | `_build` now appends the program immediately after a successful create and before the build (`intel_step.py:981-987`). `_Device.__init__` already calls `release()` on any `BaseException` from `_setup`, and `release()` frees every registered program, so the failed build is cleaned up. The new host-only test makes a fake program fail to build, asserts it is in `self.programs`, and asserts `release()` calls `clReleaseProgram` once. `_setup` builds four programs, not the report's three; the count does not change the leak. |
+| HIF-10 | `convert()` is a 192-line monolith over six families | **deferred - structural refactor** | the family converters (`gemma4`, `lightning`, `dory`, `qwen4exp`, ...) already live in their own modules and `convert()` is the dispatcher; a registry would be a naming refactor with no reproduced failure. The real converter defects found earlier (shape/group validation, Dory refusal order) are already fixed. |
+| HIF-11 | `Engine.__init__` allocates buffers before the context fit and may not free them when the fit fails | **closed - startup failure; the big window has its cleanup** | the pre-fit allocations are activation buffers, and a fit below 1024 tokens raises `SystemExit` from the constructor, so the process exits and the OS reclaims the pools (`engine.py:369-377`). The large weight/pinned upload window already has `except BaseException: free_all_blocks(); raise` (`:330-338`). There is no long-lived engine that survives this failure. |
+| HIF-12 | `Turns._gc` deletes hundreds of MB while holding the condition lock | **already fixed** | `cache.py:881-908`: entries are popped and blocks chosen under `self.cv`, then `rmtree` and `os.remove` run after the `with` block; the docstring states the reason. |
+
+### Strategic upgrades
+
+| ID | recommendation | verdict |
+|---|---|---|
+| SU-1 | CP1 GPU batched verify kernel (`kc_step_batch` CUDA) | **deferred - device work** - the CPU batch path exists and is token-exact, but at 28.1% acceptance a 5-row pass costs 0.51x, so batching alone is not a speedup; the Arc has no T-row verify loop, and no CUDA host is attached here. |
+| SU-2 | hook `pack_gemv_persist` into the Arc step | **closed - measured negative** - grouping same-input GEMVs took the 27B from 241.70 to 330.63 ms/step (+36.8%) and the 2B from 65.82 to 75.96 (+15.4%), token-exact, then was reverted. A submit is 0.0147 ms, so the premise overstates the launch tax by ~5x. |
+| SU-3, SU-4, SU-5 | fuse norm+fold, move GDN delta and attention to the device | **premise corrected** - all three already run device kernels (K1, K5/K6, K7-K10). The 58.5/61.5/46.4 ms rows are inclusive phase timers; the exclusive costs are 9.0/5.2/22.5 ms. Device attention is opt-in because the fused pass wins 9% at position 5 but loses 19% at 400. |
+| SU-6 | seed the MTP head's K/V from the trunk, lifting acceptance to 25%+ | **false mechanism** - the head is its own gated-attention block with a 64-position ring; trunk K/V rows belong to another layer and cannot be copied in. `mtp_cpu.Head.seed` exists (off by default) and measures 13.9%, not 25%. |
+| SU-7 | enable device argmax | **done** - K11 is on by default (`KINDI_INTEL_ARGMAX=1`), returns the token from the device and does not download the 993 KiB logits row; CUDA uses `k_argmax` through every head path. |
+| SU-8 | device-side KV cache management | **deferred - structural** - a device append/rollback is a real multi-week kernel and cache change with no measured gate. |
+| SU-9 | per-position acceptance policy (k by position) | **already measured, no policy reaches the bar** - `score_drafts` counts every offer by position/depth; the 16-setting sweep is exact and depth 1 carries the rate (5/60, 7/60); k=2 is 6.9%/8.6%. |
+| SU-10 | Linux A770 16 GB host | **deferred - hardware** - owner/platform work, not code. |
+| SU-11 | Dory exactness (p2 gap) | **open milestone, not a review fix** - the reference matches 3/4 goldens token-for-token at k=1 and k=2; p2 stops at token 4 / token 0 with 0.0247 / 0.0839-nat gaps. The next step is a patched llama.cpp logits dump, not a source edit here. |
+| SU-12 | Inkling 2 Mini on Arc | **deferred - VRAM/backend** - 16.6 GB against ~15.93 GiB, and the 35 kernels are CUDA/NVRTC with no OpenCL path; it needs an MoE expert-dispatch kernel and the host-RAM expert lane first. |
+| SU-13 | register a GPU CI runner | **deferred - infrastructure** - no runner is attached; every device gate in this tree is manual and tracked in the benchmark pages. |
+| SU-14 | coverage regression 42.99% vs 46.36% | **not comparable** - 42.99% was the covered gate at `49ffcbb` over that tree's module set; the suite has grown since and the enforceable gate is the 46 per-module floors, all green. The newer `intel_*`/`mtp_*` modules have their own focused tests; a percentage across different module sets is not a regression signal. |
+| SU-15 | Python 3.6 -> 3.10+ modernization | **deferred - image constraint** - the CUDA image is Ubuntu 18.04 / Python 3.6 (`docs/DOCKER.md:13`), and `backends/base.py:9` names the constraint; dropping it is a release-image change, not a cleanup. |
+
+### What changed
+
+- `kindi/intel_step.py`: `_build` registers the program with `self.programs` immediately after a successful
+  `clCreateProgramWithSource` and before `clBuildProgram`, with a comment naming the ownership rule. A failed
+  build now leaves the program owned by the device, so `_Device.__init__`'s existing `release()` frees it.
+- `tests/test_intel_step.py`: `_FailedBuildLib` and
+  `test_a_program_that_fails_to_build_is_registered_before_release` run the failure path on the host: create
+  succeeds, build returns `CL_BUILD_PROGRAM_FAILURE`, the program is registered, and `release()` calls
+  `clReleaseProgram` once.
+- `docs/INTEL-ARC-KERNELS.md`: section 8 records the all-or-nothing setup rule and the test that pins it.
+- This section and the 2026-12-01 review-round bullet in `AGENTS.md`.
+
+### Checks
+
+- `python -m pytest -q tests/test_intel_step.py` -> **32 passed, 4 skipped** (the 4 live tests need
+  `KINDI_INTEL_LIVE=1` and an Arc).
+- `python -m pytest -q tests/test_intel_step.py -k "build or release"` -> **5 passed** (the new failure-path
+  test plus the three release tests and the build-option test).
+- `git diff --check` -> clean.
+- Not run: the full CPU suite, claims/quality/coverage gates, and any Arc/GPU run. The change is host-side
+  setup ownership and a fake-device test; no kernel, pack or token number changed.
+
+### Deepen
+
+HIF-9 is the useful kind of re-report: `_Device.release()` was added on 2026-11-28 with tests for kernels
+and buffers, but the program that never finished building was not in any of those lists. The fix registers
+ownership at creation rather than at success, the same rule `_kernel` already follows, so `release()` stays
+the single owner of everything the device created. The remaining rows cannot be closed by edits: the cache
+and engine items are contracts, the monoliths are refactors, and the strategic list is device or hardware
+work. No test was weakened, and no number was re-derived from a different artifact.

@@ -979,12 +979,14 @@ class _Device(object):
         self.report["returncodes"]["clCreateProgramWithSource"] = _hex(code.value)
         if not program or code.value != CL_SUCCESS:
             raise ValueError("clCreateProgramWithSource returned %s" % _hex(code.value))
+        # registered before the build: a failed build raises out of `_setup`, and `__init__` only
+        # releases what the device already owns - an unregistered program would stay on the driver
+        self.programs.append(program)
         build = int(self.lib.clBuildProgram(program, 1, self.handles, options, None, None))
         self.report["returncodes"]["clBuildProgram"] = _hex(build)
         if build != CL_SUCCESS:
             raise ValueError("the kernel did not build: %s"
                              % _build_log(self.lib, program, self.device_handle))
-        self.programs.append(program)
         return program
 
     def _kernel(self, program, name):

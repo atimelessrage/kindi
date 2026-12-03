@@ -730,6 +730,50 @@ def test_build_hands_the_attn_option_to_clbuildprogram():
     dev._build("source", "k")                       # the default still passes no options
     assert dev.lib.builds == [b"-DKINDI_NO_HALF8=1", None]
 
+
+class _FailedBuildLib(object):
+    """A program object that is created but does not build; `clReleaseProgram` is recorded."""
+
+    def __init__(self):
+        self.calls = []
+
+    def clCreateProgramWithSource(self, _ctx, _n, _strings, _lengths, code):
+        code._obj.value = 0
+        return 7
+
+    def clBuildProgram(self, _program, _n, _handles, _options, _cb, _user):
+        return -11                                   # CL_BUILD_PROGRAM_FAILURE
+
+    def clGetProgramBuildInfo(self, *_args):
+        return -30                                   # no log to read; the message still names the build
+
+    def __getattr__(self, name):
+        def call(*args, **kwargs):
+            self.calls.append(name)
+            return 0
+        return call
+
+
+def test_a_program_that_fails_to_build_is_registered_before_release():
+    """HIF-9: `clCreateProgramWithSource` succeeds, then `clBuildProgram` fails.
+
+    `_setup` raises out of `_Device.__init__`, which calls `release()` and re-raises because the
+    caller never receives the device. The program must already be in `self.programs` at that point,
+    or the failed build leaks its program object on the driver. Pinned on the host, no GPU needed.
+    """
+    dev = intel_step._Device.__new__(intel_step._Device)
+    dev.report = {"returncodes": {}}
+    dev.lib, dev.handles, dev.device_handle = _FailedBuildLib(), (1,), 1
+    dev.queue = dev.context = None
+    dev.kernels, dev.buffers, dev.programs = [], [], []
+    dev.enqueues, dev._released = 0, False
+    with pytest.raises(ValueError, match="did not build"):
+        dev._build("source", "rms_sum")
+    assert dev.programs == [7]                       # registered before the build, so release sees it
+    assert dev.release() == 1
+    assert dev.lib.calls == ["clReleaseProgram"]
+    assert dev.programs == []
+
 def test_the_device_initialises_its_counters_before_setup():
     """`_Device.__init__` must set its counters before `_setup` runs.
 

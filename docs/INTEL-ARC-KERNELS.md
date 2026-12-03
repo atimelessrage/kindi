@@ -270,6 +270,9 @@ backend - not to stand up SYCL first.
   Keep a host numpy reference for every new kernel - tolerance 0 for matvec/argmax, about 1e-5 for the
   FWHT/norm chain (fp32 reassociation only).
 - Record ReBAR state, PCIe link and clock with every number, as the pack page already does.
+- **Device setup is all-or-nothing:** `_Device.__init__` releases the context, queue, kernels, programs and
+  buffers when `_setup` raises, and `_build` registers a program before `clBuildProgram`, so a failed build is
+  freed too. `test_a_program_that_fails_to_build_is_registered_before_release` pins the build half without a GPU.
 
 ## 9. Risks
 
