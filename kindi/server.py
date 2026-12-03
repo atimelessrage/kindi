@@ -470,7 +470,8 @@ def _two_cards():
 # `kindi verify`/`kindi bench` resolve the same family. A manifest whose `backend` is outside this
 # set is refused instead of falling through to the dense engine: `make_engine` would resolve an
 # external adapter, and this HTTP loop does not know its engine contract.
-SERVED_BACKENDS = ("kindi_nanbeige", "kindi_lightning", "kindi_gemma4")
+SERVED_BACKENDS = ("kindi_nanbeige", "kindi_lightning", "kindi_gemma4",
+                   "kindi_kq", "kindi_qwen4exp", "kindi_inkling2")
 UNSERVED_BACKENDS = {
     "kindi_cascade": "the Cascade backend is converter/validator only; GPU K-quant Nemotron-H "
                      "kernels are pending, so it cannot be served yet",
@@ -542,6 +543,20 @@ class Kindi(GrammarPrewarm):
             from .lightning_gen import LightningBackend
             self.variant = "lightning"
             self.nanbeige = LightningBackend(man, cfg, log=log)   # (the same backend interface as Nanbeige's)
+            self.eng, self.tok, self.runner, self.sample = self.nanbeige.eng, self.nanbeige.tok, None, None
+        elif family == "kindi_kq":             # BPE models on the Nanbeige kernels (MiniCPM5, LFM3)
+            from .kq_gen import KQBackend
+            self.variant = "kq"
+            self.nanbeige = KQBackend(man, cfg, log=log)          # (the backend interface of Lightning's)
+            self.eng, self.tok, self.runner, self.sample = self.nanbeige.eng, self.nanbeige.tok, None, None
+        elif family == "kindi_qwen4exp":       # Qwen3.6 A3B / Qwen3.8 dense (the qwen4exp card engine)
+            from .qwen4exp_cli import check_shards
+            check_shards(man)
+            from .fingerprint import fast_path_gate
+            fast_path_gate(man, log=log)      # a file without a reference that is not verified: the exact path
+            from .qwen4exp_gen import FlashNextBackend
+            self.variant = "flashnext"
+            self.nanbeige = FlashNextBackend(man, cfg, log=log)   # (the backend interface of Lightning's)
             self.eng, self.tok, self.runner, self.sample = self.nanbeige.eng, self.nanbeige.tok, None, None
         elif man.get("backend") == "kindi_inkling2":      # Inkling 2 Mini (looped MoE; kindi/inkling2.py)
             from .inkling2_gen import InklingBackend
@@ -1842,7 +1857,7 @@ def create_app(cfg, log=print):
             return _err(401, "invalid API key", "authentication_error")
         ctx = K.eng.ctx
         # the real window under every name that agent harnesses read (vLLM, llama.cpp, LM Studio, OpenRouter style)
-        ad = K.adapters()
+        ad = getattr(K, "adapters", lambda: None)()   # test doubles and older backends have no adapters
         ids = [model_id] + (["%s+%s" % (model_id, n) for n in ad["loaded"]] + ["%s+base" % model_id] if ad else [])
         # the real window under every name that agent harnesses read (vLLM, llama.cpp, LM Studio, OpenRouter style);
         # with LoRA adapters, one alias per adapter (<model>+<adapter>, and <model>+base for none)
@@ -2655,6 +2670,9 @@ def create_app(cfg, log=print):
             return _session_store().get(sid), None
         except KeyError:
             return None, _err(404, "no session %r" % sid, "not_found", param="id")
+        except ValueError as e:
+            log("[kindi] session %s is corrupt: %r" % (sid, e))
+            return None, _err(500, "session record is corrupt", "server_error")
 
     @app.get("/sessions")
     def sessions_list(request: Request, status: str = None, tag: str = None):

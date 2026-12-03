@@ -1,17 +1,17 @@
-<p align="center"><img src="assets/kindi-banner.svg?v=0.8.1-fork" alt="Kindi 0.8.1-fork: language models on low-cost GPUs, from a 1 GB Quadro K420 to the RTX 50 series, the CMP 170HX and Radeon graphics. Ternary Bonsai 2B to 27B, AH-Nanbeige4.3-33B, Nemotron 3.5 Lightning 30B-A3B, DeepSeek-V4.1-Flash, Qwen3.8-Flash-Next and Inkling 2 Mini." width="100%"></p>
+<p align="center"><img src="assets/kindi-banner.svg?v=0.9.0-fork" alt="Kindi 0.9.0-fork: language models on low-cost GPUs, from a 1 GB Quadro K420 to the RTX 50 series, the CMP 170HX and Radeon graphics. Ternary Bonsai 2B to 27B, AH-Nanbeige4.3-33B, Nemotron 3.5 Lightning 30B-A3B, DeepSeek-V4.1-Flash, Qwen3.8-Flash-Next and Inkling 2 Mini." width="100%"></p>
 
-# Kindi 0.8.1-fork
+# Kindi 0.9.0-fork
 
 [![License: AGPL-3.0](https://img.shields.io/badge/license-AGPL--3.0-blue.svg)](LICENSE)
 [![Commercial licenses available](https://img.shields.io/badge/commercial%20licenses-available-green.svg)](COMMERCIAL-LICENSE.md)
-[![Fork release v0.8.1-fork](https://img.shields.io/badge/release-v0.8.0--fork-lightgrey.svg)](https://github.com/atimelessrage/kindi/releases/tag/v0.8.1-fork)
+[![Fork release v0.9.0-fork](https://img.shields.io/badge/release-v0.8.0--fork-lightgrey.svg)](https://github.com/atimelessrage/kindi/releases/tag/v0.9.0-fork)
 
 Kindi is a custom inference engine for language models on low-cost GPUs. It runs Prism ML's ternary
 Bonsai models (2B, 4B, 9B and 27B), AH-Nanbeige4.3-33B, Nemotron 3.5 Lightning 30B-A3B, DeepSeek-V4.1-Flash and Qwen3.8-Flash-Next.
 Kindi supports NVIDIA cards from the 1 GB Quadro K420 (Kepler) to the RTX 50 series and the CMP 170HX. It also
 supports AMD Radeon 780M, 840M and 8060S graphics, and x86-64 CPUs. The OpenAI-compatible server has a prompt
 cache, tool calls, a thinking mode and speculative decoding. With the exact head, the greedy output is the same as
-the output of llama.cpp for the same model file, token for token. Version 0.8.1-fork is this fork's release, now based
+the output of llama.cpp for the same model file, token for token. Version 0.9.0-fork is this fork's release, now based
 on official Kindi 0.7.2 (`22af8d4`): it carries every 0.7.2 feature (LoRA adapters for the ternary Bonsai models, one
 OpenAI error body on every endpoint), every 0.7.1 feature (Inkling 2 Mini, Flash-Next sampled drafting, physical-core
 CPU threads) plus the fork's own plan/tensor-core/tandem/session work, and it is not an official release.
@@ -95,16 +95,16 @@ The measured cards and the per-card settings: [docs/CARDS.md](docs/CARDS.md).
 Linux x86-64:
 
 ```bash
-curl -fsSL https://github.com/atimelessrage/kindi/releases/download/v0.8.1-fork/install.sh | bash
+curl -fsSL https://github.com/atimelessrage/kindi/releases/download/v0.9.0-fork/install.sh | bash
 ```
 
 Windows 10 and 11 (PowerShell; the installer sets up WSL2):
 
 ```powershell
-irm https://github.com/atimelessrage/kindi/releases/download/v0.8.1-fork/install.ps1 | iex
+irm https://github.com/atimelessrage/kindi/releases/download/v0.9.0-fork/install.ps1 | iex
 ```
 
-Both one-liners fetch the `v0.8.1-fork` release artifacts. That release is not published yet (the fork's releases page
+Both one-liners fetch the `v0.9.0-fork` release artifacts. That release is not published yet (the fork's releases page
 still carries only `v0.5.0-installer`), so until the release owner uploads it those two URLs return 404; a checkout
 runs the same installers directly (`bash install.sh --dry-run`).
 
@@ -199,9 +199,9 @@ context to the free card memory. On the K420 1 GB, Kindi uses about 870 MB of it
 
 ### Containers: ready-made images
 
-The fork's `0.8.1-fork` container tags are **release targets, not published images**:
-`ghcr.io/atimelessrage/kindi` with tags `0.8.1-fork-cuda` (NVIDIA and the CPU engine),
-`0.8.1-fork-rocm6` (AMD RDNA3) and `0.8.1-fork-rocm7` (AMD RDNA 3.5). They become live only
+The fork's `0.9.0-fork` container tags are **release targets, not published images**:
+`ghcr.io/atimelessrage/kindi` with tags `0.9.0-fork-cuda` (NVIDIA and the CPU engine),
+`0.9.0-fork-rocm6` (AMD RDNA3) and `0.9.0-fork-rocm7` (AMD RDNA 3.5). They become live only
 after `kindi verify` passes on a real card for each backend and the release is published; this
 bundle has not pushed them. The moving `cuda`, `latest`, `rocm6` and `rocm7` tags move only at
 publication. Until then, build locally below.
@@ -224,22 +224,22 @@ exactly that.
 
 ```sh
 git clone https://github.com/atimelessrage/kindi.git && cd kindi
-docker build -t kindi:0.8.1-fork -f docker/Dockerfile .   # downloads the CUDA 10.2 toolkit (~2.5 GB), ~15 minutes
+docker build -t kindi:0.9.0-fork -f docker/Dockerfile .   # downloads the CUDA 10.2 toolkit (~2.5 GB), ~15 minutes
 ```
 
-For AMD RDNA3 graphics, build `docker/Dockerfile.rocm` instead (`kindi-rocm:0.8.1-fork`, about 6 GB to download). For
-RDNA 3.5 graphics, build `docker/Dockerfile.rocm7` (`kindi-rocm7:0.8.1-fork`, about 9 GB to download). See
+For AMD RDNA3 graphics, build `docker/Dockerfile.rocm` instead (`kindi-rocm:0.9.0-fork`, about 6 GB to download). For
+RDNA 3.5 graphics, build `docker/Dockerfile.rocm7` (`kindi-rocm7:0.9.0-fork`, about 9 GB to download). See
 [docs/AMD.md](docs/AMD.md).
 
-You can also use the release archive. Download `kindi-0.8.1-fork.tar.gz` from the
-[v0.8.1-fork release](https://github.com/atimelessrage/kindi/releases/tag/v0.8.1-fork), then run
-`tar xzf kindi-0.8.1-fork.tar.gz && cd kindi-0.8.1-fork` and build the image with the same `docker build` command.
+You can also use the release archive. Download `kindi-0.9.0-fork.tar.gz` from the
+[v0.9.0-fork release](https://github.com/atimelessrage/kindi/releases/tag/v0.9.0-fork), then run
+`tar xzf kindi-0.9.0-fork.tar.gz && cd kindi-0.9.0-fork` and build the image with the same `docker build` command.
 
 Check that Docker sees the GPU (create `~/.kindi` first, so it belongs to you and not to root):
 
 ```sh
 mkdir -p ~/.kindi
-docker run --rm --gpus all -u $(id -u):$(id -g) -v ~/.kindi:/data kindi:0.8.1-fork info
+docker run --rm --gpus all -u $(id -u):$(id -g) -v ~/.kindi:/data kindi:0.9.0-fork info
 ```
 
 To prove a built image end to end (pack, tokenizer, engine, `/health` and one chat, all inside
@@ -272,7 +272,7 @@ Convert it once into Kindi's weight pack (about a minute; exact - the same weigh
 
 ```sh
 # Docker
-docker run --rm -u $(id -u):$(id -g) -v ~/.kindi:/data kindi:0.8.1-fork convert /data/Ternary-Bonsai-2-2B-PTQ1_0.gguf
+docker run --rm -u $(id -u):$(id -g) -v ~/.kindi:/data kindi:0.9.0-fork convert /data/Ternary-Bonsai-2-2B-PTQ1_0.gguf
 # native
 python3 -m kindi convert ~/.kindi/Ternary-Bonsai-2-2B-PTQ1_0.gguf          # writes ~/.kindi/pack
 ```
@@ -280,7 +280,7 @@ python3 -m kindi convert ~/.kindi/Ternary-Bonsai-2-2B-PTQ1_0.gguf          # wri
 Check the engine against llama.cpp's reference output:
 
 ```sh
-docker run --rm --gpus all -u $(id -u):$(id -g) -v ~/.kindi:/data kindi:0.8.1-fork verify
+docker run --rm --gpus all -u $(id -u):$(id -g) -v ~/.kindi:/data kindi:0.9.0-fork verify
 ```
 
 ```
@@ -299,14 +299,14 @@ measures the generation speed (see [Performance](#performance)).
 Optional - build the cluster file for the fast output head (about 2 minutes):
 
 ```sh
-docker run --rm --gpus all -u $(id -u):$(id -g) -v ~/.kindi:/data kindi:0.8.1-fork fast-head
+docker run --rm --gpus all -u $(id -u):$(id -g) -v ~/.kindi:/data kindi:0.9.0-fork fast-head
 ```
 
 ## Run the server
 
 ```sh
 docker run -d --name kindi --restart unless-stopped --gpus all -u $(id -u):$(id -g) \
-    -p 127.0.0.1:8093:8093 -v ~/.kindi:/data kindi:0.8.1-fork
+    -p 127.0.0.1:8093:8093 -v ~/.kindi:/data kindi:0.9.0-fork
 # native:  python3 -m kindi serve
 ```
 

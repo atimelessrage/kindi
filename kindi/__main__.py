@@ -236,7 +236,11 @@ def cmd_verify(cfg, a):
         os.environ["KINDI_SPEC"] = spec          # the mode's own variables (KINDI_MTP_HEAD, KINDI_SPEC_PACK) stay as set
     _setup_gpu_env(cfg)
     from .verify import run
-    return run(cfg, log=log, reference=getattr(a, "reference", None))
+    rc = run(cfg, log=log, reference=getattr(a, "reference", None))
+    if rc in (0, 1):                     # PASS or FAIL (2: no reference): kept for kindi plan (the verify-once cache)
+        from .fingerprint import record_verify
+        record_verify(cfg["pack"], rc, log=log)
+    return rc
 
 
 def cmd_bench(cfg, a):
@@ -944,6 +948,10 @@ def _build_parser():
     s.add_argument("--turbo", action="store_true",
                    help="faster settings with slightly different output (kindi turbo lists them)")
     s.add_argument("--explain", action="store_true", help="with --turbo: print what turbo changes and exit")
+    # docs/LORA.md and the 0.9 CHANGELOG write `kindi serve --lora ...`: the same option after the
+    # subcommand (its own dest, since a subparser's default would overwrite the value given before it)
+    s.add_argument("--lora", action="append", dest="serve_lora", metavar="[NAME=]FILE[:SCALE]",
+                   help="LoRA adapter (as kindi --lora); repeat for more adapters")
     _tandem_args(s)
     sub.add_parser("turbo", help="list the turbo settings: speed and output change for each")
     s = sub.add_parser("chat", help="chat in the terminal")
@@ -1149,6 +1157,10 @@ def _apply_overrides(a):
     """Merge the global CLI options into the config; command-only values stay on `a`."""
     ov = {k: getattr(a, k, None) for k in ("pack", "state_dir", "ctx", "host", "port", "api_key", "head",
                                        "lora")}
+    if getattr(a, "serve_lora", None):
+        ov["lora"] = (ov.get("lora") or []) + a.serve_lora
+    if isinstance(ov.get("lora"), list):
+        ov["lora"] = ",".join(ov["lora"])
     cfg = C.load(a.config, ov)
     if getattr(a, "tandem", None) is not None:
         cfg["tandem"] = a.tandem
@@ -1223,6 +1235,9 @@ def _dispatch(cfg, a):
 
 def main(argv=None):
     args = sys.argv[1:] if argv is None else list(argv)
+    if args and args[0] == "plan" and len(args) > 1 and not args[1].startswith("-"):
+        from . import fingerprint                 # kindi plan FILE: the model-family fingerprint
+        return fingerprint.main(args[1:])
     if args and args[0] in ("place", "route"):     # their own options (kindi place --help), no config needed
         if args[0] == "place":
             from . import place

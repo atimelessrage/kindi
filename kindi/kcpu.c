@@ -8,24 +8,7 @@
 #include <stdlib.h>
 #include <math.h>
 #include <omp.h>
-#include <stdlib.h>
-#if defined(__x86_64__) || defined(__i386__)
 #include <immintrin.h>
-#include <cpuid.h>
-#endif
-
-/* Six build tiers: AVX2/FMA/F16C, AVX2/F16C without FMA, AVX2/FMA without F16C, AVX2, AVX-only, and SSE2 (x86-64
-   baseline, for CPUs without AVX such as a Nehalem Xeon). kindi/cpu.py builds the tier the host supports and loads that
-   library; kc_isa()/kc_isa_name() report which tier was compiled, so a stale cache entry cannot run instructions the CPU
-   lacks. A tier sets the compiler flags of the whole engine; the ternary GEMV kernel is picked at run time by CPUID
-   (kc_kernel_name(): avx2, sse41 or scalar), and a build without F16C uses the software fp16 conversion below. Every
-   tier and kernel gives the same tokens. */
-
-#ifdef _WIN32
-#define KC_API __declspec(dllexport)      /* the ctypes loader needs the names in the DLL export table */
-#else
-#define KC_API
-#endif
 
 /* The engine requires AVX.  Five tiers are buildable: AVX2/FMA/F16C, AVX2/F16C without FMA,
    AVX2/FMA without F16C, AVX2, and AVX-only.  kindi/cpu.py builds the tier the host supports

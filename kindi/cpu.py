@@ -35,14 +35,6 @@ import numpy as np
 
 from .jsonio import load_json
 
-import json
-
-
-def load_json(path):
-    """Read one UTF-8 JSON document and close the handle before returning."""
-    with open(path, encoding="utf-8") as f:
-        return json.load(f)
-
 VOCAB = 248320
 DEFAULT_DIMS = {"layers": 24, "width": 2048, "ffn": 6144, "heads": 8, "kv_heads": 2,
                 "groups": 16, "head_dim": 256, "rope_dim": 64, "state_size": 128, "gdn_inner": 2048,
@@ -69,27 +61,6 @@ ISA_FEATURES = {
     "avx2-fma": ("avx", "avx2", "fma"),
     "avx2": ("avx", "avx2"),
     "avx-only": ("avx",),
-}
-FMA_ISAS = ("avx2-fma-f16c", "avx2-fma")
-
-# One library per ISA tier, built on demand with explicit flags so a cache can serve different CPUs.
-# The labels are also the cache tag and what kcpu.c:kc_isa_name() reports back.
-ISA_BUILDS = {
-    "avx2-fma-f16c": ("-mavx2", "-mfma", "-mf16c"),
-    "avx2-f16c-no-fma": ("-mavx2", "-mno-fma", "-mf16c"),
-    "avx2-fma": ("-mavx2", "-mfma", "-mno-f16c"),
-    "avx2": ("-mavx2", "-mno-fma", "-mno-f16c"),
-    "avx-only": ("-mavx", "-mno-avx2", "-mno-fma", "-mno-f16c"),
-    "sse2": ("-march=x86-64", "-mtune=generic"),
-}
-ISA_ORDER = ("avx2-fma-f16c", "avx2-f16c-no-fma", "avx2-fma", "avx2", "avx-only", "sse2")
-ISA_FEATURES = {
-    "avx2-fma-f16c": ("avx", "avx2", "fma", "f16c"),
-    "avx2-f16c-no-fma": ("avx", "avx2", "f16c"),
-    "avx2-fma": ("avx", "avx2", "fma"),
-    "avx2": ("avx", "avx2"),
-    "avx-only": ("avx",),
-    "sse2": (),
 }
 FMA_ISAS = ("avx2-fma-f16c", "avx2-fma")
 
