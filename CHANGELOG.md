@@ -1,5 +1,19 @@
 # Changelog
 
+## 0.9.0-fork (2026-12-03)
+
+- Upstream Kindi 0.9.0 is merged into the fork. The tree gains the Qwen3.6-35B-A3B and Ornith-1.5-35B-A3B
+  engines, Qwen3.8-27B dense, MiniCPM5-2B, LFM3-1.7B, Loop9B and LoRA support, `kindi plan` and its
+  verify-once cache, the OpenAI Responses API, `POST /sessions`, and `kindi serve --lora`.
+- The fork's own CPU engine, Intel Arc/OpenCL path, Dory kernels and plan/tensor-core/tandem backends remain
+  authoritative where the two trees overlap. Upstream's SSE2 CPU tier is deliberately not merged because it
+  conflicts with the fork's batched CPU engine; AVX remains the supported CPU baseline.
+- KQ packs (MiniCPM5, LFM3) and qwen4exp packs (A3B/Qwen3.8) are routed by the server. These engines are
+  experimental here until a pack run verifies them; no speed claim is made.
+- Merge fallout is repaired: the duplicate sessions block is gone (the create route is kept), the Responses
+  path has its chat adapter and body cap, and the verify gap helpers are restored.
+- The support matrix, warp-mask baseline, configuration reference and version strings are current for 0.9.0-fork.
+
 ## Unreleased
 
 - The CPU engine accepts `KINDI_KV=q8_0`: int8 K/V values with one fp16 scale per 32 values, as on

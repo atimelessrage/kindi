@@ -1,5 +1,5 @@
 {
-  "note": "Reviewed warp intrinsics whose mask is not the full warp. A partial mask names a deliberate sub-warp group; a legacy intrinsic needs a HIP or __CUDA_ARCH__ guard. New or unexplained rows fail tools/check_warp_masks.py. Checked 2026-11-24 when the gate was added: 407 intrinsic sites (288 full mask, 58 compat macro, 44 HIP branch, 8 activemask, 2 legacy-guarded, 7 reviewed here).",
+  "note": "Reviewed warp intrinsics whose mask is not the full warp. A partial mask names a deliberate sub-warp group; a legacy intrinsic needs a HIP or __CUDA_ARCH__ guard. New or unexplained rows fail tools/check_warp_masks.py. Checked 2026-12-03 after the v0.9.0 merge: 404 intrinsic sites (289 full mask, 58 compat macro, 45 legacy HIP, 5 activemask, 7 reviewed here).",
   "sites": {
     "inkling2_gpu.cu": [
       {

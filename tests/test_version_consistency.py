@@ -71,6 +71,14 @@ def test_why_and_security_name_the_current_version():
     assert "current %s.x release" % minor in _read("SECURITY.md")
 
 
+def test_release_badge_notice_and_changelog_name_the_current_version():
+    """The 2026-12-03 audit found the README badge, NOTICE title and CHANGELOG still on 0.8."""
+    version = _version(r'^VERSION = "([^"]+)"', "kindi/__init__.py")
+    assert "release-v%s" % version.replace("-", "--") in _read("README.md")
+    assert _read("NOTICE").startswith("Kindi %s -" % version)
+    assert "## %s (" % version in _read("CHANGELOG.md")
+
+
 def test_amd_page_names_the_current_release():
     version = _version(r'^VERSION = "([^"]+)"', "kindi/__init__.py")
     assert "Kindi %s runs on AMD" % version in _read("docs/AMD.md")

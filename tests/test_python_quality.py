@@ -80,12 +80,15 @@ def test_mypy_does_not_receive_a_deduplicated_file_target(monkeypatch):
 def test_analyzer_scope_outlives_only_the_unrunnable_gpu_and_upstream_modules():
     """Pyright and Pylint skip the documented unverified families; the fork's own files stay in scope."""
     mod = _load()
-    assert mod.VENDORED_UNWIRED == ("kindi/qwen4exp_", "kindi/qx_")
-    assert mod.UPSTREAM_UNVERIFIED == ("kindi/inkling2", "kindi/a3b_cpu", "kindi/kq_gen", "kindi/lfm3",
-                                       "kindi/loop9b", "kindi/qwen35", "kindi/fn_cpu", "kindi/lora_qx")
+    assert mod.VENDORED_UNWIRED == ()
+    assert mod.UPSTREAM_UNVERIFIED == ("kindi/inkling2", "kindi/qwen4exp_", "kindi/qx_",
+                                       "kindi/a3b_cpu", "kindi/kq_gen", "kindi/lfm3",
+                                       "kindi/loop9b", "kindi/qwen35", "kindi/fn_cpu",
+                                       "kindi/lora_qx")
     assert mod._out_of_scope("kindi/inkling2.py")
     assert mod._out_of_scope("kindi/inkling2_gen.py")
     assert mod._out_of_scope("kindi/lfm3.py") and mod._out_of_scope("kindi/qwen35dense.py")
+    assert mod._out_of_scope("kindi/qwen4exp_gen.py") and mod._out_of_scope("kindi/qx_cpu.py")
     assert not mod._out_of_scope("kindi/server.py")
     assert not mod._out_of_scope("tools/check_python_quality.py")
 

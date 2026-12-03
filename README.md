@@ -4,37 +4,39 @@
 
 [![License: AGPL-3.0](https://img.shields.io/badge/license-AGPL--3.0-blue.svg)](LICENSE)
 [![Commercial licenses available](https://img.shields.io/badge/commercial%20licenses-available-green.svg)](COMMERCIAL-LICENSE.md)
-[![Fork release v0.9.0-fork](https://img.shields.io/badge/release-v0.8.0--fork-lightgrey.svg)](https://github.com/atimelessrage/kindi/releases/tag/v0.9.0-fork)
+[![Fork release v0.9.0-fork](https://img.shields.io/badge/release-v0.9.0--fork-lightgrey.svg)](https://github.com/atimelessrage/kindi/releases/tag/v0.9.0-fork)
 
 Kindi is a custom inference engine for language models on low-cost GPUs. It runs Prism ML's ternary
 Bonsai models (2B, 4B, 9B and 27B), AH-Nanbeige4.3-33B, Nemotron 3.5 Lightning 30B-A3B, DeepSeek-V4.1-Flash and Qwen3.8-Flash-Next.
 Kindi supports NVIDIA cards from the 1 GB Quadro K420 (Kepler) to the RTX 50 series and the CMP 170HX. It also
 supports AMD Radeon 780M, 840M and 8060S graphics, and x86-64 CPUs. The OpenAI-compatible server has a prompt
 cache, tool calls, a thinking mode and speculative decoding. With the exact head, the greedy output is the same as
-the output of llama.cpp for the same model file, token for token. Version 0.9.0-fork is this fork's release, now based
-on official Kindi 0.7.2 (`22af8d4`): it carries every 0.7.2 feature (LoRA adapters for the ternary Bonsai models, one
-OpenAI error body on every endpoint), every 0.7.1 feature (Inkling 2 Mini, Flash-Next sampled drafting, physical-core
-CPU threads) plus the fork's own plan/tensor-core/tandem/session work, and it is not an official release.
+the output of llama.cpp for the same model file, token for token. Version 0.9.0-fork is this fork's release, based
+on official Kindi 0.9.0 (`c71b77a`): it carries the 0.9 model engines (Qwen3.6-35B-A3B, Qwen3.8-27B dense,
+MiniCPM5-2B, LFM3-1.7B, Loop9B and LoRA), the OpenAI Responses API and chat sessions, plus the fork's own
+CPU engine, Intel Arc/OpenCL work, plan/tensor-core/tandem backends and server hardening. It is not an official
+release.
 
-**What the 0.8.0 merge adds:** official Kindi 0.8.0 is in this tree by content - Bonsai 2.5 27B MTP
-heads written into the pack, the fused GDN and attention-setup kernels for the 2B/4B/9B (CUDA,
-`KINDI_DENSE_FUSE`), the Flash-Next prompt profile, DeepSeek's partial top-p sort, adaptive Lightning
-prefill, the Qwen CPU path, admission limits and the Anthropic Messages API, and Turing tensor cores
-(off by default). Every speed number in those changes is upstream's, measured on their cards
-([docs/SPEED.md](docs/SPEED.md)); none of it was measured on the Intel Arc here, and the fused
-kernels do not run on OpenCL.
+**What the 0.9.0 merge adds:** official Kindi 0.9.0 is in this tree by content - the A3B/Qwen3.5 engines
+(`kindi_qwen4exp`), the KQ/LFM3 and MiniCPM5 engines (`kindi_kq`), the Loop9B and LoRA paths, the Responses
+API, `kindi plan`, the verify-once cache and `kindi serve --lora`. The fork keeps its own CPU, Intel Arc and
+Dory code authoritative where the two implementations overlap. Upstream's SSE2 CPU tier is **not** merged:
+that kernel rewrite conflicts with the fork's batched CPU engine, so x86-64 still requires AVX (AVX2/F16C is
+the fast path). The new CUDA engines are merged and wired where a compatible backend exists, but they have not
+been run on this host (no weights, CUDA install or suitable GPU), so they are experimental here and this tree
+makes no speed claim for them. Every speed number in the upstream release notes is upstream's, measured on
+their cards ([docs/SPEED.md](docs/SPEED.md)).
 
-**What works today:** Ternary-Bonsai-2.5 27B converts and runs on the CPU engine (the `-mtp` file's
-draft head is recorded, not used to draft, and no GPU row is measured); on Intel Arc only the device
-probes run - OpenCL kernels and the pack probe, 219-228 GB/s over a real 27B pack - with no engine
-path and no support claim.
+**What works today:** Ternary-Bonsai-2.5 27B converts and runs on the CPU engine (the `-mtp` file's draft head is
+recorded, not used to draft). The fork's Intel Arc path runs the 27B ternary engine and Dory's Q5_K/Q6_K
+projections over OpenCL ([docs/INTEL-ARC.md](docs/INTEL-ARC.md)); the 0.9 CUDA engines have no Arc path yet.
 
 **Kindi 0.9** adds Qwen3.6-35B-A3B and Ornith-1.5-35B-A3B (ornith-ai, MIT) on one card with the CPU for the experts, and on the CPU alone, both with an MTP head
 ([docs/A3B.md](docs/A3B.md)). Bonsai 4B and 9B use the tensor cores by default and write 2.0 to 2.2 times faster on an
 RTX 3080. Experimental: Qwen3.8-27B dense ([docs/QWEN27B-DENSE.md](docs/QWEN27B-DENSE.md)), LoRA adapters
 ([docs/LORA.md](docs/LORA.md)), MiniCPM5-2B and LFM3-1.7B ([docs/NEW-MODELS-0.9.md](docs/NEW-MODELS-0.9.md)). The server
 adds the OpenAI Responses API, structured output and chat sessions (`kindi chat` saves sessions in `~/.kindi/state/sessions/` by default; `--no-record` turns this off). The CPU
-engine runs on CPUs without AVX. See the [CHANGELOG](CHANGELOG.md) and the [0.9 speed tests](docs/SPEED.md).
+engine requires AVX; AVX2/F16C is the fast path and FMA is optional. See the [CHANGELOG](CHANGELOG.md) and the [0.9 speed tests](docs/SPEED.md).
 
 ### Measured speed
 
@@ -73,7 +75,7 @@ Two more results:
 | NVIDIA GeForce RTX 20, 30, 40 and 50 series | Bonsai 2B to 27B (DSpine for the 27B on tensor-core cards), Lightning, AH-Nanbeige4.3-33B (RTX 30 and later) |
 | NVIDIA CMP 170HX, 40 GB | Bonsai 27B, AH-Nanbeige4.3-33B |
 | AMD Radeon 780M, 840M, 8060S | Bonsai 2B to 27B (the 27B needs 32 GB of system memory or more) |
-| x86-64 CPU | Bonsai 2B, 4B and 9B, Qwen3.6-35B-A3B and Ornith-1.5-35B-A3B (the CPU engine; AVX2 for the fast path, and CPUs without AVX also work) |
+| x86-64 CPU | Bonsai 2B, 4B and 9B, Qwen3.6-35B-A3B and Ornith-1.5-35B-A3B (the CPU engine; AVX required, AVX2/F16C for the fast path) |
 | One NVIDIA card (4 GB or more) and 32 GB of RAM or more | Qwen3.6-35B-A3B and Ornith-1.5-35B-A3B ([docs/A3B.md](docs/A3B.md)) |
 | Experimental, NVIDIA cards | Qwen3.8-27B dense, MiniCPM5-2B, LFM3-1.7B, LoRA adapters |
 | One NVIDIA card with 12 GB or more and 512 GB of RAM (or less RAM and an NVMe drive) | DeepSeek-V4.1-Flash |
@@ -130,7 +132,7 @@ By [Amir Husain](https://www.amirhusain.com).
 
 ## Contents
 
-- [What this fork adds on top of official 0.7.2](#what-this-fork-adds-on-top-of-official-072)
+- [What this fork adds on top of official 0.9.0](#what-this-fork-adds-on-top-of-official-090)
 - [First steps after the install](#first-steps-after-the-install)
 - [Requirements](#requirements)
 - [Install](#install) - with Docker, or natively
@@ -152,6 +154,14 @@ By [Amir Husain](https://www.amirhusain.com).
 - [Qwen3.8-27B dense (experimental)](docs/QWEN27B-DENSE.md)
 - [MiniCPM5 and LFM3 (experimental)](docs/NEW-MODELS-0.9.md)
 - [Acknowledgements](#acknowledgements)
+
+## What this fork adds on top of official 0.9.0
+
+The fork keeps the implementations that its own measurements cover: the batched CPU engine, the Intel Arc/OpenCL
+path (27B ternary and Dory's Q5_K/Q6_K projections), the plan/tensor-core/tandem backends, the session store and
+the server's grammar, auth and body-limit hardening. Upstream 0.9.0's engines are merged and wired where a
+compatible backend exists; the new CUDA engines are experimental here until a pack run verifies them. The SSE2 CPU
+tier is deliberately absent, because AVX is the fork's supported CPU baseline.
 
 ## First steps after the install
 

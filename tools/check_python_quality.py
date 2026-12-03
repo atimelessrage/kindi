@@ -40,19 +40,16 @@ PYRIGHT_CONFIG = ROOT / "pyrightconfig.json"
 PYRIGHT_TARGETS = MYPY_TARGETS
 PYLINT_TARGETS = MYPY_TARGETS
 PYLINT_PY_VERSION = "3.10"          # Ruff/mypy/Pyright target 3.10; Pylint would otherwise use the host Python
-# 0.7.0's Flash-Next GPU modules (and the qx_* kernels they call) are vendored but not wired into this
-# fork: no host here can run them, so their torch/CUDA type idioms stay outside the analyser scope until
-# a GPU run makes them part of the served surface (AGENTS.md records the decision). Ruff and mypy do
-# cover them; this tuple gates only the two tools whose findings are torch/CUDA false positives.
-VENDORED_UNWIRED = ("kindi/qwen4exp_", "kindi/qx_")
-# 0.7.1's Inkling 2 Mini engine and 0.9's new model engines (A3B/Qwen3.5, KQ/LFM3, Loop9B, LoRA)
-# were merged from upstream and are wired into server.py, but no pack, torch install or GPU on this
-# host can run them, so their modules have never been executed here. Their Pyright/Pylint findings
-# are upstream's duck-typed torch/NumPy idioms (the same reason as VENDORED_UNWIRED); Ruff and mypy
-# still cover them, and the exclusion is one line to delete once a pack run verifies the engine.
-# `kindi/server.py`, the fork's own file, stays fully in scope.
-UPSTREAM_UNVERIFIED = ("kindi/inkling2", "kindi/a3b_cpu", "kindi/kq_gen", "kindi/lfm3",
-                       "kindi/loop9b", "kindi/qwen35", "kindi/fn_cpu", "kindi/lora_qx")
+# Modules that are merged and wired into server.py but have never run on this host (no pack, torch
+# install or suitable GPU): Inkling 2 Mini, the 0.9 A3B/KQ/LFM3/Loop9B/LoRA engines, the qwen4exp
+# Flash-Next backend and the qx_* kernels it calls. Their Pyright/Pylint findings are upstream's
+# duck-typed torch/NumPy idioms, so those two analysers stay off them; Ruff and mypy still cover
+# them. This is a review scope, not a support claim: the README says these engines are experimental
+# and unverified here. `kindi/server.py`, the fork's own file, stays fully in scope.
+VENDORED_UNWIRED = ()
+UPSTREAM_UNVERIFIED = ("kindi/inkling2", "kindi/qwen4exp_", "kindi/qx_", "kindi/a3b_cpu",
+                       "kindi/kq_gen", "kindi/lfm3", "kindi/loop9b", "kindi/qwen35",
+                       "kindi/fn_cpu", "kindi/lora_qx")
 
 
 def _dedupe_targets(targets: tuple[str, ...]) -> tuple[str, ...]:
