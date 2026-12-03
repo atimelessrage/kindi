@@ -176,8 +176,9 @@ The installer prints this entry for each server:
 Then start pi with `pi --provider kindi --model bonsai2-27b`, or pick the model in pi.
 
 - Do not pick pi's built-in **OpenAI** provider: it sends the requests to OpenAI's own servers (with the key `none`,
-  they answer 401), not to Kindi. Kindi serves the chat completions API (`"api": "openai-completions"`), not
-  OpenAI's newer Responses API.
+  they answer 401), not to Kindi. This pi entry uses Kindi's chat completions API (`"api": "openai-completions"`);
+  Kindi also serves the stateless Responses API at `/v1/responses`, but this provider configuration uses the
+  former.
 - The model id can be any name: Kindi answers with the model it runs. `curl -s 127.0.0.1:8093/v1/models` shows its
   own name.
 - With the default `-p 127.0.0.1:8093:8093`, the server answers on the IPv4 address only. `127.0.0.1` always works;

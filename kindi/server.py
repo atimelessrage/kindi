@@ -16,7 +16,7 @@
   GET  /metrics                Prometheus text: requests, tokens, speculative stats, queue, uptime
   GET  /sessions               chat sessions from state_dir/sessions (?status=&tag= filters); host-only, no engine
   GET  /sessions/<id>          one session with its messages; /sessions/<id>/export is the raw markdown (text/markdown)
-  POST /sessions               create a session ({"title": ..., "messages": [...]} or an empty body)
+  POST /sessions               create a session ({"title": ..., "messages": [...]} or an empty JSON object)
   POST /sessions/<id>/status   move a session through triage ({"status": "open"|"needs-review"|"resolved"})
   POST /sessions/<id>/tags     add a tag ({"tag": "..."})
   POST /sessions/<id>/read     clear the unread flag (no body fields needed)

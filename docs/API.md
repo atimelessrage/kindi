@@ -1,7 +1,7 @@
 # API
 
-The OpenAI-compatible HTTP API, plus the Anthropic Messages dialect
-(`POST /v1/messages`, REQ-0028) over the same engine path. This page is the field-by-field contract
+The OpenAI-compatible HTTP API (chat completions, the stateless Responses API, Ollama's routes), plus the
+Anthropic Messages dialect (`POST /v1/messages`, REQ-0028) over the same engine path. This page is the field-by-field contract
 (agent frameworks depend on it), the error envelope, and the conformance
 suite that pins the wire shape. It records what the server does **today**;
 proposed changes are marked as such and are not implemented until the
@@ -197,6 +197,28 @@ and the tool round-trip) passes in `tests/test_anthropic.py`, but REQ-0028 A3
 also wants one real Claude Code run against `kindi serve`, which has not
 happened, so the endpoint is *available*, not *compatible*.
 
+## Responses (stateless)
+
+`POST /v1/responses` translates the OpenAI Responses API onto the chat path. It is stateless and never
+stores a response. `input` is a string or a list of message items (`message`/`input_text`, `function_call`,
+`function_call_output`), and `instructions` becomes a leading system message. Function tools use the flat
+Responses shape (`{"type": "function", "name": ..., "parameters": ...}`); `tool_choice` accepts `auto`,
+`none`, `required` or a named function.
+
+Generation fields are `max_output_tokens` (mapped to `max_tokens`), `temperature`, `top_p`, `top_k`, `seed`,
+`parallel_tool_calls`, `stream` and `text.format` (`{"type": "text"}` only). The stateless fields
+`previous_response_id` and `store`, plus `background`, `truncation`, `include`, `reasoning`, `max_tool_calls`,
+`conversation` and `prompt`, are refused with a 400 that names the field instead of being ignored; send
+prior turns in `input`.
+
+A non-streaming reply is a Responses object with `object: "response"`, `status`, `output` (message
+`output_text` items or `function_call` items), `usage` (`input_tokens`, `output_tokens`, `total_tokens`) and
+the request's model/tool metadata. `stream=true` yields `response.created`, `response.in_progress`,
+`response.output_item.added`, `response.content_part.added`, text deltas/done, function-call argument
+deltas/done, and `response.completed`; an engine failure yields `response.failed`. Both forms use the same
+chat queue, prompt cache and tool path. `tests/test_server.py` pins non-stream, stream and tool-call rows
+through `create_app`; a real OpenAI SDK/harness run is still open.
+
 ## Sessions (REQ-0016)
 
 The server also exposes the chat session history that `kindi chat` records
@@ -208,6 +230,7 @@ other id (including path-shaped input) is a 400, never a file read.
 | route | returns |
 |---|---|
 | `GET /sessions?status=&tag=` | `{"sessions": [...]}` — summaries (id, title, status, tags, created, updated, unread, protected, message_count), newest first; `status` must be `open`, `needs-review` or `resolved` (400 otherwise) |
+| `POST /sessions` | creates a session from optional `title`, `tags`, `status`, `protected` and `messages`; 201 with the full record. `{}` creates an untitled open session; a zero-byte body is a 400 |
 | `GET /sessions/<id>` | the full record, messages included; 404 (`not_found`) when there is no such session |
 | `GET /sessions/<id>/export` | the raw markdown export (`text/markdown`, `Content-Disposition` filename), exact message text verbatim |
 | `POST /sessions/<id>/status` | `{"status": ...}` moves the session through triage; returns the summary |
