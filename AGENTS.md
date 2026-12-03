@@ -78,7 +78,7 @@ code, Pyright 1.1.414 (`basic`, all platforms) and Pylint 4.1.3 (`E`, `F`, impor
 disabled) at Python 3.10 over the same production targets, recorded as **189 Ruff findings / 53 mypy
 errors / 829 Pyright errors / 245 Pylint findings** in
 `tools/python_quality_baseline.json`. CI runs it; a new or increased file/rule count fails, while
-existing debt is tolerated and `--update --reason "..."` lowers the baseline after review; it refuses growth and records the reason and delta, so it cannot launder a new finding. Pyright and Pylint skip `UPSTREAM_UNVERIFIED` (qwen4exp/qx, Inkling 2 and the 0.9 A3B/KQ/LFM3/Loop9B/LoRA/fn_cpu engines: merged and wired where compatible, but never run here); `kindi/server.py` stays in scope. The README, NOTICE, changelog and version pins now say those engines are experimental rather than claiming they work.
+existing debt is tolerated and `--update --reason "..."` lowers the baseline after review; it refuses growth and records the reason and delta, so it cannot launder a new finding. Pyright and Pylint skip `UPSTREAM_UNVERIFIED` (qwen4exp/qx, Inkling 2 and the 0.9 A3B/KQ/LFM3/LoRA/fn_cpu engines: merged and wired where compatible, but never run here; Loop9B is reference-only with no serve path); `kindi/server.py` stays in scope. The README, NOTICE, changelog and version pins now say those engines are experimental rather than claiming they work.
 `tests/test_python_quality.py` + `tests/test_ci_config.py` **15 passed**; no GPU run. Dependency scanning is report-only in CI (`tools/check_dependencies.py`, `requirements-runtime.txt`); the gate waits for a reviewed baseline. The prior test task is below.
 
 ### Full CPU gate
