@@ -10,6 +10,7 @@ import ast
 import inspect
 import json
 import os
+import struct
 import textwrap
 
 import numpy as np
@@ -175,6 +176,74 @@ def test_extract_refuses_a_file_without_the_head(tmp_path):
 def _gguf():
     p = os.path.expanduser("~/.kindi/models/Ternary-Bonsai-2.5-27B-PTQ1_0-mtp.gguf")
     return p if os.path.isfile(p) else None
+
+
+def _synthetic_mtp_gguf(path):
+    """A tiny valid GGUF carrying exactly the blk.64 head tensors at the synthetic dims.
+
+    The real extraction test needs the 27B ``-mtp`` file, which CI does not have; this keeps
+    ``extract_blk64`` reachable there instead of skipping its whole 60-line body.
+    """
+    kv = [
+        (b"qwen35.embedding_length", 4, struct.pack("<I", DIMS["D"])),
+        (b"qwen35.feed_forward_length", 4, struct.pack("<I", DIMS["NFF"])),
+        (b"qwen35.attention.head_count", 4, struct.pack("<I", DIMS["NH"])),
+        (b"qwen35.attention.head_count_kv", 4, struct.pack("<I", DIMS["NHKV"])),
+        (b"qwen35.attention.key_length", 4, struct.pack("<I", DIMS["HD"])),
+        (b"qwen35.rope.dimension_count", 4, struct.pack("<I", DIMS["RD"])),
+        (b"qwen35.rope.freq_base", 6, struct.pack("<f", DIMS["base"])),
+    ]
+    tensors = []
+    for i, (key, suffix) in enumerate(mtp_cpu.MATS):
+        rows, cols = SHAPES[key]
+        tensors.append(((b"blk.64." + suffix.encode()), [cols, rows], mtp_cpu.Q4_0,
+                        _q4_raw(rows, cols, 30 + i).tobytes()))
+    for key, suffix in mtp_cpu.NORMS:
+        wide = 8 if key in ("q_norm", "k_norm") else 32
+        vals = np.arange(wide, dtype=np.float32) + 0.5
+        tensors.append(((b"blk.64." + suffix.encode()), [wide], 0, vals.tobytes()))
+    vals = np.arange(DIMS["D"], dtype=np.float32) + 0.25
+    tensors.append((b"output_norm.weight", [DIMS["D"]], 0, vals.tobytes()))
+
+    def header(offsets):
+        out = bytearray(b"GGUF" + struct.pack("<IQQ", 3, len(tensors), len(kv)))
+        for name, ty, payload in kv:
+            out += struct.pack("<Q", len(name)) + name + struct.pack("<I", ty) + payload
+        for (name, ne, ty, _blob), off in zip(tensors, offsets):
+            out += struct.pack("<Q", len(name)) + name + struct.pack("<I", len(ne))
+            out += b"".join(struct.pack("<Q", n) for n in ne)
+            out += struct.pack("<I", ty) + struct.pack("<Q", off)
+        return bytes(out)
+
+    offsets, at = [], 0
+    for _name, _ne, _ty, blob in tensors:
+        at = (at + 31) // 32 * 32
+        offsets.append(at)
+        at += len(blob)
+    head = header(offsets)
+    data_start = (len(head) + 31) // 32 * 32
+    with open(path, "wb") as f:
+        f.write(head)
+        f.write(b"\0" * (data_start - len(head)))
+        for (_name, _ne, _ty, blob), off in zip(tensors, offsets):
+            f.seek(data_start + off)
+            f.write(blob)
+    return str(path)
+
+
+def test_extract_blk64_reads_a_synthetic_gguf(tmp_path):
+    """The extraction path must not depend on the 27B file: a tiny GGUF with the same 15
+    tensors pins the parser, the Q4_0/F32 checks, the dims and the written sidecar."""
+    gguf = _synthetic_mtp_gguf(tmp_path / "mtp.gguf")
+    out = tmp_path / "mtp_blk64.npz"
+    assert intel_mtp.extract_blk64(gguf, str(out), log=lambda *a: None) == str(out)
+    with np.load(str(out)) as z:
+        for key, (rows, cols) in SHAPES.items():
+            assert z["q4_" + key].shape == (rows, cols // 32, 18), key
+        assert json.loads(str(z["dims_json"])) == DIMS
+        assert int(z["n_q_norm"].size) == 8 and int(z["n_e_norm"].size) == 32
+        assert np.array_equal(z["n_e_norm"], np.arange(32, dtype=np.float32) + 0.5)
+        assert json.loads(str(z["meta_json"]))["block"] == 64
 
 
 def test_extract_blk64_names_shapes_and_norms():
