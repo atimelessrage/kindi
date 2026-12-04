@@ -16,6 +16,7 @@ from contextlib import contextmanager
 
 import pytest
 import uvicorn
+from openai import OpenAI
 
 
 class _StubEngine(object):
@@ -42,6 +43,7 @@ class _StubKindi(object):
         self.stats = {"requests": 0, "prompt_tokens": 0, "cached_tokens": 0,
                       "completion_tokens": 0}
         self.script = script
+        self.tool_calls = []
         self.t0 = 0.0
         self.last_req = None
 
@@ -71,9 +73,9 @@ class _StubKindi(object):
         yield "text", self.script
         yield "done", {
             "content": self.script,
-            "tool_calls": [],
+            "tool_calls": self.tool_calls,
             "reasoning": "",
-            "finish": "stop",
+            "finish": "tool_calls" if self.tool_calls else "stop",
             "logprobs": None,
             "usage": {"prompt_tokens": 4, "completion_tokens": 3, "total_tokens": 7,
                       "prompt_tokens_details": {"cached_tokens": 2}},
@@ -124,6 +126,20 @@ def api_server():
             yield base_url, stub
     finally:
         server._make_engine = original
+
+
+@pytest.fixture()
+def openai_client(api_server):
+    """The official client for the live harness, keyed when a real server requires it."""
+    base_url, _stub = api_server
+    api_key = "test-key"
+    if os.environ.get("KINDI_API_URL"):
+        api_key = os.environ.get("KINDI_API_KEY") or api_key
+    client = OpenAI(base_url=base_url + "/v1", api_key=api_key, timeout=60)
+    try:
+        yield client
+    finally:
+        client.close()
 
 
 @pytest.fixture()

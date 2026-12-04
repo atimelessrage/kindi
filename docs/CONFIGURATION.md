@@ -141,7 +141,9 @@ and the rest).
 
 | variable | default | |
 |---|---|---|
-| `KINDI_DEVICE` | `gpu` | `cpu` = the CPU engine (2B, 4B, 9B, 27B and the 2.5 27B, which is slower than a card and needs the pack in host RAM; `docs/CPU-SUPPORT.md`). Kindi also uses the CPU engine when CuPy is not installed |
+| `KINDI_DEVICE` | `gpu` | `cpu` = the CPU engine (2B, 4B, 9B, 27B and the 2.5 27B, which is slower than a card and needs the pack in host RAM; `docs/CPU-SUPPORT.md`). `intel` = the Arc decode engine for the dense Bonsai 2.5 27B, including the `kindi serve`/prompt-cache path (`docs/INTEL-ARC.md`); its saved cache requires host attention and f16 K/V, and the smaller packs remain `intel-step` probes. Kindi also uses the CPU engine when CuPy is not installed |
+| `KINDI_INTEL_DEVICES` | `0` | the one Arc device index used by `KINDI_DEVICE=intel`; multiple indices are refused because the server path is single-card |
+| `KINDI_INTEL_DEVICE_NAME` | (auto) | a device-name hint passed to the OpenCL picker for `KINDI_DEVICE=intel` when more than one eligible device is visible |
 | `KINDI_CPU_CACHE` | `~/.cache/kindi` | the folder for the built CPU library; the file is keyed by host CPU and compiler (`libkcpu-<key>.so`) |
 | `KINDI_TP` | (auto) | `1` = the plan engine (the default for every model it supports: 1.5-1.9x the single-card engine on the measured card), `0` = the single-card engine |
 | `KINDI_TP_SPLIT` | `equal` | Two-card plan: `auto` gives each card a share of GDN groups, attention heads, FFN blocks and output-head rows from its free VRAM (after a 512 MiB reserve; aligned to the pack's Hadamard block, so on the 27B the GDN and attention splits stay equal while FFN and head move). `equal` keeps the historical 50/50 layout. The 10% deadband keeps equal-capacity cards equal under `auto`. The installer selects `auto` for a pair of unequal-capacity cards (for example 6 GB + 8 GB), while equal-capacity pairs retain `equal` |

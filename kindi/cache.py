@@ -218,6 +218,32 @@ def _set_host(dst, h):
         np.copyto(dst, h)
 
 
+def _state_restored(eng):
+    """Tell an engine that its host state arrays were just replaced from a checkpoint/opening/turn.
+
+    The Arc engine keeps its recurrent M/conv state on the device under the default gates/delta
+    path, so copying the host arrays is not enough: its `state_restored` uploads them before the
+    next token. The CPU and CUDA engines have no such hook and are unchanged.
+    """
+    hook = getattr(eng, "state_restored", None)
+    if hook is not None:
+        hook()
+
+
+def _restore_begin(eng):
+    """Tell an engine that its host arrays are about to be replaced, so it can skip a readback."""
+    hook = getattr(eng, "begin_restore", None)
+    if hook is not None:
+        hook()
+
+
+def _restore_failed(eng):
+    """A restore copy was interrupted; the engine can refuse decode until it is reset."""
+    hook = getattr(eng, "restore_failed", None)
+    if hook is not None:
+        hook()
+
+
 def _dump_json(path, obj):
     """Write ``obj`` as JSON through a temporary file and a rename.
 
@@ -495,13 +521,19 @@ class Openings(object):
                 if tuple(h.shape) != expected_shape:
                     raise ValueError("saved opening %s %s%d shape %s does not match engine prefix shape %s"
                                      % (key, label, i, tuple(h.shape), expected_shape))
-        for a, h in zip(eng.M, Ms, strict=False):
-            _set_host(a, h)
-        for a, h in zip(eng.conv, Cs, strict=False):
-            _set_host(a, h)
-        for i in range(len(eng.Kc)):
-            _to_dev(eng.Kc[i], p, Ks[i])
-            _to_dev(eng.Vc[i], p, Vs[i])
+        _restore_begin(eng)
+        try:
+            for a, h in zip(eng.M, Ms, strict=False):
+                _set_host(a, h)
+            for a, h in zip(eng.conv, Cs, strict=False):
+                _set_host(a, h)
+            for i in range(len(eng.Kc)):
+                _to_dev(eng.Kc[i], p, Ks[i])
+                _to_dev(eng.Vc[i], p, Vs[i])
+        except BaseException:
+            _restore_failed(eng)
+            raise
+        _state_restored(eng)
         self.entries[key]["used"] = time.time()
         try:
             meta["used"] = time.time()
@@ -743,16 +775,22 @@ class Turns(object):
         with np.load(os.path.join(d, "state.npz"), allow_pickle=False) as f:
             z = {name: f[name] for name in f.files}
         self._check_turn(key, p, parts, tail, z)
-        Ms = [z["M%d" % i] for i in range(len(eng.M))]
-        Cs = [z["C%d" % i] for i in range(len(eng.conv))]
-        for name, dst in (("K", eng.Kc), ("V", eng.Vc)):
-            for i in range(len(dst)):
-                rows = [b["%s%d" % (name, i)] for b in parts] + ([tail["%s%d" % (name, i)]] if tail is not None else [])
-                _to_dev(dst[i], p, np.concatenate(rows) if len(rows) > 1 else rows[0])
-        for a, h in zip(eng.M, Ms, strict=False):
-            _set_host(a, h)
-        for a, h in zip(eng.conv, Cs, strict=False):
-            _set_host(a, h)
+        _restore_begin(eng)
+        try:
+            Ms = [z["M%d" % i] for i in range(len(eng.M))]
+            Cs = [z["C%d" % i] for i in range(len(eng.conv))]
+            for name, dst in (("K", eng.Kc), ("V", eng.Vc)):
+                for i in range(len(dst)):
+                    rows = [b["%s%d" % (name, i)] for b in parts] + ([tail["%s%d" % (name, i)]] if tail is not None else [])
+                    _to_dev(dst[i], p, np.concatenate(rows) if len(rows) > 1 else rows[0])
+            for a, h in zip(eng.M, Ms, strict=False):
+                _set_host(a, h)
+            for a, h in zip(eng.conv, Cs, strict=False):
+                _set_host(a, h)
+        except BaseException:
+            _restore_failed(eng)
+            raise
+        _state_restored(eng)
         with self.cv:                  # stamped after the state is in place: a failed load keeps its old age
             e["used"] = used
         try:   # and on disk: without the stamp there, a restart evicts the turn it just resumed
@@ -1294,10 +1332,16 @@ class Runner(object):
         self._set_state(*st)
 
     def _set_state(self, Ms, Cs):
-        for a, h in zip(self.eng.M, Ms, strict=False):
-            _set_host(a, h)
-        for a, h in zip(self.eng.conv, Cs, strict=False):
-            _set_host(a, h)
+        _restore_begin(self.eng)
+        try:
+            for a, h in zip(self.eng.M, Ms, strict=False):
+                _set_host(a, h)
+            for a, h in zip(self.eng.conv, Cs, strict=False):
+                _set_host(a, h)
+        except BaseException:
+            _restore_failed(self.eng)
+            raise
+        _state_restored(self.eng)
 
     def _park(self):
         n = len(self.tokens)

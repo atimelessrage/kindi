@@ -217,3 +217,19 @@ matrix shapes against the widths the block indexes (`gate.R` vs `NV*HK`, `qkv.R`
 blocks). A pack that only one path tolerates - because that path's buffers happen to be zeroed - looks
 exactly like a numerical divergence, and the batch path's out-of-bounds read is the real finding.
 Also size an arena from what the kernel indexes, not from what the pack declares.
+
+## L-0014: A raw HTTP test does not prove an SDK can parse the response
+
+**Observation:** The Responses endpoint already had app-level tests that sent an OpenAI-shaped body through
+`create_app` and checked the JSON, but no test made the official `openai` client parse the reply. The SDK
+adds its own model validation, event iterator and error-envelope expectations; a shape that looks right in
+JSON can still fail in a client that agent harnesses actually use.
+
+**Evidence:** `tests/api/test_responses_sdk_conformance.py` now drives the live uvicorn harness with the
+requirements-bounded `openai` client (`openai>=1.109.1,<2`) and passes non-streaming, streaming,
+non-streaming and streaming function-call, and `previous_response_id`
+refusal rows. The first run was red only because the shared test stub did not expose its scripted
+`tool_calls`; the harness now does, and the SDK parses the same function call the raw route test checks.
+
+**Practice:** Keep one test tier that goes through the official client for every advertised wire dialect.
+An app-level JSON assertion is necessary but not sufficient for an SDK compatibility claim.

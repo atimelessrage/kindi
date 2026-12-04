@@ -6,6 +6,9 @@ GEMV. The k=1 golden gate remains **3/4** (p1/p3/p4 exact; p2's pre-existing ran
 the five-id prompt plus one greedy token falls from 61.6 s on the host to 2.0 s at loops=1 and from
 163.1 s to 4.6 s at loops=4.
 
+The timings and gate on this page are the 2026-11-30 pre-shared-session measurements. The
+2026-12-04 shared-context/queue refactor was not benchmarked; the kernel math and gate are unchanged.
+
 ## What changed
 
 `kindi/intel_q6k.py` adds the 210-byte Q6_K block layout to the Q5_K kernel family:
@@ -17,11 +20,12 @@ the five-id prompt plus one greedy token falls from 61.6 s on the host to 2.0 s 
 - a compensated float sum per lane, because the near-ties in the Dory goldens are decided by a few
   1e-5 nats after 72 layers. The accepted configuration keeps compensation; p1/p3/p4 are exact.
 
-`Q5KMatVec` now exposes its block size, kernel name and source as class attributes, so `Q6KMatVec`
-reuses the OpenCL context, upload, launch and error paths instead of duplicating them.
+`Q5KMatVec` exposes its block size, kernel name and source as class attributes, and owns the OpenCL
+session; `Q6KMatVec` compiles its own program and kernel on that same context and command queue
+instead of opening a second device session, while reusing the upload, launch and error paths.
 
 `tools/dory_reference.py --device Arc` uploads 252 Q5_K matrices plus the 18 Q6_K `ffn_down`
-matrices: **270 tensors, 2,176.5 MiB, 7.6 s upload**. Only the 18 `ffn_down` matrices are routed;
+matrices: **270 tensors, 2,176.5 MiB, 7.6 s upload**. Only the 18 `ffn_down` tensor roles are routed;
 the 18 Q6_K attention-V matrices stay on the host and are not part of this measured gate. The Q6_K
 kernel itself is checked against the repo's decoder by `tests/test_intel_q6k.py`; the BF16
 embeddings/head and nGPT arithmetic remain host-side.

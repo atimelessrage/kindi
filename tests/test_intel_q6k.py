@@ -10,9 +10,23 @@ import os
 import numpy as np
 import pytest
 
+from kindi import intel_q5k as q5
 from kindi import intel_q6k as q6
 
 Q6K_DEVICE = os.environ.get("KINDI_Q6K_DEVICE") or "Arc"
+
+
+def q5k_raw(rows, cols, seed=0, d=0.03125, dmin=0.015625):
+    """Valid Q5_K bytes for the shared-session test; mirrors tests/test_intel_q5k.py."""
+    nb = rows * cols // 256
+    rng = np.random.default_rng(seed)
+    raw = np.empty((nb, 176), dtype=np.uint8)
+    raw[:, 0:2] = np.frombuffer(np.float16(d).tobytes(), dtype=np.uint8)
+    raw[:, 2:4] = np.frombuffer(np.float16(dmin).tobytes(), dtype=np.uint8)
+    raw[:, 4:16] = rng.integers(0, 256, size=(nb, 12), dtype=np.uint8)
+    raw[:, 16:48] = rng.integers(0, 256, size=(nb, 32), dtype=np.uint8)
+    raw[:, 48:176] = rng.integers(0, 256, size=(nb, 128), dtype=np.uint8)
+    return raw.tobytes()
 
 
 def q6k_raw(rows, cols, seed=0, d=0.03125):
@@ -106,6 +120,36 @@ def test_reference_gemv_keeps_the_scale_edge_values(d):
 
     want = x @ decode(Q6_K, raw, rows * cols).reshape(rows, cols).T
     assert np.array_equal(got, want)
+
+
+def test_shared_session_runs_both_kernels_and_closes_child_first():
+    """One real context/queue carries both GEMVs; the child releases before its owner."""
+    try:
+        owner = q5.Q5KMatVec(device_name=Q6K_DEVICE)
+    except RuntimeError as exc:
+        pytest.skip("Intel OpenCL device %r unavailable: %s" % (Q6K_DEVICE, exc))
+    child = None
+    try:
+        child = q6.Q6KMatVec(share=owner)
+        assert child.context == owner.context
+        assert child.queue == owner.queue
+        assert child._parent is owner
+        rows, cols = 3, 512
+        raw5, raw6 = q5k_raw(rows, cols, seed=61), q6k_raw(rows, cols, seed=62)
+        owner.add("test.shared.q5", raw5, rows, cols)
+        child.add("test.shared.q6", raw6, rows, cols)
+        x = np.random.default_rng(63).standard_normal((2, cols)).astype(np.float32)
+        np.testing.assert_allclose(owner.matmul("test.shared.q5", x),
+                                   q5.reference_gemv(raw5, rows, cols, x),
+                                   rtol=2e-4, atol=1e-3)
+        np.testing.assert_allclose(child.matmul("test.shared.q6", x),
+                                   q6.reference_gemv(raw6, rows, cols, x),
+                                   rtol=2e-4, atol=2e-3)
+    finally:
+        if child is not None:
+            child.close()
+        owner.close()
+    assert owner.lib is None
 
 
 def test_device_gemv_matches_the_reference_on_scale_edges(q6_device):

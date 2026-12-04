@@ -723,20 +723,22 @@ image for it.
   wait).
 - The AH-Nanbeige4.3-33B backend of Kindi needs CUDA. It does not run on AMD graphics.
 
-## Intel Arc A770 16 GB (Alchemist, DG2): measured as an OpenCL probe, no backend
+## Intel Arc A770 16 GB (Alchemist, DG2): OpenCL decode engine, server path wired
 
 The card arrived and a 2.5 27B decode program runs on it through the OpenCL probe path
-(`kindi intel-step` / `intel-run`); there is still no served backend and the installer does
-not offer it. Milestones and gates are in [INTEL-ARC.md](INTEL-ARC.md), tracked as
-[REQ-0020](development/requirements/REQ-0020.md). Current standing (2026-11-27): 2.5 27B
-greedy 583.310 ms/step (step-10+ median, drift-checked) at 1,558 queue ops/token; P5
-(>= 5 tok/s) is ~2.9x away.
+(`kindi intel-step` / `intel-run`). Since 2026-12-04 `KINDI_DEVICE=intel` also builds the Arc
+decode engine for dense Bonsai packs and routes `kindi serve` through the same
+`Runner`/`Openings`/`Turns` cache contract as the CPU and CUDA engines. No server run on the
+27B has been recorded yet and the installer does not offer it, so this is a wired path, not a
+serving performance claim. Milestones and gates are in [INTEL-ARC.md](INTEL-ARC.md), tracked
+as [REQ-0020](development/requirements/REQ-0020.md). The latest measured step (2026-11-29) is
+233.70 ms/step, token-exact in `intel-step`; P5 (>= 5 tok/s) remains open.
 
 | item | value |
 |---|---|
 | memory | 16 GB GDDR6, 256-bit |
-| models | bonsai-2.5-27b (greedy probe), bonsai-2b (teacher-forced oracle) |
-| variables | `KINDI_INTEL_GATES=1 DELTA=1 ATTN=0 ARGMAX=1` (defaults); `ATTN=1` opts into device attention, `ATTN_FUSED=1` into the fused single-pass form |
+| models | bonsai-2.5-27b (greedy probe and the first server target), bonsai-2b (teacher-forced oracle) |
+| variables | `KINDI_DEVICE=intel KINDI_INTEL_DEVICES=0`; `KINDI_INTEL_GATES=1 DELTA=1 ATTN=0` (defaults), `ARGMAX=1` for `intel-step`; the server forces full logits for sampling/grammar, needs `ATTN=0` and f16 K/V, and does not yet support q8_0/k8v4 or device attention in its saved cache |
 
 ### Steady-state convention (Arc numbers, set 2026-11-27)
 

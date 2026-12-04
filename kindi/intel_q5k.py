@@ -23,6 +23,7 @@ The host reference used by the tests is :func:`reference_gemv`; it decodes the s
 repo's verified Q5_K decoder and does the matmul in NumPy.
 """
 import ctypes
+import weakref
 
 import numpy as np
 
@@ -156,7 +157,9 @@ class Q5KMatVec(object):
     per call and returns a NumPy copy.  The weight buffers stay resident until :meth:`close`.
 
     ``Q6KMatVec`` in :mod:`kindi.intel_q6k` subclasses this with its own kernel and block size, so
-    the OpenCL setup, buffer ownership, launch and error paths exist once.
+    the OpenCL setup, buffer ownership, launch and error paths exist once.  Passing ``share=`` to
+    a sibling kernel family compiles it on this object's context and queue; the owner must outlive
+    the child and refuses to close first.
     """
 
     NAME = "q5k"
@@ -164,67 +167,97 @@ class Q5KMatVec(object):
     KERNEL = b"q5k_gemv"
     SOURCE = SOURCE
 
-    def __init__(self, device_name=None, device=0, loader=None, opener=None):
-        self.lib, error = _open(loader or DEFAULT_LOADER, opener)
-        if self.lib is None:
-            raise RuntimeError(error)
+    def __init__(self, device_name=None, device=0, loader=None, opener=None, share=None):
+        self.lib = None
+        self._owns_context = share is None
+        self._parent = None
+        self._children = weakref.WeakSet()
         self.report = {"returncodes": {}, "build": {}, "platforms": []}
         self.context = self.queue = self.program = self.kernel = None
+        self._device_handle = None
         self.buffers = {}
         self.shapes = {}
         self.bytes = 0
         self.calls = 0
         try:
-            _bind(self.lib)
-            devices, error = _enumerate(self.lib, self.report)
-            if devices is None:
-                raise RuntimeError(error or "OpenCL device enumeration failed")
-            index, info, error = pick_device(self.lib, devices, device, device_name)
-            if error or index is None or info is None:
-                raise RuntimeError(("device-name: " if device_name else "device: ")
-                                   + (error or "the selected device could not be read"))
-            platform, handle, _entry = devices[index]
-            self.device_name = info.get("name") or "?"
-            if int(info.get("max_work_group_size") or 0) < LANES:
-                raise RuntimeError("%s reports max_work_group_size %s, need %d"
-                                   % (self.device_name, info.get("max_work_group_size"), LANES))
+            if share is not None:
+                # A second kernel family on the same card: reuse the owner's
+                # cl_context and cl_command_queue and only compile its own program.
+                if not getattr(share, "_owns_context", True):
+                    raise RuntimeError("share= must name the context owner, not another shared child")
+                if share.lib is None or share.context is None or share.queue is None:
+                    raise RuntimeError("the shared OpenCL device is closed")
+                self.lib = share.lib
+                self.context = share.context
+                self.queue = share.queue
+                self._device_handle = share._device_handle
+                self.device_name = share.device_name
+                self._parent = share
+                children = getattr(share, "_children", None)
+                if children is not None:
+                    children.add(self)
+            else:
+                self.lib, error = _open(loader or DEFAULT_LOADER, opener)
+                if self.lib is None:
+                    raise RuntimeError(error)
+                _bind(self.lib)
+                devices, error = _enumerate(self.lib, self.report)
+                if devices is None:
+                    raise RuntimeError(error or "OpenCL device enumeration failed")
+                index, info, error = pick_device(self.lib, devices, device, device_name)
+                if error or index is None or info is None:
+                    raise RuntimeError(("device-name: " if device_name else "device: ")
+                                       + (error or "the selected device could not be read"))
+                platform, self._device_handle, _entry = devices[index]
+                self.device_name = info.get("name") or "?"
+                if int(info.get("max_work_group_size") or 0) < LANES:
+                    raise RuntimeError("%s reports max_work_group_size %s, need %d"
+                                       % (self.device_name, info.get("max_work_group_size"), LANES))
 
-            properties = (ctypes.c_void_p * 3)(CL_CONTEXT_PLATFORM, platform, None)
-            handles = (ctypes.c_void_p * 1)(handle)
-            code = ctypes.c_int(0)
-            self.context = self.lib.clCreateContext(properties, 1, handles, None, None,
-                                                    ctypes.byref(code))
-            if not self.context or code.value != CL_SUCCESS:
-                raise RuntimeError("clCreateContext returned %s" % _hex(code.value))
-            code = ctypes.c_int(0)
-            self.queue = self.lib.clCreateCommandQueue(self.context, handle, 0, ctypes.byref(code))
-            if not self.queue or code.value != CL_SUCCESS:
-                raise RuntimeError("clCreateCommandQueue returned %s" % _hex(code.value))
+                properties = (ctypes.c_void_p * 3)(CL_CONTEXT_PLATFORM, platform, None)
+                handles = (ctypes.c_void_p * 1)(self._device_handle)
+                code = ctypes.c_int(0)
+                self.context = self.lib.clCreateContext(properties, 1, handles, None, None,
+                                                        ctypes.byref(code))
+                if not self.context or code.value != CL_SUCCESS:
+                    raise RuntimeError("clCreateContext returned %s" % _hex(code.value))
+                code = ctypes.c_int(0)
+                self.queue = self.lib.clCreateCommandQueue(self.context, self._device_handle, 0,
+                                                           ctypes.byref(code))
+                if not self.queue or code.value != CL_SUCCESS:
+                    raise RuntimeError("clCreateCommandQueue returned %s" % _hex(code.value))
 
-            source = self.SOURCE.encode("utf-8")
-            length = ctypes.c_size_t(len(source))
-            strings = (ctypes.c_char_p * 1)(source)
-            code = ctypes.c_int(0)
-            self.program = self.lib.clCreateProgramWithSource(self.context, 1, strings,
-                                                              ctypes.byref(length),
-                                                              ctypes.byref(code))
-            if not self.program or code.value != CL_SUCCESS:
-                raise RuntimeError("clCreateProgramWithSource returned %s" % _hex(code.value))
-            arrays = (ctypes.c_void_p * 1)(handle)
-            code = int(self.lib.clBuildProgram(self.program, 1, arrays, None, None, None))
-            self.report["build"]["log"] = _build_log(self.lib, self.program, handle)
-            if code != CL_SUCCESS:
-                first = (self.report["build"]["log"] or "").strip().splitlines()
-                raise RuntimeError("clBuildProgram returned %s%s"
-                                   % (_hex(code), "" if not first else ": " + first[0][:200]))
-            code = ctypes.c_int(0)
-            self.kernel = self.lib.clCreateKernel(self.program, self.KERNEL, ctypes.byref(code))
-            if not self.kernel or code.value != CL_SUCCESS:
-                raise RuntimeError("clCreateKernel(%s) returned %s"
-                                   % (self.KERNEL.decode(), _hex(code.value)))
+            self._build_kernel()
         except Exception:
             self.close()
             raise
+
+    def _build_kernel(self):
+        """Compile this class's program and create its kernel on ``self.context``."""
+        lib = self.lib
+        if lib is None:
+            raise RuntimeError("%s: the device is closed" % self.NAME)
+        source = self.SOURCE.encode("utf-8")
+        length = ctypes.c_size_t(len(source))
+        strings = (ctypes.c_char_p * 1)(source)
+        code = ctypes.c_int(0)
+        self.program = lib.clCreateProgramWithSource(self.context, 1, strings,
+                                                     ctypes.byref(length),
+                                                     ctypes.byref(code))
+        if not self.program or code.value != CL_SUCCESS:
+            raise RuntimeError("clCreateProgramWithSource returned %s" % _hex(code.value))
+        arrays = (ctypes.c_void_p * 1)(self._device_handle)
+        code = int(lib.clBuildProgram(self.program, 1, arrays, None, None, None))
+        self.report["build"]["log"] = _build_log(lib, self.program, self._device_handle)
+        if code != CL_SUCCESS:
+            first = (self.report["build"]["log"] or "").strip().splitlines()
+            raise RuntimeError("clBuildProgram returned %s%s"
+                               % (_hex(code), "" if not first else ": " + first[0][:200]))
+        code = ctypes.c_int(0)
+        self.kernel = lib.clCreateKernel(self.program, self.KERNEL, ctypes.byref(code))
+        if not self.kernel or code.value != CL_SUCCESS:
+            raise RuntimeError("clCreateKernel(%s) returned %s"
+                               % (self.KERNEL.decode(), _hex(code.value)))
 
     def add(self, key, raw, rows, cols):
         """Upload one Q5_K tensor (stored bytes, row-major) under ``key``."""
@@ -292,26 +325,53 @@ class Q5KMatVec(object):
                     lib.clReleaseMemObject(handle)
 
     def close(self):
-        """Release every device object; safe to call twice."""
+        """Release this kernel family's objects; safe to call twice.
+
+        A child constructed with ``share=`` owns its buffers, program and kernel but not the
+        context/queue; close it before the owner that created them.  The owner refuses to close
+        while a live child still holds its context/queue.
+        """
+        parent = getattr(self, "_parent", None)
+        if parent is not None:
+            children = getattr(parent, "_children", None)
+            if children is not None:
+                children.discard(self)
+            self._parent = None
         lib = self.lib
         if lib is None:
             return
+        if getattr(self, "_owns_context", True) and self._live_children():
+            raise RuntimeError("%s: close its shared child before the owner" % self.NAME)
         for handle in getattr(self, "buffers", {}).values():
             lib.clReleaseMemObject(handle)
         self.buffers = {}
-        for name in ("kernel", "program", "queue", "context"):
+        for name in ("kernel", "program"):
             handle = getattr(self, name, None)
             if handle:
-                getattr(lib, "clRelease" + {"kernel": "Kernel", "program": "Program",
-                                                 "queue": "CommandQueue",
-                                                 "context": "Context"}[name])(handle)
+                getattr(lib, "clRelease" + {"kernel": "Kernel", "program": "Program"}[name])(handle)
                 setattr(self, name, None)
+        if getattr(self, "_owns_context", True):
+            for name in ("queue", "context"):
+                handle = getattr(self, name, None)
+                if handle:
+                    getattr(lib, "clRelease" + {"queue": "CommandQueue", "context": "Context"}[name])(handle)
+                    setattr(self, name, None)
+        else:
+            self.queue = self.context = None
         self.lib = None
+
+    def _live_children(self):
+        return [child for child in getattr(self, "_children", ())
+                if getattr(child, "lib", None) is not None]
 
     def __enter__(self):
         return self
 
     def __exit__(self, exc_type, exc, tb):
+        if exc_type is not None and getattr(self, "_owns_context", True) and self._live_children():
+            # Preserve the body's exception instead of turning the owner's close guard into a
+            # second error; the still-open child keeps the session alive and must be closed.
+            return False
         self.close()
         return False
 

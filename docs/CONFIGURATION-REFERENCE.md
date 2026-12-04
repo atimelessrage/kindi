@@ -114,7 +114,7 @@ direct sites.
 | `KINDI_BENCH_ATTN` | (unset) | `kindi/dsv41.py:1659` |
 | `KINDI_BLOCKING_SYNC` | `1` | `kindi/chunk.py:547` (+9 more) |
 | `KINDI_BUSY_SHARE` | `0.25` | `kindi/cards.py:218` |
-| `KINDI_CACHE_TIMING` | (unset) | `kindi/cache.py:1162` (+1 more) |
+| `KINDI_CACHE_TIMING` | (unset) | `kindi/cache.py:1200` (+1 more) |
 | `KINDI_CALIB_DIR` | (unset) | `kindi/calib.py:31` |
 | `KINDI_CARDS` | (unset) | `kindi/spec.py:2098` (+4 more) |
 | `KINDI_CC` | (unset) | `kindi/caps.py:281` (+1 more) |
@@ -137,7 +137,7 @@ direct sites.
 | `KINDI_D1` | `1` or `0` | `kindi/spec.py:767` (+1 more) |
 | `KINDI_DATA` | `/data` | `kindi/container.py:350` (+1 more) |
 | `KINDI_DENSE_FUSE` | `1` | `kindi/engine.py:186` |
-| `KINDI_DENSE_SPACING` | `256` | `kindi/cache.py:1121` |
+| `KINDI_DENSE_SPACING` | `256` | `kindi/cache.py:1159` |
 | `KINDI_DEVICE` | `gpu` | `kindi/bench.py:36` (+13 more) |
 | `KINDI_DOWNLOAD` | `1` | `kindi/container.py:118` |
 | `KINDI_DP4A` | `"1" if rt.is_hip else "0"` | `kindi/tp.py:475` |
@@ -230,9 +230,11 @@ direct sites.
 | `KINDI_INKLING_SPEC` | `1` | `kindi/inkling2_gen.py:158` |
 | `KINDI_INKLING_SPEC_K` | `3` | `kindi/inkling2_gen.py:156` |
 | `KINDI_INTEL_ARGMAX` | `1` | `kindi/intel_step.py:1098` |
-| `KINDI_INTEL_ATTN` | `0` | `kindi/intel_step.py:1089` |
+| `KINDI_INTEL_ATTN` | `0` | `kindi/intel_engine.py:56` (+1 more) |
 | `KINDI_INTEL_ATTN_FUSED` | `0` | `kindi/intel_step.py:1095` |
 | `KINDI_INTEL_DELTA` | `1` | `kindi/intel_step.py:1085` |
+| `KINDI_INTEL_DEVICES` | (empty) | `kindi/intel_engine.py:40` |
+| `KINDI_INTEL_DEVICE_NAME` | (unset) | `kindi/intel_engine.py:93` |
 | `KINDI_INTEL_GATES` | `1` | `kindi/intel_step.py:1084` |
 | `KINDI_IO_REPORT` | (unset) | `kindi/autotune.py:40` (+1 more) |
 | `KINDI_K420_MAX_EXPS` | `64` | `kindi/inkling2_gpu.py:277` |
@@ -240,10 +242,10 @@ direct sites.
 | `KINDI_KEEPALIVE_S` | `10.0` | `kindi/dsv41_server.py:73` (+1 more) |
 | `KINDI_KEXPF` | (empty) or `0` | `kindi/spec.py:172` (+1 more) |
 | `KINDI_KQ_SELFCHECK` | `1` | `kindi/kq_gen.py:153` |
-| `KINDI_KV` | (empty) or `q8_0` | `kindi/cpu.py:100` (+8 more) |
+| `KINDI_KV` | (empty) or `q8_0` | `kindi/cpu.py:100` (+9 more) |
 | `KINDI_KV_CACHE` | (unset) | `kindi/nanbeige.py:275` (+1 more) |
 | `KINDI_KV_EXPERIMENTAL` | `0` | `kindi/intel_step.py:257` (+6 more) |
-| `KINDI_LEGACY_ENGINE_PATH` | (unset) | `kindi/engine.py:1102` |
+| `KINDI_LEGACY_ENGINE_PATH` | (unset) | `kindi/engine.py:1103` |
 | `KINDI_LFM_PCHUNK` | `256` | `kindi/lfm3.py:214` |
 | `KINDI_LLAMACPP_API_KEY` | (unset) | `kindi/backends/llamacpp.py:120` |
 | `KINDI_LLAMACPP_BASE_URL` | (unset) | `kindi/backends/llamacpp.py:117` |
@@ -347,11 +349,11 @@ direct sites.
 | `KINDI_ONEAPI_ROOT` | (unset) | `kindi/intel.py:688` |
 | `KINDI_P100_FP16_PROMPT` | (empty) | `kindi/chunk.py:144` |
 | `KINDI_PACK` | `/data/pack` | `kindi/catalog.py:264` (+2 more) |
-| `KINDI_PARK_BRANCH` | `_PARK_DEFAULT` | `kindi/cache.py:1354` (+1 more) |
-| `KINDI_PARK_SHARE` | `1` | `kindi/cache.py:1355` |
+| `KINDI_PARK_BRANCH` | `_PARK_DEFAULT` | `kindi/cache.py:1398` (+1 more) |
+| `KINDI_PARK_SHARE` | `1` | `kindi/cache.py:1399` |
 | `KINDI_PIPE` | `1` | `kindi/dsv41.py:872` |
 | `KINDI_PREWARM_GRAMMAR` | `1` | `kindi/grammar_prewarm.py:41` |
-| `KINDI_PROMPT_CACHE` | `1` | `kindi/cache.py:1142` (+1 more) |
+| `KINDI_PROMPT_CACHE` | `1` | `kindi/cache.py:1180` (+1 more) |
 | `KINDI_Q8X2` | `1` | `kindi/chunk.py:345` |
 | `KINDI_QD_CHUNK` | `512` | `kindi/qwen35dense.py:141` |
 | `KINDI_QUEUE_MAX` | `os.environ.get("KINDI_QUEUE_MAX", "8")` or `8` | `kindi/server.py:109` |
@@ -453,13 +455,13 @@ direct sites.
 | `KINDI_SPEC_GUARD_FROM` | `32768` | `kindi/spec.py:80` |
 | `KINDI_SPEC_GUARD_LOG` | (unset) | `kindi/spec.py:1184` |
 | `KINDI_SPEC_K` | `1 if mode == "mtp" else 4` or `4` | `kindi/calibrate.py:78` (+2 more) |
-| `KINDI_SPEC_KNOWN` | `1` | `kindi/cache.py:1496` |
+| `KINDI_SPEC_KNOWN` | `1` | `kindi/cache.py:1540` |
 | `KINDI_SPEC_MTP_K2_MAX` | `8192` | `kindi/spec.py:75` |
 | `KINDI_SPEC_PACK` | (unset) | `kindi/spec.py:2096` (+2 more) |
 | `KINDI_SPEC_SAMPLE` | `1` | `kindi/spec.py:1481` |
 | `KINDI_SPEC_WINDOW` | `8192` | `kindi/spec.py:2103` |
 | `KINDI_SPLIT_GROUPS` | `128` | `kindi/engine.py:246` |
-| `KINDI_STALL_LOG_S` | `30` | `kindi/cache.py:255` |
+| `KINDI_STALL_LOG_S` | `30` | `kindi/cache.py:281` |
 | `KINDI_STATE_DIR` | `~/.kindi/state` | `kindi/dsv41_xcal.py:108` |
 | `KINDI_TANDEM_DEBUG_TIMING` | `0` | `kindi/tandem.py:733` |
 | `KINDI_TANDEM_GPU` | `auto` | `kindi/plan.py:250` (+2 more) |
@@ -472,7 +474,7 @@ direct sites.
 | `KINDI_TC_DP4A` | `0` | `kindi/tc.py:86` |
 | `KINDI_TC_DUAL` | `1` | `kindi/spec.py:377` |
 | `KINDI_TC_GRAPHS` | `0` | `kindi/spec.py:355` |
-| `KINDI_TC_HP` | `0` | `kindi/engine.py:1226` (+2 more) |
+| `KINDI_TC_HP` | `0` | `kindi/engine.py:1235` (+2 more) |
 | `KINDI_TC_INC` | (empty) | `kindi/spec.py:197` |
 | `KINDI_TC_LANE` | (empty) | `kindi/tc.py:95` |
 | `KINDI_TC_MM` | `2` | `kindi/chunk.py:375` |
@@ -484,7 +486,7 @@ direct sites.
 | `KINDI_TESTED_CC` | (empty) | `kindi/tc.py:51` |
 | `KINDI_THP` | `0` | `kindi/engine.py:106` |
 | `KINDI_THREADS` | (unset) | `kindi/inkling2.py:388` |
-| `KINDI_TP` | (empty) | `kindi/engine.py:1208` (+2 more) |
+| `KINDI_TP` | (empty) | `kindi/engine.py:1217` (+2 more) |
 | `KINDI_TP_SPLIT` | `equal` or `auto` | `kindi/tp.py:1062` (+1 more) |
 | `KINDI_TURBO` | (unset) | `kindi/__main__.py:341` (+3 more) |
 | `KINDI_VERIFY_CACHE` | `~/.kindi/verified.json` | `kindi/fingerprint.py:628` |

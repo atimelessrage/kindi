@@ -1460,8 +1460,8 @@ def _after_engine_error(K, e):
             r.eng.reset(); r.tokens = []; r.ckpt.clear()
         except Exception:  # noqa: BLE001 - reset is best-effort; the engine is being discarded anyway
             pass
-    if getattr(K, "cp", None) is None or os.environ.get("KINDI_DEVICE", "gpu") == "cpu":
-        return                                   # the CPU engine has no GPU context to lose
+    if getattr(K, "cp", None) is None or os.environ.get("KINDI_DEVICE", "gpu").strip().lower() in ("cpu", "intel"):
+        return                                   # the CPU and Arc engines have no CUDA context to lose
     broken = "IllegalAddress" in str(e) or "illegal memory access" in str(e)
     try:
         K.cp.cuda.runtime.deviceSynchronize()

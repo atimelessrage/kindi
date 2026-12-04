@@ -217,7 +217,12 @@ the request's model/tool metadata. `stream=true` yields `response.created`, `res
 `response.output_item.added`, `response.content_part.added`, text deltas/done, function-call argument
 deltas/done, and `response.completed`; an engine failure yields `response.failed`. Both forms use the same
 chat queue, prompt cache and tool path. `tests/test_server.py` pins non-stream, stream and tool-call rows
-through `create_app`; a real OpenAI SDK/harness run is still open.
+through `create_app`, and `tests/api/test_responses_sdk_conformance.py` drives the live server with the
+official `openai` client: non-streaming object, stream context/final response, streaming and
+non-streaming function calls, and the 400 for `previous_response_id`. The function-call rows use
+the scripted stub and skip against an external server. The same suite accepts `KINDI_API_URL` for
+a real server, reading `KINDI_API_KEY` when that server is key-protected; a real external harness
+run is still open.
 
 ## Sessions (REQ-0016)
 
@@ -293,8 +298,8 @@ the maintainer with `tools/capture_toolcall_fixtures.py`.
 Against a real pack:
 
 ```sh
-kindi serve --host 127.0.0.1 --port 8093
-python -m pytest tests/api -q   # with KINDI_API_URL pointed at the real server
+KINDI_API_KEY=... kindi serve --host 127.0.0.1 --port 8093
+KINDI_API_URL=... KINDI_API_KEY=... python -m pytest tests/api -q
 ```
 
 Then smoke test Open WebUI, pi and opencode against the server. No GPU result

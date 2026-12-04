@@ -432,6 +432,12 @@ def test_forward_routes_q6_ffn_down_through_the_device():
     assert device.calls and set(device.calls) == q6_keys
 
 
+def test_tensor_role_reads_the_logical_role_not_a_filename_suffix():
+    assert ref._tensor_role("blk.1.ffn_down") == "ffn_down"
+    assert ref._tensor_role("blk.1.ffn_down.weight") == "ffn_down"
+    assert ref._tensor_role("blk.1.attn_v") == "attn_v"
+
+
 def test_forward_covers_the_virtual_plan_from_kindi_dory():
     spec = tiny_spec()
     weights = ref.synthetic_weights(np.random.RandomState(23), spec)
@@ -683,9 +689,11 @@ def test_the_device_upload_keeps_q6_v_on_the_host(monkeypatch):
 
     class _Fake(object):
         last = None
+        closed = []
 
-        def __init__(self, device_name=None):
+        def __init__(self, device_name=None, share=None):
             self.device_name = device_name or "fake"
+            self.share = share
             self.keys = []
             self.bytes = 0
             self.calls = 0
@@ -695,7 +703,7 @@ def test_the_device_upload_keeps_q6_v_on_the_host(monkeypatch):
             self.keys.append(key)
 
         def close(self):
-            pass
+            type(self).closed.append("q6" if self.share is not None else "q5")
 
     monkeypatch.setattr(q5mod, "Q5KMatVec", _Fake)
     monkeypatch.setattr(q6mod, "Q6KMatVec", _Fake)
@@ -710,8 +718,51 @@ def test_the_device_upload_keeps_q6_v_on_the_host(monkeypatch):
     assert _Fake.last is not None
     assert "blk.0.attn_q" in dev.q5.keys
     assert dev.q6 is not None and dev.q6.keys == ["blk.1.ffn_down"]
+    assert dev.q6.share is dev.q5
     assert "blk.0.attn_v" not in dev.keys and "blk.1.ffn_down" in dev.keys
     dev.close()
+    assert _Fake.closed == ["q6", "q5"]
+
+
+def test_the_real_dory_device_shares_one_session_and_routes_by_role(monkeypatch):
+    """Exercise the actual Q5/Q6 classes through Dory's upload, not just fake matvecs."""
+    from kindi import intel_q5k as q5mod
+
+    try:
+        probe = q5mod.Q5KMatVec(device_name="Arc")
+    except RuntimeError as exc:
+        pytest.skip("Intel OpenCL device unavailable: %s" % exc)
+    probe.close()
+
+    monkeypatch.setattr(ref, "_open_gguf", lambda _path: object())
+    monkeypatch.setattr(ref, "_block_infos", lambda _g, _spec, _phys: {
+        "blk.0.attn_q": (("blk.0.attn_q.weight", [1, 256], ref.Q5_K, 0), (1, 256)),
+        "blk.0.attn_v": (("blk.0.attn_v.weight", [1, 256], ref.Q6_K, 0), (1, 256)),
+        "blk.0.ffn_down": (("blk.0.ffn_down.weight", [1, 256], ref.Q6_K, 0), (1, 256)),
+    })
+    monkeypatch.setattr(ref, "_read_raw", lambda _path, _g, info:
+                        b"\0" * (176 if info[2] == ref.Q5_K else 210))
+    dev = ref.DoryKQuantDevice("unused.gguf", tiny_spec(), "Arc")
+    q5dev, q6dev = dev.q5, dev.q6
+    try:
+        assert q6dev is not None and q6dev._parent is q5dev
+        assert q6dev.context == q5dev.context and q6dev.queue == q5dev.queue
+        assert q5dev.has("blk.0.attn_q")
+        assert q6dev.has("blk.0.ffn_down") and not q6dev.has("blk.0.attn_v")
+        assert dev.keys == {"blk.0.attn_q", "blk.0.ffn_down"}
+        x = np.ones((1, 256), dtype=np.float32)
+        assert np.allclose(dev.matmul("blk.0.attn_q", x), 0.0)
+        assert np.allclose(dev.matmul("blk.0.ffn_down", x), 0.0)
+        events = []
+        q6_close, q5_close = q6dev.close, q5dev.close
+        q6dev.close = lambda: (events.append("q6"), q6_close())[1]
+        q5dev.close = lambda: (events.append("q5"), q5_close())[1]
+        dev.close()
+        assert events == ["q6", "q5"]
+        assert q6dev.lib is None and q5dev.lib is None
+    finally:
+        if dev.q6 is not None:
+            dev.close()
 
 
 def test_a_failed_q5_upload_closes_the_partial_device(monkeypatch):
@@ -721,8 +772,9 @@ def test_a_failed_q5_upload_closes_the_partial_device(monkeypatch):
     class _FakeQ5(object):
         last = None
 
-        def __init__(self, device_name=None):
+        def __init__(self, device_name=None, share=None):
             self.device_name = device_name or "fake"
+            self.share = share
             self.bytes = 0
             self.calls = 0
             self.closed = 0

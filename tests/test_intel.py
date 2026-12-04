@@ -95,13 +95,39 @@ def test_tandem_gpu_contract():
     assert set(intel.tandem_gpu_contract(Bad())) == {"get_hidden", "set_hidden", "D", "vocab"}
 
 
-def test_make_engine_refuses_intel_loudly(monkeypatch):
+def test_make_engine_intel_without_a_pack_names_the_missing_pack(monkeypatch):
     from kindi import engine
     monkeypatch.setenv("KINDI_DEVICE", "intel")
     with pytest.raises(SystemExit) as exc:
         engine.make_engine("nonexistent-pack")
-    assert "not implemented yet" in str(exc.value)
-    assert "REQ-0020/REQ-0021" in str(exc.value)
+    assert "no readable kindi_pack.json" in str(exc.value)
+
+
+def test_make_engine_legacy_intel_builds_the_arc_engine(monkeypatch, tmp_path):
+    from kindi import engine, intel_engine
+
+    seen = {}
+
+    class FakeArcEngine(object):
+        def __init__(self, pack, ctx=4096, log=print, **kwargs):
+            seen.update(pack=pack, ctx=ctx)
+
+    monkeypatch.setattr(intel_engine, "ArcEngine", FakeArcEngine)
+    monkeypatch.setenv("KINDI_DEVICE", "intel")
+    got = engine.make_engine_legacy(str(tmp_path), ctx=128, log=lambda *a: None)
+    assert isinstance(got, FakeArcEngine)
+    assert seen == {"pack": str(tmp_path), "ctx": 128}
+
+
+def test_make_engine_intel_refuses_a_non_dense_family(monkeypatch, tmp_path):
+    from kindi import engine
+
+    (tmp_path / "kindi_pack.json").write_text(json.dumps({"backend": "kindi_gemma4"}), encoding="utf-8")
+    monkeypatch.setattr("kindi.packcheck.check", lambda *a, **k: None)
+    monkeypatch.setenv("KINDI_DEVICE", "intel")
+    with pytest.raises(SystemExit) as exc:
+        engine.make_engine(str(tmp_path))
+    assert "dense Bonsai packs only" in str(exc.value)
 
 
 def test_no_hard_oneapi_dependency():

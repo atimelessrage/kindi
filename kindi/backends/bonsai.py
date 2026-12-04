@@ -67,7 +67,7 @@ class BonsaiBackend(Backend):
         name="bonsai",
         model_ids=("bonsai2-2b", "bonsai2-4b", "bonsai2-9b", "bonsai2-27b", "bonsai2.5-27b"),
         architectures=("qwen35",),
-        devices=("cuda", "cpu", "rocm"),
+        devices=("cuda", "cpu", "rocm"),   # intel (2.5 27B only) is selected by KINDI_DEVICE=intel
         max_context=262144,
         supports_thinking=True,
         supports_tools=True,
@@ -125,13 +125,26 @@ class BonsaiBackend(Backend):
             gpu=config.get("gpu"),
             lora=config.get("lora"),
         )
-        self.tok = Tok(self.engine.vocab, os.path.join(pack, "merges.txt"))
+        try:
+            self.tok = Tok(self.engine.vocab, os.path.join(pack, "merges.txt"))
+        except BaseException:
+            # The engine is already built (and the Arc step is open): do not leak it
+            # when the tokenizer files are the thing that is wrong.
+            self.close()
+            raise
         self.variant = template_variant(self.man)
         self.loaded = True
         return self
 
     def close(self):
-        self.engine = None
+        engine, self.engine = self.engine, None
+        if engine is not None:
+            close = getattr(engine, "close", None)
+            if close is not None:
+                try:
+                    close()
+                except Exception:  # noqa: BLE001 - a backend close must not mask the first error
+                    pass
         self.tok = None
         self.man = None
         self.pack = None

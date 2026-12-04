@@ -19,6 +19,19 @@
 
 ## Unreleased
 
+- The OpenAI Responses adapter is now exercised through the official `openai` Python client in
+  `tests/api/test_responses_sdk_conformance.py`: the non-streaming object, stream context and final
+  response, streaming and non-streaming stub-scripted function calls, and the 400 for
+  `previous_response_id`. This pins SDK wire
+  compatibility; a real external harness run remains open.
+- `KINDI_DEVICE=intel` now builds the Arc decode engine (`kindi/intel_engine.py`) for dense Bonsai packs
+  and routes `kindi serve` through the same `Runner`/`Openings`/`Turns` cache contract as the CPU and
+  CUDA engines. The adapter presents CPU-shaped GDN/K-V state, forces the full logits row for sampling
+  and grammars, and synchronizes the device-resident `M`/conv state at checkpoints and after restores.
+  The server path requires host attention and f16 K/V; q8_0/k8v4 and device attention remain
+  `intel-step`/`intel-run` probes. The new hardware-gated check is
+  `KINDI_ARC_PACK=<pack> python -m pytest -q tests/test_intel_server.py` (token-exact CPU comparison,
+  saved-opening round trip and branch-checkpoint resume); it is skipped without an Arc card and a pack.
 - A GBNF grammar or JSON schema over 100,000 characters is refused with a 400 naming
   `response_format` before it is compiled, so the 16 MiB body cap cannot turn into a long
   event-loop parse. API (non-HTML) responses now carry `X-Content-Type-Options: nosniff`, `X-Frame-Options: DENY`,

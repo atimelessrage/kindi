@@ -9,8 +9,9 @@ BF16 scales/embeddings/head) exactly and runs the nGPT sublayer arithmetic,
 the loop schedule and greedy decode the reference defines, so the future
 engine's 4/4 k=1 exactness gate has a host-side target before its full device graph exists.
 ``--device Arc`` moves the 252 Q5_K matrices and the 18 Q6_K ``ffn_down`` matrices to the
-dequantizing OpenCL GEMV in ``kindi.intel_q5k``/``kindi.intel_q6k``; the 18 Q6_K attention-V
-matrices, BF16 embeddings/head and nGPT arithmetic stay on the host.
+dequantizing OpenCL GEMV in ``kindi.intel_q5k``/``kindi.intel_q6k``; both kernels share one
+OpenCL context and command queue, while the 18 Q6_K attention-V matrices, BF16
+embeddings/head and nGPT arithmetic stay on the host.
 
 Scope and provisional points (pinned by ``tests/test_dory_reference.py``;
 all synthetic until 2026-11-29, when the released ``dory-q5_k_m.gguf``
@@ -873,6 +874,18 @@ def _global_infos(g):
     return {logical: _find_tensor(g.tensors, wanted) for logical, wanted in _CANDIDATES.items()}
 
 
+def _tensor_role(key):
+    """The logical role (last dotted segment) of a block-tensor key, e.g. ``ffn_down``.
+
+    This names what the tensor does in the block, not how its GGUF filename happens to end;
+    the Q6_K device upload uses it to select only the ``ffn_down`` projections.
+    """
+    name = str(key)
+    if name.endswith(".weight"):
+        name = name[:-7]
+    return name.rsplit(".", 1)[-1]
+
+
 def _block_infos(g, spec, phys):
     """``{key: (info, shape)}`` for one physical block's tensors, in the order ``forward`` applies them."""
     is_attn = dory_map.step_kind(spec, phys) != dory_map.MLP
@@ -989,9 +1002,10 @@ class DoryKQuantDevice(object):
 
     252 of the 288 2-D tensors are Q5_K; the 18 Q6_K ``ffn_down`` matrices are uploaded too.
     The 18 Q6_K attention-V matrices stay on the host and are outside the measured gate; only
-    ``ffn_down`` is routed.  Uploading the blocks once keeps their GGUF layout on the device, so
-    :func:`forward` never materializes their float32 copies.  The BF16 embeddings/head and the
-    nGPT arithmetic stay on the host.
+    the ``ffn_down`` tensor role is routed.  Uploading the blocks once keeps their GGUF layout
+    on the device, so :func:`forward` never materializes their float32 copies.  Q5_K and Q6_K
+    share one OpenCL context and queue; the BF16 embeddings/head and the nGPT arithmetic stay
+    on the host.
     """
 
     def __init__(self, gguf_path, spec, device_name=None):
@@ -1008,13 +1022,15 @@ class DoryKQuantDevice(object):
         self.keys = set()
         seen = set()
         try:
-            self.q6 = Q6KMatVec(device_name=device_name)
+            # One device session: the Q6 kernel compiles on the Q5 context/queue rather than
+            # opening a second context for the six Q6 projections per loop.
+            self.q6 = Q6KMatVec(device_name=device_name, share=self.q5)
             for phys in range(spec.n_input + spec.n_recurrent + spec.n_output):
                 for key, (info, shape) in _block_infos(self.g, spec, phys).items():
                     ty = int(info[2])
                     if ty not in (Q5_K, Q6_K) or len(shape) != 2 or key in seen:
                         continue
-                    if ty == Q6_K and not key.endswith("ffn_down"):
+                    if ty == Q6_K and _tensor_role(key) != "ffn_down":
                         continue
                     raw = _read_raw(gguf_path, self.g, info)
                     target = self.q5 if ty == Q5_K else self.q6
@@ -1045,10 +1061,11 @@ class DoryKQuantDevice(object):
         raise KeyError("dory reference: %s is not on the device" % key)
 
     def close(self):
-        self.q5.close()
+        # The Q6 kernel shares the Q5 context/queue, so release it first.
         if self.q6 is not None:
             self.q6.close()
             self.q6 = None
+        self.q5.close()
 
     def __enter__(self):
         return self

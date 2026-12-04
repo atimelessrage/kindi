@@ -20,5 +20,5 @@ hypothesis>=6,<7
 # The Dory reference caps BLAS threads; pin it so the recorded host times are reproducible.
 threadpoolctl==3.7.0
 # tests/api drives the real app over HTTP with the official OpenAI client (T5.1).
-openai>=1.0,<2
+openai>=1.109.1,<2
 uvicorn>=0.16,<1

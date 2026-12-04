@@ -33,13 +33,16 @@ llama.cpp PR 30306 does now build and run on the card through oneAPI/Level Zero:
 ([run](benchmarks/2026-11-29-i7-8086k-arc-a770-sycl-llamacpp/README.md)) - an external baseline, not
 a Kindi backend. The reference tool now also has its own Q5_K and Q6_K `ffn_down` path: `--device
 Arc` keeps 252 Q5_K tensors plus the 18 Q6_K `ffn_down` matrices on the A770 (270 tensors, 2,176.5
-MiB, 7.6 s) and dequantizes them inside OpenCL GEMVs, so the five-id Dory prompt runs in **2.0 s at
+MiB, 7.6 s), with both kernel families on one shared OpenCL context and queue, and dequantizes them
+inside OpenCL GEMVs, so the five-id Dory prompt runs in **2.0 s at
 loops=1 and 4.6 s at loops=4**, against 61.6/163.1 s on the host, with the same first token 6993 and
 top-5 (30.8x/35.5x). The k=1 golden gate stays 3/4; the 18 Q6_K attention-V matrices stay host-side
 and are not part of this gate
 ([run](benchmarks/2026-11-30-i7-8086k-arc-a770-dory-q6/README.md), earlier Q5-only
-[run](benchmarks/2026-11-29-i7-8086k-arc-a770-dory-q5k/README.md)). The nGPT arithmetic remains
-host-side; this is a reference tool, not a Dory engine or support claim. The Arc step's
+[run](benchmarks/2026-11-29-i7-8086k-arc-a770-dory-q5k/README.md)). Those timings and the 3/4
+gate are the 2026-11-30 pre-shared-session measurements; they were not rerun after the
+2026-12-04 refactor. The nGPT arithmetic remains host-side; this is a reference tool, not a Dory
+engine or support claim. The Arc step's
 host-attention K/V cache also takes a q8_0 mode now
 (`KINDI_KV=q8_0`, int8 plus one fp16 scale per 32 values): the 27B keeps the same 16 tokens
 with 272 MiB instead of 512 MiB at 8,192 context at ~3% more ms/step, while the ARC-1 device
@@ -156,11 +159,11 @@ implementation.
 
 | area | current behaviour | impact |
 |---|---|---|
-| engine selection | `kindi/engine.py` selects the CPU engine for `KINDI_DEVICE=cpu` (or no CuPy); otherwise it uses CuPy | a third `intel` branch is needed; the default GPU path must stay NVIDIA/AMD |
-| kernels | 22 `.cu` files with CUDA/HIP preambles; runtime compilation through CuPy/NVRTC or hipRTC | no SYCL kernels or host launcher exists |
+| engine selection | `KINDI_DEVICE=intel` builds `kindi.intel_engine.ArcEngine` for dense Bonsai packs (2026-12-04); `KINDI_DEVICE=cpu` and the default CUDA/ROCm path are unchanged | the server path exists; the 27B server run and the installer path are still pending |
+| kernels | 22 `.cu` files with CUDA/HIP preambles; runtime compilation through CuPy/NVRTC or hipRTC | an OpenCL host launcher and kernels exist (`intel_step.py`, `intel_layer.py`, `intel_pack.py`); there is still no SYCL port |
 | plan engine | `kindi/spec.py`, `kindi/tp.py`, `kindi/tcf.cu` and `kindi/tc*.cu` use CUDA driver functions, CUDA graphs and tensor-core plans | the first Arc path must use the plain engine; graphs and TC plans come later |
-| prompt cache | `kindi/cache.py` uses `cp.cuda` streams, events and pinned memory | needs a backend-neutral host/device-copy layer or an Arc implementation |
-| server | `kindi/server.py` and `kindi/catalog.py` call CuPy for device counts, memory and names | health, metrics, device selection and model fit need an Intel branch |
+| prompt cache | `ArcEngine` presents CPU-shaped host `M`/`conv`/`Kc`/`Vc`; the default gates/delta path keeps `M`/conv on the device, so checkpoints read them back and restores upload them (`state_restored`). Saved openings/turns need host attention and f16 K/V | `Openings`/`Turns` work on the Arc; q8_0/k8v4 and device attention stay probe-only |
+| server | dense `kindi serve` routes `KINDI_DEVICE=intel` through `make_engine`/`BonsaiBackend` to `ArcEngine`; the server samples from the full NumPy logits row (K11 stays off) | no 27B server hardware run yet; device counts/fit reporting remain generic |
 | installer | `install.sh` detects NVIDIA with `nvidia-smi` and AMD through `/dev/kfd`; there is no Intel path | detection and a container image are release work, not the first correctness milestone |
 | CPU engine | whole-model C engine; verified for 2B/4B/9B, not 27B; per-layer `kc_embed`/`kc_layer`/`kc_head` entry point added 2026-11-11, but no placement or GPU handoff | CPU+Arc tandem now has the CPU primitive; it still needs layer placement, state ownership and an Arc backend |
 | CPU+GPU tandem | dense Bonsai `TandemEngine` exists (token-exact on 2B/9B); CPU+Arc still needs an Arc backend and layer placement/ownership — the NVIDIA tandem does not transfer | CPU+Arc tandem is the last milestone, not an offload flag |
@@ -877,6 +880,40 @@ language model. Its teacher-forced step is 4/4 tokens exact at 869.65 ms/step an
 are the plain file's, with the same CPU reference tokens at the compared positions. The Arc does not
 draft — nothing does with the 27B head yet (`docs/MTP.md`). Evidence:
 `docs/benchmarks/2026-11-26-i7-8086k-arc-a770-bonsai25-27b-mtp/`.
+
+### The server and prompt-cache path, 2026-12-04
+
+`KINDI_DEVICE=intel` now selects `kindi/intel_engine.ArcEngine` for the dense Bonsai 2.5 27B:
+the server's `make_engine` gateway reaches it through the Bonsai backend, and
+`make_engine_legacy` routes to it directly. The smaller packs stay `intel-step` probes until a
+server run exists; `ArcEngine` refuses a pack that is not 5120 wide and 64 layers. `ArcEngine` presents the CPU engine's contract (`M`, `conv`, `Kc`, `Vc`,
+`feed`, `step`, `reset`, a NumPy `ylog`), so the existing `Runner`, `Openings` and `Turns` cache
+code runs with one optional `state_restored` hook rather than a copy of the cache.
+
+The default measured path keeps the GDN `M` and conv state on the device (`KINDI_INTEL_GATES=1`,
+`DELTA=1`). A checkpoint reads those buffers into the host arrays the cache stores; loading an
+opening or a turn copies the host arrays and then uploads them through the optional
+`state_restored` hook before the next token. The K/V rows are the host f16 arrays the default
+host-attention path already writes, so they save and restore like the CPU engine's rows.
+
+Three limits are deliberate. The server forces **full logits** (K11 off) because sampling,
+penalties and JSON grammars need the row; the cost is the 993 KiB read at the 27B vocabulary.
+The server path requires **host attention** and **f16 K/V**: the q8_0/k8v4 caches keep scale rows
+that `Openings`/`Turns` do not store, and the device-attention path never writes the host K/V
+rows. Those modes remain available to `kindi intel-step`/`intel-run`, which are probes rather than
+serving paths. The installer still does not offer Arc, and no 27B server run has been recorded;
+the latest measured step remains 233.70 ms/step (2026-11-29).
+
+Run the cache and token comparison on a host with the card and a 27B pack:
+
+```
+KINDI_ARC_PACK=~/.kindi/packs/bonsai-2.5-27b \
+  python -m pytest -q tests/test_intel_server.py
+```
+
+The test is teacher-forced: it compares the Arc token and logits row with `cpu.Engine`, saves an
+opening, resets the engine, restores it and checks the next token, then restores a branch
+checkpoint through `cache.Runner`. Without `KINDI_ARC_PACK` it skips.
 
 ## Performance gates
 

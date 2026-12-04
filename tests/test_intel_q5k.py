@@ -123,6 +123,130 @@ def test_device_gemv_matches_the_reference_on_scale_edges(q5_device):
         np.testing.assert_allclose(got, want, rtol=2e-4, atol=1e-7)
 
 
+def test_q6_shares_the_q5_context_and_queue(monkeypatch):
+    """The Dory device opens one OpenCL session, not one per kernel family."""
+    from kindi import intel_q6k as q6
+
+    class _FakeLib(object):
+        def __init__(self):
+            self.releases = []
+            self.contexts = self.queues = self.programs = 0
+
+        def clCreateContext(self, *_args):
+            self.contexts += 1
+            return 10
+
+        def clCreateCommandQueue(self, *_args):
+            self.queues += 1
+            return 20
+
+        def clCreateProgramWithSource(self, *_args):
+            self.programs += 1
+            return 100 + self.programs
+
+        def clBuildProgram(self, *_args):
+            return 0
+
+        def clCreateKernel(self, *_args):
+            return 200 + self.programs
+
+        def clReleaseMemObject(self, handle):
+            self.releases.append(handle)
+
+        def clReleaseKernel(self, handle):
+            self.releases.append(handle)
+
+        def clReleaseProgram(self, handle):
+            self.releases.append(handle)
+
+        def clReleaseCommandQueue(self, handle):
+            self.releases.append(handle)
+
+        def clReleaseContext(self, handle):
+            self.releases.append(handle)
+
+    lib = _FakeLib()
+    monkeypatch.setattr(q5, "_open", lambda *_args: (lib, None))
+    monkeypatch.setattr(q5, "_bind", lambda *_args: None)
+    monkeypatch.setattr(q5, "_enumerate", lambda *_args: ([(0, 1, None)], None))
+    monkeypatch.setattr(q5, "pick_device", lambda _lib, _devs, _idx, _name:
+                        (0, {"name": "Fake", "max_work_group_size": 256}, None))
+    monkeypatch.setattr(q5, "_build_log", lambda *_args: "")
+    owner = q5.Q5KMatVec()
+    child = q6.Q6KMatVec(share=owner)
+    assert lib.contexts == 1 and lib.queues == 1
+    assert child.lib is owner.lib
+    assert child.context == owner.context == 10
+    assert child.queue == owner.queue == 20
+    assert child._device_handle == owner._device_handle
+    assert child._owns_context is False
+    assert child._parent is owner
+    with pytest.raises(RuntimeError, match="context owner"):
+        q6.Q6KMatVec(share=child)
+
+    with pytest.raises(RuntimeError, match="shared child"):
+        owner.close()
+    assert owner.context == 10 and owner.queue == 20
+    with pytest.raises(ValueError, match="body error"):
+        with owner:
+            raise ValueError("body error")
+    assert owner.context == 10 and owner.queue == 20
+    child.close()
+    assert 20 not in lib.releases and 10 not in lib.releases
+    owner.close()
+    assert 20 in lib.releases and 10 in lib.releases
+
+
+def test_a_failed_shared_build_leaves_the_owner_context_alive(monkeypatch):
+    from kindi import intel_q6k as q6
+
+    class _FakeLib(object):
+        def __init__(self):
+            self.releases = []
+            self.contexts = self.queues = self.programs = self.builds = 0
+
+        def clCreateContext(self, *_args):
+            self.contexts += 1
+            return 10
+
+        def clCreateCommandQueue(self, *_args):
+            self.queues += 1
+            return 20
+
+        def clCreateProgramWithSource(self, *_args):
+            self.programs += 1
+            return 100 + self.programs
+
+        def clBuildProgram(self, *_args):
+            self.builds += 1
+            return 0 if self.builds == 1 else 1
+
+        def clCreateKernel(self, *_args):
+            return 200 + self.programs
+
+        def _release(self, handle):
+            self.releases.append(handle)
+
+        clReleaseMemObject = clReleaseKernel = clReleaseProgram = _release
+        clReleaseCommandQueue = clReleaseContext = _release
+
+    lib = _FakeLib()
+    monkeypatch.setattr(q5, "_open", lambda *_args: (lib, None))
+    monkeypatch.setattr(q5, "_bind", lambda *_args: None)
+    monkeypatch.setattr(q5, "_enumerate", lambda *_args: ([(0, 1, None)], None))
+    monkeypatch.setattr(q5, "pick_device", lambda _lib, _devs, _idx, _name:
+                        (0, {"name": "Fake", "max_work_group_size": 256}, None))
+    monkeypatch.setattr(q5, "_build_log", lambda *_args: "build failed")
+    owner = q5.Q5KMatVec()
+    with pytest.raises(RuntimeError, match="clBuildProgram returned"):
+        q6.Q6KMatVec(share=owner)
+    assert lib.contexts == 1 and lib.queues == 1
+    assert 10 not in lib.releases and 20 not in lib.releases
+    assert owner.context == 10 and owner.queue == 20
+    owner.close()
+    assert 10 in lib.releases and 20 in lib.releases
+
+
 def test_a_closed_device_refuses_matmul_instead_of_a_key_error():
     class _FakeLib(object):
         def __init__(self):

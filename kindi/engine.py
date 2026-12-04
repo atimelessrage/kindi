@@ -1083,10 +1083,6 @@ def make_engine(pack, ctx=4096, clusters=None, log=print, tandem="off", cpu_laye
     builds the base engine `kindi serve` would build for the same pack. The server's draft
     sources (``lookup``, ``mtp_head``) are not gateway inputs: this path does not draft.
     """
-    if os.environ.get("KINDI_DEVICE", "gpu") == "intel":
-        raise SystemExit("kindi: KINDI_DEVICE=intel is not implemented yet - the SYCL backend "
-                         "(REQ-0020/REQ-0021) needs hardware to verify. Use KINDI_DEVICE=cpu for "
-                         "the CPU engine or the default CUDA/ROCm path for a discrete GPU.")
     from .packcheck import PackError, check
     try:
         man = load_json(os.path.join(pack, "kindi_pack.json"))
@@ -1099,6 +1095,11 @@ def make_engine(pack, ctx=4096, clusters=None, log=print, tandem="off", cpu_laye
     except PackError as e:
         raise SystemExit("kindi: %s" % e) from None
     family = man.get("backend")
+    if (os.environ.get("KINDI_DEVICE", "gpu").strip().lower() == "intel"
+            and family not in (None, "") and family not in DENSE_BACKENDS):
+        raise SystemExit(
+            "kindi: KINDI_DEVICE=intel builds the Arc decode engine for dense Bonsai packs only; "
+            "%s is a %r pack. Unset KINDI_DEVICE for its own backend." % (pack, family))
     if os.environ.get("KINDI_LEGACY_ENGINE_PATH") == "1":
         if family not in DENSE_BACKENDS:
             raise SystemExit(
@@ -1171,14 +1172,22 @@ def make_engine_legacy(pack, ctx=4096, clusters=None, log=print, tandem="off", c
     engine (kindi.tp) when the weights do not fit one card and two GPUs are present.
     KINDI_TP=1 / 0 forces the choice. tandem="cpu-first" or "gpu-first" splits the dense
     model between the CPU engine and one GPU engine."""
-    if os.environ.get("KINDI_DEVICE", "gpu") == "intel":
-        # Intel integrated/discrete graphics (REQ-0020/REQ-0021): discovery, eligibility and the
-        # shared-memory budget exist (kindi/intel.py, the G0 slice), but the SYCL kernel backend
-        # does not. Refuse loudly instead of silently running the CPU engine under an Intel name.
-        raise SystemExit("kindi: KINDI_DEVICE=intel is not implemented yet - the SYCL backend "
-                         "(REQ-0020/REQ-0021) needs hardware to verify. Use KINDI_DEVICE=cpu for "
-                         "the CPU engine or the default CUDA/ROCm path for a discrete GPU.")
+    device = os.environ.get("KINDI_DEVICE", "gpu").strip().lower()
     mode = str(tandem or "off").strip().lower().replace("_", "-")
+    if device == "intel":
+        # The Arc decode step behind the server/cache contract (kindi/intel_engine.py).
+        # It is one OpenCL device and host attention: the multi-card plan, tandem and
+        # LoRA paths do not apply, and a silent CPU fallback is never acceptable.
+        if mode != "off":
+            raise SystemExit("kindi: KINDI_DEVICE=intel does not split layers with tandem; "
+                             "unset KINDI_TANDEM")
+        if lora is not None and lora[0]:
+            raise SystemExit("kindi: LoRA adapters need the CUDA/ROCm engine (not the Arc engine yet)")
+        if clusters is not None:
+            log("the fast head is not available on the Arc: exact head")
+        from .intel_engine import ArcEngine
+
+        return ArcEngine(pack, ctx=ctx, log=log)
     if mode != "off":
         if os.environ.get("KINDI_DEVICE", "gpu") == "cpu" or cp is None:
             raise SystemExit("kindi: tandem needs a CUDA/ROCm GPU; KINDI_DEVICE=cpu is set or CuPy is missing")
