@@ -172,7 +172,7 @@ def test_sessions_missing_and_traversal_ids(client):
     # Ids are the store's 12-hex ids: anything else (including path-shaped input)
     # is refused and never reaches a file read. Traversal attempts are
     # normalised by the client/router into a plain 404 instead.
-    for sid in ("not-an-id", "ABCDEF012345"):
+    for sid in ("not-an-id", "ABCDEF012345", "0123456789ab%0A"):
         r = c.get("/sessions/%s" % sid)
         assert r.status_code == 400, (sid, r.text)
     for sid in ("../escape", "..%2Fescape"):

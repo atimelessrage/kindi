@@ -113,6 +113,11 @@ MAX_QUEUE = _env_int("KINDI_QUEUE_MAX", os.environ.get("KINDI_QUEUE_MAX", "8"), 
 MAX_TOKENIZE_CHARS = 1_000_000
 MAX_DETOKENIZE_IDS = 100_000
 
+# One wording for every route: the OpenAI envelope carries it in `param: messages`; the Anthropic
+# envelope has no `param`, so the message itself names the field.
+_PROMPT_TOO_LARGE = ("messages content is too large to tokenize (max %d characters of message/tool text)"
+                     % MAX_TOKENIZE_CHARS)
+
 # The access-log record of the request on this task. The middleware sets it; the generator wrapper
 # receives the same dict because the engine runs on the GPU thread, where a context variable does not
 # follow.
@@ -272,70 +277,35 @@ def _is_image_part(part):
     return (part.get("type") in ("image_url", "image", "input_image")
             or "image_url" in part or "image" in part)
 
-def _content_chars(content):
-    """Characters of a message's prompt-bearing text: a string, or the text parts of a list.
-
-    Image parts are not counted: their payload is not tokenized as prompt text (and this server
-    refuses them before the engine anyway).
-    """
-    if isinstance(content, str):
-        return len(content)
-    if not isinstance(content, list):
-        return 0
-    total = 0
-    for part in content:
-        if isinstance(part, dict):
-            text = part.get("text")
-            if isinstance(text, str):
-                total += len(text)
-        elif isinstance(part, str):
-            total += len(part)
-    return total
-
-
 def _prompt_chars(req):
-    """The characters a backend must render for a chat request, across the fields every family's
-    template reads: message text, tool-call arguments, system text and tool schemas.
+    """The characters of every string a chat template can render from a request.
 
-    `Kindi.check_prompt` and `_validate_messages_and_tools` share this bound so a body just under
-    the 16 MiB cap cannot force seconds of chat rendering/tokenization on any route: `/v1/tokenize`
-    already capped plain text, but its `messages` branch and the chat/count routes did not.
+    A recursive walk over `messages`, `tools` and `chat_template_kwargs` counts the fields an
+    explicit list missed (`reasoning_content`, tool function names and ids) and cannot drift when a
+    template learns a new one. Image parts are skipped: their payload is not prompt text (and this
+    server refuses them before the engine). `system` and `prompt` are counted after the route
+    translates them into messages (Ollama and the Anthropic bridge do); a chat request's ignored
+    copies are not.
     """
     if not isinstance(req, dict):
         return 0
     total = 0
-    messages = req.get("messages")
-    if isinstance(messages, list):
-        for message in messages:
-            if not isinstance(message, dict):
+    stack = [req.get("messages"), req.get("tools"), req.get("chat_template_kwargs")]
+    while stack:
+        value = stack.pop()
+        if isinstance(value, str):
+            total += len(value)
+        elif isinstance(value, list):
+            stack.extend(value)
+        elif isinstance(value, dict):
+            if _is_image_part(value):
                 continue
-            total += _content_chars(message.get("content"))
-            name = message.get("name")
-            if isinstance(name, str):
-                total += len(name)
-            calls = message.get("tool_calls")
-            if isinstance(calls, list):
-                for call in calls:
-                    fn = (call.get("function") if isinstance(call, dict) else None)
-                    if isinstance(fn, dict):
-                        args = fn.get("arguments")
-                        if isinstance(args, str):
-                            total += len(args)
-                        elif isinstance(args, dict):
-                            total += len(json.dumps(args, ensure_ascii=False))
-    system = req.get("system")
-    if isinstance(system, str):
-        total += len(system)
-    prompt = req.get("prompt")
-    if isinstance(prompt, str):
-        total += len(prompt)
-    tools = req.get("tools")
-    if tools:
-        try:
-            total += len(json.dumps(tools, ensure_ascii=False))
-        except (TypeError, ValueError):
-            pass
+            stack.extend(value.values())
     return total
+
+
+def _prompt_too_large(req):
+    return _prompt_chars(req) > MAX_TOKENIZE_CHARS
 
 
 def _validate_messages_and_tools(req, image_error=_IMAGE_UNSUPPORTED):
@@ -393,9 +363,8 @@ def _validate_messages_and_tools(req, image_error=_IMAGE_UNSUPPORTED):
             if fn.get("parameters") is not None and not isinstance(fn["parameters"], dict):
                 _request_error("tools[%d].function.parameters must be an object" % i)
 
-    if _prompt_chars(req) > MAX_TOKENIZE_CHARS:
-        _request_error("the prompt is too large to tokenize (max %d characters of message/tool text)"
-                       % MAX_TOKENIZE_CHARS, param="messages")
+    if _prompt_too_large(req):
+        _request_error(_PROMPT_TOO_LARGE, param="messages")
 
 def _validate_request(req, image_error=_IMAGE_UNSUPPORTED, variant=None):
     """Check the OpenAI request shape before it reaches the engine or the prompt cache.
@@ -957,12 +926,10 @@ class Kindi(GrammarPrewarm):
         A backend (Flash-Next, Lightning, Nanbeige, Inkling) keeps per-request state in its generate(), so its check
         waits for the engine lock: a second request (opencode's title request beside its main one) then waits
         for the first instead of breaking it."""
-        n = _prompt_chars(req)
-        if n > MAX_TOKENIZE_CHARS:
+        if _prompt_too_large(req):
             # Count-only routes (`/v1/messages/count_tokens`) reach here without `_validate_request`;
             # keep the same bound at the engine so no caller can tokenize an unbounded message prompt.
-            raise ValueError("the prompt is too large to tokenize (max %d characters of message/tool text)"
-                             % MAX_TOKENIZE_CHARS)
+            raise ValueError(_PROMPT_TOO_LARGE)
         if self.nanbeige is not None:
             with self.lock:
                 return self._check_prompt(req)

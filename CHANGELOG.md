@@ -19,7 +19,7 @@
 
 ## Unreleased
 
-- A prompt whose rendered message text, tool-call arguments and tool schemas exceed
+- A prompt whose rendered strings in `messages`, `tools` and `chat_template_kwargs` exceed
   1,000,000 characters is refused with a 400 naming `messages` on `/v1/chat/completions`,
   `/v1/tokenize` (messages form), `/v1/messages` and the count routes before it is tokenized; the
   plain-text tokenize cap already existed, and the bound now covers every route and the engine

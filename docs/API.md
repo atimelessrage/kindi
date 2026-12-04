@@ -40,7 +40,7 @@ Implemented in `kindi/api/errors.py`, wired into `kindi/server.py` (T5.1).
 | field | status | notes |
 |---|---|---|
 | `model` | ignored | the served model id comes from the server configuration |
-| `messages` | supported | required, non-empty; roles system/user/assistant/tool. The rendered message text, tool-call arguments and tool schemas are capped at 1,000,000 characters; a larger prompt is a 400 naming `messages` on chat, `/v1/tokenize` and `/v1/messages` before it is rendered or tokenized |
+| `messages` | supported | required, non-empty; roles system/user/assistant/tool. The rendered strings in `messages`, `tools` and `chat_template_kwargs` (including reasoning content and tool names) are capped at 1,000,000 characters; a larger prompt is a 400 whose message names `messages` on chat, `/v1/tokenize` and `/v1/messages` before it is rendered or tokenized |
 | `tools`, `tool_choice` | supported | per-family tool-call formats; `tool_choice: "none"` disables tools |
 | `stream`, `stream_options.include_usage` | supported | SSE; usage chunk at the end when asked |
 | `max_tokens`, `max_completion_tokens` | supported | reply length cap |

@@ -44,7 +44,7 @@ def test_create_with_a_bad_role_leaves_no_session_file(tmp_path):
 
 def test_store_refuses_a_path_shaped_id(tmp_path):
     st = SessionStore(str(tmp_path / "sessions"))
-    for sid in ("../escape", "..", "abc", "ABCDEF012345", "0" * 11):
+    for sid in ("../escape", "..", "abc", "ABCDEF012345", "0" * 11, "0123456789ab\n"):
         with pytest.raises(KeyError, match="invalid session id"):
             st.path(sid)
         with pytest.raises(KeyError, match="invalid session id"):
@@ -443,7 +443,7 @@ def test_stats_skips_a_session_file_that_vanishes(tmp_path, monkeypatch):
     got = st.stats()
     assert got["sessions"] == 2
     assert got["messages"] == 2
-    assert got["bytes"] >= real(st.path(b["id"]))
+    assert got["bytes"] == real(st.path(b["id"]))
 
 
 def test_prune_continues_when_another_process_removed_a_file(tmp_path, monkeypatch):

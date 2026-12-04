@@ -1692,26 +1692,54 @@ def test_a_message_prompt_is_bounded_before_it_is_tokenized(app_client):
     r = client.post("/v1/messages", json={"model": "stub", "max_tokens": 8,
                                           "messages": [{"role": "user", "content": huge}]})
     assert r.status_code == 400, r.text
-    assert "too large to tokenize" in r.text
+    assert "messages content is too large" in r.text
     assert seen == [], "an oversized prompt reached the engine counter"
 
 
-def test_prompt_size_counts_text_parts_tool_arguments_and_schemas():
-    """The bound must cover what the templates render, not only top-level content strings."""
+def test_prompt_size_walks_every_rendered_string_and_skips_images():
+    """The old explicit list missed fields the templates render (`reasoning_content`, a tool
+    function name); a recursive walk must count them while ignoring a base64 image payload."""
+    from kindi import chat
+
     args = '{"x": 1}'
-    tools = [{"type": "function", "function": {"name": "f", "description": "d",
-                                               "parameters": {"type": "object"}}}]
     req = {
         "messages": [
             {"role": "user", "content": "abc"},
             {"role": "user", "content": [{"type": "text", "text": "de"},
-                                         {"type": "image_url", "image_url": {"url": "data:" + "x" * 99}}]},
-            {"role": "assistant", "content": "", "tool_calls": [
-                {"function": {"name": "f", "arguments": args}}]},
+                                         {"type": "image_url", "image_url": {"url": "data:" + "x" * 100000}}]},
+            {"role": "assistant", "content": "", "reasoning_content": "R" * 40,
+             "tool_calls": [{"function": {"name": "N" * 30, "arguments": args}}]},
         ],
-        "tools": tools,
+        "tools": [{"type": "function", "function": {"name": "f", "description": "d",
+                                                     "parameters": {"type": "object"}}}],
     }
-    assert server._prompt_chars(req) == 3 + 2 + len(args) + len(json.dumps(tools, ensure_ascii=False))
+    size = server._prompt_chars(req)
+    assert size >= 3 + 2 + 40 + 30 + len(args)
+    assert size < 100000, "the image data URL was counted as prompt text"
+    rendered = chat.render(req["messages"], req["tools"], variant="qwen35")
+    rendered = rendered[0] if isinstance(rendered, tuple) else rendered
+    assert "R" * 40 in rendered and "N" * 30 in rendered
+
+
+def test_rendered_non_content_fields_are_bounded_too(app_client):
+    """A function name or reasoning body is not `content`, but a template renders it; the shared
+    bound must reject it before the engine counter runs."""
+    client, K = app_client
+    seen = []
+    K.check_prompt = lambda req: seen.append(req) or [1, 2]
+    huge = "x" * (server.MAX_TOKENIZE_CHARS + 1)
+    payloads = (
+        {"messages": [{"role": "user", "content": "hi"},
+                      {"role": "assistant", "content": "", "reasoning_content": huge}]},
+        {"messages": [{"role": "user", "content": "hi"}],
+         "tools": [{"type": "function", "function": {"name": huge,
+                                                     "parameters": {"type": "object"}}}]},
+    )
+    for payload in payloads:
+        r = client.post("/v1/chat/completions", json=payload)
+        assert r.status_code == 400, r.text
+        assert r.json()["error"]["param"] == "messages", r.text
+    assert seen == []
 
 
 def test_the_engine_prompt_counter_refuses_an_oversized_message_prompt():
