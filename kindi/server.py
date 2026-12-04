@@ -298,9 +298,11 @@ def _prompt_chars(req):
         elif isinstance(value, list):
             stack.extend(value)
         elif isinstance(value, dict):
-            if _is_image_part(value):
-                continue
-            stack.extend(value.values())
+            if value.get("type") in ("image_url", "image", "input_image"):
+                continue                      # an image part's payload is not prompt text
+            for key, item in value.items():
+                total += len(key)             # tool property names are rendered too
+                stack.append(item)
     return total
 
 
