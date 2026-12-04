@@ -334,9 +334,10 @@ class LightningBackend(GrammarPrewarm):
             thinking = kw.get("enable_thinking", req.get("enable_thinking", True)) is not False
         ids = self.tok.encode(render(self.path, req.get("messages") or [], tools=tools, enable_thinking=thinking))
         if len(ids) >= self.eng.ctx:
-            raise OverflowError("the prompt has %d tokens; context is %d" % (len(ids), self.eng.ctx))
+            from .gen_common import ContextOverflow
+            raise ContextOverflow(len(ids), self.eng.ctx)
         if req.get("_kindi_check"):
-            return
+            return ids
         g = lambda k, d: d if req.get(k) is None else req.get(k)  # noqa: E731
         from .config import DEFAULTS
         dflt = lambda k: cfg[k] if str(cfg.get(k)) != DEFAULTS.get(k) else MODEL_SAMPLING[k]  # noqa: E731

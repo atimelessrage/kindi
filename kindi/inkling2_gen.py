@@ -355,7 +355,7 @@ class InklingBackend(object):
         if len(ids) >= self.eng.ctx:
             raise ContextOverflow(len(ids), self.eng.ctx)
         if req.get("_kindi_check"):
-            return
+            return ids
         g = lambda k, d: d if req.get(k) is None else req.get(k)  # noqa: E731
         dflt = lambda k: cfg[k] if str(cfg.get(k)) != DEFAULTS.get(k) else self.sampling[k]  # noqa: E731
         temperature = float(g("temperature", dflt("temperature")))

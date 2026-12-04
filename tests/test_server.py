@@ -14,8 +14,8 @@ from pathlib import Path
 import numpy as np
 import pytest
 from fastapi.testclient import TestClient
-
 from gbnf_fixtures import CANONICAL_JSON
+
 from kindi import sampling, server, token_classes
 
 
@@ -34,6 +34,65 @@ def test_kindi_close_releases_the_engine_once():
     kindi.close()
     assert kindi.eng is None
     assert engine.closed == 1
+
+
+def test_kindi_close_clears_a_backend_that_has_no_close():
+    class Engine(object):
+        def __init__(self):
+            self.closed = 0
+
+        def close(self):
+            self.closed += 1
+
+    class Backend:
+        def __init__(self, engine):
+            self.eng = engine
+
+    engine = Engine()
+    backend = Backend(engine)
+    kindi = server.Kindi.__new__(server.Kindi)
+    kindi.eng, kindi.nanbeige = engine, backend
+    kindi.close()
+    assert engine.closed == 1
+    assert backend.eng is None
+    assert kindi.eng is None and kindi.nanbeige is None
+
+
+def test_kindi_close_owns_the_backend_engine_and_drops_host_caches():
+    """The served families hold their engine behind the backend: close that once, not the
+    same engine twice through K.eng, and drop the Gemma host cache with the engine."""
+    class Engine(object):
+        def __init__(self):
+            self.closed = 0
+
+        def close(self):
+            self.closed += 1
+
+    class Backend(object):
+        def __init__(self, engine):
+            self.eng, self.closed = engine, 0
+
+        def close(self):
+            self.closed += 1
+            self.eng.close()
+
+    class Sampler(object):
+        def __init__(self, engine):
+            self.eng = engine
+
+    engine = Engine()
+    backend = Backend(engine)
+    kindi = server.Kindi.__new__(server.Kindi)
+    kindi.eng, kindi.nanbeige = engine, backend
+    kindi.g4cache, kindi.runner, kindi._grammar_texts = object(), object(), object()
+    kindi.sample, kindi.tok = Sampler(engine), object()
+    kindi.close()
+    kindi.close()
+    assert backend.closed == 1
+    assert engine.closed == 1, "the backend's engine was closed twice"
+    assert kindi.eng is None and kindi.nanbeige is None
+    assert kindi.g4cache is None and kindi.runner is None and kindi._grammar_texts is None
+    assert kindi.sample is None and kindi.tok is None, "the sampler retained the closed engine"
 
 
 def test_the_structured_output_prewarm_runs_in_the_background(monkeypatch):
@@ -1273,6 +1332,43 @@ def test_ollama_tags_lists_the_model(app_client):
     assert model["details"]["format"] == "kindi"
 
 
+def test_ollama_stream_pump_exception_is_reported(app_client):
+    """`events` catches `Exception`; a BaseException from the worker propagates to the
+    pump future. The relay must retrieve it, send an error line and end instead of
+    leaving the client waiting for END."""
+    client, K = app_client
+
+    def broken(req, cancel=None):
+        raise KeyboardInterrupt("pump died")
+        yield  # pragma: no cover
+
+    K.generate = broken
+    r = client.post("/api/chat", json={"model": "bonsai2-2b",
+                                       "messages": [{"role": "user", "content": "hi"}],
+                                       "stream": True})
+    assert r.status_code == 200, r.text
+    assert "internal server error" in r.text
+    assert K.gate.admitted == 0
+
+
+def test_ollama_stream_worker_failure_releases_the_gate(app_client):
+    """The NDJSON pump owns the gate; an engine exception becomes an error line, and the
+    slot returns to zero instead of leaking on the streaming path."""
+    client, K = app_client
+
+    def broken(req, cancel=None):
+        raise RuntimeError("engine died")
+        yield  # pragma: no cover - keeps this a generator
+
+    K.generate = broken
+    r = client.post("/api/chat", json={"model": "bonsai2-2b",
+                                       "messages": [{"role": "user", "content": "hi"}],
+                                       "stream": True})
+    assert r.status_code == 200, r.text
+    assert "internal server error" in r.text
+    assert K.gate.admitted == 0
+
+
 def test_ollama_chat_streams_ndjson(app_client):
     client, _ = app_client
     r = client.post("/api/chat", json={"model": "bonsai2-2b",
@@ -1527,7 +1623,7 @@ def test_a_dry_run_that_cannot_count_is_an_error_not_a_fit(app_client):
 
 def _shared_prefix(a, b):
     n = 0
-    for x, y in zip(a, b):
+    for x, y in zip(a, b, strict=False):
         if x != y:
             break
         n += 1
@@ -1913,6 +2009,35 @@ def test_image_payloads_are_skipped_only_in_message_content():
     size = server._prompt_chars(req)
     assert size >= 12000, size
     assert size < 20000, "the image data URL was counted as prompt text"
+
+
+def test_json_body_rejects_nonfinite_numbers_and_excessive_nesting(app_client):
+    """Python's json.loads accepts NaN/Infinity and 1e9999 becomes inf; JSON does not. A deeply
+    nested body must be a 400 before validation, not a RecursionError reported as a 500."""
+    client, K = app_client
+    base = b'{"messages": [{"role": "user", "content": "hi"}]'
+    nested = b'{"x": ' + b'[' * (server.MAX_JSON_DEPTH + 1) + b'0' + b']' * (server.MAX_JSON_DEPTH + 1) + b'}'
+    for raw in (base + b', "temperature": NaN}',
+                base + b', "temperature": Infinity}',
+                base + b', "temperature": -Infinity}',
+                base + b', "temperature": 1e9999}',
+                nested):
+        r = client.post("/v1/chat/completions", content=raw, headers={"content-type": "application/json"})
+        assert r.status_code == 400, (raw[:80], r.text)
+        assert r.json()["error"]["type"] == "invalid_request_error"
+    assert K.last_req is None, "a non-JSON-number body reached the engine"
+
+
+def test_internal_request_keys_are_rejected_at_the_boundary(app_client):
+    """`_kindi_check` is injected by check_prompt; a client copy used to survive into the real
+    generation call and turn the response into a bare count with no done event."""
+    client, K = app_client
+    for key in ("_kindi_check", "_kindi_session", "_grammar"):
+        r = client.post("/v1/chat/completions", json={
+            "messages": [{"role": "user", "content": "hi"}], key: True})
+        assert r.status_code == 400, (key, r.text)
+        assert r.json()["error"]["param"] == key
+    assert K.last_req is None
 
 
 def test_streaming_responses_keep_the_security_headers(app_client):

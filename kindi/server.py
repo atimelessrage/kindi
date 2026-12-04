@@ -73,6 +73,9 @@ from .sampling import EngineFault, Sampler
 # client how far the read is (Node's fetch, which pi uses, drops a body that is silent for 300 s)
 KEEPALIVE_S = config.env_seconds_or_exit("KINDI_KEEPALIVE_S", 10.0, maximum=config.KEEPALIVE_MAX_S)
 
+class _NonFiniteJSON(ValueError):
+    """A JSON literal that Python accepts but JSON forbids (NaN/Infinity or an overflowing float)."""
+
 class RequestError(ValueError):
     """A malformed client request. It is a 400 and must never touch the prompt cache."""
 
@@ -92,6 +95,30 @@ def _finite_number(value):
     except (OverflowError, TypeError):
         return False
 
+def _reject_json_constant(value):
+    """Python's decoder accepts NaN/Infinity by default; JSON does not."""
+    raise _NonFiniteJSON("%s is not a JSON number" % value)
+
+def _finite_json_float(text):
+    """Reject 1e9999, which float() turns into infinity and json.loads otherwise accepts."""
+    value = float(text)
+    if not math.isfinite(value):
+        raise _NonFiniteJSON("a JSON number is outside the finite range")
+    return value
+
+def _json_depth(value, limit):
+    """True when a parsed JSON value nests deeper than `limit`."""
+    stack = [(value, 1)]
+    while stack:
+        node, depth = stack.pop()
+        if depth > limit:
+            return True
+        if isinstance(node, dict):
+            stack.extend((child, depth + 1) for child in node.values())
+        elif isinstance(node, list):
+            stack.extend((child, depth + 1) for child in node)
+    return False
+
 def _env_int(name, raw, minimum=0):
     """Parse a server limit at import time with an actionable startup error."""
     try:
@@ -104,6 +131,10 @@ def _env_int(name, raw, minimum=0):
 
 MAX_BODY_MB = _env_int("KINDI_MAX_BODY_MB", os.environ.get("KINDI_MAX_BODY_MB", "16"), 1)
 MAX_BODY_BYTES = MAX_BODY_MB * 1024 * 1024
+# JSON nesting is bounded separately from bytes: 16 MiB of "[" is still a cheap body to send
+# and an expensive one to validate/compile. Real API objects and schemas are far shallower.
+MAX_JSON_DEPTH = 128
+_RESERVED_REQUEST_KEYS = ("_kindi_check", "_kindi_session", "_grammar")
 
 # One engine runs one request; this bounds how many clients may wait behind it (KINDI_QUEUE_MAX=0: no waiting).
 MAX_QUEUE = _env_int("KINDI_QUEUE_MAX", os.environ.get("KINDI_QUEUE_MAX", "8"), 0)
@@ -242,9 +273,17 @@ async def _read_json_body(request):
         if len(body) > limit:
             raise RequestTooLarge("the request body is larger than %d bytes" % limit)
     try:
-        return json.loads(body.decode("utf-8"))
+        value = json.loads(body.decode("utf-8"), parse_constant=_reject_json_constant,
+                           parse_float=_finite_json_float)
+    except RecursionError:
+        raise RequestError("the body is nested too deeply") from None
+    except _NonFiniteJSON:
+        raise RequestError("the body contains a non-finite number; JSON numbers must be finite") from None
     except (UnicodeDecodeError, ValueError):
         raise RequestError("the body is not JSON") from None
+    if _json_depth(value, MAX_JSON_DEPTH):
+        raise RequestError("the body is nested too deeply")
+    return value
 
 _IMAGE_UNSUPPORTED = "this pack has no vision weights; image input is not supported"
 _IMAGE_NO_PROJECTOR = ("this pack declares vision weights (mmproj), but no Kindi build implements a "
@@ -402,6 +441,9 @@ def _validate_request(req, image_error=_IMAGE_UNSUPPORTED, variant=None):
     400 RequestError instead of a KeyError/TypeError from chat.render() that would be reported as an engine
     failure (and, before this check, would clear the prompt cache).
     """
+    for key in _RESERVED_REQUEST_KEYS:
+        if key in req:
+            _request_error("%s is an internal request field" % key, param=key)
     _validate_messages_and_tools(req, image_error)
 
     if "tool_choice" in req and req["tool_choice"] is not None and not isinstance(req["tool_choice"], (str, dict)):
@@ -450,7 +492,11 @@ def _validate_request(req, image_error=_IMAGE_UNSUPPORTED, variant=None):
                     _request_error(
                         "json_schema must be an object with a \"schema\" object",
                         param="response_format")
-                if len(json.dumps(schema, ensure_ascii=False)) > MAX_GRAMMAR_CHARS:
+                try:
+                    schema_text = json.dumps(schema, ensure_ascii=False, allow_nan=False)
+                except ValueError:
+                    _request_error("json_schema contains a non-finite number", param="response_format")
+                if len(schema_text) > MAX_GRAMMAR_CHARS:
                     _request_error("json_schema is too large (max %d characters)" % MAX_GRAMMAR_CHARS,
                                    param="response_format")
                 from .jsongrammar import grammar_from_schema
@@ -583,8 +629,11 @@ class Kindi(GrammarPrewarm):
     """Engine + tokenizer + cache + sampler, shared by the HTTP layer and `kindi chat`."""
 
     # The engine is one of several backend classes (dense, Lightning, Gemma 4, ...), chosen at runtime; it is
-    # non-None for the whole serving lifetime and is cleared only by close(), which the tests pin.
+    # non-None for the whole serving lifetime and is cleared only by close(), which the tests pin. The runner
+    # and tokenizer are likewise runtime-selected, so keep them statically Any across close().
     eng: Any
+    runner: Any
+    tok: Any
 
     def __init__(self, cfg, log=print):
         try:
@@ -607,6 +656,7 @@ class Kindi(GrammarPrewarm):
         self.busy = {"active": False, "phase": "", "prompt_tokens": 0, "cached": 0, "read": 0, "generated": 0,
                      "started": 0.0}
         self.nanbeige = None
+        self._closed = False
         # four unrelated tokenizers fill this slot (SPM, Tok, LightningTokenizer, Inkling2Tokenizer):
         # the code uses the duck-typed contract, so the union is Any rather than one class's API
         self.tok: Any
@@ -684,19 +734,41 @@ class Kindi(GrammarPrewarm):
         self._grammar_texts_lock = threading.Lock()
 
     def close(self):
-        """Release engine-owned OS resources (the Lightning cold reader and its lookahead).
+        """Release every engine-owned resource once, and be safe to call twice.
 
         The saved-turn writer is a daemon thread: without this wait a graceful stop (uvicorn's
         SIGINT path, `serve()`'s finally) killed it mid-write and the newest turn - the one a
         restart would resume - was lost. `Turns.wait` is bounded, so a stuck disk cannot hang exit.
+        A served family owns its engine through `nanbeige`; closing that backend once also closes
+        the engine, so `K.eng` is not closed a second time. The Gemma cache holds host copies only
+        and is dropped with the engine reference.
         """
+        if getattr(self, "_closed", False):
+            return
+        self._closed = True
         turns = getattr(getattr(self, "runner", None), "turns", None)
         if turns is not None and hasattr(turns, "wait"):
             if not turns.wait(5.0):
                 self.log("saved turns: the write queue did not drain in 5 s; the newest turn may not be on disk")
-        eng, self.eng = getattr(self, "eng", None), None
-        if eng is not None:
+        backend = getattr(self, "nanbeige", None)
+        eng = getattr(self, "eng", None)
+        closed = False
+        if backend is not None:
+            close_backend = getattr(backend, "close", None)
+            if close_backend is not None:
+                close_backend()
+                closed = True
+        if not closed and eng is not None:
             getattr(eng, "close", lambda: None)()
+        if backend is not None and getattr(backend, "eng", None) is eng:
+            backend.eng = None                 # a backend without close() must not retain the engine
+        self.eng = None
+        self.nanbeige = None
+        self.g4cache = None
+        self.runner = None
+        self.sample = None
+        self.tok = None
+        self._grammar_texts = None
 
     def grammar_token_texts(self):
         """The vocabulary as text, in id order (the dense/Gemma tokenizer's API)."""
@@ -1480,6 +1552,59 @@ def _after_engine_error(K, e):
 def _make_engine(cfg, log):
     return Kindi(cfg, log)
 
+def _pump_to_queue(loop, q, items, end, gate):
+    """Pump a blocking iterator into an asyncio queue and release the gate exactly once.
+
+    The END signal is attempted even when the producer fails, and the gate release is in an
+    inner finally: a closed event loop can raise from `call_soon_threadsafe`, but it must not
+    skip the release that lets the next request into the engine.
+    """
+    try:
+        for item in items:
+            loop.call_soon_threadsafe(q.put_nowait, item)
+    finally:
+        try:
+            loop.call_soon_threadsafe(q.put_nowait, end)
+        finally:
+            gate.release()
+
+
+async def _relay_next(q, fut, timeout) -> tuple[Any, bool]:
+    """Wait for the next queued item or a finished worker, whichever happens first.
+
+    A pump can fail before it enqueues END (a closed event loop raises from the END
+    signal). Waiting only on the queue then hangs forever; the worker future is the
+    other terminal condition. Returns ``(item, terminal)``: ``terminal`` is true when
+    the worker finished and no END item is available.
+    """
+    getter = asyncio.ensure_future(q.get())
+    try:
+        done, _ = await asyncio.wait({getter, fut}, timeout=timeout,
+                                     return_when=asyncio.FIRST_COMPLETED)
+    except BaseException:
+        getter.cancel()
+        try:
+            await asyncio.wait([getter])
+        except asyncio.CancelledError:
+            pass
+        raise
+    if getter in done:
+        return getter.result(), False
+    # The worker ended or the keepalive expired. Cancel the queue waiter, but first give a
+    # concurrently completed getter its item: cancelling it after it has a result would drop
+    # a streamed chunk. Consuming the task here also leaves no pending Queue.get on a
+    # client disconnect.
+    getter.cancel()
+    item: Any = None
+    try:
+        item = await getter
+    except asyncio.CancelledError:
+        pass
+    if item is not None:
+        return item, False
+    return None, fut.done()
+
+
 async def relay_sse(produce, prio, progress_note, cancel, gate, keepalive_s=None, wait_s=30.0, sched=None):
     """Relay an SSE producer running on a scheduler thread to the client.
 
@@ -1502,19 +1627,16 @@ async def relay_sse(produce, prio, progress_note, cancel, gate, keepalive_s=None
     keepalive_s = KEEPALIVE_S if keepalive_s is None else float(keepalive_s)
 
     def pump():
-        try:
-            for item in produce():
-                loop.call_soon_threadsafe(q.put_nowait, item)
-        finally:
-            loop.call_soon_threadsafe(q.put_nowait, END)
-            gate.release()
+        _pump_to_queue(loop, q, produce(), END, gate)
     fut = None
+    error = None
     try:
         fut = asyncio.wrap_future(sched.submit(pump, prio))
         while True:
-            try:
-                item = await asyncio.wait_for(q.get(), timeout=keepalive_s)
-            except asyncio.TimeoutError:
+            item, terminal = await _relay_next(q, fut, keepalive_s)
+            if terminal:
+                break
+            if item is None:
                 yield ": kindi progress " + json.dumps(progress_note()) + "\n\n"
                 continue
             if item is END:
@@ -1526,6 +1648,15 @@ async def relay_sse(produce, prio, progress_note, cancel, gate, keepalive_s=None
             gate.release()             # sched.submit failed: the pump never ran, so it cannot release
         else:
             await asyncio.wait([fut], timeout=wait_s)
+            if fut.done() and not fut.cancelled():
+                error = fut.exception()
+    if error is not None:
+        # The response already started; keep the failure observable instead of dropping it on an
+        # unretrieved future. The producer normally reports its own error event, so this is the
+        # fallback for a relay/worker failure before or after that point.
+        print("[kindi] stream worker failed: %r" % error, flush=True)
+        yield "data: " + json.dumps({"error": {"message": "internal server error",
+                                                "type": "server_error"}}) + "\n\n"
 
 def create_app(cfg, log=print):
     from fastapi import FastAPI, Request
@@ -1783,29 +1914,41 @@ def create_app(cfg, log=print):
             line["message"] = msg
         return line
 
-    async def _relay_ndjson(gen, cancel):
-        """Run a blocking generator on the GPU thread and relay its lines, so the event loop stays free."""
+    async def _relay_ndjson(gen, cancel, gate, prio, meta):
+        """Run a blocking generator on the priority scheduler and relay its lines.
+
+        The pump owns the gate slot: it releases it exactly once after `gen` stops, and the relay
+        releases it only when submission failed and the pump never ran. A worker exception is
+        retrieved after END instead of being left on an unobserved future: the response already
+        has its 200, so it becomes an error line in the NDJSON stream.
+        """
         loop = asyncio.get_event_loop()
         q = asyncio.Queue()
         END = object()
 
         def pump():
-            try:
-                for item in gen:
-                    loop.call_soon_threadsafe(q.put_nowait, item)
-            finally:
-                loop.call_soon_threadsafe(q.put_nowait, END)
+            _pump_to_queue(loop, q, gen, END, gate)
 
-        fut = loop.run_in_executor(GPU_THREAD, pump)
+        fut = None
+        error = None
         try:
+            fut = asyncio.wrap_future(SCHED.submit(pump, prio))
             while True:
-                item = await q.get()
-                if item is END:
+                item, terminal = await _relay_next(q, fut, None)
+                if terminal or item is END:
                     break
                 yield item
         finally:
             cancel.set()
-            await asyncio.wait([fut], timeout=30)
+            if fut is None:
+                gate.release()             # submission failed: the pump never ran
+            else:
+                await asyncio.wait([fut], timeout=30)
+                if fut.done() and not fut.cancelled():
+                    error = fut.exception()
+        if error is not None:
+            _log_internal(error, meta)
+            yield json.dumps({"error": _internal_message(error)}, ensure_ascii=False) + "\n"
 
     async def _ollama(request, prompt_mode):
         if not _auth(request):
@@ -1834,6 +1977,7 @@ def create_app(cfg, log=print):
         cancel = threading.Event()
         meta = _CURRENT.get() or {}
         meta["stream"] = bool(stream)
+        prio = priority_of(req, request.headers)
         if stream:
             def events():
                 try:
@@ -1861,9 +2005,7 @@ def create_app(cfg, log=print):
                     _log_internal(e, meta)
                     yield json.dumps({"error": _internal_message(e)}, ensure_ascii=False) + "\n"
                     _after_engine_error(K, e)
-                finally:
-                    gate.release()
-            return StreamingResponse(_relay_ndjson(events(), cancel), media_type="application/x-ndjson")
+            return StreamingResponse(_relay_ndjson(events(), cancel, gate, prio, meta), media_type="application/x-ndjson")
 
         def run():
             t_wait = time.time()
@@ -1875,7 +2017,7 @@ def create_app(cfg, log=print):
                         info = val
                 return info
         try:
-            fut = asyncio.get_event_loop().run_in_executor(GPU_THREAD, run)
+            fut = asyncio.wrap_future(SCHED.submit(run, prio))
             while not fut.done():
                 done, _ = await asyncio.wait([fut], timeout=1.0)
                 if not done and await request.is_disconnected():

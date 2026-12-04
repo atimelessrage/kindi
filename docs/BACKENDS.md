@@ -94,8 +94,10 @@ and the checklist are in [REQ-0019](development/requirements/REQ-0019.md) T4.6.
   `detokenize`, `apply_chat_template`), `generate`, `cache_stats`, and the
   optional hooks `park`, `reference_gguf`, `verify_prompts`.
 
-The contract is dependency-free and importable on a CPU-only host, including
-the Python 3.6 CUDA image. No CuPy import happens at module import time.
+The contract is dependency-free and importable on a CPU-only host; the module
+itself stays Python 3.6-safe for the legacy CUDA image, while the rest of the
+package requires Python 3.10+ (see README.md). No CuPy import happens at module
+import time.
 
 ## Registry
 
@@ -121,7 +123,8 @@ the Python 3.6 CUDA image. No CuPy import happens at module import time.
   and it is logged with the manifest field to check.
 - External backends load through `KINDI_BACKEND_MODULES=pkg.mod,pkg2.mod`.
   Importing the module registers the backend. Python entry points are
-  deferred because `importlib.metadata` does not exist on Python 3.6.
+  deferred because `importlib.metadata` is not available on the legacy Python
+  3.6 image (the package floor is 3.10+).
 
 ## llama.cpp proxy backend (T4.4)
 

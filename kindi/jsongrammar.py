@@ -33,6 +33,7 @@ becomes an enveloped 400 in the server):
 property would be rejected (the model emits canonical JSON).
 """
 import json
+import math
 import re
 
 from .token_classes import StateMaskCache as _StateMaskCache
@@ -51,13 +52,29 @@ _SUPPORTED_KEYS = _META + ("type", "properties", "required", "items", "enum", "c
                            "additionalProperties")
 _TYPES = ("object", "array", "string", "number", "integer", "boolean", "null")
 _ANY_LEAVES = (("string",), ("number",), ("bool",), ("null",))
+MAX_SCHEMA_DEPTH = 128
 
 
 def _json_text(value):
     """The canonical JSON text of a primitive literal (`1` and `1.0` differ)."""
+    if isinstance(value, float) and not math.isfinite(value):
+        raise ValueError("enum/const numbers must be finite")
     if isinstance(value, bool) or value is None or isinstance(value, (str, int, float)):
-        return json.dumps(value, ensure_ascii=False)
+        return json.dumps(value, ensure_ascii=False, allow_nan=False)
     raise ValueError("enum/const only support primitive literals (string, number, boolean, null)")
+
+def _schema_depth(schema):
+    """True when a schema nests deeper than MAX_SCHEMA_DEPTH."""
+    stack = [(schema, 1)]
+    while stack:
+        node, depth = stack.pop()
+        if depth > MAX_SCHEMA_DEPTH:
+            return True
+        if isinstance(node, dict):
+            stack.extend((child, depth + 1) for child in node.values())
+        elif isinstance(node, list):
+            stack.extend((child, depth + 1) for child in node)
+    return False
 
 
 def _node(schema, path):
@@ -569,6 +586,8 @@ class JsonGrammar(object):
 
 def grammar_from_schema(schema):
     """Build a JsonGrammar from a JSON schema dict (raises ValueError when invalid)."""
+    if _schema_depth(schema):
+        raise ValueError("the schema is nested too deeply (max %d levels)" % MAX_SCHEMA_DEPTH)
     return JsonGrammar(_node(schema, "$"))
 
 

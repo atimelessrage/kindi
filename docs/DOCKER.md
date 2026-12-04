@@ -10,11 +10,16 @@ The local build tags are:
 
 | Image | Dockerfile | Contents | For |
 |---|---|---|---|
-| `kindi:0.9.0-fork` | `docker/Dockerfile` | Ubuntu 18.04, CUDA 10.2, Python 3.6, CuPy 9.6, FastAPI, Kindi | NVIDIA cards from Kepler on, and the CPU engine |
+| `kindi:0.9.0-fork` | `docker/Dockerfile` | Ubuntu 18.04, CUDA 10.2, Python 3.6, CuPy 9.6, FastAPI, Kindi - **legacy runtime** | NVIDIA cards from Kepler on, and the CPU engine |
 | `kindi-rocm:0.9.0-fork` | `docker/Dockerfile.rocm` | Ubuntu 24.04, ROCm 6.3.3, Python 3.12, CuPy 14.2.0 built for ROCm, FastAPI, Kindi | AMD RDNA3 graphics (tested: Radeon 780M) |
 | `kindi-rocm7:0.9.0-fork` | `docker/Dockerfile.rocm7` | Ubuntu 24.04, ROCm 7 (HIP 7.16), Python 3.12, CuPy 14.2.0 (cupy-rocm-7-0), FastAPI, Kindi | AMD RDNA 3.5 graphics (tested: Radeon 840M, Radeon 8060S) |
 
 All three images include a `/health` `HEALTHCHECK`. It answers during model load only after the server starts and does not require an API key (the key still protects the detailed health view).
+
+**Python floor:** the current source tree requires **Python 3.10+** (the static checks target 3.10, and the
+code uses Python 3.10 syntax). The `docker/Dockerfile` CUDA image still installs the Ubuntu 18.04 Python 3.6
+and is kept only as the legacy image; it cannot run the current tree until its base is upgraded. Use the ROCm
+images or a native Python 3.10+ install for the current source.
 
 Everything Kindi reads or writes lives in one volume mounted at `/data`:
 

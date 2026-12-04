@@ -71,6 +71,106 @@ async def _wait_release(gate, timeout=2.0):
         await asyncio.sleep(0.01)
 
 
+def test_end_signal_failure_still_releases_the_gate_once():
+    """A closed event loop can raise from the END signal; the gate release is in an inner
+    finally so the next request is not blocked behind a dead stream."""
+    gate = _Gate()
+
+    class Loop(object):
+        def __init__(self):
+            self.calls = 0
+
+        def call_soon_threadsafe(self, fn, *args):
+            self.calls += 1
+            if self.calls == 2:                 # the first item went out; END fails
+                raise RuntimeError("event loop closed")
+            fn(*args)
+
+    class Queue(object):
+        def __init__(self):
+            self.items = []
+
+        def put_nowait(self, item):
+            self.items.append(item)
+
+    q = Queue()
+    try:
+        server._pump_to_queue(Loop(), q, iter(["data: a\n\n"]), object(), gate)
+    except RuntimeError as exc:
+        assert "event loop closed" in str(exc)
+    else:
+        raise AssertionError("the END-signal failure was swallowed")
+    assert q.items == ["data: a\n\n"]
+    assert gate.releases == 1
+
+
+def test_end_signal_failure_terminates_the_real_sse_stream():
+    """The helper's gate release alone is not enough: the relay must also stop waiting
+    for an END that can never arrive, report the worker failure, and close."""
+    gate, sched = _Gate(), _Sched()
+
+    def produce():
+        yield "data: a\n\n"
+
+    async def scenario():
+        loop = asyncio.get_running_loop()
+        real = loop.call_soon_threadsafe
+        calls = []
+
+        def fail_end(fn, *args):
+            calls.append(1)
+            if len(calls) == 2:             # the item went out; END signaling fails
+                raise RuntimeError("event loop closed")
+            return real(fn, *args)
+
+        loop.call_soon_threadsafe = fail_end
+        try:
+            gen = server.relay_sse(produce, 0, lambda: {"n": 1}, threading.Event(), gate,
+                                  keepalive_s=0.01, wait_s=0.5, sched=sched)
+            assert await gen.__anext__() == "data: a\n\n"
+            error = await asyncio.wait_for(gen.__anext__(), timeout=1.0)
+            assert "server_error" in error
+            try:
+                await asyncio.wait_for(gen.__anext__(), timeout=1.0)
+            except StopAsyncIteration:
+                pass
+            else:
+                raise AssertionError("the stream stayed open after the worker failed")
+            assert gate.releases == 1
+        finally:
+            loop.call_soon_threadsafe = real
+
+    _run(scenario())
+    sched.pool.shutdown(wait=True)
+
+
+def test_a_disconnect_does_not_leave_a_pending_queue_get():
+    """`_relay_next` creates a Queue.get task. A client disconnect while it waits must
+    cancel and consume that task, not leave it pending on the event loop."""
+    gate, sched = _Gate(), _Sched()
+    stop = threading.Event()
+
+    def produce():
+        yield "data: a\n\n"
+        stop.wait(5)
+
+    async def scenario():
+        gen = server.relay_sse(produce, 0, lambda: {"n": 1}, threading.Event(), gate,
+                              keepalive_s=1.0, wait_s=0.05, sched=sched)
+        assert await gen.__anext__() == "data: a\n\n"
+        await gen.aclose()
+        stop.set()
+        await _wait_release(gate)
+        await asyncio.sleep(0.05)
+        pending = [t for t in asyncio.all_tasks()
+                   if t is not asyncio.current_task() and not t.done()
+                   and "Queue.get" in repr(t.get_coro())]
+        assert pending == []
+
+    _run(scenario())
+    sched.pool.shutdown(wait=True)
+
+
 def test_the_production_await_is_thirty_seconds():
     assert inspect.signature(server.relay_sse).parameters["wait_s"].default == 30.0
 
@@ -136,7 +236,9 @@ def test_the_thirty_second_timeout_does_not_release_the_slot_while_the_pump_runs
     sched.pool.shutdown(wait=True)
 
 
-def test_a_producer_error_still_releases_the_slot_once():
+def test_a_producer_error_is_reported_and_releases_the_slot_once():
+    """The worker exception must not remain only on an unretrieved future: the stream
+    already started, so the relay sends a fallback error event and then ends."""
     gate, sched = _Gate(), _Sched()
 
     def produce():
@@ -147,10 +249,14 @@ def test_a_producer_error_still_releases_the_slot_once():
         gen = server.relay_sse(produce, 0, lambda: {"n": 1}, threading.Event(), gate,
                               keepalive_s=0.01, wait_s=0.05, sched=sched)
         assert await gen.__anext__() == "data: a\n\n"
+        error = await gen.__anext__()
+        assert error.startswith("data: ") and "server_error" in error
         try:
             await gen.__anext__()
         except StopAsyncIteration:
             pass
+        else:
+            raise AssertionError("the stream continued after its worker failed")
         assert gate.releases == 1
 
     _run(scenario())

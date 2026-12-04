@@ -1,7 +1,9 @@
 # syntax=docker/dockerfile:1
+# LEGACY image: Ubuntu 18.04 / Python 3.6. The current source tree needs Python 3.10+, so this image cannot run it
+# until the base is upgraded. Kept for the historical CUDA 10.2 image; see docs/DOCKER.md before using it.
 # Kindi runtime image for NVIDIA cards and the CPU engine. CUDA 10.2 supports the Quadro K420 (sm_30) and the GTX 1080 (sm_61); later cards run Kindi's PTX through the
-# driver. CUDA 10.2 is the last toolkit with Kepler sm_30 support, and CuPy 9.6 the last CuPy built for it; the host
-# needs the NVIDIA driver (470 for Kepler) and the NVIDIA Container Toolkit. See docs/DOCKER.md.
+# driver. CUDA 10.2 is the last toolkit with Kepler sm_30 support; CuPy 9.6 is the last CuPy for this image's
+# Python 3.6. The host needs the NVIDIA driver (470 for Kepler) and the NVIDIA Container Toolkit. See docs/DOCKER.md.
 #
 #   docker build -t kindi:0.9.0-fork -f docker/Dockerfile --build-arg KINDI_VERSION=0.9.0-fork --build-arg KINDI_REVISION=$(git rev-parse HEAD) .
 #   docker run -d --name kindi --gpus all -p 127.0.0.1:8093:8093 -v kindi-data:/data -e KINDI_MODEL=bonsai-4b kindi:0.9.0-fork

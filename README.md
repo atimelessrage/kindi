@@ -202,7 +202,7 @@ connections only from the same computer (see [Run the server](#run-the-server)).
 | Driver | Kepler: the NVIDIA **470** series (the last driver branch with Kepler support). Later cards: a current driver. The image has CUDA 10.2; the host needs only the driver. AMD: the `amdgpu` driver of Linux and the kernel option `amdgpu.cwsr_enable=0`; ROCm 6.3 is in the `kindi-rocm` image, and ROCm 7 (for RDNA 3.5) is in the `kindi-rocm7` image. |
 | OS | Linux x86-64 (developed on Ubuntu 24.04 with Docker; the image itself is Ubuntu 18.04) |
 | RAM / disk | 2B: 4 GB RAM, ~1.5 GB disk. 27B: ~14 GB of free RAM for its first start (two K1200 cards: ~5 GB) and ~19 GB of disk. The Docker image takes ~4 GB more. |
-| Software | Docker with the NVIDIA Container Toolkit (or the installer's device passthrough) - **or** CUDA 10.2 + Python 3.6 + CuPy 9.6 (see below) |
+| Software | Docker with the NVIDIA Container Toolkit (or the installer's device passthrough) - **or** CUDA 10.2 + Python 3.10 + CuPy 10.5 (see below; the legacy CUDA image still pins Python 3.6) |
 
 [docs/CARDS.md](docs/CARDS.md) gives the model and the settings for each card. The card must be free: Kindi fits the
 context to the free card memory. On the K420 1 GB, Kindi uses about 870 MB of its 980 MB with the default
@@ -232,8 +232,9 @@ on `127.0.0.1:8093`. AMD, Podman, users and all the settings: [docs/CONTAINERS.m
 
 ### Build the Docker image yourself
 
-CUDA 10.2 and CuPy 9.6 are the last releases that support Kepler, and they need the Ubuntu 18.04 userland; the image packages
-exactly that.
+CUDA 10.2 is the last toolkit with Kepler sm_30 support, and the Ubuntu 18.04 image keeps CuPy 9.6 for its
+Python 3.6; the legacy image packages exactly that. A native Python 3.10 install can use CuPy 10.5, which still
+supports CUDA 10.2 and compute capability 3.0.
 
 ```sh
 git clone https://github.com/atimelessrage/kindi.git && cd kindi
@@ -261,10 +262,12 @@ explains the volume it needs. More in [docs/DOCKER.md](docs/DOCKER.md).
 
 ### Natively
 
-You need CUDA 10.2 (toolkit with NVRTC and cuBLAS), Python 3.6 or later that CuPy 9.6 supports, and:
+You need CUDA 10.2 (toolkit with NVRTC and cuBLAS), Python 3.10, and CuPy 10.5 for CUDA 10.2. The source tree
+uses Python 3.10 syntax (`zip(strict=...)`, built-in generics); the legacy CUDA 10.2 image below still pins
+Python 3.6 and cannot run this tree until its base is upgraded. CuPy 10.5 has no wheel for Python 3.11+.
 
 ```sh
-pip install "numpy==1.19.5" "fastrlock==0.8.3" "cupy-cuda102==9.6.0" "fastapi==0.79.1" "uvicorn==0.16.0" "pydantic==1.9.2"
+pip install -r requirements-runtime.txt
 ```
 
 Then run Kindi from the repository root with `python3 -m kindi ...` (put the repository on `PYTHONPATH` to run it

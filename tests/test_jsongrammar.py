@@ -5,7 +5,7 @@ import random
 
 import pytest
 
-from kindi.jsongrammar import JsonGrammar, grammar_from_schema, json_object_grammar
+from kindi.jsongrammar import grammar_from_schema, json_object_grammar
 
 SCHEMA = {
     "type": "object",
@@ -247,6 +247,25 @@ def test_an_array_schema_must_say_what_its_items_are():
                    {"type": ["array", "null"], "items": None}):
         with pytest.raises(ValueError, match='an array schema needs an "items" schema'):
             grammar_from_schema(schema)
+
+
+def test_nonfinite_enum_and_const_are_rejected():
+    """json.dumps writes NaN/Infinity by default; neither is valid JSON, so a schema that
+    names one cannot compile into a constrained grammar."""
+    for schema in ({"enum": [float("nan")]}, {"const": float("inf")},
+                   {"type": "object", "properties": {"x": {"enum": [float("-inf")]}}}):
+        with pytest.raises(ValueError, match="finite"):
+            grammar_from_schema(schema)
+
+
+def test_a_deep_schema_is_rejected_before_recursion():
+    schema = {"type": "array", "items": None}
+    inner = schema
+    for _ in range(140):
+        inner["items"] = {"type": "array", "items": {"type": "string"}}
+        inner = inner["items"]
+    with pytest.raises(ValueError, match="nested too deeply"):
+        grammar_from_schema(schema)
 
 
 def test_required_must_be_an_array_of_property_names():

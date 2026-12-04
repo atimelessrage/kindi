@@ -263,6 +263,51 @@ def _dump_json(path, obj):
             os.remove(tmp)
 
 
+def _recover_dir_swaps(root):
+    """Finish or roll back directory swaps left by a killed writer.
+
+    The old directory is renamed to `<name>.old`, then the complete temporary directory takes
+    its place. A crash between those renames leaves only `.old`: it is the last valid entry and
+    goes back. A crash after the second rename leaves both: the new directory won and the old
+    backup is stale.
+    """
+    try:
+        names = os.listdir(root)
+    except OSError:
+        return
+    for name in names:
+        if not name.endswith(".old"):
+            continue
+        path = os.path.join(root, name)
+        dest = path[:-4]
+        try:
+            if os.path.exists(dest):
+                shutil.rmtree(path, ignore_errors=True)
+            else:
+                os.replace(path, dest)
+        except OSError:
+            continue
+
+
+def _replace_dir(tmpd, dest):
+    """Swap a complete directory into place without losing the previous one on failure."""
+    tmpd, dest = os.fspath(tmpd), os.fspath(dest)
+    backup = dest + ".old"
+    if os.path.exists(backup):
+        shutil.rmtree(backup, ignore_errors=True)
+    moved = os.path.exists(dest)
+    if moved:
+        os.replace(dest, backup)
+    try:
+        os.replace(tmpd, dest)
+    except BaseException:
+        if moved and not os.path.exists(dest):
+            os.replace(backup, dest)
+        raise
+    if moved:
+        shutil.rmtree(backup, ignore_errors=True)
+
+
 def _free_device_pool():
     try:
         import cupy
@@ -386,11 +431,14 @@ class Openings(object):
         self.save_failures = 0
         try:
             os.makedirs(root, exist_ok=True)
+            _recover_dir_swaps(root)
             for key in os.listdir(root):
                 d = os.path.join(root, key)
                 if key.endswith(".tmp"):
                     shutil.rmtree(d, ignore_errors=True)   # a save that died mid-write, not an entry
                     continue
+                if key.endswith(".old"):
+                    continue       # recovery failed: keep the last valid entry for the next start
                 try:
                     meta = load_json(os.path.join(d, "meta.json"))
                     if self.fp is not None and meta.get("engine") != self.fp[0]:
@@ -465,8 +513,7 @@ class Openings(object):
             if self.fp is not None:
                 meta["engine"], meta["engine_config"] = self.fp
             _dump_json(os.path.join(tmpd, "meta.json"), meta)
-            shutil.rmtree(d, ignore_errors=True)
-            os.replace(tmpd, d)
+            _replace_dir(tmpd, d)
             self.entries[key] = {"p": p, "used": now, "tokens": toks}
             self.log("saved an opening of %d tokens (%.1fs)" % (p, time.time() - t0))
         except Exception as e:  # noqa: BLE001 - a full disk must not break serving
@@ -493,18 +540,18 @@ class Openings(object):
             raise ValueError("saved opening %s was made by another engine" % key)
         if meta.get("p") != p:
             raise ValueError("saved opening %s metadata prefix length does not match its entry" % key)
-        z = np.load(os.path.join(d, "state.npz"), allow_pickle=False)
-        expected_keys = set(["M%d" % i for i in range(len(eng.M))]
-                            + ["C%d" % i for i in range(len(eng.conv))]
-                            + ["K%d" % i for i in range(len(eng.Kc))]
-                            + ["V%d" % i for i in range(len(eng.Vc))])
-        if set(z.files) != expected_keys:
-            raise ValueError("saved opening %s has state keys %s, expected %s"
-                             % (key, sorted(z.files), sorted(expected_keys)))
-        Ms = [z["M%d" % i] for i in range(len(eng.M))]
-        Cs = [z["C%d" % i] for i in range(len(eng.conv))]
-        Ks = [z["K%d" % i] for i in range(len(eng.Kc))]
-        Vs = [z["V%d" % i] for i in range(len(eng.Vc))]
+        with np.load(os.path.join(d, "state.npz"), allow_pickle=False) as z:
+            expected_keys = set(["M%d" % i for i in range(len(eng.M))]
+                                + ["C%d" % i for i in range(len(eng.conv))]
+                                + ["K%d" % i for i in range(len(eng.Kc))]
+                                + ["V%d" % i for i in range(len(eng.Vc))])
+            if set(z.files) != expected_keys:
+                raise ValueError("saved opening %s has state keys %s, expected %s"
+                                 % (key, sorted(z.files), sorted(expected_keys)))
+            Ms = [z["M%d" % i] for i in range(len(eng.M))]
+            Cs = [z["C%d" % i] for i in range(len(eng.conv))]
+            Ks = [z["K%d" % i] for i in range(len(eng.Kc))]
+            Vs = [z["V%d" % i] for i in range(len(eng.Vc))]
         for label, dsts, srcs in (("M", eng.M, Ms), ("C", eng.conv, Cs)):
             for i, (a, h) in enumerate(zip(dsts, srcs, strict=False)):
                 expected_shape = self._expected_host_shape(a)
@@ -619,6 +666,7 @@ class Turns(object):
         try:
             os.makedirs(os.path.join(root, "blocks"), exist_ok=True)
             os.makedirs(os.path.join(root, "turns"), exist_ok=True)
+            _recover_dir_swaps(os.path.join(root, "turns"))
             for name in os.listdir(os.path.join(root, "blocks")):
                 if name.endswith(".npz"):
                     n = _regular_size(os.path.join(root, "blocks", name))
@@ -628,6 +676,8 @@ class Turns(object):
                 d = os.path.join(root, "turns", key)
                 if key.endswith(".tmp"):        # a write that died (full disk, killed process): not a turn
                     shutil.rmtree(d, ignore_errors=True)
+                    continue
+                if key.endswith(".old"):        # recovery failed: retry on the next start, do not load as a turn
                     continue
                 try:
                     meta = load_json(os.path.join(d, "meta.json"))
@@ -927,8 +977,7 @@ class Turns(object):
             if self.fp is not None:
                 meta["engine"] = self.fp[0]
             _dump_json(os.path.join(tmpd, "meta.json"), meta)
-            shutil.rmtree(d, ignore_errors=True)
-            os.replace(tmpd, d)
+            _replace_dir(tmpd, d)
         except BaseException:
             # A full disk (or a stopped process) must not leave its state copy behind: nothing counted or
             # removed these, so every failed save added a full state, past the disk space the cap promises.

@@ -644,7 +644,12 @@ class FlashNextBackend(LightningBackend):
         if self._draft is not None:
             self._read = self._read_drafted
         try:
-            for item in LightningBackend.generate(self, K, req, cancel):
+            inner = LightningBackend.generate(self, K, req, cancel)
+            while True:
+                try:
+                    item = next(inner)
+                except StopIteration as e:
+                    return e.value
                 if item[0] == "done":
                     item[1]["timing"]["engine"] = "flash-next"
                 yield item

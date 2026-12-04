@@ -6,9 +6,11 @@ implementation. This module is deliberately dependency-free and importable on a
 CPU-only host: no CuPy, no FastAPI, no model pack and no GPU are needed to define or
 test the contract.
 
-Compatibility note: the CUDA image still runs Python 3.6, so this module avoids
-dataclasses, typing.Protocol, walrus operators, positional-only parameters and
-``from __future__ import annotations``. It uses abc.ABC and namedtuple instead.
+Compatibility note: this module stays importable on older interpreters (the legacy
+CUDA image runs Python 3.6), so it avoids dataclasses, typing.Protocol, walrus
+operators, positional-only parameters and ``from __future__ import annotations``.
+That is a property of this dependency-free module, not of the Kindi package: the
+current source tree requires Python 3.10+ (see README.md and docs/DOCKER.md).
 """
 import abc
 import collections

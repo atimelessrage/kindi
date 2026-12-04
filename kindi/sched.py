@@ -26,9 +26,10 @@ def _kfd_gfx():
     try:
         root = "/sys/class/kfd/kfd/topology/nodes"
         for n in os.listdir(root):
-            for line in open(os.path.join(root, n, "properties")):
-                if line.startswith("gfx_target_version"):
-                    out.add(int(line.split()[1]))
+            with open(os.path.join(root, n, "properties")) as f:
+                for line in f:
+                    if line.startswith("gfx_target_version"):
+                        out.add(int(line.split()[1]))
     except OSError:
         pass
     return out

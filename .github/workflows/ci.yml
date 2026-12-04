@@ -54,6 +54,26 @@ jobs:
       - name: Perf baseline gate (recorded CROSS-MODE numbers)
         run: python tools/check_perf_baseline.py
 
+  minimum-python:
+    name: Minimum Python 3.10
+    runs-on: ubuntu-latest
+    timeout-minutes: 10
+    steps:
+      - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262  # v4
+      - uses: actions/setup-python@a26af69be951a213d495a4c3e4e4022e16d87065  # v5
+        with:
+          python-version: "3.10"
+      - name: Install test dependencies
+        run: |
+          python -m pip install --upgrade pip
+          python -m pip install -r tests/requirements-test.txt
+      - name: Compile and import the supported runtime floor
+        # The source tree uses Python 3.10 syntax; this job keeps the documented floor
+        # honest instead of discovering it only in the legacy Python 3.6 image.
+        run: |
+          python -m compileall -q kindi
+          python -c "import kindi.server, kindi.cache, kindi.jsongrammar, kindi.lightning_gen, kindi.inkling2_gen, kindi.qwen4exp_gen"
+
   dependency-audit:
     name: Dependency audit (report-only)
     runs-on: ubuntu-latest
