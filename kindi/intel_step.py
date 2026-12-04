@@ -1315,18 +1315,23 @@ class ArcStep(object):
         # qk_norm_rope writes qr/kro and attn_decode reads them, and attention appends K/V at
         # [pos] before reading [0..pos], so the device-attention path needs READ_WRITE: reading
         # a WRITE_ONLY object is undefined and aborted the driver (27B, ~400 tokens, fused).
-        # The default host-attention path never runs a kernel over K/V, so WRITE_ONLY stays
-        # there and the opt-in device path pays for the allocation whose reads are defined.
-        kvflags = CL_MEM_READ_WRITE if self.use_attn else CL_MEM_WRITE_ONLY
+        # The default host-attention path never launches a kernel over Kdev/Vdev, so allocate
+        # them only when the device path is selected: at 27B/2K they are 128 MiB of device
+        # memory, and at 24K 1.5 GiB, that the server path previously reserved and never read.
         self.qr = dev.buffer(np.zeros(self.NH * self.HD, dtype=np.float32),
                              CL_MEM_WRITE_ONLY, "clCreateBufferQr")
         self.kro = dev.buffer(np.zeros(self.NKV * self.HD, dtype=np.float32),
                               CL_MEM_WRITE_ONLY, "clCreateBufferKro")
         self.kv_cells = len(self.attn_layers) * self.ctx * self.NKV * self.HD
-        self.Kdev = dev.buffer(np.zeros(self.kv_cells, dtype=np.uint16),
-                               kvflags, "clCreateBufferKAttn")
-        self.Vdev = dev.buffer(np.zeros(self.kv_cells, dtype=np.uint16),
-                               kvflags, "clCreateBufferVAttn")
+        self.device_kv_bytes = 0
+        if self.use_attn:
+            self.Kdev = dev.buffer(np.zeros(self.kv_cells, dtype=np.uint16),
+                                   CL_MEM_READ_WRITE, "clCreateBufferKAttn")
+            self.Vdev = dev.buffer(np.zeros(self.kv_cells, dtype=np.uint16),
+                                   CL_MEM_READ_WRITE, "clCreateBufferVAttn")
+            self.device_kv_bytes = 2 * self.kv_cells * 2
+        else:
+            self.Kdev = self.Vdev = None
         roflags = CL_MEM_READ_ONLY | CL_MEM_COPY_HOST_PTR
         self.cosall = dev.buffer(np.ascontiguousarray(self.cos), roflags,
                                  "clCreateBufferCosAll")
@@ -1374,7 +1379,8 @@ class ArcStep(object):
         # 4-bit V (1 + 1/2 + 1/8 bytes/value).
         cells = self.ctx * self.NKV * self.HD * len(self.attn_layers)
         self.kv_bytes = _kv_bytes(self.kv, cells)
-        self.report["kv"] = {"mode": self.kv, "bytes": int(self.kv_bytes), "cells": int(cells)}
+        self.report["kv"] = {"mode": self.kv, "bytes": int(self.kv_bytes), "cells": int(cells),
+                             "device_bytes": int(self.device_kv_bytes)}
         # The device conv state persists across tokens like the host dict; reset() re-zeroes it.
         # _conv_zeros is kept alive because the write is non-blocking.
         self.dev.write(self.conv_state, self._conv_zeros, "clEnqueueWriteConvState")
@@ -1701,6 +1707,17 @@ class ArcStep(object):
         raw = dev.read(self.ggroup, on + zn, "clEnqueueReadDelta")
         return raw[:on].copy(), raw[on:].copy()
 
+    def _device_kv(self):
+        """The two device K/V buffers, refusing a device-attention call without them.
+
+        They exist only on the opt-in device-attention path; the default host path
+        does not allocate them (128 MiB at 27B/2K, 1.5 GiB at 24K).
+        """
+        if self.Kdev is None or self.Vdev is None:
+            raise RuntimeError("device attention buffers are not allocated; "
+                               "set KINDI_INTEL_ATTN=1 before constructing the step")
+        return self.Kdev, self.Vdev
+
     def _attn_device(self, il, p, pos, NH, NKV, HD, rh, G, bufs, h):
         """ARC-1 on the device: head prep (K9) then decode (K10), no host read until o.
 
@@ -1709,6 +1726,7 @@ class ArcStep(object):
         into the device h, and the fold + o GEMV run as usual. Returns (h, y) like `_attn`:
         the residual stream is untouched by attention, so the host h passes through."""
         dev, lib = self.dev, self.dev.lib
+        Kdev, Vdev = self._device_kv()
         ai = self.attn_layers.index(il)
         moff = ai * self.ctx * self.NKV * self.HD
         qnw, knw = self.qnwk[il]
@@ -1719,8 +1737,8 @@ class ArcStep(object):
         _set_arg(lib, dev.qkrope, 4, ctypes.c_void_p(int(knw)))
         _set_arg(lib, dev.qkrope, 5, ctypes.c_void_p(int(self.qr)))
         _set_arg(lib, dev.qkrope, 6, ctypes.c_void_p(int(self.kro)))
-        _set_arg(lib, dev.qkrope, 7, ctypes.c_void_p(int(self.Kdev)))
-        _set_arg(lib, dev.qkrope, 8, ctypes.c_void_p(int(self.Vdev)))
+        _set_arg(lib, dev.qkrope, 7, ctypes.c_void_p(int(Kdev)))
+        _set_arg(lib, dev.qkrope, 8, ctypes.c_void_p(int(Vdev)))
         _set_arg(lib, dev.qkrope, 9, ctypes.c_void_p(int(self.cosall)))
         _set_arg(lib, dev.qkrope, 10, ctypes.c_void_p(int(self.sinall)))
         _set_arg(lib, dev.qkrope, 11, ctypes.c_uint32(moff))
@@ -1732,8 +1750,8 @@ class ArcStep(object):
         _launch(lib, dev.queue, dev.qkrope, NH + NKV, 1, self.report, "clEnqueueQkNormRope")
         dev.enqueues += 1
         _set_arg(lib, dev.attndec, 0, ctypes.c_void_p(int(self.qr)))
-        _set_arg(lib, dev.attndec, 1, ctypes.c_void_p(int(self.Kdev)))
-        _set_arg(lib, dev.attndec, 2, ctypes.c_void_p(int(self.Vdev)))
+        _set_arg(lib, dev.attndec, 1, ctypes.c_void_p(int(Kdev)))
+        _set_arg(lib, dev.attndec, 2, ctypes.c_void_p(int(Vdev)))
         _set_arg(lib, dev.attndec, 3, ctypes.c_uint32(moff))
         _set_arg(lib, dev.attndec, 4, ctypes.c_void_p(int(bufs[0])))
         _set_arg(lib, dev.attndec, 5, ctypes.c_void_p(int(self.h)))
@@ -1757,6 +1775,7 @@ class ArcStep(object):
         `_attn_device` runs from the f16 cache. Returns (h, y) like `_attn`: the residual
         stream is untouched by attention, so the host h passes through."""
         dev, lib = self.dev, self.dev.lib
+        Kdev, Vdev = self._device_kv()
         ai = self.attn_layers.index(il)
         moff = ai * self.ctx * self.NKV * self.HD
         qnw, knw = self.qnwk[il]
@@ -1765,8 +1784,8 @@ class ArcStep(object):
         _set_arg(lib, dev.attnfused, 2, ctypes.c_void_p(int(bufs[2])))
         _set_arg(lib, dev.attnfused, 3, ctypes.c_void_p(int(qnw)))
         _set_arg(lib, dev.attnfused, 4, ctypes.c_void_p(int(knw)))
-        _set_arg(lib, dev.attnfused, 5, ctypes.c_void_p(int(self.Kdev)))
-        _set_arg(lib, dev.attnfused, 6, ctypes.c_void_p(int(self.Vdev)))
+        _set_arg(lib, dev.attnfused, 5, ctypes.c_void_p(int(Kdev)))
+        _set_arg(lib, dev.attnfused, 6, ctypes.c_void_p(int(Vdev)))
         _set_arg(lib, dev.attnfused, 7, ctypes.c_void_p(int(self.cosall)))
         _set_arg(lib, dev.attnfused, 8, ctypes.c_void_p(int(self.sinall)))
         _set_arg(lib, dev.attnfused, 9, ctypes.c_uint32(moff))

@@ -343,6 +343,8 @@ NVIDIA profile. It needs a separate SYCL/oneAPI backend, a different container a
 selection. The target is one or two Arc A770 16 GB cards, with CPU+Arc layer-split tandem as a later
 phase. The goal, code audit, acceptance matrix and milestones are in [INTEL-ARC.md](INTEL-ARC.md).
 
-Status: **M0 architecture audit done; no Intel backend code and no Arc hardware on the test host.**
-There is no installer option and no support claim. Do not add Arc to `docs/CARDS.md` or the README
-until the single-card verify, server/cache and two-card/tandem gates pass.
+Status: **M0 done; the OpenCL engine and the dense 27B server path are measured on the A770, M3 is
+open.** `KINDI_DEVICE=intel` builds `ArcEngine`, and both 27B server/cache tests pass on the card
+(2 passed in 151.99 s), but the 2B server path, `kindi verify`, the installer and the two-card/tandem
+gates are still open. There is no installer option and no support claim. `docs/CARDS.md` carries the
+measured A770 section; do not present it as installer-supported or as an M3 pass.

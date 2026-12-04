@@ -507,6 +507,26 @@ def cmd_intel_cl(cfg, a):
     return 0 if report["result"] == "pass" else 1
 
 
+def cmd_intel_support(cfg, a):
+    """Model metadata -> the Arc path, resident bytes and context fit."""
+    from . import intel_support
+
+    reports = []
+    ctx = getattr(a, "ctx", None)
+    ctx = int(ctx) if ctx is not None else int(cfg.get("ctx") or 4096)
+    for path in a.paths:
+        try:
+            reports.append(intel_support.inspect_path(
+                path, ctx=ctx, loops=a.loops, device_name=a.device_name))
+        except (OSError, ValueError) as exc:
+            raise SystemExit("kindi: %s" % exc)
+    if a.json:
+        print(intel_support.dumps(reports[0] if len(reports) == 1 else reports))
+    else:
+        print("\n\n".join(intel_support.render(report) for report in reports))
+    return 0
+
+
 def cmd_mmproj(cfg, a):
     """Vision projector (mmproj) tier: inventory and placement; no encoder, no image path."""
     from . import mmproj
@@ -911,7 +931,8 @@ def _build_parser():
     s.add_argument("--ctx", type=int, default=argparse.SUPPRESS)
     s.add_argument("--device", choices=("auto", "intel"), default=None,
                    help="plan against an Intel Arc card's probed memory instead of CUDA "
-                        "(capacity estimate; no backend)")
+                        "(capacity estimate; the server follow-up is limited to the "
+                        "measured Bonsai 2.5 27B pack)")
     _tandem_args(s)
     s.add_argument("--assume-vram-gib", type=float, default=None, help="the card's free VRAM, instead of probing it")
     s.add_argument("--assume-ram-gib", type=float, default=None, help="the host RAM, instead of probing it")
@@ -1011,6 +1032,16 @@ def _build_parser():
                    help="pick the GPU whose name contains SUBSTR (e.g. Arc) instead of --device; "
                         "the driver's device order is not stable")
     s.add_argument("--loader", default=None, help="OpenCL loader name/path (default: the host loader)")
+    s.add_argument("--json", action="store_true", help="print the whole report as JSON")
+    s = sub.add_parser("intel-support", help="what a Bonsai pack, Dory GGUF or Inkling GGUF can do on one Arc (metadata only)")
+    s.add_argument("paths", nargs="+", metavar="MODEL",
+                   help="a Kindi pack directory or a Dory/Inkling GGUF")
+    s.add_argument("--ctx", type=int, default=argparse.SUPPRESS,
+                   help="context tokens for the K/V estimate (default: the configured --ctx)")
+    s.add_argument("--loops", type=int, default=2,
+                   help="Dory recurrent loops for the K/V envelope (default 2)")
+    s.add_argument("--device-name", default=None, metavar="SUBSTR",
+                   help="pick the Intel GPU whose name contains SUBSTR (e.g. Arc)")
     s.add_argument("--json", action="store_true", help="print the whole report as JSON")
     s = sub.add_parser("intel-tier", help="cold-tier gate: device-to-host copy rate vs a disk baseline (no model or backend)")
     s.add_argument("--mib", type=int, default=64, help="copy chunk in MiB (default 64, 1-1024)")
@@ -1207,6 +1238,7 @@ _COMMANDS = {
     "intel-sycl": cmd_intel_sycl,
     "mmproj": cmd_mmproj,
     "intel-caps": cmd_intel_caps,
+    "intel-support": cmd_intel_support,
     "intel-tier": cmd_intel_tier,
     "intel-ternary": cmd_intel_ternary,
     "intel-pack": cmd_intel_pack,

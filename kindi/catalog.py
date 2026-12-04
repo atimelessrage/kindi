@@ -86,6 +86,26 @@ def _cards():
         return []
 
 
+def _intel_cards():
+    """(name, MiB) of a visible A770, separate from the CUDA `fits` arithmetic.
+
+    The A770 is the only Arc with a live server/hardware run, so only its rows
+    carry the Arc label; other Arc cards remain unmeasured. Arc must not be
+    counted as a CUDA card: a 16 GB A770 would otherwise make every CUDA-fits
+    row claim "one card" while `ArcEngine` has no CUDA kernels at all.
+    """
+    try:
+        from .cards import intel_cards
+
+        # One Intel inventory source: cards.intel_cards already handles a missing
+        # loader and records the Arc/non-Arc verdict.
+        return [(c["name"], int(c.get("vram_mib") or 0))
+                for c in intel_cards()
+                if c.get("verdict") == "arc" and "a770" in str(c.get("name")).lower()]
+    except Exception:  # noqa: BLE001 - no Intel loader is not a catalog failure
+        return []
+
+
 def fits(m, cards):
     """'one card', 'two cards' (or 'N cards' for a model that splits its layers over any number) or '' for this
     machine"""
@@ -156,10 +176,21 @@ def list_models(cfg, log=print, as_json=False):
                           for mid, m in MODELS.items()]))
         return
     log("GPUs: %s" % (", ".join("%s (%d MiB)" % c for c in cards) or "none (the CPU engine runs the Bonsai models)"))
+    intel = _intel_cards()
+    if intel:
+        log("Intel Arc: %s; `kindi intel-support PACK|GGUF` reports the Bonsai/Dory fit and the "
+            "Inkling CPU-only limit" % ", ".join("%s (%d MiB)" % c for c in intel))
     d = model_dir(cfg)
     for mid, m in MODELS.items():
         state = _download_state(os.path.join(d, m["file"]), m)
         where = fits(m, cards) or _no_card_label(m)
+        from .intel_gate import SERVER_PACK_IDS
+
+        if intel and mid in SERVER_PACK_IDS:
+            # Only the 2.5 27B artifact (and its -mtp variant, whose base model is
+            # the same) has the live Arc server check; Bonsai 2's 27B row stays
+            # CPU until its own pack is run on the card.
+            where = "Arc server" if where == "GPU only" else "Arc server / CPU"
         log("  %-13s %-52s %5.1f GB  %-10s %s" % (mid, m["what"], m["size"] / 1e9, where, state))
     log("kindi use ID  downloads a model, builds its pack and selects it")
 

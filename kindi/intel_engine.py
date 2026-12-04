@@ -80,13 +80,13 @@ class ArcEngine(object):
             _server_modes()
             # The server/cache path is wired and measured for the 2.5 27B; the
             # smaller packs remain `intel-step` probes until a server run exists.
+            # A same-shaped Bonsai 2 27B is refused too: geometry alone is not
+            # the artifact that was run (kindi.intel_gate owns this decision).
+            from .intel_gate import server_refusal, server_supported
+
             man = load_json(os.path.join(pack, "kindi_pack.json"))
-            dims = man.get("dimensions") or {}
-            if (int(dims.get("width", 0)), int(dims.get("layers", 0))) != (5120, 64):
-                raise SystemExit(
-                    "kindi: the Arc server path is wired for Bonsai 2.5 27B (width 5120, 64 layers), "
-                    "not %sx%s; use `kindi intel-step`/`intel-run` for the smaller packs"
-                    % (dims.get("width", "?"), dims.get("layers", "?")))
+            if not server_supported(man):
+                raise SystemExit(server_refusal(man))
             dev = _device_index() if device is None else int(device)
             name = device_name
             if name is None:

@@ -262,6 +262,16 @@ p4 trace's amplification boundary; the first surviving V-only difference is at `
 (the control that removes it also disables flash), and it first amplifies at `l_out-8`. The default stays host-side V. Page:
 [benchmarks/2026-12-04-i7-8086k-arc-a770-dory-p2-q6v/README.md](benchmarks/2026-12-04-i7-8086k-arc-a770-dory-p2-q6v/README.md). The 7.6 s upload, 2.0/4.6 s steps and 3/4 gate in the 2026-11-30 paragraph are the pre-shared-session measurements; they were not rerun after the 2026-12-04 refactor, which changes device-session ownership and routing, not the kernel math or the gate.
 
+**Output-buffer reuse (2026-12-04).** `Q5KMatVec.matmul` keeps one output buffer per kernel family
+instead of allocating and releasing it on every call; a larger output reallocates it. The input is
+still a fresh `CL_MEM_COPY_HOST_PTR` upload because that measured faster than host-writing a
+reused input. A synthetic 2,048 x 2,048 Q5_K matvec, 100 calls: 0.457-0.493 ms/call after the
+change against 0.501 ms/call in one pre-change run, which is recorded as an allocation reduction,
+not a speed claim. The real file through `--device Arc` at loops 4 still returns first token 6993
+and top-5 `[6993, 2549, 1957, 1603, 1605]` in a 4.7 s step, and the Q5_K/Q6_K reference tests are
+22 passed. The released file's 3/4 k=1 gate is unchanged; `--device-q6v` stays opt-in and loses
+p1/p3 goldens (2/4), so Q6_K attention-V remains host-side.
+
 **D1 text comparison (2026-11-29, later): the reference detokenises its own ids, and the 8-token continuation is degenerate.**
 `tools/dory_reference.py` gained `--text`/`--expect`, which read the file's `tokenizer.ggml.tokens`
 (`gpt2`, 131,072 pieces) through the GPT-2 byte table; the round trip is checked on the capture's prompt

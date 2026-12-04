@@ -728,17 +728,28 @@ image for it.
 The card arrived and a 2.5 27B decode program runs on it through the OpenCL probe path
 (`kindi intel-step` / `intel-run`). Since 2026-12-04 `KINDI_DEVICE=intel` also builds the Arc
 decode engine for dense Bonsai packs and routes `kindi serve` through the same
-`Runner`/`Openings`/`Turns` cache contract as the CPU and CUDA engines. No server run on the
-27B has been recorded yet and the installer does not offer it, so this is a wired path, not a
-serving performance claim. Milestones and gates are in [INTEL-ARC.md](INTEL-ARC.md), tracked
-as [REQ-0020](development/requirements/REQ-0020.md). The latest measured step (2026-11-29) is
-233.70 ms/step, token-exact in `intel-step`; P5 (>= 5 tok/s) remains open.
+`Runner`/`Openings`/`Turns` cache contract as the CPU and CUDA engines. The 27B server path has
+a live hardware check now: both `tests/test_intel_server.py` tests passed in 151.99 s (token-exact
+against `cpu.Engine`, saved-opening resume, and branch checkpoint restore), one `intel-step`
+measured 240.569 ms with `match: true`, and the real `kindi serve` route answered `/v1/models`
+plus a one-token completion. The installer still does not offer Arc, so this is a
+hardware-checked path, not an M3 support claim or a serving performance claim. Milestones and
+gates are in [INTEL-ARC.md](INTEL-ARC.md), tracked as
+[REQ-0020](development/requirements/REQ-0020.md). P5 (>= 5 tok/s) remains open.
+
+`kindi cards` and `kindi models` now list the card, and `kindi intel-support PACK|GGUF` reports
+the family path, resident bytes, K/V sizes and fit. The default host-attention server path no
+longer allocates the unused f16 device K/V vectors (128 MiB at 2K, 1.5 GiB at 24K).
 
 | item | value |
 |---|---|
 | memory | 16 GB GDDR6, 256-bit |
 | models | bonsai-2.5-27b (greedy probe and the first server target), bonsai-2b (teacher-forced oracle) |
 | variables | `KINDI_DEVICE=intel KINDI_INTEL_DEVICES=0`; `KINDI_INTEL_GATES=1 DELTA=1 ATTN=0` (defaults), `ARGMAX=1` for `intel-step`; the server forces full logits for sampling/grammar, needs `ATTN=0` and f16 K/V, and does not yet support q8_0/k8v4 or device attention in its saved cache |
+| readiness | `python -m kindi intel-support <pack|gguf> --ctx N` (Bonsai server/probe, Dory reference, Inkling CPU-only limit); `python -m kindi cards` lists the Arc |
+| Dory | `python <repo>/tools/dory_reference.py --model dory-q5_k_m.gguf --device Arc`; the generated `intel-support` command uses that absolute tool path, so it also runs from a subdirectory. This is the Q5_K/Q6_K reference forward, not a server |
+| Inkling | no OpenCL/Arc kernels (`inkling2_gpu.cu` is CUDA/NVRTC); the CPU engine is the only path |
+| evidence | [2026-12-04 27B server check](benchmarks/2026-12-04-i7-8086k-arc-a770-bonsai27b-server/README.md), [INTEL-ARC.md](INTEL-ARC.md) |
 
 ### Steady-state convention (Arc numbers, set 2026-11-27)
 

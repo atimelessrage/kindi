@@ -50,9 +50,10 @@ CARDS = {
                      ("940m", "geforce 940m")),
     "gt-1030": ("NVIDIA GT 1030 2 GB (passive)", "Pascal 6.1", "maxwell",
                 ("gt 1030", "gt1030")),
-    # Purchased 2026-11-15, in transit, not installed: registered so a future rig run has a slug to
-    # fold into later. No Intel backend exists and the installer does not offer this card; the
-    # matrix renders it not measured. See docs/INTEL-ARC.md and REQ-0020.
+    # Installed in the Windows rig. The OpenCL engine and the dense 27B server/cache path are
+    # measured there, but there is no `verify_matrix` row (no `kindi verify` reference for this
+    # release), so this table still renders it not measured. The installer does not offer this
+    # card. See docs/INTEL-ARC.md, docs/CARDS.md and REQ-0020.
     "arc-a770": ("Intel Arc A770 16 GB", "Alchemist (DG2)", "intel",
                  ("a770", "arc a770", "intel arc a770")),
     # Integrated Intel graphics (Xe-LP / Xe2-LPG, shared system memory): investigation only,

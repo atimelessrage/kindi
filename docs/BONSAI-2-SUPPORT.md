@@ -205,8 +205,8 @@ What is **not** verified and must not be claimed:
   `load+generate, no reference` for CPU, engine-`not run` for GPU, and `not converted` for PQ2_0/Q2_0.
   The `--reference` route exists and was exercised on the pack with a reference the pack itself
   produced; no llama.cpp build for this GGUF is on this host, so the flag is checked and the
-  exactness comparison is not. The engine cells stay `not run` (there is no backend), but the
-  Arc probe path runs this pack, in two separate dated runs over the same 16 prime-prompt tokens
+  exactness comparison is not. The support-matrix engine cells stay `not run`, but the Arc probe
+  path runs this pack, in two separate dated runs over the same 16 prime-prompt tokens
   (all identical token sequences both times):
   on 2026-11-27, K7 (host attention) 580.275 ms/step, split device attention 584.330,
   fused single pass with online softmax 580.434 (page
@@ -257,6 +257,14 @@ What is **not** verified and must not be claimed:
   one card: 4/4 teacher-forced, max |Δlogit| 2.18e-04, 779.14 ms/step. It is a correctness result,
   not a speed one, and not support: see `docs/INTEL-ARC.md`'s acceptance matrix and
   `docs/benchmarks/2026-11-26-i7-8086k-arc-a770-bonsai25-27b/`. The `-mtp` file runs the same way as a base model (4/4 exact, 869.65 ms/step; head recorded, unused): `docs/benchmarks/2026-11-26-i7-8086k-arc-a770-bonsai25-27b-mtp/`.
+  On 2026-12-04 the same pack's **server path** (`KINDI_DEVICE=intel`, `ArcEngine`) passed both
+  hardware tests in 151.99 s: token-exact against `cpu.Engine`, saved-opening resume, and branch
+  checkpoint restore. `KINDI_DEVICE=intel python -m kindi --pack PACK --ctx N serve` is the
+  command (global options before `serve`); `kindi intel-support PACK` prices the fit, and
+  `kindi plan --device intel` emits the same order. This is still not M3 or an installer
+  support claim. The gate requires the measured **2.5** 27B model tag as well as width 5120 /
+  64 layers: a same-shaped Bonsai 2 27B pack is not admitted by geometry alone (no such pack
+  was run on the card here), and `kindi models` leaves that row CPU.
 
 ## 2. Formats: what to support and in what order
 

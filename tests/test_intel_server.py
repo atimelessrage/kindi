@@ -30,6 +30,11 @@ def test_the_arc_server_path_is_token_exact_and_resumes_a_saved_opening(tmp_path
     ctx = int(os.environ.get("KINDI_ARC_CTX", "2048"))
     prefix = [128, 2562, 2027, 31823]
     eng = intel_engine.ArcEngine(PACK, ctx=ctx, log=_quiet)
+    # The default server path keeps attention on the host, so the two full f16
+    # device K/V vectors must not be allocated in the first place (128 MiB at
+    # 27B/2K, 1.5 GiB at 24K).
+    assert eng.step_impl.Kdev is None and eng.step_impl.Vdev is None
+    assert eng.report["kv"]["device_bytes"] == 0
     ref = cpu.Engine(PACK, ctx=ctx, threads=2, log=None)
     try:
         for pos, tok in enumerate(prefix[:-1]):

@@ -14,12 +14,14 @@ from kindi import plan as _plan
 ARC_MIB = 15932
 
 
-def make_pack(tmp_path, *, layers=4):
+def make_pack(tmp_path, *, layers=4, width=None, model="fake"):
     pack = tmp_path / "pack"
     pack.mkdir()
     dims = {"layers": layers, "full_attention_interval": 2, "kv_heads": 2,
             "head_dim": 16, "state_size": 4, "gdn_inner": 8, "groups": 2}
-    man = {"model": "fake", "backend": "kindi", "dimensions": dims,
+    if width is not None:
+        dims["width"] = width
+    man = {"model": model, "backend": "kindi", "dimensions": dims,
            "source_sha256": "x", "f32_bytes": 0, "head": "token_embd.weight"}
     (pack / "kindi_pack.json").write_text(json.dumps(man))
     tensors = {}
@@ -62,6 +64,27 @@ def test_describe_plans_against_the_arc_without_cuda(tmp_path, monkeypatch):
     assert "Intel" in dict(rep["lines"])["vram"]
     assert "intel-step" in rep["command"]
     assert rep["owner"] in ("plan", "plain")
+
+
+def test_describe_emits_a_runnable_arc_server_command_for_the_checked_27b(tmp_path, monkeypatch):
+    pack = make_pack(tmp_path, layers=64, width=5120, model="Ternary-Bonsai-2.5-27B")
+    _fake_caps(monkeypatch)
+    monkeypatch.setattr(_plan, "_free_vram_gib", lambda: None)
+    rep = _plan.describe(str(pack), 2048, "auto", device="intel")
+    assert "KINDI_DEVICE=intel" in rep["command"]
+    assert " serve" in rep["command"] and "--pack" in rep["command"]
+    assert rep["command"].rstrip().endswith(" serve")   # no option after the subcommand
+    argv = rep["command"].split(" && ", 1)[-1]
+    assert argv.index("--pack") < argv.index("serve")
+    assert str(pack) in argv
+
+
+def test_describe_does_not_give_a_same_shaped_bonsai_2_27b_a_server_command(tmp_path, monkeypatch):
+    pack = make_pack(tmp_path, layers=64, width=5120, model="Ternary-Bonsai-2-27B")
+    _fake_caps(monkeypatch)
+    monkeypatch.setattr(_plan, "_free_vram_gib", lambda: None)
+    command = _plan.describe(str(pack), 2048, "auto", device="intel")["command"]
+    assert "intel-step" in command and " serve" not in command
 
 
 def test_describe_reports_honestly_when_no_intel_gpu(tmp_path, monkeypatch):

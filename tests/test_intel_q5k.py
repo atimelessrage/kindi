@@ -301,3 +301,43 @@ def test_a_closed_device_refuses_matmul_instead_of_a_key_error():
     with pytest.raises(RuntimeError, match="closed"):
         device.matmul("one", np.zeros((1, 256), dtype=np.float32))
     device.close()                                        # idempotent
+
+
+def test_scratch_keeps_the_old_buffer_when_reallocation_fails(monkeypatch):
+    """A failed clCreateBuffer must not release the old handle or store the failed one."""
+    class _Lib(object):
+        def __init__(self):
+            self.released = []
+
+        def clReleaseMemObject(self, handle):
+            self.released.append(handle)
+
+    device = q5.Q5KMatVec.__new__(q5.Q5KMatVec)
+    device.lib, device.context, device.report = _Lib(), 1, {}
+    device._scratch_buffers = {"y": (41, 4)}
+
+    def boom(*_args, **_kwargs):
+        raise ValueError("clCreateBufferY returned CL_OUT_OF_HOST_MEMORY")
+
+    monkeypatch.setattr(q5, "create_buffer", boom)
+    with pytest.raises(ValueError, match="CL_OUT_OF_HOST_MEMORY"):
+        device._scratch("y", 8, q5.CL_MEM_WRITE_ONLY, "clCreateBufferY")
+    assert device._scratch_buffers["y"] == (41, 4)
+    assert device.lib.released == []
+
+
+def test_scratch_successful_growth_releases_the_old_buffer(monkeypatch):
+    class _Lib(object):
+        def __init__(self):
+            self.released = []
+
+        def clReleaseMemObject(self, handle):
+            self.released.append(handle)
+
+    device = q5.Q5KMatVec.__new__(q5.Q5KMatVec)
+    device.lib, device.context, device.report = _Lib(), 1, {}
+    device._scratch_buffers = {"y": (41, 4)}
+    monkeypatch.setattr(q5, "create_buffer", lambda *_a, **_k: 99)
+    assert device._scratch("y", 8, q5.CL_MEM_WRITE_ONLY, "clCreateBufferY") == 99
+    assert device.lib.released == [41]
+    assert device._scratch_buffers["y"] == (99, 8)

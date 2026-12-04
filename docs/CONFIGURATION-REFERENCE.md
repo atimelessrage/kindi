@@ -131,7 +131,7 @@ direct sites.
 | `KINDI_CONFIG` | (unset) | `kindi/config.py:181` (+1 more) |
 | `KINDI_CONTAINER_PATH` | (unset) | `kindi/container.py:324` (+1 more) |
 | `KINDI_CPU_CACHE` | (unset) | `kindi/cpu.py:287` (+8 more) |
-| `KINDI_CPU_ISA` | (empty) or `auto` | `kindi/__main__.py:734` (+1 more) |
+| `KINDI_CPU_ISA` | (empty) or `auto` | `kindi/__main__.py:754` (+1 more) |
 | `KINDI_CPU_QUOTA` | `1` | `kindi/cores.py:218` |
 | `KINDI_CUDA_ARCH` | `sm_86` | `kindi/dsv41.py:50` |
 | `KINDI_D1` | `1` or `0` | `kindi/spec.py:767` (+1 more) |
@@ -280,7 +280,7 @@ direct sites.
 | `KINDI_LT_SELFCHECK` | `1` | `kindi/lightning_gen.py:254` |
 | `KINDI_LT_SM75` | (unset) | `kindi/lightning.py:150` |
 | `KINDI_LT_TC` | `1` | `kindi/lightning.py:145` |
-| `KINDI_LT_USAGE` | (unset) | `kindi/plan.py:725` |
+| `KINDI_LT_USAGE` | (unset) | `kindi/plan.py:745` |
 | `KINDI_MASK_CACHE_MB` | `64` | `kindi/token_classes.py:51` |
 | `KINDI_MAX_BODY_MB` | `16` or `os.environ.get("KINDI_MAX_BODY_MB", "16")` | `kindi/dsv41_server.py:78` (+1 more) |
 | `KINDI_MEM_RESERVE_MB` | `96` or `256` or `32` | `kindi/engine.py:370` (+4 more) |
@@ -348,7 +348,7 @@ direct sites.
 | `KINDI_NVRTC` | (unset) | `kindi/qx_gpu.py:34` (+3 more) |
 | `KINDI_ONEAPI_ROOT` | (unset) | `kindi/intel.py:688` |
 | `KINDI_P100_FP16_PROMPT` | (empty) | `kindi/chunk.py:144` |
-| `KINDI_PACK` | `/data/pack` | `kindi/catalog.py:264` (+2 more) |
+| `KINDI_PACK` | `/data/pack` | `kindi/catalog.py:295` (+2 more) |
 | `KINDI_PARK_BRANCH` | `_PARK_DEFAULT` | `kindi/cache.py:1398` (+1 more) |
 | `KINDI_PARK_SHARE` | `1` | `kindi/cache.py:1399` |
 | `KINDI_PIPE` | `1` | `kindi/dsv41.py:872` |
@@ -464,7 +464,7 @@ direct sites.
 | `KINDI_STALL_LOG_S` | `30` | `kindi/cache.py:281` |
 | `KINDI_STATE_DIR` | `~/.kindi/state` | `kindi/dsv41_xcal.py:108` |
 | `KINDI_TANDEM_DEBUG_TIMING` | `0` | `kindi/tandem.py:733` |
-| `KINDI_TANDEM_GPU` | `auto` | `kindi/plan.py:250` (+2 more) |
+| `KINDI_TANDEM_GPU` | `auto` | `kindi/plan.py:255` (+2 more) |
 | `KINDI_TANDEM_HEAD_SPLIT` | (empty) | `kindi/tandem.py:677` |
 | `KINDI_TANDEM_RATIO` | (unset) | `kindi/tandem.py:355` |
 | `KINDI_TANDEM_RESERVE_MB` | `512` | `kindi/__main__.py:197` (+3 more) |

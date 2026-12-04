@@ -191,6 +191,11 @@ def describe(pack, ctx, spec, mode="cpu-first", gpu_kind=None,
                             chunk_tokens=chunk_tokens, chunk_lane=chunk_lane,
                             rates=rates)
     dims = dict(man.get("dimensions") or {})
+    # ArcEngine is gated to the measured Bonsai 2.5 27B artifact, not merely its
+    # geometry; other packs get the intel-step probe as their follow-up.
+    from .intel_gate import server_supported
+
+    intel_server = bool(intel and server_supported(man))
     lines = []          # (choice, reason) pairs, printed in order
     out = {"pack": pack, "model": man.get("model"), "backend": man.get("backend"),
            "ctx": int(ctx), "mode": mode, "lines": lines}
@@ -217,7 +222,7 @@ def describe(pack, ctx, spec, mode="cpu-first", gpu_kind=None,
         else:
             free_gib = intel_mem[0]
             lines.append(("vram", "%s: %.1f GiB device memory (probed; capacity "
-                          "estimate only, no Arc backend)" % (intel_mem[1], intel_mem[0])))
+                          "estimate only; the 27B server path is separate)" % (intel_mem[1], intel_mem[0])))
     elif vram is None:
         # No usable CUDA here: the split planner needs a free-VRAM number, so report the model
         # byte accounting only and name the live command that needs the hardware.
@@ -289,8 +294,9 @@ def describe(pack, ctx, spec, mode="cpu-first", gpu_kind=None,
                       "~%.1f GiB of weights + K/V at %d tokens"
                       % (pack_gib, int(ctx))))
         if intel:
-            out["command"] = _command(pack, mode, spec, vram_budget_mib=vram_budget_mib,
-                                      reserve_mib=reserve_mib, intel=intel)
+            out["command"] = _command(pack, mode, spec, ctx, vram_budget_mib=vram_budget_mib,
+                                      reserve_mib=reserve_mib, intel=intel,
+                                      intel_server=intel_server)
         elif cpu_follow_up:
             # `bench --tandem ...` exits 1 without a CUDA/ROCm device, so on the host this report
             # was made on the only runnable follow-up is the CPU engine.
@@ -352,8 +358,9 @@ def describe(pack, ctx, spec, mode="cpu-first", gpu_kind=None,
     except SystemExit as e:                     # the planner's refusal is the answer, not a crash
         lines.append(("placement", str(e)[len("kindi: "):]))
         out["cpu_layers"], out["fit"], out["estimate_mib"] = None, False, None
-        out["command"] = _command(pack, mode, spec, vram_budget_mib=vram_budget_mib,
-                                  reserve_mib=reserve_mib, intel=intel)
+        out["command"] = _command(pack, mode, spec, ctx, vram_budget_mib=vram_budget_mib,
+                                  reserve_mib=reserve_mib, intel=intel,
+                                  intel_server=intel_server)
         return out
 
     est = _t.gpu_estimate(dims, sizes, int(ctx), chosen, owner=owner)
@@ -374,8 +381,9 @@ def describe(pack, ctx, spec, mode="cpu-first", gpu_kind=None,
         lines.append(("placement", "%d CPU layers still do not fit (~%d MiB against a %d MiB "
                       "budget): the pick is insufficient; reduce --ctx or add free VRAM"
                       % (len(chosen), est // 2 ** 20, budget // 2 ** 20)))
-    out["command"] = _command(pack, mode, spec, vram_budget_mib=vram_budget_mib,
-                              reserve_mib=reserve_mib, intel=intel)
+    out["command"] = _command(pack, mode, spec, ctx, vram_budget_mib=vram_budget_mib,
+                              reserve_mib=reserve_mib, intel=intel,
+                              intel_server=intel_server)
     return out
 
 
@@ -393,12 +401,24 @@ def _pasteable(argv):
     return subprocess.list2cmdline(argv) if _WINDOWS else shlex.join(argv)
 
 
+def _intel_prefix():
+    """`KINDI_DEVICE=intel` in the host shell's own syntax, for a printed command."""
+    return 'set "KINDI_DEVICE=intel" && ' if _WINDOWS else "KINDI_DEVICE=intel "
+
+
 def _command(pack, mode, spec, ctx=None, vram_budget_mib=None, reserve_mib=None,
-             intel=False):
+             intel=False, intel_server=False):
     if intel:
-        # No bench runs on the Arc (no backend): point at the probe path instead.
-        return ("no runnable follow-up on Arc (no backend): probe with "
-                "`kindi intel-step --pack %s --device-name Arc`" % pack)
+        if intel_server:
+            argv = [sys.executable, "-m", "kindi", "--pack", pack]
+            if ctx is not None:
+                argv += ["--ctx", str(int(ctx))]
+            argv += ["serve"]
+            return _intel_prefix() + _pasteable(argv)
+        # A 2B/4B/9B pack is below the ArcEngine gate: the measured probe is the
+        # runnable follow-up, not a `serve` that would refuse at load.
+        return _pasteable([sys.executable, "-m", "kindi", "intel-step", "--pack", pack,
+                           "--device-name", "Arc"])
     argv = [sys.executable, "-m", "kindi", "--pack", pack]
     if ctx is not None:
         argv += ["--ctx", str(int(ctx))]
@@ -949,8 +969,8 @@ def run(cfg, a, log=print):
         log("%-11s %s" % (choice + ":", reason))
     log("follow up: %s" % rep["command"])
     if str(device or "auto").strip().lower() == "intel":
-        log("verify:    n/a on Arc (no backend: `kindi intel-step` compares device "
-            "math against the CPU engine)")
+        log("verify:    n/a on Arc (no `kindi verify` reference; `kindi intel-step` compares "
+            "device math against the CPU engine)")
     elif rep.get("cpu_only"):
         log("verify:    %s" % _cpu_verify_command(pack))
     elif rep.get("strategy") == "moe-expert-tiers":

@@ -152,8 +152,9 @@ def reference_gemv(raw, rows, cols, x):
 class Q5KMatVec(object):
     """A set of Q5_K matrices resident on one Intel GPU, multiplied by float32 vectors.
 
-    ``add`` uploads one tensor's stored bytes; ``matmul`` allocates a small input and output buffer
-    per call and returns a NumPy copy.  The weight buffers stay resident until :meth:`close`.
+    ``add`` uploads one tensor's stored bytes; ``matmul`` uploads a fresh input buffer but reuses
+    one output buffer across calls and returns a NumPy copy.  The weight buffers stay resident
+    until :meth:`close`.
 
     ``Q6KMatVec`` in :mod:`kindi.intel_q6k` subclasses this with its own kernel and block size, so
     the OpenCL setup, buffer ownership, launch and error paths exist once.  Passing ``share=`` to
@@ -175,9 +176,14 @@ class Q5KMatVec(object):
         self.context = self.queue = self.program = self.kernel = None
         self._device_handle = None
         self.buffers = {}
+        self._scratch_buffers = {}
         self.shapes = {}
         self.bytes = 0
         self.calls = 0
+        # The output scratch is reused across matmul calls: the Dory reference
+        # calls this 270 times per forward and the per-call output allocation was
+        # pure overhead (the weight buffers already persist).  A larger output
+        # reallocates; the class is single-threaded like the reference.
         try:
             if share is not None:
                 # A second kernel family on the same card: reuse the owner's
@@ -278,6 +284,24 @@ class Q5KMatVec(object):
     def has(self, key):
         return key in self.buffers
 
+    def _scratch(self, name, nbytes, flags, key):
+        """A reusable output buffer of at least ``nbytes`` (reallocates on growth)."""
+        lib = self.lib
+        if lib is None:
+            raise RuntimeError("%s: the device is closed" % self.NAME)
+        previous = self._scratch_buffers.get(name)
+        if previous is not None and previous[1] >= nbytes:
+            return previous[0]
+        words = max(1, (int(nbytes) + 3) // 4)
+        # Create before releasing the old handle: a failed clCreateBuffer must
+        # leave the previous valid buffer (and close() must not double-release).
+        handle = create_buffer(lib, self.context, flags,
+                               np.empty(words, dtype=np.float32), self.report, key)
+        if previous is not None:
+            lib.clReleaseMemObject(previous[0])
+        self._scratch_buffers[name] = (handle, int(nbytes))
+        return handle
+
     def matmul(self, key, x):
         """``x @ W.T`` for the uploaded tensor: ``x`` is ``(T, cols)``, returns ``(T, rows)``."""
         lib = self.lib
@@ -292,13 +316,12 @@ class Q5KMatVec(object):
         if x.ndim != 2 or x.shape[1] != cols:
             raise ValueError("%s: x must be (T, %d), got %s" % (self.NAME, cols, x.shape))
         tokens = int(x.shape[0])
-        xbuf = ybuf = None
+        # The input is fresh every call, so CL_MEM_COPY_HOST_PTR is the fast upload
+        # path; the output is not host-written and is reused across calls.
+        xbuf = create_buffer(lib, self.context, CL_MEM_READ_ONLY | CL_MEM_COPY_HOST_PTR, x,
+                             self.report, "clCreateBufferX")
         try:
-            xbuf = create_buffer(lib, self.context, CL_MEM_READ_ONLY | CL_MEM_COPY_HOST_PTR, x,
-                                 self.report, "clCreateBufferX")
-            y = np.zeros((tokens, rows), dtype=np.float32)
-            ybuf = create_buffer(lib, self.context, CL_MEM_WRITE_ONLY, y, self.report,
-                                 "clCreateBufferY")
+            ybuf = self._scratch("y", tokens * rows * 4, CL_MEM_WRITE_ONLY, "clCreateBufferY")
             _set_arg(lib, self.kernel, 0, ctypes.c_void_p(int(self.buffers[key])))
             _set_arg(lib, self.kernel, 1, ctypes.c_void_p(int(xbuf)))
             _set_arg(lib, self.kernel, 2, ctypes.c_void_p(int(ybuf)))
@@ -317,9 +340,7 @@ class Q5KMatVec(object):
             self.calls += 1
             return np.frombuffer(packed, dtype=np.float32).reshape(tokens, rows).copy()
         finally:
-            for handle in (xbuf, ybuf):
-                if handle:
-                    lib.clReleaseMemObject(handle)
+            lib.clReleaseMemObject(xbuf)
 
     def close(self):
         """Release this kernel family's objects; safe to call twice.
@@ -339,6 +360,9 @@ class Q5KMatVec(object):
         for child in children:
             child.close()
         self._children.clear()
+        for handle, _nbytes in getattr(self, "_scratch_buffers", {}).values():
+            lib.clReleaseMemObject(handle)
+        self._scratch_buffers = {}
         for handle in self.buffers.values():
             lib.clReleaseMemObject(handle)
         self.buffers = {}

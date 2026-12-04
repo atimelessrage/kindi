@@ -281,6 +281,15 @@ def test_the_server_path_is_gated_to_the_27b_shape(tmp_path):
         intel_engine.ArcEngine(str(tmp_path), log=lambda *a: None)
 
 
+def test_a_same_shaped_bonsai_2_27b_is_not_admitted(tmp_path):
+    (tmp_path / "kindi_pack.json").write_text(json.dumps({
+        "model": "Ternary-Bonsai-2-27B",
+        "dimensions": {"width": 5120, "layers": 64}}), encoding="utf-8")
+    with pytest.raises(SystemExit, match="not 'Ternary-Bonsai-2-27B'"):
+        intel_engine.ArcEngine(str(tmp_path), log=lambda *a: None)
+
+
+
 def test_the_bonsai_backend_closes_its_engine():
     from kindi.backends.bonsai import BonsaiBackend
 

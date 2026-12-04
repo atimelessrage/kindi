@@ -4,7 +4,8 @@ Status: **M2 probe measured on the Windows test rig; a runnable OpenCL Arc path 
 architecture audit 2026-11-10, updated 2026-12-04). The `KINDI_DEVICE=intel` path now builds
 `ArcEngine` and `intel-step`/`intel-run` execute on the A770, but there is still no Intel support
 claim: M3 - one card serving the 2B through the Kindi engine, `kindi verify` included - has not
-passed, and the 27B server run and installer path are pending. The original SYCL/oneAPI plan is a
+passed, the installer path is pending, and the 27B server path's live check is the 2026-12-04
+hardware run below, not a support gate. The original SYCL/oneAPI plan is a
 candidate in the open backend decision, not the current implementation. The A770 16 GB is **installed in the Windows test rig**,
 and M1 hardware qualification has been measured there: the card is visible at 16 GiB, its display
 driver registers a Level Zero driver, and the loader enumerates one driver and one device
@@ -26,7 +27,7 @@ device (host: conv, delta rule, attention, FFN elementwise), matching the CPU en
 at max |Δlogit| 2.63e-04 ([run](benchmarks/2026-11-26-i7-8086k-arc-a770-step/README.md)).
 (The pack kernels those pages timed truncated the folded input to int32 before the dot product;
 they and the host model now accumulate in float32 - same page.)
-There is still no SYCL backend or 27B model/server run through the OpenCL engine, and no support claim. The plan's first support
+There is still no SYCL backend or 2B server run through the OpenCL engine, and no support claim. The plan's first support
 target remains Linux; the Windows run qualifies the hardware, the memory path and the device kernel
 path, not Kindi support (tracked as [REQ-0020](development/requirements/REQ-0020.md)). The pinned
 llama.cpp PR 30306 does now build and run on the card through oneAPI/Level Zero: Dory Q5_K_M with
@@ -189,11 +190,11 @@ record, not a support claim.
 
 | area | current behaviour | impact |
 |---|---|---|
-| engine selection | `KINDI_DEVICE=intel` builds `kindi.intel_engine.ArcEngine` for dense Bonsai packs (2026-12-04); `KINDI_DEVICE=cpu` and the default CUDA/ROCm path are unchanged | the server path exists; the 27B server run and the installer path are still pending |
+| engine selection | `KINDI_DEVICE=intel` builds `kindi.intel_engine.ArcEngine` for dense Bonsai packs (2026-12-04); `KINDI_DEVICE=cpu` and the default CUDA/ROCm path are unchanged | the 27B server path is hardware-checked; the 2B server path and the installer path are still pending |
 | kernels | 22 `.cu` files with CUDA/HIP preambles; runtime compilation through CuPy/NVRTC or hipRTC | an OpenCL host launcher and kernels exist (`intel_step.py`, `intel_layer.py`, `intel_pack.py`); there is still no SYCL port |
 | plan engine | `kindi/spec.py`, `kindi/tp.py`, `kindi/tcf.cu` and `kindi/tc*.cu` use CUDA driver functions, CUDA graphs and tensor-core plans | the first Arc path must use the plain engine; graphs and TC plans come later |
 | prompt cache | `ArcEngine` presents CPU-shaped host `M`/`conv`/`Kc`/`Vc`; the default gates/delta path keeps `M`/conv on the device, so checkpoints read them back and restores upload them (`state_restored`). Saved openings/turns need host attention and f16 K/V | `Openings`/`Turns` work on the Arc; q8_0/k8v4 and device attention stay probe-only |
-| server | dense `kindi serve` routes `KINDI_DEVICE=intel` through `make_engine`/`BonsaiBackend` to `ArcEngine`; the server samples from the full NumPy logits row (K11 stays off) | no 27B server hardware run yet; device counts/fit reporting remain generic |
+| server | dense `kindi serve` routes `KINDI_DEVICE=intel` through `make_engine`/`BonsaiBackend` to `ArcEngine`; the server samples from the full NumPy logits row (K11 stays off) | 27B server/cache tested on the A770 (2 passed, 151.99 s) and the real HTTP route answered `/v1/models` plus a one-token completion; device counts/fit reporting now includes Arc (`cards`, `models`, `intel-support`) |
 | installer | `install.sh` detects NVIDIA with `nvidia-smi` and AMD through `/dev/kfd`; there is no Intel path | detection and a container image are release work, not the first correctness milestone |
 | CPU engine | whole-model C engine; verified for 2B/4B/9B, not 27B; per-layer `kc_embed`/`kc_layer`/`kc_head` entry point added 2026-11-11, but no placement or GPU handoff | CPU+Arc tandem now has the CPU primitive; it still needs layer placement, state ownership and an Arc backend |
 | CPU+GPU tandem | dense Bonsai `TandemEngine` exists (token-exact on 2B/9B); CPU+Arc still needs an Arc backend and layer placement/ownership — the NVIDIA tandem does not transfer | CPU+Arc tandem is the last milestone, not an offload flag |
@@ -564,6 +565,46 @@ This also fixed a shadowing bug that predates the flag: the plan subparser decla
 `--ctx`, which overwrote a global `--ctx N` with None, so every plan silently ran at the
 configured default. The plan-level flag now leaves the global value alone, so the global and
 plan-level positions both reach the planner.
+
+### Arc readiness: `kindi intel-support`, Arc in `cards`/`models` (2026-12-04)
+
+Three families now have one read-only answer for "what will the A770 do with this file?"
+`kindi intel-support PACK|GGUF` reads only the pack manifest or the GGUF header/tensor index and
+prints the family, the path Kindi actually has, resident bytes, the host K/V sizes at `--ctx`,
+the fit against the probed card (with a 512 MiB reserve), and the exact command:
+
+- **Bonsai 2.5 27B** - `server` only for the measured 2.5 27B pack (model tag plus
+  `width=5120`, 64 layers); the report prices `bcodes`/`dpm`/`f32` separately, says whether the
+  6.26 GiB code blob must be chunked against the card's per-allocation cap, and gives
+  f16/q8_0/k8v4 host K/V at the chosen context. Smaller Bonsai packs and a same-shaped
+  Bonsai 2 27B are reported as `probe` (`intel-step`), not as a server path: no Bonsai 2 27B
+  pack was run on the card here. `kindi/intel_gate.py` owns that gate for the engine, plan and
+  report, so they cannot drift.
+- **Dory 1.0** - `reference`; the Q5_K plus Q6_K `ffn_down` tensors are the 270 uploaded
+  tensors, the wide/BF16 and Q6_K attention-V bytes stay host-side, and the KV envelope comes
+  from `kindi.dory.kv_envelope`. It states that there is no serving engine or KV-cached decode.
+- **Inkling 2 Mini** - `none`; the report names the CUDA/NVRTC-only kernels, the device-resident
+  weight bytes, and the CPU command. It does not present the CUDA modes as an Arc path.
+
+`kindi cards` now lists the Arc (it previously printed "no GPU found" on this host), and
+`kindi models` adds an Arc line plus an `Arc server / CPU` label for the checked
+`bonsai-2.5-27b` / `bonsai-2.5-27b-mtp` / `bonsai25-27b` rows; the Bonsai 2 27B row stays CPU until its own pack is run
+on the card. Neither counts Arc as a CUDA card in the existing `fits` arithmetic. The device row comes from the same
+read-only `intel_caps.run_probe` as `intel-caps`; no kernel, model or support claim.
+
+**27B server path, live:** on the A770 with the released 2.5 27B pack, the two hardware tests
+pass in 151.99 s: three teacher-forced tokens are token-exact against `cpu.Engine` with logits
+within 2e-3, a saved opening restores and decodes the same next token, and a branch restores the
+boundary checkpoint including the device-side recurrent state. The actual `kindi serve` route
+(after `[kindi] kindi-arc ready` and `engine=ArcEngine`) answered `/v1/models` and a one-token
+`/v1/chat/completions` request (`content: "The"`, `finish_reason: "length"`).
+`kindi intel-step` on the same pack reports `match: true`, 240.569 ms for the measured step, 1,959 enqueues, and
+`kv.device_bytes: 0`. The default host-attention path no longer allocates the two full f16 device
+K/V vectors: that is 128 MiB not reserved at 2,048 context and 1.5 GiB at 24,576, with no kernel
+or token change (the opt-in device-attention path still allocates them). Evidence:
+[benchmarks/2026-12-04-i7-8086k-arc-a770-bonsai27b-server/README.md](benchmarks/2026-12-04-i7-8086k-arc-a770-bonsai27b-server/README.md).
+This is a server-path check, not M3 and not a support claim; `kindi verify`, the 2B server path
+and the installer path remain open.
 
 ### The work list on a real pack (2026-11-25)
 

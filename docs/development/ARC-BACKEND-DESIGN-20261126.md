@@ -326,6 +326,11 @@ model id. `supports_speculation` stays false until MTP-on-Arc is measured
 
 ### 5.2 Engine Selection
 
+**Superseded 2026-12-04:** `make_engine` now routes `KINDI_DEVICE=intel` to
+`kindi.intel_engine.ArcEngine` for the measured Bonsai 2.5 27B pack; the text below is the
+2026-11-26 design state and is kept for the M3 record. The current gate is `kindi/intel_gate.py`;
+`kindi plan --device intel` now points at the server command, not a no-backend probe.
+
 `make_engine` has no Intel path today. What exists is `kindi plan --device
 intel` (Arc capacity estimate against caps-probed memory, A6 [TRACKED]) and
 the explicit pointer in `kindi/plan.py:885` (`verify: n/a on Arc (no backend:
