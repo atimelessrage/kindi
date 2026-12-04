@@ -159,7 +159,6 @@ def test_intel_cards_uses_the_probe_and_never_counts_as_cuda():
 
 
 def test_the_dory_report_uses_the_whole_model_kv_not_one_layer(tmp_path, monkeypatch):
-    
     class _G(object):
         kv = {
             "general.architecture": "dory", "dory.block_count": 72,
@@ -214,7 +213,6 @@ def test_a_context_beyond_the_dory_file_is_warned(tmp_path, monkeypatch):
     monkeypatch.setattr(intel_support, "_gguf", lambda _p: _G())
     report = intel_support.inspect_path(model, ctx=262145, loops=2, caps=DEVICE)
     assert any("exceeds the file's declared" in w for w in report["model"]["warnings"])
-    assert "53" not in intel_support._human_bytes(1048576)   # 1 MiB, not 0.00 GiB
     assert intel_support._human_bytes(1048576) == "1.00 MiB"
 
 
