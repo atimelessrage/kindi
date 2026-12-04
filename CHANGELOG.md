@@ -19,6 +19,10 @@
 
 ## Unreleased
 
+- A GBNF grammar or JSON schema over 100,000 characters is refused with a 400 naming
+  `response_format` before it is compiled, so the 16 MiB body cap cannot turn into a long
+  event-loop parse. Responses now carry `X-Content-Type-Options: nosniff`, `X-Frame-Options: DENY`,
+  `Referrer-Policy: no-referrer` and a deny-by-default `Content-Security-Policy`.
 - A prompt whose rendered strings in `messages`, `tools` and `chat_template_kwargs` exceed
   1,000,000 characters is refused with a 400 naming `messages` on `/v1/chat/completions`,
   `/v1/tokenize` (messages form), `/v1/messages` and the count routes before it is tokenized; the

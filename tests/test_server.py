@@ -1768,3 +1768,35 @@ def test_the_engine_prompt_counter_refuses_an_oversized_message_prompt():
     with pytest.raises(ValueError, match="too large to tokenize"):
         server.Kindi.check_prompt(Stub(), {
             "messages": [{"role": "user", "content": "x" * (server.MAX_TOKENIZE_CHARS + 1)}]})
+
+def test_every_response_carries_the_security_headers(app_client):
+    """The API is JSON/text only; nosniff and a deny-by-default CSP cost nothing and protect a
+    browser that opens a route directly."""
+    client, _ = app_client
+    for path in ("/health", "/v1/models", "/not-a-route"):
+        r = client.get(path)
+        assert r.headers["x-content-type-options"] == "nosniff", (path, r.headers)
+        assert r.headers["x-frame-options"] == "DENY", (path, r.headers)
+        assert r.headers["referrer-policy"] == "no-referrer", (path, r.headers)
+        assert "default-src 'none'" in r.headers["content-security-policy"], (path, r.headers)
+
+
+def test_grammar_and_schema_sizes_are_bounded_before_parsing(app_client):
+    """Grammar/schema compilation runs in the request path; a 16 MiB grammar must be a 400, not a
+    long event-loop parse."""
+    client, K = app_client
+    huge_grammar = "root ::= " + '"a" | ' * (server.MAX_GRAMMAR_CHARS // 6) + '"b"'
+    assert len(huge_grammar) > server.MAX_GRAMMAR_CHARS
+    r = client.post("/v1/chat/completions", json={
+        "messages": [{"role": "user", "content": "hi"}],
+        "response_format": {"type": "grammar", "grammar": huge_grammar}})
+    assert r.status_code == 400, r.text
+    assert r.json()["error"]["param"] == "response_format", r.text
+    huge_schema = {"type": "object", "properties": {
+        "x": {"type": "string", "description": "D" * server.MAX_GRAMMAR_CHARS}}}
+    r = client.post("/v1/chat/completions", json={
+        "messages": [{"role": "user", "content": "hi"}],
+        "response_format": {"type": "json_schema", "json_schema": {"name": "s", "schema": huge_schema}}})
+    assert r.status_code == 400, r.text
+    assert r.json()["error"]["param"] == "response_format", r.text
+    assert K.last_req is None, "an oversized grammar reached the engine"

@@ -112,6 +112,9 @@ MAX_QUEUE = _env_int("KINDI_QUEUE_MAX", os.environ.get("KINDI_QUEUE_MAX", "8"), 
 # the event loop far longer than any useful request. These caps keep a malformed or hostile body a 400.
 MAX_TOKENIZE_CHARS = 1_000_000
 MAX_DETOKENIZE_IDS = 100_000
+# A GBNF grammar or JSON schema is compiled synchronously in the request path; the 16 MiB body cap
+# alone still allows a parse that blocks the event loop. Real grammars are far smaller than this.
+MAX_GRAMMAR_CHARS = 100_000
 
 # One wording for every route: the OpenAI envelope carries it in `param: messages`; the Anthropic
 # envelope has no `param`, so the message itself names the field.
@@ -408,6 +411,9 @@ def _validate_request(req, image_error=_IMAGE_UNSUPPORTED, variant=None):
                     _request_error(
                         "a grammar response_format needs a non-empty \"grammar\" string (GBNF)",
                         param="response_format")
+                if len(grammar_text) > MAX_GRAMMAR_CHARS:
+                    _request_error("grammar is too large (max %d characters)" % MAX_GRAMMAR_CHARS,
+                                   param="response_format")
                 from .gbnf import Grammar
 
                 try:
@@ -420,6 +426,9 @@ def _validate_request(req, image_error=_IMAGE_UNSUPPORTED, variant=None):
                     _request_error(
                         "json_schema must be an object with a \"schema\" object",
                         param="response_format")
+                if len(json.dumps(schema, ensure_ascii=False)) > MAX_GRAMMAR_CHARS:
+                    _request_error("json_schema is too large (max %d characters)" % MAX_GRAMMAR_CHARS,
+                                   param="response_format")
                 from .jsongrammar import grammar_from_schema
 
                 try:
@@ -1623,6 +1632,17 @@ def create_app(cfg, log=print):
         request.state.kindi_meta = meta
         response = await call_next(request)
         response.headers["X-Request-ID"] = rid
+        # Every surface is JSON or text; these do not change the body or the streaming path.
+        if "X-Content-Type-Options" not in response.headers:
+            response.headers["X-Content-Type-Options"] = "nosniff"
+        if "X-Frame-Options" not in response.headers:
+            response.headers["X-Frame-Options"] = "DENY"
+        if "Referrer-Policy" not in response.headers:
+            response.headers["Referrer-Policy"] = "no-referrer"
+        content_type = response.headers.get("content-type", "")
+        if ("Content-Security-Policy" not in response.headers
+                and not content_type.startswith("text/html")):      # keep /docs usable
+            response.headers["Content-Security-Policy"] = "default-src 'none'; frame-ancestors 'none'"
         return response
 
     def _err(code, msg, typ="invalid_request_error", headers=None, param=None, error_code=None):
