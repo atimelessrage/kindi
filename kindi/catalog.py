@@ -217,6 +217,13 @@ def _download(url, path, size, sha, log):
     """resume a partial download, then check the sha256"""
     part = path + ".part"
     have = os.path.getsize(part) if os.path.exists(part) else 0
+    if have > size:
+        # A `.part` larger than the catalog entry cannot be a prefix of it (an interrupted write or a
+        # replaced entry). Hashing it produced "wrong sha256 (delete it and retry)"; say what happened
+        # and restart from zero, which also truncates the stale file.
+        log("  partial file is larger than expected (%.1f of %.1f GB); restarting the download"
+            % (have / 1e9, size / 1e9))
+        have = 0
     if have < size:
         req = urllib.request.Request(url, headers={"Range": "bytes=%d-" % have} if have else {})
         with urllib.request.urlopen(req, timeout=60) as r, open(part, "ab" if have else "wb") as f:

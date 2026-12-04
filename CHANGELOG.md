@@ -19,6 +19,16 @@
 
 ## Unreleased
 
+- A prompt whose rendered message text, tool-call arguments and tool schemas exceed
+  1,000,000 characters is refused with a 400 naming `messages` on `/v1/chat/completions`,
+  `/v1/tokenize` (messages form), `/v1/messages` and the count routes before it is tokenized; the
+  plain-text tokenize cap already existed, and the bound now covers every route and the engine
+  counter.
+- The session store tolerates cross-process races: `stats()` skips a file that vanished instead of
+  zeroing the whole byte total, and `prune()` continues when another process removed a record first.
+- `kindi catalog use` restarts an oversized `.part` download from zero and says so, instead of
+  hashing the stale file and reporting a misleading sha256 failure.
+
 - The CPU engine accepts `KINDI_KV=q8_0`: int8 K/V values with one fp16 scale per 32 values, as on
   the GPU and Arc paths.  `f16` remains the default and is unchanged; single-token, per-layer and
   batched decode all read both layouts.  The 27B cache is 34 KiB/token instead of 64 KiB

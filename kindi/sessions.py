@@ -205,10 +205,12 @@ class SessionStore(object):
         for r in rows:
             if r.get("status") in by_status:
                 by_status[r["status"]] += 1
-        try:
-            total_bytes = sum(os.path.getsize(self.path(r["id"])) for r in rows)
-        except OSError:
-            total_bytes = 0
+        total_bytes = 0
+        for r in rows:
+            try:
+                total_bytes += os.path.getsize(self.path(r["id"]))
+            except OSError:
+                continue      # a file another process removed is not evidence the store is empty
         updates = sorted(r.get("updated") for r in rows if r.get("updated"))
         return {"sessions": len(rows), "by_status": by_status,
                 "messages": sum(len(r.get("messages") or []) for r in rows),
@@ -249,7 +251,10 @@ class SessionStore(object):
                     continue
                 out.append(row)
                 if not dry_run:
-                    os.remove(self.path(rec["id"]))
+                    try:
+                        os.remove(self.path(rec["id"]))
+                    except FileNotFoundError:
+                        pass      # another process pruned it between list() and here
         return out
 
     # ---- triage and tags ----

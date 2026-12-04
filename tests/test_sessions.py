@@ -425,3 +425,46 @@ def test_slug_and_hash(tmp_path):
     st = SessionStore(str(tmp_path))
     rec = st.create(messages=[("user", "x")])
     assert session_id_message_hash(rec) == session_id_message_hash(st.get(rec["id"]))
+
+
+def test_stats_skips_a_session_file_that_vanishes(tmp_path, monkeypatch):
+    """One file removed between list() and getsize() used to zero the whole store's byte count."""
+    st = SessionStore(str(tmp_path))
+    a = st.create(title="a", messages=[("user", "x" * 100)])
+    b = st.create(title="b", messages=[("user", "y" * 100)])
+    real = os.path.getsize
+
+    def getsize(path):
+        if path.endswith(a["id"] + ".json"):
+            raise FileNotFoundError(path)
+        return real(path)
+
+    monkeypatch.setattr(os.path, "getsize", getsize)
+    got = st.stats()
+    assert got["sessions"] == 2
+    assert got["messages"] == 2
+    assert got["bytes"] >= real(st.path(b["id"]))
+
+
+def test_prune_continues_when_another_process_removed_a_file(tmp_path, monkeypatch):
+    """prune() lists under a process-local lock; a cross-process delete between list and remove
+    must not abort the rest of the prune."""
+    st = SessionStore(str(tmp_path))
+    a = st.create(title="a")
+    b = st.create(title="b")
+    for rec in (a, b):
+        st.set_status(rec["id"], "resolved")
+        _backdate(st, rec["id"], 60)
+    real_remove = os.remove
+
+    def remove(path):
+        if path.endswith(a["id"] + ".json"):
+            raise FileNotFoundError(path)
+        return real_remove(path)
+
+    monkeypatch.setattr(os, "remove", remove)
+    gone = st.prune(older_than_days=30)
+    assert {r["id"] for r in gone} == {a["id"], b["id"]}
+    assert st.get(a["id"])["id"] == a["id"]       # its remove failed; the record survives
+    with pytest.raises(KeyError):
+        st.get(b["id"])                          # the later record was still pruned

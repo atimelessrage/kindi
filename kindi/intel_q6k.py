@@ -80,8 +80,9 @@ void q6k_gemv(__global const uchar *w, __global const float *x, __global float *
         float d = q6k_half((ushort)((uint)blk[208] | ((uint)blk[209] << 8)));
         int q = (int)(low | (high << 4)) - 32;
         float term = (d * (float)sc * (float)q) * x[tok * cols + b * Q6K_LANES + lane];
-        /* Compensated float sum: one Q6_K row has up to 28 block terms, and the near-ties in
-           the Dory goldens are decided by a few 1e-5 nats after 72 layers. */
+        /* Compensated within the lane: each lane owns at most 28 block terms (one per 256-value
+           block). The local-memory tree below is a plain float reduction, so this is not a fully
+           compensated dot product; the Dory gate compares tokens, not bit-exact logits. */
         float y = term - comp;
         float t = acc + y;
         comp = (t - acc) - y;

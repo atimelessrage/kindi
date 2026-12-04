@@ -161,3 +161,43 @@ def test_catalog_matches_empty_and_missing_files():
     entry = _entry(b"good")
     assert catalog._matches_catalog("does-not-exist", entry) is False
     assert catalog._matches_catalog("", entry) is False
+
+
+def test_an_oversized_partial_file_is_restarted(tmp_path, monkeypatch):
+    """A `.part` larger than the catalog entry used to be hashed as-is and reported as a sha256
+    failure; it must restart from zero (which truncates the stale file)."""
+    data = b"good"
+    path = tmp_path / "Model.gguf"
+    part = Path(str(path) + ".part")
+    part.write_bytes(b"x" * (len(data) + 7))
+    seen = []
+
+    class Response(object):
+        status = 200
+
+        def __init__(self):
+            self.offset = 0
+
+        def read(self, n):
+            chunk = data[self.offset:self.offset + n]
+            self.offset += len(chunk)
+            return chunk
+
+        def __enter__(self):
+            return self
+
+        def __exit__(self, *exc):
+            return False
+
+    def fake_urlopen(req, timeout=60):
+        seen.append(req.get_header("Range"))
+        return Response()
+
+    monkeypatch.setattr(catalog.urllib.request, "urlopen", fake_urlopen)
+    logs = []
+    catalog._download("https://example.invalid/Model.gguf", str(path), len(data),
+                      hashlib.sha256(data).hexdigest(), logs.append)
+    assert path.read_bytes() == data
+    assert not part.exists()
+    assert seen == [None], "an oversized partial must restart from byte zero, not resume"
+    assert any("larger than expected" in line for line in logs)

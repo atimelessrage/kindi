@@ -1,6 +1,11 @@
 #!/usr/bin/env python3
 # SPDX-License-Identifier: AGPL-3.0-only
-"""Time one 8-row q8_0 batch against the same rows decoded one at a time."""
+"""Time one 8-row q8_0 batch against the same rows decoded one at a time.
+
+The invariant this measures (the synthetic batch and single-token decode return equal tokens on a
+q8_0 K/V cache) is pinned without a model by `tests/test_cpu_kv.py`; this script adds only the
+model-scale timing.
+"""
 import argparse
 import os
 import sys

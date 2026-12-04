@@ -1673,3 +1673,53 @@ def test_an_unexpected_engine_error_is_generic_and_keeps_the_request_id(app_clie
     assert r.json()["error"]["message"] == "internal server error"
     assert "secret" not in r.text and "model.bin" not in r.text
     assert r.headers.get("x-request-id"), "the request id must survive the error path"
+
+
+def test_a_message_prompt_is_bounded_before_it_is_tokenized(app_client):
+    """A body just under 16 MiB could carry a huge message; `/v1/tokenize` capped only plain text,
+    so chat/count/tokenize rendered and tokenized it first. One shared bound now refuses it."""
+    client, K = app_client
+    seen = []
+    K.check_prompt = lambda req: seen.append(req) or [1, 2]
+    huge = "x" * (server.MAX_TOKENIZE_CHARS + 1)
+    for path, payload in (
+        ("/v1/chat/completions", {"messages": [{"role": "user", "content": huge}]}),
+        ("/v1/tokenize", {"messages": [{"role": "user", "content": huge}]}),
+    ):
+        r = client.post(path, json=payload)
+        assert r.status_code == 400, (path, r.text)
+        assert r.json()["error"]["param"] == "messages", (path, r.text)
+    r = client.post("/v1/messages", json={"model": "stub", "max_tokens": 8,
+                                          "messages": [{"role": "user", "content": huge}]})
+    assert r.status_code == 400, r.text
+    assert "too large to tokenize" in r.text
+    assert seen == [], "an oversized prompt reached the engine counter"
+
+
+def test_prompt_size_counts_text_parts_tool_arguments_and_schemas():
+    """The bound must cover what the templates render, not only top-level content strings."""
+    args = '{"x": 1}'
+    tools = [{"type": "function", "function": {"name": "f", "description": "d",
+                                               "parameters": {"type": "object"}}}]
+    req = {
+        "messages": [
+            {"role": "user", "content": "abc"},
+            {"role": "user", "content": [{"type": "text", "text": "de"},
+                                         {"type": "image_url", "image_url": {"url": "data:" + "x" * 99}}]},
+            {"role": "assistant", "content": "", "tool_calls": [
+                {"function": {"name": "f", "arguments": args}}]},
+        ],
+        "tools": tools,
+    }
+    assert server._prompt_chars(req) == 3 + 2 + len(args) + len(json.dumps(tools, ensure_ascii=False))
+
+
+def test_the_engine_prompt_counter_refuses_an_oversized_message_prompt():
+    """Count-only callers reach `Kindi.check_prompt` without `_validate_request`; the engine keeps
+    the same bound, so no caller can tokenize an unbounded message prompt."""
+    class Stub(object):
+        nanbeige = None
+
+    with pytest.raises(ValueError, match="too large to tokenize"):
+        server.Kindi.check_prompt(Stub(), {
+            "messages": [{"role": "user", "content": "x" * (server.MAX_TOKENIZE_CHARS + 1)}]})

@@ -272,6 +272,72 @@ def _is_image_part(part):
     return (part.get("type") in ("image_url", "image", "input_image")
             or "image_url" in part or "image" in part)
 
+def _content_chars(content):
+    """Characters of a message's prompt-bearing text: a string, or the text parts of a list.
+
+    Image parts are not counted: their payload is not tokenized as prompt text (and this server
+    refuses them before the engine anyway).
+    """
+    if isinstance(content, str):
+        return len(content)
+    if not isinstance(content, list):
+        return 0
+    total = 0
+    for part in content:
+        if isinstance(part, dict):
+            text = part.get("text")
+            if isinstance(text, str):
+                total += len(text)
+        elif isinstance(part, str):
+            total += len(part)
+    return total
+
+
+def _prompt_chars(req):
+    """The characters a backend must render for a chat request, across the fields every family's
+    template reads: message text, tool-call arguments, system text and tool schemas.
+
+    `Kindi.check_prompt` and `_validate_messages_and_tools` share this bound so a body just under
+    the 16 MiB cap cannot force seconds of chat rendering/tokenization on any route: `/v1/tokenize`
+    already capped plain text, but its `messages` branch and the chat/count routes did not.
+    """
+    if not isinstance(req, dict):
+        return 0
+    total = 0
+    messages = req.get("messages")
+    if isinstance(messages, list):
+        for message in messages:
+            if not isinstance(message, dict):
+                continue
+            total += _content_chars(message.get("content"))
+            name = message.get("name")
+            if isinstance(name, str):
+                total += len(name)
+            calls = message.get("tool_calls")
+            if isinstance(calls, list):
+                for call in calls:
+                    fn = (call.get("function") if isinstance(call, dict) else None)
+                    if isinstance(fn, dict):
+                        args = fn.get("arguments")
+                        if isinstance(args, str):
+                            total += len(args)
+                        elif isinstance(args, dict):
+                            total += len(json.dumps(args, ensure_ascii=False))
+    system = req.get("system")
+    if isinstance(system, str):
+        total += len(system)
+    prompt = req.get("prompt")
+    if isinstance(prompt, str):
+        total += len(prompt)
+    tools = req.get("tools")
+    if tools:
+        try:
+            total += len(json.dumps(tools, ensure_ascii=False))
+        except (TypeError, ValueError):
+            pass
+    return total
+
+
 def _validate_messages_and_tools(req, image_error=_IMAGE_UNSUPPORTED):
     """Check the messages/tools shape shared by chat and prompt counting.
 
@@ -326,6 +392,10 @@ def _validate_messages_and_tools(req, image_error=_IMAGE_UNSUPPORTED):
                 _request_error("tools[%d] needs a function name" % i)
             if fn.get("parameters") is not None and not isinstance(fn["parameters"], dict):
                 _request_error("tools[%d].function.parameters must be an object" % i)
+
+    if _prompt_chars(req) > MAX_TOKENIZE_CHARS:
+        _request_error("the prompt is too large to tokenize (max %d characters of message/tool text)"
+                       % MAX_TOKENIZE_CHARS, param="messages")
 
 def _validate_request(req, image_error=_IMAGE_UNSUPPORTED, variant=None):
     """Check the OpenAI request shape before it reaches the engine or the prompt cache.
@@ -887,6 +957,12 @@ class Kindi(GrammarPrewarm):
         A backend (Flash-Next, Lightning, Nanbeige, Inkling) keeps per-request state in its generate(), so its check
         waits for the engine lock: a second request (opencode's title request beside its main one) then waits
         for the first instead of breaking it."""
+        n = _prompt_chars(req)
+        if n > MAX_TOKENIZE_CHARS:
+            # Count-only routes (`/v1/messages/count_tokens`) reach here without `_validate_request`;
+            # keep the same bound at the engine so no caller can tokenize an unbounded message prompt.
+            raise ValueError("the prompt is too large to tokenize (max %d characters of message/tool text)"
+                             % MAX_TOKENIZE_CHARS)
         if self.nanbeige is not None:
             with self.lock:
                 return self._check_prompt(req)

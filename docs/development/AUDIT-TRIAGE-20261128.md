@@ -1091,3 +1091,49 @@ ownership at creation rather than at success, the same rule `_kernel` already fo
 the single owner of everything the device created. The remaining rows cannot be closed by edits: the cache
 and engine items are contracts, the monoliths are refactors, and the strategic list is device or hardware
 work. No test was weakened, and no number was re-derived from a different artifact.
+
+## 2026-12-03: `MiniMax-M3.1-Flash_ReviewAudit_202612032012.txt` (fresh read-only pass)
+
+Reviewed at `25ebcd7`. The report's stated HEAD `787c5c9` is an ancestor: its line numbers predate the
+v0.9.0 merge repairs, so every row was re-checked against the current lines. No blockers.
+
+### Should fix
+
+| # | finding | verdict |
+|---|---|---|
+| S1 | `MAX_TOKENIZE_CHARS` bounds only the plain-text `/v1/tokenize` branch; the messages branch, chat, `/v1/messages` and `count_tokens` tokenize an under-16-MiB body without a shared character bound | **fixed**: `_prompt_chars` sums message text (including list text parts), tool-call arguments, system text and serialized tool schemas; `_validate_messages_and_tools` refuses a larger prompt with a 400 naming `messages`, and `Kindi.check_prompt` enforces the same bound for count-only callers. Pinned by `test_a_message_prompt_is_bounded_before_it_is_tokenized`, `test_prompt_size_counts_text_parts_tool_arguments_and_schemas` and `test_the_engine_prompt_counter_refuses_an_oversized_message_prompt`; `docs/API.md` records the limit. |
+| S2 | Q6_K per-lane Kahan compensation is discarded at the cross-lane tree reduction, so the "compensated" comment overclaims | **documented (the report's allowed alternative)**: the lane loop is compensated within its 28 block terms; the local-memory tree is a plain float reduction and is now described as such instead of implying a compensated dot product. Folding `acc - comp` was probed on the host and is not consistently closer to the exact sum, and the device/token gate cannot run here, so changing device numerics without that gate is not justified. The existing device tests still compare the kernel against the exact NumPy reference (they skip without an Arc). |
+
+### Nits
+
+| # | finding | verdict |
+|---|---|---|
+| N1 | `_SID_RE` with `$` accepts a trailing newline (404 instead of 400) | **already fixed**: the router now uses `_valid_session_id` (length 12 and every character in `0123456789abcdef`), and `SessionStore.path` uses `fullmatch`; both reject any suffix. Pinned by `test_store_refuses_a_path_shaped_id`. |
+| N2 | `stats()` zeroes the whole byte total when one file disappears | **fixed**: each file's size is read in its own `try`; a vanished file is skipped. Pinned by `test_stats_skips_a_session_file_that_vanishes`. |
+| N3 | `prune()` aborts when a cross-process delete wins the race | **fixed**: `FileNotFoundError` around the remove is ignored so the rest of the prune continues. Pinned by `test_prune_continues_when_another_process_removed_a_file`. |
+| N4 | an oversized `.part` is hashed and reported as a sha256 failure | **fixed**: a partial larger than the catalog size logs the real condition and restarts from byte zero (the `wb` open truncates it). Pinned by `test_an_oversized_partial_file_is_restarted`. |
+| N5 | `q8_batch.py` is not suite-covered | **documented**: it is a model-scale timing runner, not the invariant owner; the script's docstring now points at `tests/test_cpu_kv.py`, which pins equal tokens for the synthetic q8 batch against single-token decode without a 27B pack. No new hardware-bound test. |
+
+### Big wins / deferred
+
+The report's protected list (atomic pack swap, fail-closed keyless bind, session id/fence/corrupt-record
+hardening, relay slot ownership, OpenCL ownership, no eval/exec/shell surface, K-quant block layout) was
+re-checked and is unchanged. Its improvement list is deferred with the standing reasons: MTP still needs a
+batched verifier and higher acceptance; the 27B Arc step is dominated by blocked device reads, not launch
+overhead; the Dory D1 exactness gate stays open at 3/4 goldens; and the `server.py` split is a structural
+refactor, not a review-pass edit.
+
+### Checks
+
+- `python -m pytest -q tests/test_server.py -k "bounded or prompt_size or engine_prompt"` -> **3 passed**.
+- `python -m pytest -q tests/test_sessions.py tests/test_catalog_use.py tests/test_intel_q6k.py` -> **47 passed, 1 skipped** (the Arc device test skipped).
+- `python -m compileall -q kindi` -> clean; `git diff --check` -> clean.
+- `python tools/check_python_quality.py`, `python tools/check_claims.py` and the AGENTS handoff/docs pins are recorded in the handoff commit.
+
+### Deepen
+
+The prompt bound is in the shared validator and the engine counter, not at each route, so a new route that
+reuses either inherits it; the route that bypassed `_validate_request` (count-only) is the reason for the
+second layer. The two session fixes are per-entry recovery, not a reset of the store. The catalog fix names
+the actual failure instead of adding a retry loop. S2 deliberately leaves numerics alone: the device gate
+that would justify a change is the one thing this host cannot run, and the comment now tells the truth.
