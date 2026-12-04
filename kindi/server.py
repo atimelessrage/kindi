@@ -280,32 +280,55 @@ def _is_image_part(part):
     return (part.get("type") in ("image_url", "image", "input_image")
             or "image_url" in part or "image" in part)
 
+_IMAGE_PART_TYPES = ("image_url", "image", "input_image")
+# Fields that hold an image's bytes or URL. They are skipped only inside a message's content,
+# where the payload is not prompt text; the same `type` in a tool schema is a property name and
+# its values are still rendered.
+_IMAGE_PAYLOAD_KEYS = frozenset(("image_url", "image", "input_image", "source", "data", "url"))
+
+
 def _prompt_chars(req):
     """The characters of every string a chat template can render from a request.
 
     A recursive walk over `messages`, `tools` and `chat_template_kwargs` counts the fields an
-    explicit list missed (`reasoning_content`, tool function names and ids) and cannot drift when a
-    template learns a new one. Image parts are skipped: their payload is not prompt text (and this
-    server refuses them before the engine). `system` and `prompt` are counted after the route
-    translates them into messages (Ollama and the Anthropic bridge do); a chat request's ignored
-    copies are not.
+    explicit list missed (`reasoning_content`, tool function and property names) and cannot drift
+    when a template learns a new one. Only the payload keys of an image part inside
+    `messages[*].content` are skipped: there the type tag names a binary/URL part, while the same
+    tag in a tool schema is a JSON Schema property whose description is prompt text. `system` and
+    `prompt` are counted after the route translates them into messages (Ollama and the Anthropic
+    bridge do); a chat request's ignored copies are not.
     """
     if not isinstance(req, dict):
         return 0
     total = 0
-    stack = [req.get("messages"), req.get("tools"), req.get("chat_template_kwargs")]
+    stack = []
+    messages = req.get("messages")
+    if isinstance(messages, list):
+        for message in messages:
+            if not isinstance(message, dict):
+                stack.append((message, False))
+                continue
+            for key, value in message.items():
+                total += len(key)
+                stack.append((value, key == "content"))
+    else:
+        stack.append((messages, False))
+    stack.append((req.get("tools"), False))
+    stack.append((req.get("chat_template_kwargs"), False))
     while stack:
-        value = stack.pop()
+        value, image_part = stack.pop()
         if isinstance(value, str):
             total += len(value)
         elif isinstance(value, list):
-            stack.extend(value)
+            stack.extend((item, image_part) for item in value)
         elif isinstance(value, dict):
-            if value.get("type") in ("image_url", "image", "input_image"):
-                continue                      # an image part's payload is not prompt text
+            is_image = image_part and (value.get("type") in _IMAGE_PART_TYPES
+                                       or "image_url" in value or "image" in value)
             for key, item in value.items():
                 total += len(key)             # tool property names are rendered too
-                stack.append(item)
+                if is_image and key in _IMAGE_PAYLOAD_KEYS:
+                    continue
+                stack.append((item, False))
     return total
 
 

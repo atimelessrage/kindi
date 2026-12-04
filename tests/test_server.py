@@ -1800,3 +1800,47 @@ def test_grammar_and_schema_sizes_are_bounded_before_parsing(app_client):
     assert r.status_code == 400, r.text
     assert r.json()["error"]["param"] == "response_format", r.text
     assert K.last_req is None, "an oversized grammar reached the engine"
+
+@pytest.mark.parametrize("image_type", ("image_url", "image", "input_image"))
+def test_an_image_typed_tool_schema_is_still_prompt_text(app_client, image_type):
+    """A JSON Schema property may set `type: image_url`; it is a schema node, not a content part.
+    The bound must count its description, or a multi-megabyte tool schema reaches the renderer."""
+    client, K = app_client
+    huge = "A" * (server.MAX_TOKENIZE_CHARS + 1)
+    payload = {"messages": [{"role": "user", "content": "hi"}],
+               "tools": [{"type": "function", "function": {
+                   "name": "f", "parameters": {"type": "object", "properties": {
+                       "p": {"type": image_type, "description": huge}}}}}]}
+    r = client.post("/v1/chat/completions", json=payload)
+    assert r.status_code == 400, r.text
+    assert r.json()["error"]["param"] == "messages", r.text
+    assert K.last_req is None, "an oversized tool schema reached the engine"
+
+
+def test_image_payloads_are_skipped_only_in_message_content():
+    """The image exemption is a content-part concept: a sibling description and an image-typed
+    tool schema still count, while the 100 KB data URL does not."""
+    req = {
+        "messages": [{"role": "user", "content": [
+            {"type": "image_url", "image_url": {"url": "data:" + "x" * 100000},
+             "description": "D" * 5000},
+            {"type": "text", "text": "ok"}]}],
+        "tools": [{"type": "function", "function": {
+            "name": "f", "parameters": {"type": "object", "properties": {
+                "p": {"type": "image_url", "description": "T" * 7000}}}}}],
+    }
+    size = server._prompt_chars(req)
+    assert size >= 12000, size
+    assert size < 20000, "the image data URL was counted as prompt text"
+
+
+def test_streaming_responses_keep_the_security_headers(app_client):
+    """The headers are added before the body streams; an SSE response must keep them."""
+    client, _ = app_client
+    r = client.post("/v1/chat/completions", json={
+        "messages": [{"role": "user", "content": "hi"}], "stream": True})
+    assert r.status_code == 200, r.text
+    assert r.headers["x-content-type-options"] == "nosniff", r.headers
+    assert r.headers["x-frame-options"] == "DENY", r.headers
+    assert r.headers["referrer-policy"] == "no-referrer", r.headers
+    assert "default-src 'none'" in r.headers["content-security-policy"], r.headers

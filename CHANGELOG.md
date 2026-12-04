@@ -21,13 +21,14 @@
 
 - A GBNF grammar or JSON schema over 100,000 characters is refused with a 400 naming
   `response_format` before it is compiled, so the 16 MiB body cap cannot turn into a long
-  event-loop parse. Responses now carry `X-Content-Type-Options: nosniff`, `X-Frame-Options: DENY`,
+  event-loop parse. API (non-HTML) responses now carry `X-Content-Type-Options: nosniff`, `X-Frame-Options: DENY`,
   `Referrer-Policy: no-referrer` and a deny-by-default `Content-Security-Policy`.
 - A prompt whose rendered strings in `messages`, `tools` and `chat_template_kwargs` exceed
   1,000,000 characters is refused with a 400 naming `messages` on `/v1/chat/completions`,
   `/v1/tokenize` (messages form), `/v1/messages` and the count routes before it is tokenized; the
   plain-text tokenize cap already existed, and the bound now covers every route and the engine
-  counter.
+  counter. Image payloads in message content are exempt; tool-schema strings, including a
+  property whose `type` is an image kind, are counted.
 - The session store tolerates cross-process races: `stats()` skips a file that vanished instead of
   zeroing the whole byte total, and `prune()` continues when another process removed a record first.
 - `kindi catalog use` restarts an oversized `.part` download from zero and says so, instead of
