@@ -1137,3 +1137,50 @@ reuses either inherits it; the route that bypassed `_validate_request` (count-on
 second layer. The two session fixes are per-entry recovery, not a reset of the store. The catalog fix names
 the actual failure instead of adding a retry loop. S2 deliberately leaves numerics alone: the device gate
 that would justify a change is the one thing this host cannot run, and the comment now tells the truth.
+
+## 2026-12-04: `nemotron-3-ultra_SecurityAudit_202612040834.txt` (server/access security pass)
+
+The report's snapshot is older than HEAD (`b836ddc`; its `_prompt_chars` quote predates `17d7439`, which
+also counts object keys and skips only image payloads inside message content). Every row was re-checked against the current tree.
+No critical findings, and the report itself calls the layer production-ready for trusted networks.
+
+| # | finding | verdict |
+|---|---|---|
+| A1 | no API-key rotation or expiry | **deferred**: a static bearer key is the documented deployment model; rotation/multi-key support is a feature and a config-contract change. |
+| A2 | no RBAC/scopes | **deferred**: a structural access model, not a review-pass edit. |
+| V1 | grammar/schema parse can be a ReDoS/event-loop stall | **fixed**: `MAX_GRAMMAR_CHARS = 100_000` refuses a larger GBNF string or serialized JSON schema with a 400 naming `response_format` before compilation. Pinned by `test_grammar_and_schema_sizes_are_bounded_before_parsing`; `docs/API.md` and `CHANGELOG.md` record it. |
+| V2 | Unicode-normalize `role`/`content` | **closed**: roles are exact enums, so a homoglyph is already a 400; normalizing content would mutate user text, and no path compares normalized prompt text. |
+| R1 | no global connection limit / slowloris timeout | **deferred**: TCP/read timeouts and `--limit-concurrency` are uvicorn/proxy deployment settings; the in-app `Gate` bounds admitted work, not sockets. |
+| R2 | `KEEPALIVE_S` has no upper bound | **closed**: the client opts into the keepalive interval; generation still runs and the slot is released when it finishes. A large value holds one client's own connection, not an amplification vector. |
+| I1 | `/health` exposes queue/GPU detail to authenticated clients | **closed**: documented design (`docs/API.md`); unauthenticated non-loopback gets the minimal body. An admin-only detailed route is a feature. |
+| I2 | `ContextOverflow` returns exact token counts | **closed**: exact counts are the documented contract (`dry_run`, `/v1/tokenize`, `/count_tokens`), not a secret. |
+| D1 | no built-in TLS | **deferred**: terminate TLS at a reverse proxy; `docs/AGENTS.md` documents that deployment and warns against browser-exposed keys. |
+| D2 | config file permissions | **closed**: the server never writes `api_key`; `_select` writes only `pack`, and the file is user-managed. |
+| S1 | no session expiry/background GC | **deferred**: `kindi sessions prune` exists; a background task is a feature. |
+| S2 | predictable session IDs | **closed**: `uuid.uuid4().hex[:12]` is 48 random bits, not sequential or time-based. |
+| C1 | dependency pinning / SBOM | **closed/deferred**: `requirements-runtime.txt` pins the runtime set; `tools/check_dependencies.py` is report-only by a reviewed decision; SBOM generation is CI work. |
+| C2 | Python 3.6 support limits hardening | **deferred**: dropping a supported interpreter is a policy change, not a review edit. |
+| L1 | no security-event log / admin audit trail | **deferred**: `/metrics` counts rejects and rate limits, and the access log records status; a dedicated security log is a feature. |
+| H1 | no CORS configuration | **closed**: there is no `CORSMiddleware`; FastAPI's default is no CORS headers (same-origin only), and `docs/AGENTS.md` states the no-CORS policy is deliberate. |
+| H2 | missing security headers | **fixed**: `_request_meta` adds `X-Content-Type-Options: nosniff`, `X-Frame-Options: DENY`, `Referrer-Policy: no-referrer` and a deny-by-default CSP on non-HTML responses, pinned by `test_every_response_carries_the_security_headers`. |
+| K1 | SHA-256 for key comparison | **closed**: the key is a high-entropy secret and the digest is for constant-time comparison, not password storage. |
+
+### Checks
+
+- `python -m pytest -q tests/test_server.py -k "security_headers or grammar_and_schema_sizes"` -> **2 passed**;
+  the existing `response_format`/grammar selection -> **7 passed**.
+- `python -m compileall -q kindi`, `git diff --check`, `tools/check_python_quality.py` (184/53/798/243) and
+  `tools/check_claims.py` (76 gates / 804 numbers) are clean.
+- No TLS, proxy-timeout, RBAC or dependency-gate run is claimed here; those rows stay deployment or feature work.
+
+## 2026-12-04: `nemotron-3-ultra_ReviewAudit_202612040806.txt` (re-report)
+
+This is the 2026-11-30 architecture list re-issued against `b836ddc`; its 794-number/74-gate
+snapshot is older than the current 804/76. Every blocker, should-fix and nit is already covered by
+the `nemotron-3-ultra_ReviewAudit_202611301856.txt` section above:
+
+- B-1/B-2 -> its B-1 (startup `SystemExit` contract) and B-2 (`hasattr` does not call `__iter__`).
+- B-3/B-4, S-1..S-12 and N-1..N-6 -> the same rows and verdicts in that section.
+- The report's `_prompt_chars` quote predates `17d7439`; the current walk counts object keys and
+  skips image payloads only inside message content, so a tool schema that names an image type is
+  still bounded.
