@@ -254,8 +254,8 @@ This session runs in a **linked worktree**, not the main checkout, and its `.wor
 
 | worktree | branch | HEAD | role |
 |---|---|---|---|
-| `T:/kindi` | `main` | `fccafb5` | local main follows this branch's fast-forward (this handoff commit is one above the named tip); `myfork/main` is behind and was not pushed; tracked tree is clean (one untracked benchmark directory remains) |
-| `<worktree>` | `merge/upstream-0.8.0` | `fccafb5` | session branch; `merge/upstream-0.9.0` remains at the earlier parent `dbbfd55`; hash names the commit this handoff bumps from per rule 5a |
+| `T:/kindi` | `main` | `a0b6fa6` | local main follows this branch's fast-forward (this handoff commit is one above the named tip); `myfork/main` is behind and was not pushed; tracked tree is clean (one untracked benchmark directory remains) |
+| `<worktree>` | `merge/upstream-0.8.0` | `a0b6fa6` | session branch; `merge/upstream-0.9.0` remains at the earlier parent `dbbfd55`; hash names the commit this handoff bumps from per rule 5a |
 
 Read its copy only while that worktree has uncommitted changes; otherwise this file is the source of truth.
 
