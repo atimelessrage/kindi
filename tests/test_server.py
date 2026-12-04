@@ -1781,7 +1781,7 @@ def test_every_response_carries_the_security_headers(app_client):
         assert "default-src 'none'" in r.headers["content-security-policy"], (path, r.headers)
 
 
-def test_grammar_and_schema_sizes_are_bounded_before_parsing(app_client):
+def test_grammar_and_schema_sizes_are_bounded_before_compilation(app_client):
     """Grammar/schema compilation runs in the request path; a 16 MiB grammar must be a 400, not a
     long event-loop parse."""
     client, K = app_client

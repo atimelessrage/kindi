@@ -275,16 +275,17 @@ def _projector_health(pack, cfg):
 
     return dict(mmproj.policy(pack, cfg))
 
-def _is_image_part(part):
-    """An OpenAI-compatible content part that carries an image."""
-    return (part.get("type") in ("image_url", "image", "input_image")
-            or "image_url" in part or "image" in part)
-
 _IMAGE_PART_TYPES = ("image_url", "image", "input_image")
 # Fields that hold an image's bytes or URL. They are skipped only inside a message's content,
 # where the payload is not prompt text; the same `type` in a tool schema is a property name and
 # its values are still rendered.
 _IMAGE_PAYLOAD_KEYS = frozenset(("image_url", "image", "input_image", "source", "data", "url"))
+
+
+def _is_image_part(part):
+    """An OpenAI-compatible content part that carries an image."""
+    return (part.get("type") in _IMAGE_PART_TYPES
+            or "image_url" in part or "image" in part)
 
 
 def _prompt_chars(req):

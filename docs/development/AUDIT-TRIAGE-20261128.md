@@ -1148,7 +1148,7 @@ No critical findings, and the report itself calls the layer production-ready for
 |---|---|---|
 | A1 | no API-key rotation or expiry | **deferred**: a static bearer key is the documented deployment model; rotation/multi-key support is a feature and a config-contract change. |
 | A2 | no RBAC/scopes | **deferred**: a structural access model, not a review-pass edit. |
-| V1 | grammar/schema parse can be a ReDoS/event-loop stall | **fixed**: `MAX_GRAMMAR_CHARS = 100_000` refuses a larger GBNF string or serialized JSON schema with a 400 naming `response_format` before compilation. Pinned by `test_grammar_and_schema_sizes_are_bounded_before_parsing`; `docs/API.md` and `CHANGELOG.md` record it. |
+| V1 | grammar/schema parse can be a ReDoS/event-loop stall | **fixed**: `MAX_GRAMMAR_CHARS = 100_000` refuses a larger GBNF string or serialized JSON schema with a 400 naming `response_format` before compilation. Pinned by `test_grammar_and_schema_sizes_are_bounded_before_compilation`; `docs/API.md` and `CHANGELOG.md` record it. |
 | V2 | Unicode-normalize `role`/`content` | **closed**: roles are exact enums, so a homoglyph is already a 400; normalizing content would mutate user text, and no path compares normalized prompt text. |
 | R1 | no global connection limit / slowloris timeout | **deferred**: TCP/read timeouts and `--limit-concurrency` are uvicorn/proxy deployment settings; the in-app `Gate` bounds admitted work, not sockets. |
 | R2 | `KEEPALIVE_S` has no upper bound | **closed**: the client opts into the keepalive interval; generation still runs and the slot is released when it finishes. A large value holds one client's own connection, not an amplification vector. |
