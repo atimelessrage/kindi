@@ -99,8 +99,9 @@ the harness shortens the conversation. Note: harnesses that use litellm (terminu
 assume a much larger one.
 
 While a stream waits for the engine or reads a long prompt, Kindi sends an SSE comment every 10 s
-(`KINDI_KEEPALIVE_S`, a positive number of seconds; `serve` refuses a zero, a negative or a
-non-numeric value naming the variable): `: kindi progress {"phase": "queued"}`, then `{"phase": "reading prompt", "read": ...,
+(`KINDI_KEEPALIVE_S`, a positive number of seconds up to 3600; `serve` refuses a zero, a
+negative, a non-numeric or larger value naming the variable. The ceiling rejects an absurd value, not
+every client's idle deadline: a client with a shorter timeout needs a shorter interval): `: kindi progress {"phase": "queued"}`, then `{"phase": "reading prompt", "read": ...,
 "to_read": ..., ...}`. SSE clients ignore comments. A non-streaming request can send `"kindi_keepalive": true` (or
 the header `X-Kindi-Keepalive: 1`) to get a space every 10 s before its JSON answer. JSON allows the spaces, but
 the status is then 200 before the answer is known, so an error comes as an `{"error": ...}` body with status 200.

@@ -19,6 +19,20 @@
 
 ## Unreleased
 
+- `tools/dory_reference.py` gains `--trace-compare` for a host-versus-device per-layer trace and
+  opt-in `--device-q6v` for Q6_K attention-V on the Arc. On the released Dory file at k=1 the p2
+  prefix first separates at `l_out-0` (3.35e-07) and first amplifies at `l_out-2` (2.56e-04);
+  device V narrows p2's gap from 0.1082 to 0.0128 but breaks p3 at token 8, so the gate falls from
+  3/4 to 2/4 and host V remains the default
+  ([evidence](docs/benchmarks/2026-12-04-i7-8086k-arc-a770-dory-p2-q6v/)).
+- `KINDI_KEEPALIVE_S` is capped at 3600 seconds. The parser already named a non-numeric,
+  zero or negative value; a larger positive value now fails at startup instead of disabling the
+  stream's progress comments for practical purposes. Both the dense and DSV4.1 servers use the
+  same bound.
+- On the dense path, a thinking block cut by `max_tokens` or EOS is now returned as `reasoning_content`
+  with empty `content` (`finish_reason: length` for the budget, `stop` for EOS), instead of leaking
+  the unfinished thought into the answer; the new [failure-mode catalog](docs/FAILURE-MODES.md) records
+  this and four existing agent-loop failure modes with their checks.
 - The OpenAI Responses adapter is now exercised through the official `openai` Python client in
   `tests/api/test_responses_sdk_conformance.py`: the non-streaming object, stream context and final
   response, streaming and non-streaming stub-scripted function calls, and the 400 for

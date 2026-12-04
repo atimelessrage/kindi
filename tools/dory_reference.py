@@ -10,8 +10,9 @@ the loop schedule and greedy decode the reference defines, so the future
 engine's 4/4 k=1 exactness gate has a host-side target before its full device graph exists.
 ``--device Arc`` moves the 252 Q5_K matrices and the 18 Q6_K ``ffn_down`` matrices to the
 dequantizing OpenCL GEMV in ``kindi.intel_q5k``/``kindi.intel_q6k``; both kernels share one
-OpenCL context and command queue, while the 18 Q6_K attention-V matrices, BF16
-embeddings/head and nGPT arithmetic stay on the host.
+OpenCL context and command queue.  The 18 Q6_K attention-V matrices stay on the host by default;
+``--device-q6v`` routes them through the same Q6 kernel for the p2 near-tie experiment.  BF16
+embeddings/head and nGPT arithmetic stay on the host either way.
 
 Scope and provisional points (pinned by ``tests/test_dory_reference.py``;
 all synthetic until 2026-11-29, when the released ``dory-q5_k_m.gguf``
@@ -693,8 +694,91 @@ def greedy_match(prefix_ids, want_ids, forward_fn, limit=None):
             "want": want[:n], "top5": None}
 
 
-def golden_cases(goldens_path, k=1):
-    """The tracked golden runs for one loop count, with their reference ids."""
+def compare_layer_traces(host_trace, device_trace, at=-1, tol=1e-6):
+    """Compare two ``forward(..., trace=...)`` traces at one token position.
+
+    Returns one row per traced node (``embd`` then ``l_out-<i>``), the first node whose
+    maximum absolute difference is non-zero, the first above ``tol``, and the worst node.
+    This is the arithmetic comparison used by ``--trace-compare``; it does not depend on
+    a device, so a fake pair pins its naming and threshold rules.
+    """
+    if len(host_trace) != len(device_trace):
+        raise ValueError("dory reference: traces have %d and %d nodes"
+                         % (len(host_trace), len(device_trace)))
+    rows = []
+    for index, (host, device) in enumerate(zip(host_trace, device_trace, strict=True)):
+        host = np.asarray(host, dtype=np.float32)
+        device = np.asarray(device, dtype=np.float32)
+        if host.shape != device.shape:
+            raise ValueError("dory reference: trace node %d has shapes %s and %s"
+                             % (index, host.shape, device.shape))
+        if host.ndim < 1 or not -host.shape[0] <= at < host.shape[0]:
+            raise ValueError("dory reference: trace position %d is outside %d rows"
+                             % (at, host.shape[0] if host.ndim else 0))
+        delta = np.abs(host[at] - device[at])
+        rows.append({"index": index,
+                     "layer": "embd" if index == 0 else "l_out-%d" % (index - 1),
+                     "max_abs": float(delta.max()) if delta.size else 0.0,
+                     "mean_abs": float(delta.mean()) if delta.size else 0.0,
+                     "rms": float(np.sqrt(np.mean(delta * delta))) if delta.size else 0.0})
+    first_nonzero = next((row for row in rows if row["max_abs"] > 0.0), None)
+    first_above = next((row for row in rows if row["max_abs"] > float(tol)), None)
+    worst = max(rows, key=lambda row: row["max_abs"]) if rows else None
+    return {"rows": rows, "first_nonzero": first_nonzero, "first_above": first_above,
+            "worst": worst, "at": at, "tol": float(tol)}
+
+
+def compare_device_trace(gguf_path, token_ids, loops=None, device_name=None,
+                         emulate=DEFAULT_EMULATION, q6v=False, at=-1, tol=1e-6, log=print):
+    """Run the same prefix on the host and the Intel device and name the first differing node.
+
+    The host weights are opened without a skip set, so the host arm can evaluate every
+    projection while the device arm still takes its Q5_K/Q6_K matvecs.  The trace is taken at
+    the last token position unless ``at`` says otherwise, and only that position is compared.
+    """
+    if not device_name:
+        raise ValueError("dory reference: --trace-compare needs --device")
+    spec = spec_of(gguf_path)
+    if spec is None:
+        raise ValueError("dory reference: %s does not satisfy the Dory metadata contract"
+                         % gguf_path)
+    device = DoryKQuantDevice(gguf_path, spec, device_name, q6v=q6v)
+    try:
+        log("trace: %d ids, loops %s, host vs %s (Q6 V %s)"
+            % (len(token_ids), spec.loops if loops is None else loops, device.device_name,
+               "device" if q6v else "host"))
+        weights = open_gguf_weights(gguf_path, spec)
+        host_trace, device_trace = [], []
+        with _blas_limits():
+            host_logits = forward(token_ids, weights, spec, loops, None, emulate, trace=host_trace)
+            device_logits = forward(token_ids, weights, spec, loops, device, emulate,
+                                    trace=device_trace)
+        result = compare_layer_traces(host_trace, device_trace, at=at, tol=tol)
+        log("%6s %-10s %12s %12s %12s" % ("node", "name", "max|d|", "mean|d|", "rms"))
+        for row in result["rows"]:
+            log("%6d %-10s %12.4e %12.4e %12.4e"
+                % (row["index"], row["layer"], row["max_abs"], row["mean_abs"], row["rms"]))
+        for key, label in (("first_nonzero", "first non-zero"),
+                           ("first_above", "first above %.1e" % tol),
+                           ("worst", "worst")):
+            row = result[key]
+            log("%s: %s" % (label, "none" if row is None else
+                             "%s (node %d, max|d| %.4e)" % (row["layer"], row["index"],
+                                                            row["max_abs"])))
+        host_row = host_logits[-1]
+        device_row = device_logits[-1]
+        host_top = [int(i) for i in np.argsort(host_row)[-5:][::-1]]
+        device_top = [int(i) for i in np.argsort(device_row)[-5:][::-1]]
+        log("        logits: host top5 %s, device top5 %s, max|dlogit| %.4e"
+            % (host_top, device_top, float(np.max(np.abs(host_row - device_row)))))
+        result.update(host_top5=host_top, device_top5=device_top)
+        return result
+    finally:
+        device.close()
+
+
+def golden_cases(goldens_path, k=1, only=None):
+    """The tracked golden runs for one loop count, optionally filtered by run name."""
     import json
 
     with open(goldens_path, encoding="utf-8") as f:
@@ -712,6 +796,13 @@ def golden_cases(goldens_path, k=1):
                       "prompt": run.get("prompt", ""),
                       "prompt_ids": prompt_ids,
                       "generated_ids": generated_ids})
+    if only:
+        wanted = set(only)
+        cases = [case for case in cases if case["name"] in wanted]
+        missing = sorted(wanted - {case["name"] for case in cases})
+        if missing:
+            raise ValueError("dory reference: no golden run named %s at k=%d"
+                             % (", ".join(missing), k))
     if not cases:
         raise ValueError("dory reference: %s has no golden runs at k=%d"
                          % (goldens_path, k))
@@ -719,28 +810,30 @@ def golden_cases(goldens_path, k=1):
 
 
 def compare_goldens(gguf_path, goldens_path, k=1, eager=False, log=print, device_name=None,
-                    emulate=DEFAULT_EMULATION, limit=None):
+                    emulate=DEFAULT_EMULATION, limit=None, q6v=False, only=None):
     """Run every tracked prompt at one loop count and report match or first miss."""
     import time
 
     if eager and device_name:
         raise ValueError("dory reference: --device keeps the Q5_K/Q6_K weights in GGUF blocks on "
                          "the device; it cannot be combined with --eager")
+    if q6v and not device_name:
+        raise ValueError("dory reference: --device-q6v needs --device")
     spec = spec_of(gguf_path)
     if spec is None:
         raise ValueError("dory reference: %s does not satisfy the Dory metadata contract"
                          % gguf_path)
-    cases = golden_cases(goldens_path, k)
+    cases = golden_cases(goldens_path, k, only=only)
     log("blas: %d thread(s)" % _blas_threads())
-    device = DoryKQuantDevice(gguf_path, spec, device_name) if device_name else None
+    device = DoryKQuantDevice(gguf_path, spec, device_name, q6v=q6v) if device_name else None
     try:
         t0 = time.time()
         weights = (load_gguf_weights(gguf_path, spec) if eager else
                    open_gguf_weights(gguf_path, spec, skip=device.keys if device else ()))
         if device is not None:
-            log("kquant device: %s, %d Q5_K/Q6_K tensors, %.1f MiB, upload %.1f s"
+            log("kquant device: %s, %d Q5_K/Q6_K tensors, %.1f MiB, upload %.1f s (Q6 V %s)"
                 % (device.device_name, len(device.keys), device.bytes / 1048576.0,
-                   device.upload_seconds))
+                   device.upload_seconds, "device" if q6v else "host"))
         tokens, tokenizer = gguf_vocab(gguf_path)
         log("goldens: %s, k=%d, %d prompt(s), %s, tokenizer %s, model loaded in %.1f s"
             % (goldens_path, k, len(cases), emulate, tokenizer or "?", time.time() - t0))
@@ -878,7 +971,7 @@ def _tensor_role(key):
     """The logical role (last dotted segment) of a block-tensor key, e.g. ``ffn_down``.
 
     This names what the tensor does in the block, not how its GGUF filename happens to end;
-    the Q6_K device upload uses it to select only the ``ffn_down`` projections.
+    the Q6_K device upload uses it to select ``ffn_down`` (always) and ``attn_v`` (opt-in).
     """
     name = str(key)
     if name.endswith(".weight"):
@@ -1001,14 +1094,14 @@ class DoryKQuantDevice(object):
     """The released file's Q5_K and Q6_K matrices resident on an Intel GPU.
 
     252 of the 288 2-D tensors are Q5_K; the 18 Q6_K ``ffn_down`` matrices are uploaded too.
-    The 18 Q6_K attention-V matrices stay on the host and are outside the measured gate; only
-    the ``ffn_down`` tensor role is routed.  Uploading the blocks once keeps their GGUF layout
-    on the device, so :func:`forward` never materializes their float32 copies.  Q5_K and Q6_K
-    share one OpenCL context and queue; the BF16 embeddings/head and the nGPT arithmetic stay
-    on the host.
+    The 18 Q6_K attention-V matrices stay on the host by default; ``q6v=True`` uploads them as
+    well for the attention-V experiment.  Uploading the blocks once keeps their GGUF layout on
+    the device, so :func:`forward` never materializes their float32 copies.  Q5_K and Q6_K share
+    one OpenCL context and queue, and closing the Q5 owner also closes a live Q6 child; the BF16
+    embeddings/head and the nGPT arithmetic stay on the host.
     """
 
-    def __init__(self, gguf_path, spec, device_name=None):
+    def __init__(self, gguf_path, spec, device_name=None, q6v=False):
         import time
 
         from kindi.intel_q5k import Q5KMatVec
@@ -1030,7 +1123,8 @@ class DoryKQuantDevice(object):
                     ty = int(info[2])
                     if ty not in (Q5_K, Q6_K) or len(shape) != 2 or key in seen:
                         continue
-                    if ty == Q6_K and _tensor_role(key) != "ffn_down":
+                    role = _tensor_role(key)
+                    if ty == Q6_K and role != "ffn_down" and not (q6v and role == "attn_v"):
                         continue
                     raw = _read_raw(gguf_path, self.g, info)
                     target = self.q5 if ty == Q5_K else self.q6
@@ -1040,6 +1134,7 @@ class DoryKQuantDevice(object):
         except BaseException:
             self.close()
             raise
+        self.q6v = bool(q6v)
         self.upload_seconds = time.time() - start
 
     @property
@@ -1061,11 +1156,9 @@ class DoryKQuantDevice(object):
         raise KeyError("dory reference: %s is not on the device" % key)
 
     def close(self):
-        # The Q6 kernel shares the Q5 context/queue, so release it first.
-        if self.q6 is not None:
-            self.q6.close()
-            self.q6 = None
+        # The Q5 owner closes its live Q6 child before releasing the shared context/queue.
         self.q5.close()
+        self.q6 = None
 
     def __enter__(self):
         return self
@@ -1133,6 +1226,12 @@ def main(argv=None):
     ap.add_argument("--eager", action="store_true", help="dequantize the whole model up front (~16 GiB)")
     ap.add_argument("--device", default=None,
                     help="Intel GPU name (e.g. Arc) for the Q5_K matvecs; other tensors stay host")
+    ap.add_argument("--device-q6v", action="store_true",
+                    help="also route Q6_K attention-V through the device (default: host)")
+    ap.add_argument("--trace-compare", action="store_true",
+                    help="for --ids, run host and device forwards and name the first differing layer")
+    ap.add_argument("--only", default=None,
+                    help="with --goldens, compare only these run names (comma-separated)")
     ap.add_argument("--text", action="store_true", help="detokenize the continuation with the file's vocabulary")
     ap.add_argument("--expect", default=None,
                     help="reference continuation text to compare (implies --text)")
@@ -1155,20 +1254,37 @@ def main(argv=None):
     if args.device and args.eager:
         raise SystemExit("kindi: --device keeps the Q5_K weights in GGUF blocks on the device; "
                          "it cannot be combined with --eager")
+    if args.device_q6v and not args.device:
+        raise SystemExit("kindi: --device-q6v needs --device")
+    only = None
+    if args.only:
+        only = [name.strip() for name in args.only.split(",") if name.strip()]
     if args.goldens:
         if args.ids:
             raise SystemExit("kindi: give --ids or --goldens, not both")
+        if args.trace_compare:
+            raise SystemExit("kindi: --trace-compare takes --ids, not --goldens")
         rows = compare_goldens(args.model, args.goldens, k=args.k, eager=args.eager,
-                               device_name=args.device, emulate=emulate, limit=args.limit)
+                               device_name=args.device, emulate=emulate, limit=args.limit,
+                               q6v=args.device_q6v, only=only)
         return 1 if any(r["first_mismatch"] is not None for r in rows) else 0
     if not args.ids:
         raise SystemExit("kindi: give --ids or --goldens")
+    if only:
+        raise SystemExit("kindi: --only filters --goldens; it does not apply to --ids")
     ids = [int(x) for x in args.ids.replace(",", " ").split()]
     spec = spec_of(args.model)
     if spec is None:
         raise SystemExit("kindi: %s does not satisfy the Dory metadata contract; run `kindi loop-info %s`"
                          % (args.model, args.model))
-    device = DoryKQuantDevice(args.model, spec, args.device) if args.device else None
+    if args.trace_compare:
+        try:
+            compare_device_trace(args.model, ids, loops=args.loops, device_name=args.device,
+                                 emulate=emulate, q6v=args.device_q6v)
+        except ValueError as exc:
+            raise SystemExit("kindi: %s" % exc) from exc
+        return 0
+    device = DoryKQuantDevice(args.model, spec, args.device, q6v=args.device_q6v) if args.device else None
     try:
         print("blas: %d thread(s)" % _blas_threads(), flush=True)
         t0 = time.time()
@@ -1178,9 +1294,9 @@ def main(argv=None):
         print("loaded %s in %.1f s" % ("eagerly" if args.eager else "one block at a time", t1 - t0),
               flush=True)
         if device is not None:
-            print("kquant device: %s, %d Q5_K/Q6_K tensors, %.1f MiB, upload %.1f s"
+            print("kquant device: %s, %d Q5_K/Q6_K tensors, %.1f MiB, upload %.1f s (Q6 V %s)"
                   % (device.device_name, len(device.keys), device.bytes / 1048576.0,
-                     device.upload_seconds), flush=True)
+                     device.upload_seconds, "device" if args.device_q6v else "host"), flush=True)
         print("sampler: temp %g top_p %g top_k %d min_p %g repeat %g seed %d; loops %s; %s"
               % (args.temp, args.top_p, args.top_k, args.min_p, args.repeat_penalty, args.seed,
                  args.loops if args.loops is not None else spec.loops, emulate), flush=True)
@@ -1282,7 +1398,7 @@ __all__ = [
     "l2_norm", "silu", "sigmoid", "softmax", "flash_attention",
     "rope_apply", "residual_blend", "forward", "greedy_decode", "greedy_match",
     "Emulation", "DEFAULT_EMULATION", "f32_to_bf16", "f32_to_f16", "quantize_q8k",
-    "golden_cases", "compare_goldens",
+    "golden_cases", "compare_goldens", "compare_layer_traces", "compare_device_trace",
     "load_gguf_weights", "open_gguf_weights", "StreamingWeights", "DoryKQuantDevice", "DoryQ5Device",
     "synthetic_weights",
     "CARD_SAMPLING", "sample_token",

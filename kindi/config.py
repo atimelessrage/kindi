@@ -73,23 +73,50 @@ PATH_KEYS = {"pack", "state_dir"}
 
 
 
-def env_seconds(name, default):
+# A stream keepalive is a progress signal, not a request timeout. The ceiling rejects
+# an absurd/typo value that would disable progress for practical purposes; it is not a
+# promise for every client. A client with a shorter idle deadline (Node's is 300 s)
+# must choose a smaller interval.
+KEEPALIVE_MAX_S = 3600.0
+
+
+def env_seconds(name, default, maximum=None):
     """A positive number of seconds from the environment, or `default` when unset or empty.
 
     `float(os.environ.get(name, "10"))` died with a bare `could not convert string to float: 'abc'`
     (naming neither the variable nor a fix) and accepted `0`, which is not a period at all: a server
-    that reads it as a keepalive interval then loops on its own timeout.
+    that reads it as a keepalive interval then loops on its own timeout. A caller that passes
+    `maximum` refuses values above that bound too; the keepalive uses one hour.
     """
     raw = os.environ.get(name)
     if raw is None or raw.strip() == "":
-        return float(default)
-    try:
-        value = float(raw)
-    except ValueError:
-        raise ValueError("kindi: %s must be a number of seconds (got %r)" % (name, raw)) from None
+        value = float(default)
+    else:
+        try:
+            value = float(raw)
+        except ValueError:
+            raise ValueError("kindi: %s must be a number of seconds (got %r)" % (name, raw)) from None
     if not value > 0:
-        raise ValueError("kindi: %s must be greater than 0 seconds (got %r)" % (name, raw))
+        raise ValueError("kindi: %s must be greater than 0 seconds (got %r)"
+                         % (name, raw if raw is not None else default))
+    if maximum is not None and value > maximum:
+        raise ValueError("kindi: %s must be at most %g seconds (got %r)"
+                         % (name, maximum, raw if raw is not None else default))
     return value
+
+
+def env_seconds_or_exit(name, default, maximum=None):
+    """The module-level startup form of `env_seconds`: a bad value is a one-line SystemExit.
+
+    A server reads its keepalive while it is being imported. Letting the parser's ValueError
+    escape there prints a traceback before the actionable message, unlike the constructor's
+    startup refusals; this wrapper keeps the same parser and the same tests for the library
+    form, while module import fails cleanly.
+    """
+    try:
+        return env_seconds(name, default, maximum)
+    except ValueError as exc:
+        raise SystemExit(str(exc)) from None
 
 
 def _validate(cfg):

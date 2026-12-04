@@ -194,3 +194,26 @@ def test_a_finished_stream_releases_the_slot_once():
 
     _run(scenario())
     sched.pool.shutdown(wait=True)
+
+
+def test_a_tiny_keepalive_emits_a_progress_comment():
+    """The relay's waiting path, not just the parser: a 10 ms keepalive emits the SSE comment."""
+    gate, sched = _Gate(), _Sched()
+    stop = threading.Event()
+
+    def produce():
+        yield "data: a\n\n"
+        stop.wait(5)
+
+    async def scenario():
+        gen = server.relay_sse(produce, 0, lambda: {"n": 1}, threading.Event(), gate,
+                              keepalive_s=0.01, wait_s=0.05, sched=sched)
+        assert await gen.__anext__() == "data: a\n\n"
+        chunk = await asyncio.wait_for(gen.__anext__(), timeout=1.0)
+        assert chunk.startswith(": kindi progress ")
+        await gen.aclose()
+        stop.set()
+        await _wait_release(gate)
+
+    _run(scenario())
+    sched.pool.shutdown(wait=True)

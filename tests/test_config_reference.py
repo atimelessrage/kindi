@@ -70,7 +70,8 @@ def test_the_scan_reads_environment_gets_and_subscripts(tmp_path):
         "C = os.environ['KINDI_FROM_SUBSCRIPT']\n"
         "D = os.environ.setdefault('KINDI_FROM_SETDEFAULT', '3')\n"
         "def f():\n"
-        "    dynamic = os.environ.get('KINDI_' + 'X')\n",
+        "    dynamic = os.environ.get('KINDI_' + 'X')\n"
+        "E = config.env_seconds_or_exit('KINDI_FROM_SECONDS', '10')\n",
         encoding="utf-8")
     found = config_reference.env_vars([str(sample)])
     assert found["KINDI_FROM_GET"]["defaults"] == ["7"]
@@ -80,6 +81,8 @@ def test_the_scan_reads_environment_gets_and_subscripts(tmp_path):
     assert "KINDI_FROM_SUBSCRIPT" in found
     assert found["KINDI_FROM_SETDEFAULT"]["defaults"] == ["3"]
     assert found["KINDI_FROM_SETDEFAULT"]["sites"] == [("sample.py", 5)]
+    assert found["KINDI_FROM_SECONDS"]["defaults"] == ["10"]
+    assert found["KINDI_FROM_SECONDS"]["sites"] == [("sample.py", 8)]
     assert all(name != "KINDI_" for name in found)      # a built name is not a literal read
 
 

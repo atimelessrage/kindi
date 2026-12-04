@@ -300,6 +300,37 @@ def test_stop_seen_while_thinking_still_stops_after_think_closes():
     assert done["finish"] == "stop"
 
 
+def test_max_tokens_inside_thinking_reports_a_truncated_thought():
+    """A thinking block cut by max_tokens stays reasoning, never answer content.
+
+    Failure mode: the model exhausts its token budget before emitting ``</think>``.  The
+    unfinished thought must be exposed as ``reasoning_content`` with empty ``content`` and
+    ``finish: length``; otherwise an agent receives its hidden chain of thought as the answer.
+    """
+    done, items = _drive_stop([ord(c) for c in "thinking"],
+                              req_extra={"max_tokens": 5}, think=True)
+    assert done["finish"] == "length"
+    assert done["content"] == ""
+    assert done["reasoning"] == "think"
+    assert [kind for kind, _ in items if kind == "text"] == []
+
+
+def test_eos_inside_thinking_also_keeps_the_thought_out_of_content():
+    """EOS before the close has the same content/reasoning split as a token-budget cut."""
+    done, _ = _drive_stop([ord(c) for c in "think"] + [server.EOS[0]], think=True)
+    assert done["finish"] == "stop"
+    assert done["content"] == ""
+    assert done["reasoning"] == "think"
+
+
+def test_eos_before_any_thought_close_stays_reasoning():
+    """A short reply with no close is still the open reasoning channel, matching the stream."""
+    done, _ = _drive_stop([ord(c) for c in "hello"] + [server.EOS[0]], think=True)
+    assert done["finish"] == "stop"
+    assert done["content"] == ""
+    assert done["reasoning"] == "hello"
+
+
 def test_json_schema_and_object_response_formats_are_accepted(app_client):
     client, _ = app_client
     for rf in ({"type": "json_object"},
@@ -417,6 +448,56 @@ def _constrained_kindi(script):
     K.sample = pick
     K._pick = pick
     return K
+
+
+def test_http_max_tokens_inside_thinking_is_reasoning(app_client):
+    """The public response carries the truncated thought as reasoning, not as the answer."""
+    client, K = app_client
+    body = {"messages": [{"role": "user", "content": "hi"}], "max_tokens": 5,
+            "enable_thinking": True}
+    K.generate = _constrained_kindi([ord(c) for c in "thinking"]).generate
+    r = client.post("/v1/chat/completions", json=body)
+    assert r.status_code == 200, r.text
+    choice = r.json()["choices"][0]
+    assert choice["message"]["content"] == ""
+    assert choice["message"]["reasoning_content"] == "think"
+    assert choice["finish_reason"] == "length"
+
+    K.generate = _constrained_kindi([ord(c) for c in "thinking"]).generate
+    with client.stream("POST", "/v1/chat/completions", json=dict(body, stream=True)) as response:
+        raw = "".join(response.iter_text())
+    events = [json.loads(line[6:]) for line in raw.splitlines()
+              if line.startswith("data: ") and line[6:] != "[DONE]"]
+    deltas = [event["choices"][0]["delta"] for event in events]
+    assert [d.get("reasoning_content") for d in deltas if d.get("reasoning_content")] == ["think"]
+    assert all(not d.get("content") for d in deltas)
+    assert events[-1]["choices"][0]["finish_reason"] == "length"
+
+
+def test_http_eos_inside_thinking_is_still_reasoning(app_client):
+    """The public contract does not turn an EOS-ended thought into answer content either."""
+    client, K = app_client
+    K.generate = _constrained_kindi([ord(c) for c in "think"] + [server.EOS[0]]).generate
+    r = client.post("/v1/chat/completions", json={
+        "messages": [{"role": "user", "content": "hi"}], "max_tokens": 30,
+        "enable_thinking": True})
+    assert r.status_code == 200, r.text
+    choice = r.json()["choices"][0]
+    assert choice["message"]["content"] == ""
+    assert choice["message"]["reasoning_content"] == "think"
+    assert choice["finish_reason"] == "stop"
+
+    K.generate = _constrained_kindi([ord(c) for c in "think"] + [server.EOS[0]]).generate
+    with client.stream("POST", "/v1/chat/completions", json={
+            "messages": [{"role": "user", "content": "hi"}], "max_tokens": 30,
+            "enable_thinking": True, "stream": True}) as response:
+        raw = "".join(response.iter_text())
+    events = [json.loads(line[6:]) for line in raw.splitlines()
+              if line.startswith("data: ") and line[6:] != "[DONE]"]
+    deltas = [event["choices"][0]["delta"] for event in events]
+    assert [d.get("reasoning_content") for d in deltas if d.get("reasoning_content")] == ["think"]
+    assert all(not d.get("content") for d in deltas)
+    assert events[-1]["choices"][0]["finish_reason"] == "stop"
 
 
 def _drive_constrained(script, schema=None, response_format=None):

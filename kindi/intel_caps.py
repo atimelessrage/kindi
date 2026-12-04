@@ -8,10 +8,13 @@ clocks, global memory, per-allocation cap and local memory. It launches no
 kernel, allocates no device buffer and loads no model, so it runs anywhere the
 loader loads.
 
-The verdicts are premises for the roadmap rows, not measurements of them: the
-OpenCL C 1.2 profile exposes no DPAS/XMX subgroup path (that needs SYCL/ESIMD),
-and a single 27B code buffer does not fit when the per-allocation cap is below
-the pack's code bytes, so the step chunks codes on tensor boundaries.
+The verdicts are premises for the roadmap rows, not measurements of them.  The
+OpenCL C 1.2 profile does not itself expose a DPAS/XMX subgroup path; when the
+driver advertises ``cl_intel_subgroup_matrix_multiply_accumulate`` the report
+marks it advertised-but-unverified, because a kernel must build, launch and
+match a host reference before it is a working path.  A single 27B code buffer
+does not fit when the per-allocation cap is below the pack's code bytes, so the
+step chunks codes on tensor boundaries.
 """
 
 import ctypes
@@ -150,6 +153,7 @@ def _caps_report(lib, device):
     opencl_c_12 = opencl_c is not None and "1.2" in opencl_c
     has_fp16 = "cl_khr_fp16" in lowered
     has_subgroups = "cl_khr_subgroups" in lowered or "cl_intel_subgroups" in lowered
+    has_dpas_extension = "cl_intel_subgroup_matrix_multiply_accumulate" in lowered
     max_alloc_mib = _mib(max_alloc)
     return {
         "name": name,
@@ -171,14 +175,21 @@ def _caps_report(lib, device):
                                        ctypes.c_size_t),
         "premises": {
             # The roadmap I1/I7 rows ask about DPAS/popcount through this
-            # profile: OpenCL C 1.2 exposes neither, so that work needs
-            # SYCL/ESIMD, not a new OpenCL kernel.
+            # profile.  The profile alone exposes neither; an advertised
+            # extension is a lead, not a working kernel.  None means
+            # "advertised but unverified", False means "not advertised".
             "opencl_c_1_2": opencl_c_12,
             "fp16_arithmetic": has_fp16,
             "subgroups": has_subgroups,
-            "dpas_via_opencl": False,
-            "dpas_note": ("OpenCL C 1.2 exposes no DPAS/XMX path; "
-                          "mixed s8 x s2 work needs SYCL/ESIMD (roadmap I1)."),
+            "dpas_extension_advertised": has_dpas_extension,
+            "dpas_via_opencl": None if has_dpas_extension else False,
+            "dpas_note": (
+                "the device advertises cl_intel_subgroup_matrix_multiply_accumulate, "
+                "but OpenCL C 1.2 does not itself expose DPAS/XMX; a kernel must build, "
+                "launch and match a host reference (roadmap I1) before this is a path"
+                if has_dpas_extension else
+                "cl_intel_subgroup_matrix_multiply_accumulate is not advertised; "
+                "mixed s8 x s2 work needs SYCL/ESIMD (roadmap I1)."),
             "single_27b_codes_fit": (None if max_alloc_mib is None
                                      else max_alloc_mib >= CODES_27B_MIB),
             "chunking_required": (None if max_alloc_mib is None
@@ -276,9 +287,11 @@ def render(report):
         device.get("local_mem_kib"), device.get("max_work_group_size"),
         len(device.get("extensions") or [])))
     premises = device.get("premises") or {}
+    dpas = premises.get("dpas_via_opencl")
+    dpas_state = "advertised-unverified" if dpas is None else dpas
     lines.append("  premises: opencl_c_1_2=%s fp16=%s subgroups=%s dpas_via_opencl=%s" % (
         premises.get("opencl_c_1_2"), premises.get("fp16_arithmetic"),
-        premises.get("subgroups"), premises.get("dpas_via_opencl")))
+        premises.get("subgroups"), dpas_state))
     lines.append("  27B single-codes fit=%s chunking=%s" % (
         premises.get("single_27b_codes_fit"), premises.get("chunking_required")))
     for warning in report.get("warnings") or []:

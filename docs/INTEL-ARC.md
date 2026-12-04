@@ -1,10 +1,11 @@
 # Intel Arc A770 support: goal and implementation plan
 
-Status: **M2 probe measured on the Windows test rig; M3 blocked on a SYCL backend** (planning and
-architecture audit 2026-11-10, updated 2026-11-25). There is no Intel backend in Kindi yet, and no
-Intel support claim: M3 - one card serving the 2B through the Kindi engine, `kindi verify` included -
-cannot start until a SYCL backend and engine device selection exist, and that missing SYCL-on-Linux
-half is also what keeps M2 short of its full gate. The A770 16 GB is **installed in the Windows test rig**,
+Status: **M2 probe measured on the Windows test rig; a runnable OpenCL Arc path exists; M3 support gate not passed** (planning and
+architecture audit 2026-11-10, updated 2026-12-04). The `KINDI_DEVICE=intel` path now builds
+`ArcEngine` and `intel-step`/`intel-run` execute on the A770, but there is still no Intel support
+claim: M3 - one card serving the 2B through the Kindi engine, `kindi verify` included - has not
+passed, and the 27B server run and installer path are pending. The original SYCL/oneAPI plan is a
+candidate in the open backend decision, not the current implementation. The A770 16 GB is **installed in the Windows test rig**,
 and M1 hardware qualification has been measured there: the card is visible at 16 GiB, its display
 driver registers a Level Zero driver, and the loader enumerates one driver and one device
 ([run](benchmarks/2026-11-22-i7-8086k-arc-a770/README.md)). Both M2 halves now run on the same host
@@ -25,7 +26,7 @@ device (host: conv, delta rule, attention, FFN elementwise), matching the CPU en
 at max |Δlogit| 2.63e-04 ([run](benchmarks/2026-11-26-i7-8086k-arc-a770-step/README.md)).
 (The pack kernels those pages timed truncated the folded input to int32 before the dot product;
 they and the host model now accumulate in float32 - same page.)
-There is still no SYCL backend, Kindi engine path or model run. The plan's first support
+There is still no SYCL backend or 27B model/server run through the OpenCL engine, and no support claim. The plan's first support
 target remains Linux; the Windows run qualifies the hardware, the memory path and the device kernel
 path, not Kindi support (tracked as [REQ-0020](development/requirements/REQ-0020.md)). The pinned
 llama.cpp PR 30306 does now build and run on the card through oneAPI/Level Zero: Dory Q5_K_M with
@@ -114,7 +115,7 @@ run.
 | two Arc A770 16 GB | second target, two independent cards; this is not SLI/CrossFire |
 | CPU + one A770 | tandem layer split; first for the models the CPU engine already supports |
 | CPU + two A770 | last target; more exchange and scheduling surface |
-| Arc A770 8 GB, A750, integrated Arc | not in the first support claim; integrated graphics are a separate investigation ([INTEL-IGPU-TANDEM.md](INTEL-IGPU-TANDEM.md), [REQ-0021](development/requirements/REQ-0021.md)), sharing this SYCL backend as a retarget |
+| Arc A770 8 GB, A750, integrated Arc | not in the first support claim; integrated graphics are a separate investigation ([INTEL-IGPU-TANDEM.md](INTEL-IGPU-TANDEM.md), [REQ-0021](development/requirements/REQ-0021.md)), retargeting the same GPU layer |
 | Windows | not the first target; the installer, Docker images and current GPU stack are Linux-first |
 | mixed Arc + NVIDIA/AMD | not supported; the two-card path requires two identical Arc devices |
 
@@ -140,7 +141,7 @@ no-ReBAR machine may be functionally correct, but it is not a performance-suppor
 
 ## Why this is a new backend
 
-No existing Kindi path can run on Arc:
+The CUDA, ROCm and CPU paths cannot run this model on Arc, so a new GPU backend is required; the current OpenCL implementation is that backend's first runnable path:
 
 | path | why it does not work for Arc |
 |---|---|
@@ -151,9 +152,38 @@ No existing Kindi path can run on Arc:
 | OpenVINO | a separate model runtime; it would not run Kindi's ternary kernels or `kindi verify` |
 | ZLUDA/CUDA translation | unsupported, driver-fragile and not something to advertise as a Kindi backend |
 
-The chosen route is **SYCL/oneAPI with Level Zero**, implemented as a new Kindi backend. The
-`llama.cpp` SYCL backend shows that the hardware and toolchain are viable; it is not the
-implementation.
+The original plan selected **SYCL/oneAPI with Level Zero**, but that is not the current
+implementation. The runnable Arc path is **OpenCL C** (`intel_step`/`ArcEngine`); the backend
+decision remains open because the existing OpenCL GEMV and q8/ternary GEMM have no same-workload
+SYCL/ESIMD comparison. The `llama.cpp` SYCL backend shows that the hardware and toolchain are
+viable; it is not the Kindi implementation. Do not treat SYCL as selected until the prefill DPAS
+bake-off is recorded.
+
+### Backend decision status (2026-12-04)
+
+The external proposal to choose a backend from GEMV bandwidth and int8 matrix throughput is
+directionally right, but those two numbers are not yet a like-for-like comparison:
+
+- **OpenCL GEMV:** 219-228 GB/s on the real 27B pack (persistent work list), with 253 GB/s on the
+  synthetic work list and a 385 GB/s raw-read ceiling. This is vector-code bandwidth, not XMX.
+- **OpenCL q8/ternary GEMM:** 62.2-67.8 GFLOP/s at 512x512x4096 across the recorded sessions; the
+  kernel uses q8 activations, ternary weights and byte-wise dots, not dense int8 x int8 XMX.
+- **ESIMD DPAS pilot:** correct on 5/5 selftests at ~1e-7, but 78.1 GB/s at M=1 (about 14% of
+  560 GB/s) against its 336 GB/s gate. It is evidence against a DPAS decode rewrite, not a
+  controlled comparison with the OpenCL GEMV.
+- **SYCL/Level Zero:** only the vector-add smoke exists; there is no SYCL GEMV or int8 kernel. The
+  probe does not currently discover `icpx`/`sycl-ls` on this shell, so no new SYCL number can be
+  produced without setting `KINDI_ONEAPI_ROOT`.
+- **OpenCL DPAS:** the driver advertises `cl_intel_subgroup_matrix_multiply_accumulate`, and
+  `intel-caps` records it as advertised-but-unverified. No tracked kernel has launched the builtins
+  or checked their output/throughput; do not treat the extension string as a working DPAS path.
+
+**Decision for now:** keep OpenCL as the engine implementation and do not port the backend to SYCL
+on the current evidence. The only performance case for SYCL is a prefill DPAS win. Before any
+rewrite, run the same shapes through OpenCL DPAS and SYCL/ESIMD: exact output on 17,408 x 5,120 GEMV
+and 512 x 512 x 4096 / 512 x 17,408 prefill, with at least 1.3x prefill GFLOP/s and no decode
+regression as the switch gate. Record the result as a claim page; until then this is a decision
+record, not a support claim.
 
 ## Current code reality (audit, 2026-11-10)
 
@@ -492,8 +522,11 @@ M2 stays partial (Windows, OpenCL probe, no `libksycl.so`, no device selection i
 hypotheses rest on: the OpenCL C profile, the extension list, compute units and clocks,
 global memory, the per-allocation cap and local memory. It launches no kernel and allocates
 no device buffer, so it is read-only like `intel-info`. Its verdicts are premises, not results:
-the OpenCL C profile exposes no DPAS/XMX path (that work needs SYCL/ESIMD, roadmap row I1),
-and whether one 27B code buffer fits decides if the step must chunk codes on tensor boundaries.
+the OpenCL C 1.2 profile does not itself expose DPAS/XMX, but the A770 advertises
+`cl_intel_subgroup_matrix_multiply_accumulate`, so the report marks it advertised-but-unverified
+rather than ruling it out; a kernel must build, launch and match a host reference (roadmap row I1)
+before it is a path. Whether one 27B code buffer fits decides if the step must chunk codes on
+tensor boundaries.
 The live run corrects one premise in each direction: `cl_khr_fp16` and the Intel subgroup
 extensions (`cl_intel_subgroups` and friends) **are** advertised, so fp16 arithmetic and
 subgroup operations are candidates again â€” but an advertised extension is not working
@@ -1047,7 +1080,8 @@ The fork's Level Zero names are useful M1 evidence, but its ctypes probe guesses
 `ze_device_properties_t` layout in a 512-byte buffer and reads the name at a fixed offset; that is
 not a stable ABI, so take the names from `sycl-ls --verbose` or a maintained loader binding instead.
 Treat `KINDI_OV_DEVICE` and OpenVINO's device list as diagnostic fields only. Kindi's
-`KINDI_DEVICE=intel` must remain the SYCL backend selector; do not adopt the fork's OpenVINO
+`KINDI_DEVICE=intel` must remain the Arc selector; the backend under it is OpenCL today and a
+future SYCL backend would keep the same selector. Do not adopt the fork's OpenVINO
 GPU -> NPU -> CPU fallback. A missing probe should be explicit in the report (an error/absence
 field), not silently omitted, and the layout must be testable with synthetic sysfs/command output
 on a CPU-only host.

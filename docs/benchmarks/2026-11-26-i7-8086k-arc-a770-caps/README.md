@@ -18,9 +18,16 @@ loading a model. No model ran on the Arc, and nothing here is a support claim
 
 ## What the report records
 
-- The OpenCL extension list, including the fp16 and Intel-subgroup extensions. The profile
-  itself exposes no DPAS/XMX path, so that work needs SYCL/ESIMD rather than another OpenCL
-  kernel (roadmap row I1).
+- The OpenCL extension list, including the fp16, Intel-subgroup and
+  `cl_intel_subgroup_matrix_multiply_accumulate` extensions. The OpenCL C 1.2 profile does
+  not itself expose DPAS/XMX, so the report records the extension as advertised-but-unverified:
+  a kernel must build, launch and match a host reference before DPAS is a path (roadmap row I1).
+  The separate SYCL/ESIMD pilot is the measured alternative.
+
+> The [caps.json](caps.json) artifact is the original 2026-11-26 run. Its
+> `dpas_via_opencl: false` predates the 2026-12-04 distinction and is superseded
+> by the later `dpas_extension_advertised` field; the JSON is retained as the
+> historical record, not as the current verdict.
 - The per-allocation cap against a 27B code buffer: a single buffer does not fit, so the
   step keeps chunking codes on tensor boundaries.
 - ReBAR state is not exposed by the OS interfaces this probe reads; capture it with

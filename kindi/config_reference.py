@@ -164,12 +164,15 @@ def env_vars(paths=None):
             name = default = None
             helper = (isinstance(node, ast.Call) and node.args
                       and isinstance(node.args[0], ast.Constant) and isinstance(node.args[0].value, str)
-                      and ((isinstance(node.func, ast.Name) and node.func.id in ("_env_int", "env_seconds"))
-                           or (isinstance(node.func, ast.Attribute) and node.func.attr == "env_seconds")))
+                      and ((isinstance(node.func, ast.Name)
+                            and node.func.id in ("_env_int", "env_seconds", "env_seconds_or_exit"))
+                           or (isinstance(node.func, ast.Attribute)
+                               and node.func.attr in ("env_seconds", "env_seconds_or_exit"))))
             if helper:
                 # a typed reader, `_env_int("NAME", default)` or `config.env_seconds("NAME", default)`:
-                # the name is a literal at the call site, so the knob is still a read here even though
-                # `os.environ` is touched once inside the helper under a variable name
+                # the startup wrapper is the same read with a SystemExit on a bad value; the name is a
+                # literal at the call site, so the knob is still a read here even though `os.environ` is
+                # touched once inside the helper under a variable name
                 assert isinstance(node, ast.Call)
                 arg = node.args[0]
                 if not isinstance(arg, ast.Constant) or not isinstance(arg.value, str):

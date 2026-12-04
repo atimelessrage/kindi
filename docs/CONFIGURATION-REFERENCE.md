@@ -106,7 +106,7 @@ direct sites.
 | `KINDI_A3B_CARDGRAPH` | `1` | `kindi/qwen35moe_gpu.py:24` |
 | `KINDI_A3B_EXACT_ROUTER` | `1` | `kindi/a3b_cpu.py:35` |
 | `KINDI_A3B_EXPERTS` | `auto` | `kindi/a3b_cpu.py:42` |
-| `KINDI_ALLOW_NO_AUTH` | (unset) | `kindi/server.py:1530` |
+| `KINDI_ALLOW_NO_AUTH` | (unset) | `kindi/server.py:1536` |
 | `KINDI_API_KEY` | (unset) | `kindi/dsv41_server.py:1648` (+2 more) |
 | `KINDI_ATT_TC` | `0` | `kindi/chunk.py:515` (+1 more) |
 | `KINDI_BACKEND_MODULES` | (empty) | `kindi/backends/__init__.py:58` (+1 more) |
@@ -128,7 +128,7 @@ direct sites.
 | `KINDI_CKPT_PINNED` | `"1" if _WDDM else "0"` | `kindi/cache.py:51` |
 | `KINDI_CKPT_STREAM` | (empty) | `kindi/cache.py:83` |
 | `KINDI_CKPT_VRAM` | `0` | `kindi/spec.py:609` |
-| `KINDI_CONFIG` | (unset) | `kindi/config.py:154` (+1 more) |
+| `KINDI_CONFIG` | (unset) | `kindi/config.py:181` (+1 more) |
 | `KINDI_CONTAINER_PATH` | (unset) | `kindi/container.py:324` (+1 more) |
 | `KINDI_CPU_CACHE` | (unset) | `kindi/cpu.py:287` (+8 more) |
 | `KINDI_CPU_ISA` | (empty) or `auto` | `kindi/__main__.py:734` (+1 more) |

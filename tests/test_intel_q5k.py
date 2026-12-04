@@ -124,7 +124,7 @@ def test_device_gemv_matches_the_reference_on_scale_edges(q5_device):
 
 
 def test_q6_shares_the_q5_context_and_queue(monkeypatch):
-    """The Dory device opens one OpenCL session, not one per kernel family."""
+    """The Dory device opens one OpenCL session; its owner closes live children."""
     from kindi import intel_q6k as q6
 
     class _FakeLib(object):
@@ -184,17 +184,41 @@ def test_q6_shares_the_q5_context_and_queue(monkeypatch):
     with pytest.raises(RuntimeError, match="context owner"):
         q6.Q6KMatVec(share=child)
 
-    with pytest.raises(RuntimeError, match="shared child"):
-        owner.close()
+    # Explicit child-first close leaves the owner's session alive.
+    child.close()
     assert owner.context == 10 and owner.queue == 20
+    assert 20 not in lib.releases and 10 not in lib.releases
+    lib.releases.clear()
+
+    # Closing the owner directly detaches and releases every live child before
+    # its own program, queue and context, exactly once each.
+    child = q6.Q6KMatVec(share=owner)
+    sibling = q6.Q6KMatVec(share=owner)
+    assert owner._children == {child, sibling}
+    owner.close()
+    assert child.lib is None and sibling.lib is None
+    assert child._parent is None and sibling._parent is None
+    assert owner.lib is None and not owner._children
+    released = lib.releases
+    assert len(released) == len(set(released)) == 8
+    assert released[-2:] == [20, 10]
+    for handle in (103, 203, 104, 204):
+        assert released.index(handle) < released.index(101)
+    assert released.index(101) < released.index(20)
+    assert released.index(201) < released.index(20)
+
+    # A context-manager exit, including one carrying a body exception, closes
+    # the live child before releasing the shared session.
+    lib.releases.clear()
+    owner = q5.Q5KMatVec()
+    child = q6.Q6KMatVec(share=owner)
     with pytest.raises(ValueError, match="body error"):
         with owner:
             raise ValueError("body error")
-    assert owner.context == 10 and owner.queue == 20
-    child.close()
-    assert 20 not in lib.releases and 10 not in lib.releases
-    owner.close()
-    assert 20 in lib.releases and 10 in lib.releases
+    assert child.lib is None and child._parent is None
+    assert owner.lib is None and not owner._children
+    assert lib.releases[-2:] == [20, 10]
+    assert len(lib.releases) == len(set(lib.releases)) == 6
 
 
 def test_a_failed_shared_build_leaves_the_owner_context_alive(monkeypatch):
@@ -243,6 +267,7 @@ def test_a_failed_shared_build_leaves_the_owner_context_alive(monkeypatch):
     assert lib.contexts == 1 and lib.queues == 1
     assert 10 not in lib.releases and 20 not in lib.releases
     assert owner.context == 10 and owner.queue == 20
+    assert not owner._children and 102 in lib.releases and 101 not in lib.releases
     owner.close()
     assert 10 in lib.releases and 20 in lib.releases
 
@@ -270,6 +295,7 @@ def test_a_closed_device_refuses_matmul_instead_of_a_key_error():
     device = q5.Q5KMatVec.__new__(q5.Q5KMatVec)
     device.lib, device.buffers = _FakeLib(), {"one": 7}
     device.kernel = device.program = device.queue = device.context = 1
+    device._owns_context, device._parent, device._children = True, None, set()
     device.close()
     assert device.lib is None
     with pytest.raises(RuntimeError, match="closed"):

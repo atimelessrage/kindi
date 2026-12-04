@@ -71,7 +71,7 @@ from .sampling import EngineFault, Sampler
 
 # while a long prompt is read nothing else is sent: an SSE comment this often keeps the stream alive and tells the
 # client how far the read is (Node's fetch, which pi uses, drops a body that is silent for 300 s)
-KEEPALIVE_S = config.env_seconds("KINDI_KEEPALIVE_S", 10.0)
+KEEPALIVE_S = config.env_seconds_or_exit("KINDI_KEEPALIVE_S", 10.0, maximum=config.KEEPALIVE_MAX_S)
 
 class RequestError(ValueError):
     """A malformed client request. It is a 400 and must never touch the prompt cache."""
@@ -1297,6 +1297,11 @@ class Kindi(GrammarPrewarm):
             reasoning, text = text.split("</think>", 1)
             reasoning = reasoning.replace("<think>", "").strip()
             text = text.lstrip("\n")
+        elif st["think"]:
+            # The reply ended before its close marker (max_tokens or EOS).  It is an unfinished
+            # thought, not an answer: an agent must not receive the hidden thought as content.
+            reasoning = text.replace(" thinking", "").strip()
+            text = ""
         content, calls = chat.parse_tool_calls(text, tools) if tools else (text.strip(), [])
         if calls:
             finish = "tool_calls"
@@ -1480,7 +1485,8 @@ async def relay_sse(produce, prio, progress_note, cancel, gate, keepalive_s=None
 
     Shared by the OpenAI and Anthropic streaming routes: a keepalive comment every ``keepalive_s``
     (``KINDI_KEEPALIVE_S``) while nothing else goes out (waiting in the queue, reading a long prompt),
-    and a disconnect cancels the engine at its next token.
+    and a disconnect cancels the engine at its next token. The optional ``keepalive_s`` is a test
+    override, intentionally uncapped; production callers omit it and get the capped module value.
 
     The engine slot belongs to the worker, not to the waiter. ``gate.release()`` runs in the pump's
     ``finally``, so it happens exactly once and only after ``produce()`` has stopped: releasing it in

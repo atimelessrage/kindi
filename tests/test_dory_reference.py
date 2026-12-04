@@ -432,6 +432,19 @@ def test_forward_routes_q6_ffn_down_through_the_device():
     assert device.calls and set(device.calls) == q6_keys
 
 
+def test_forward_routes_q6_attention_v_when_the_device_has_it():
+    """A q6v device upload is usable without any forward-side special case."""
+    spec = tiny_spec()
+    weights = ref.synthetic_weights(np.random.RandomState(33), spec)
+    q6_keys = {key for key, value in weights.items() if key.endswith("attn_v")}
+    assert q6_keys
+    device = _FakeQ5(weights, q6_keys)
+    want = ref.forward([1, 5, 9], weights, spec, loops=1)
+    got = ref.forward([1, 5, 9], weights, spec, loops=1, device=device)
+    assert np.array_equal(got, want)
+    assert device.calls and set(device.calls) == q6_keys
+
+
 def test_tensor_role_reads_the_logical_role_not_a_filename_suffix():
     assert ref._tensor_role("blk.1.ffn_down") == "ffn_down"
     assert ref._tensor_role("blk.1.ffn_down.weight") == "ffn_down"
@@ -476,6 +489,74 @@ def test_greedy_match_stops_at_the_first_reference_difference():
     assert hit["top5"] is None
 
 
+def test_compare_layer_traces_names_the_first_nonzero_and_thresholded_nodes():
+    host = [np.zeros((2, 3), np.float32), np.ones((2, 3), np.float32),
+            np.full((2, 3), 2.0, np.float32)]
+    device = [host[0].copy(), host[1].copy(), host[2].copy()]
+    device[1][1, 0] = np.float32(1.0 + 2e-7)       # below the tolerance (last row)
+    device[2][1, 2] = np.float32(2.0 + 2e-6)       # above it
+    result = ref.compare_layer_traces(host, device, at=-1, tol=1e-6)
+    assert [row["layer"] for row in result["rows"]] == ["embd", "l_out-0", "l_out-1"]
+    assert result["first_nonzero"]["layer"] == "l_out-0"
+    assert result["first_above"]["layer"] == "l_out-1"
+    assert result["worst"]["layer"] == "l_out-1"
+    assert result["rows"][1]["max_abs"] == 2.384185791015625e-07
+    assert result["rows"][2]["max_abs"] == 1.9073486328125e-06
+
+
+def test_compare_layer_traces_refuses_mismatched_traces_and_positions():
+    with pytest.raises(ValueError, match="traces have 1 and 2 nodes"):
+        ref.compare_layer_traces([np.zeros((2, 3), np.float32)],
+                                 [np.zeros((2, 3), np.float32)] * 2)
+    with pytest.raises(ValueError, match="shapes"):
+        ref.compare_layer_traces([np.zeros((2, 3), np.float32)],
+                                 [np.zeros((2, 4), np.float32)])
+    with pytest.raises(ValueError, match="position 2 is outside 2 rows"):
+        ref.compare_layer_traces([np.zeros((2, 3), np.float32)],
+                                 [np.zeros((2, 3), np.float32)], at=2)
+
+
+def test_compare_goldens_refuses_q6v_without_a_device():
+    with pytest.raises(ValueError, match="--device-q6v needs --device"):
+        ref.compare_goldens("missing.gguf", "missing.json", q6v=True)
+
+
+def test_compare_device_trace_runs_both_arms_and_closes_the_device(monkeypatch):
+    spec = tiny_spec()
+    monkeypatch.setattr(ref, "spec_of", lambda _path: spec)
+    monkeypatch.setattr(ref, "open_gguf_weights", lambda *_args, **_kwargs: object())
+
+    class _Device(object):
+        last = None
+
+        def __init__(self, _path, _spec, device_name, q6v=False):
+            self.device_name = device_name
+            self.q6v = q6v
+            self.closed = 0
+            type(self).last = self
+
+        def close(self):
+            self.closed += 1
+
+    monkeypatch.setattr(ref, "DoryKQuantDevice", _Device)
+    calls = []
+
+    def fake_forward(ids, weights, spec, loops, device, emulate, trace=None):
+        calls.append(device)
+        trace.append(np.zeros((len(ids), spec.embd), np.float32))
+        trace.append(np.zeros((len(ids), spec.embd), np.float32) +
+                     (1.0 if device is not None else 0.0))
+        return np.zeros((len(ids), 32), np.float32)
+
+    monkeypatch.setattr(ref, "forward", fake_forward)
+    result = ref.compare_device_trace("unused.gguf", [1, 2], loops=1, device_name="Arc",
+                                      q6v=True, log=lambda *_args: None)
+    assert calls[0] is None and calls[1] is _Device.last
+    assert _Device.last.q6v is True and _Device.last.closed == 1
+    assert result["first_nonzero"]["layer"] == "l_out-0"
+    assert result["rows"][1]["max_abs"] == 1.0
+
+
 def test_the_four_tracked_k1_prompts_are_the_golden_comparison_cases():
     path = os.path.join(ROOT, "docs", "benchmarks", "dory-d0", "goldens", "goldens.json")
     cases = ref.golden_cases(path, k=1)
@@ -488,6 +569,14 @@ def test_the_four_tracked_k1_prompts_are_the_golden_comparison_cases():
     ]
     assert cases[0]["prompt_ids"] == [1784, 8961, 1307, 5498, 1395]
     assert all(len(c["generated_ids"]) == 32 for c in cases)
+
+
+def test_golden_cases_can_filter_by_run_name_and_refuse_an_unknown_one():
+    path = os.path.join(ROOT, "docs", "benchmarks", "dory-d0", "goldens", "goldens.json")
+    cases = ref.golden_cases(path, k=1, only=["k1-p2"])
+    assert [case["name"] for case in cases] == ["k1-p2"]
+    with pytest.raises(ValueError, match="no golden run named k1-nope at k=1"):
+        ref.golden_cases(path, k=1, only=["k1-p2", "k1-nope"])
 
 
 def test_detokenize_is_the_gpt2_inverse_and_reads_byte_fallback():
@@ -662,7 +751,7 @@ def test_compare_goldens_refuses_eager_with_a_device_before_reading():
 def test_compare_goldens_closes_a_device_when_the_weight_load_fails(monkeypatch):
     spec = tiny_spec()
     monkeypatch.setattr(ref, "spec_of", lambda _path: spec)
-    monkeypatch.setattr(ref, "golden_cases", lambda _path, _k: [
+    monkeypatch.setattr(ref, "golden_cases", lambda _path, _k, only=None: [
         {"name": "one", "prompt": "p", "prompt_ids": [1], "generated_ids": [2]}])
     monkeypatch.setattr(ref, "DoryKQuantDevice", _FakeDevice)
     monkeypatch.setattr(ref, "open_gguf_weights",
@@ -682,8 +771,7 @@ def test_the_cli_closes_a_device_when_the_weight_load_fails(monkeypatch):
     assert _FakeDevice.last is not None and _FakeDevice.last.closed == 1
 
 
-def test_the_device_upload_keeps_q6_v_on_the_host(monkeypatch):
-    """Only Q6 ffn_down is routed; Q6 attention-V is outside the measured device gate."""
+def _patch_upload_layout(monkeypatch):
     import kindi.intel_q5k as q5mod
     import kindi.intel_q6k as q6mod
 
@@ -695,14 +783,20 @@ def test_the_device_upload_keeps_q6_v_on_the_host(monkeypatch):
             self.device_name = device_name or "fake"
             self.share = share
             self.keys = []
+            self.children = []
             self.bytes = 0
             self.calls = 0
             type(self).last = self
+            if share is not None:
+                share.children.append(self)
 
         def add(self, key, *_args):
             self.keys.append(key)
 
         def close(self):
+            for child in list(self.children):
+                child.close()
+            self.children = []
             type(self).closed.append("q6" if self.share is not None else "q5")
 
     monkeypatch.setattr(q5mod, "Q5KMatVec", _Fake)
@@ -714,6 +808,26 @@ def test_the_device_upload_keeps_q6_v_on_the_host(monkeypatch):
         "blk.1.ffn_down": (("blk.1.ffn_down.weight", [2, 2], ref.Q6_K, 0), (2, 2)),
     })
     monkeypatch.setattr(ref, "_read_raw", lambda *_args: b"")
+    return _Fake
+
+
+def test_the_device_upload_can_route_q6_v(monkeypatch):
+    """The opt-in upload adds attention-V; the default test below proves it is not the default."""
+    _Fake = _patch_upload_layout(monkeypatch)
+    dev = ref.DoryKQuantDevice("unused.gguf", tiny_spec(), "Arc", q6v=True)
+    try:
+        assert dev.q6v is True
+        assert dev.q6 is not None
+        assert dev.q6.keys == ["blk.0.attn_v", "blk.1.ffn_down"]
+        assert dev.keys == {"blk.0.attn_q", "blk.0.attn_v", "blk.1.ffn_down"}
+    finally:
+        dev.close()
+    assert _Fake.closed == ["q6", "q5"]
+
+
+def test_the_device_upload_keeps_q6_v_on_the_host(monkeypatch):
+    """Only Q6 ffn_down is routed by default; Q6 attention-V stays on the host."""
+    _Fake = _patch_upload_layout(monkeypatch)
     dev = ref.DoryKQuantDevice("unused.gguf", tiny_spec(), "Arc")
     assert _Fake.last is not None
     assert "blk.0.attn_q" in dev.q5.keys
@@ -722,6 +836,7 @@ def test_the_device_upload_keeps_q6_v_on_the_host(monkeypatch):
     assert "blk.0.attn_v" not in dev.keys and "blk.1.ffn_down" in dev.keys
     dev.close()
     assert _Fake.closed == ["q6", "q5"]
+    assert dev.q5.children == []
 
 
 def test_the_real_dory_device_shares_one_session_and_routes_by_role(monkeypatch):
@@ -753,16 +868,12 @@ def test_the_real_dory_device_shares_one_session_and_routes_by_role(monkeypatch)
         x = np.ones((1, 256), dtype=np.float32)
         assert np.allclose(dev.matmul("blk.0.attn_q", x), 0.0)
         assert np.allclose(dev.matmul("blk.0.ffn_down", x), 0.0)
-        events = []
-        q6_close, q5_close = q6dev.close, q5dev.close
-        q6dev.close = lambda: (events.append("q6"), q6_close())[1]
-        q5dev.close = lambda: (events.append("q5"), q5_close())[1]
+        assert q6dev._owns_context is False
         dev.close()
-        assert events == ["q6", "q5"]
+        assert dev.q6 is None
         assert q6dev.lib is None and q5dev.lib is None
     finally:
-        if dev.q6 is not None:
-            dev.close()
+        dev.close()
 
 
 def test_a_failed_q5_upload_closes_the_partial_device(monkeypatch):
@@ -778,7 +889,10 @@ def test_a_failed_q5_upload_closes_the_partial_device(monkeypatch):
             self.bytes = 0
             self.calls = 0
             self.closed = 0
+            self.children = []
             type(self).last = self
+            if share is not None:
+                share.children.append(self)
 
         def add(self, *_args):
             self.calls += 1
@@ -786,6 +900,9 @@ def test_a_failed_q5_upload_closes_the_partial_device(monkeypatch):
                 raise RuntimeError("upload OOM")
 
         def close(self):
+            for child in list(self.children):
+                child.close()
+            self.children = []
             self.closed += 1
 
     monkeypatch.setattr(q5mod, "Q5KMatVec", _FakeQ5)
@@ -798,3 +915,27 @@ def test_a_failed_q5_upload_closes_the_partial_device(monkeypatch):
     with pytest.raises(RuntimeError, match="upload OOM"):
         ref.DoryKQuantDevice("unused.gguf", tiny_spec(), "Arc")
     assert _FakeQ5.last is not None and _FakeQ5.last.closed == 1
+    assert _FakeQ5.last.share is not None and _FakeQ5.last.share.closed == 1
+
+
+def test_a_failed_owner_close_keeps_the_child_reference_for_retry():
+    class _Owner(object):
+        def __init__(self):
+            self.fail = True
+            self.closed = 0
+
+        def close(self):
+            if self.fail:
+                raise RuntimeError("owner close failed")
+            self.closed += 1
+
+    owner = _Owner()
+    child = object()
+    device = ref.DoryKQuantDevice.__new__(ref.DoryKQuantDevice)
+    device.q5, device.q6 = owner, child
+    with pytest.raises(RuntimeError, match="owner close failed"):
+        device.close()
+    assert device.q6 is child
+    owner.fail = False
+    device.close()
+    assert device.q6 is None and owner.closed == 1

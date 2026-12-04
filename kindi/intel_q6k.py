@@ -133,7 +133,8 @@ class Q6KMatVec(Q5KMatVec):
 
     With ``share=<Q5KMatVec>`` this compiles its own program/kernel on the Q5 object's
     OpenCL context and command queue instead of creating a second device session; the
-    Q5 object owns those two handles, so close this object first.
+    Q5 object owns those two handles, so close this object first or close the owner, which
+    closes its live shared children before the session.
     """
 
     NAME = "q6k"

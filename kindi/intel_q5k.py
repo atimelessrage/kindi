@@ -23,7 +23,6 @@ The host reference used by the tests is :func:`reference_gemv`; it decodes the s
 repo's verified Q5_K decoder and does the matmul in NumPy.
 """
 import ctypes
-import weakref
 
 import numpy as np
 
@@ -158,8 +157,8 @@ class Q5KMatVec(object):
 
     ``Q6KMatVec`` in :mod:`kindi.intel_q6k` subclasses this with its own kernel and block size, so
     the OpenCL setup, buffer ownership, launch and error paths exist once.  Passing ``share=`` to
-    a sibling kernel family compiles it on this object's context and queue; the owner must outlive
-    the child and refuses to close first.
+    a sibling kernel family compiles it on this object's context and queue; closing the owner
+    also closes any live shared children.
     """
 
     NAME = "q5k"
@@ -171,7 +170,7 @@ class Q5KMatVec(object):
         self.lib = None
         self._owns_context = share is None
         self._parent = None
-        self._children = weakref.WeakSet()
+        self._children = set()
         self.report = {"returncodes": {}, "build": {}, "platforms": []}
         self.context = self.queue = self.program = self.kernel = None
         self._device_handle = None
@@ -183,7 +182,7 @@ class Q5KMatVec(object):
             if share is not None:
                 # A second kernel family on the same card: reuse the owner's
                 # cl_context and cl_command_queue and only compile its own program.
-                if not getattr(share, "_owns_context", True):
+                if not share._owns_context:
                     raise RuntimeError("share= must name the context owner, not another shared child")
                 if share.lib is None or share.context is None or share.queue is None:
                     raise RuntimeError("the shared OpenCL device is closed")
@@ -193,9 +192,7 @@ class Q5KMatVec(object):
                 self._device_handle = share._device_handle
                 self.device_name = share.device_name
                 self._parent = share
-                children = getattr(share, "_children", None)
-                if children is not None:
-                    children.add(self)
+                share._children.add(self)
             else:
                 self.lib, error = _open(loader or DEFAULT_LOADER, opener)
                 if self.lib is None:
@@ -328,31 +325,31 @@ class Q5KMatVec(object):
         """Release this kernel family's objects; safe to call twice.
 
         A child constructed with ``share=`` owns its buffers, program and kernel but not the
-        context/queue; close it before the owner that created them.  The owner refuses to close
-        while a live child still holds its context/queue.
+        context/queue.  Closing the owner closes any still-live children before releasing the
+        shared handles; closing the child first is still the explicit, preferred order.
         """
-        parent = getattr(self, "_parent", None)
+        parent = self._parent
         if parent is not None:
-            children = getattr(parent, "_children", None)
-            if children is not None:
-                children.discard(self)
+            parent._children.discard(self)
             self._parent = None
         lib = self.lib
         if lib is None:
             return
-        if getattr(self, "_owns_context", True) and self._live_children():
-            raise RuntimeError("%s: close its shared child before the owner" % self.NAME)
-        for handle in getattr(self, "buffers", {}).values():
+        children = list(self._children)
+        for child in children:
+            child.close()
+        self._children.clear()
+        for handle in self.buffers.values():
             lib.clReleaseMemObject(handle)
         self.buffers = {}
         for name in ("kernel", "program"):
-            handle = getattr(self, name, None)
+            handle = getattr(self, name)
             if handle:
                 getattr(lib, "clRelease" + {"kernel": "Kernel", "program": "Program"}[name])(handle)
                 setattr(self, name, None)
-        if getattr(self, "_owns_context", True):
+        if self._owns_context:
             for name in ("queue", "context"):
-                handle = getattr(self, name, None)
+                handle = getattr(self, name)
                 if handle:
                     getattr(lib, "clRelease" + {"queue": "CommandQueue", "context": "Context"}[name])(handle)
                     setattr(self, name, None)
@@ -360,18 +357,10 @@ class Q5KMatVec(object):
             self.queue = self.context = None
         self.lib = None
 
-    def _live_children(self):
-        return [child for child in getattr(self, "_children", ())
-                if getattr(child, "lib", None) is not None]
-
     def __enter__(self):
         return self
 
     def __exit__(self, exc_type, exc, tb):
-        if exc_type is not None and getattr(self, "_owns_context", True) and self._live_children():
-            # Preserve the body's exception instead of turning the owner's close guard into a
-            # second error; the still-open child keeps the session alive and must be closed.
-            return False
         self.close()
         return False
 

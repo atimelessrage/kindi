@@ -130,6 +130,7 @@ def test_caps_pass_reports_premises_and_chunking():
     assert premises["opencl_c_1_2"] is True
     assert premises["fp16_arithmetic"] is False
     assert premises["subgroups"] is True
+    assert premises["dpas_extension_advertised"] is False
     assert premises["dpas_via_opencl"] is False
     assert premises["single_27b_codes_fit"] is False
     assert premises["chunking_required"] is True
@@ -137,6 +138,18 @@ def test_caps_pass_reports_premises_and_chunking():
     assert device["uuid"] == FakeOpenCL.UUID.hex()
     assert device["pci_bus"] is None
     assert device["premises"]["device_identity"] == "uuid"
+
+
+def test_caps_marks_dpas_extension_advertised_but_unverified():
+    report = _run(FakeOpenCL(
+        extensions="cl_khr_fp64 cl_intel_subgroup_matrix_multiply_accumulate"))
+    assert report["result"] == "pass"
+    premises = report["device"]["premises"]
+    assert premises["dpas_extension_advertised"] is True
+    assert premises["dpas_via_opencl"] is None
+    assert "advertises" in premises["dpas_note"]
+    assert "host reference" in premises["dpas_note"]
+    assert "dpas_via_opencl=advertised-unverified" in intel_caps.render(report)
 
 
 def test_caps_uuid_absent_without_the_extension():

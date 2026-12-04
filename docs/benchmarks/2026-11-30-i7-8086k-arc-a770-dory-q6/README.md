@@ -80,7 +80,11 @@ that Q6 V stays on the host.
 
 ## Limits
 
-- **Q6 `ffn_down` only.** Q6 V has a tested kernel but is deliberately not uploaded.
+- **Q6 `ffn_down` only.** Q6 V has a tested kernel but is deliberately not uploaded. The
+  2026-12-04 follow-up measured the opt-in `--device-q6v`: p2's gap narrowed from 0.1082 to
+  0.0128 but p3 stopped matching at token 8, so the k=1 gate fell from 3/4 to 2/4 and host V
+  remains the default. See
+  [`../2026-12-04-i7-8086k-arc-a770-dory-p2-q6v/`](../2026-12-04-i7-8086k-arc-a770-dory-p2-q6v/).
 - **Not a support claim.** The Dory engine, pack, server and 4/4 gate do not exist; this is the
   reference tool's device path.
 - **No KV cache.** Every forward re-runs the prefix, as before.
