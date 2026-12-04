@@ -1196,3 +1196,44 @@ the `nemotron-3-ultra_ReviewAudit_202611301856.txt` section above:
 - The report's `_prompt_chars` quote predates `17d7439`; the current walk counts object keys and
   skips image payloads only inside message content, so a tool schema that names an image type is
   still bounded.
+
+## 2026-12-04: `SeaglassAlphaFree_ReviewAudit_202612042105.txt` (stale re-report)
+
+The file's live git is `3e75c806` on `main`; the current tree is `1449ba2`, so its line numbers and
+findings predate the fixes below. It has four quick wins, five high-impact items and five strategic
+items; it has no B/S/N/BW identifiers. Every quick-win and the two operational high-impact items
+are already fixed in `1449ba2`; no source change is justified by this report.
+
+| file item | current status |
+|---|---|
+| QW-1 `_kindi_check` ids, overflow type, reserved key | **fixed**: Lightning and Inkling return their ids, FlashNext propagates `StopIteration.value`, and Lightning uses the shared `ContextOverflow`; `_kindi_check` is reserved at the request boundary. `tests/test_kindi_check_contract.py` covers the three affected paths (KQ inherits Lightning; Nanbeige already returned ids). |
+| QW-2 `_relay_ndjson` worker error, submit failure, Ollama scheduler | **fixed**: both relays use `_pump_to_queue`/`_relay_next`, retrieve the worker future, release the gate exactly once, terminate on an END-signal failure, and Ollama submits through `SCHED`; real-surface tests are in `test_relay_slot.py` and `test_server.py`. |
+| QW-3 `Kindi.close` backend ownership | **fixed**: close is idempotent, closes the owning backend once, avoids a second engine close, and clears `eng`, `nanbeige`, `g4cache`, `runner`, `sample`, `tok` and grammar text; the close test counts backend closes. |
+| QW-4 non-finite JSON/schema literals and deep nesting | **fixed**: strict finite parsing, a 128-level limit, `allow_nan=False`, and non-finite schema literals are 400s; `test_server.py` and `test_jsongrammar.py` pin them. |
+| HIF-1 split `server.py` | **deferred** structural work; public `K.generate`/`check_prompt`, CLI and HTTP shapes stay stable until a staged extraction is tested. |
+| HIF-2 one `PromptCheckResult`/uniform validation | **partial**: `_kindi_check` is reserved and the overflow path is shared, but the result object and common route validator are deferred. |
+| HIF-3 one `StreamEvent` relay | **partial**: the pump and terminal-item logic are shared, but SSE and NDJSON still own their framing; the full contract is deferred. |
+| HIF-4 atomic cache directory swap | **fixed**: `_replace_dir` and startup recovery preserve an unrecovered `.old` instead of deleting the last valid entry; `test_cache_atomic.py` pins the failure path. |
+| HIF-5 Python 3.6/3.10 contradiction | **fixed**: the package floor is Python 3.10, the native CUDA path is 3.10/CuPy 10.5 with `requirements-runtime.txt`, and CI has a 3.10 minimum job; the legacy image is documented as unusable. |
+
+The five strategic items (route schemas/contract tests, scheduler lifecycle, optional backend
+extras, prompt/session hot-path measurement, and the real-backend harness) remain deferred or
+partially advanced by the new contract/relay/cache tests; none is a current correctness defect.
+
+### Pasted principal report (`02772da`)
+
+This is a separate report, not part of the 21:05 file. Its B-1 (`SystemExit` startup contract),
+B-2 (`hasattr` does not call `__iter__`) and B-3 (full-prefix resume) are closed by the earlier
+`2026-11-30`/`08:06` rows; B-4 is fixed by the 3600 s keepalive cap. Its S/N/BW rows map to the
+same earlier rows: S-3/S-4 are the vectorized/chunked converter, S-6 is legacy 2B compatibility,
+S-7/BW-2 are the measured `pack_gemv_persist` regression, S-10's counts are the documented
+contract, S-11 is event-ordered, S-12 has no broad catch, N-8 deliberately refuses mismatched
+Q2_0 scales, N-9 uses `_regular_size`, and N-10 guards `_CURRENT` with `or {}`. S-9 (MTP
+acceptance) is the known roadmap item. The server split, unified stream/prompt contracts and
+scheduler lifecycle stay deferred.
+
+### Checks
+
+- `python -m pytest -q tests/test_kindi_check_contract.py tests/test_relay_slot.py tests/test_cache_atomic.py tests/test_turn_durability.py tests/test_server.py tests/test_jsongrammar.py tests/test_env_seconds.py tests/test_plain_kv.py tests/test_convert.py` -> **249 passed**.
+- `python -m kindi.config_reference --check` -> exit 0; `git diff --check` -> clean.
+- No GPU, pack, container or SDK/installer run; the 21:05 report supplied no executable evidence.
