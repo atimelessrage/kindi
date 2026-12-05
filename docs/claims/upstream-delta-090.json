@@ -2,13 +2,13 @@
  "gate": "upstream-delta-090",
  "title": "The fork's delta against official Kindi v0.9.0, re-derived from the tag",
  "measured": "2026-12-04",
- "commit": "ab4a336",
- "command": "git rev-list --count ab4a336..v0.9.0; git rev-list --count v0.9.0..ab4a336; git diff --shortstat v0.9.0 ab4a336; git ls-tree -r --name-only ab4a336; git ls-tree -r --name-only v0.9.0; test-module and evidence counts use treefiles with the path/match in each check; release counts use v0.8.1..v0.9.0",
- "notes": "UPSTREAM-COMPARISON.md reports v0.9.0 at ab4a336: 0 commits behind (the tag is an ancestor), 1,293 ahead, 1,464 files (+238,470/-4,834), 1,617 tracked files against 294, 183 test modules under tests/ against 0 under tests/, 68 benchmark evidence READMEs, and 31 requirements. The release itself (v0.8.1..v0.9.0) is 13 commits and 118 files (+57,313/-540). Numbers are git arithmetic, not a re-run of the 0.9 engines; the full CPU gate remains the one recorded at 1449ba2.",
+ "commit": "fb900b6",
+ "command": "git rev-list --count fb900b6..v0.9.0; git rev-list --count v0.9.0..fb900b6; git diff --shortstat v0.9.0 fb900b6; git ls-tree -r --name-only fb900b6; git ls-tree -r --name-only v0.9.0; test-module and evidence counts use treefiles with the path/match in each check; release counts use v0.8.1..v0.9.0",
+ "notes": "UPSTREAM-COMPARISON.md reports v0.9.0 at fb900b6: 0 commits behind (the tag is an ancestor), 1,294 ahead, 1,468 files (+239,045/-4,834), 1,621 tracked files against 294, 183 test modules under tests/ against 0 under tests/, 68 benchmark evidence READMEs, and 31 requirements. The release itself (v0.8.1..v0.9.0) is 13 commits and 118 files (+57,313/-540). Numbers are git arithmetic, not a re-run of the 0.9 engines; the full CPU gate remains the one recorded at 1449ba2.",
  "evidence": [
   "ref:v0.9.0",
   "ref:c71b77a",
-  "ref:ab4a336",
+  "ref:fb900b6",
   "ref:282a7f1",
   "ref:v0.8.1"
  ],
@@ -17,37 +17,37 @@
    "id": "behind",
    "display": "0 commits behind",
    "quoted_in": ["UPSTREAM-COMPARISON.md"],
-   "check": {"kind": "git", "op": "commits", "revs": ["ab4a336", "v0.9.0"], "expect": 0}
+   "check": {"kind": "git", "op": "commits", "revs": ["fb900b6", "v0.9.0"], "expect": 0}
   },
   {
    "id": "ahead",
-   "display": "1,293 commits ahead",
+   "display": "1,294 commits ahead",
    "quoted_in": ["UPSTREAM-COMPARISON.md"],
-   "check": {"kind": "git", "op": "commits", "revs": ["v0.9.0", "ab4a336"], "expect": 1293}
+   "check": {"kind": "git", "op": "commits", "revs": ["v0.9.0", "fb900b6"], "expect": 1294}
   },
   {
    "id": "files",
-   "display": "1,464 changed files",
+   "display": "1,468 changed files",
    "quoted_in": ["UPSTREAM-COMPARISON.md"],
-   "check": {"kind": "git", "op": "diffstat", "revs": ["v0.9.0", "ab4a336"], "field": "files", "expect": 1464}
+   "check": {"kind": "git", "op": "diffstat", "revs": ["v0.9.0", "fb900b6"], "field": "files", "expect": 1468}
   },
   {
    "id": "insertions",
-   "display": "+238,470",
+   "display": "+239,045",
    "quoted_in": ["UPSTREAM-COMPARISON.md"],
-   "check": {"kind": "git", "op": "diffstat", "revs": ["v0.9.0", "ab4a336"], "field": "insertions", "expect": 238470}
+   "check": {"kind": "git", "op": "diffstat", "revs": ["v0.9.0", "fb900b6"], "field": "insertions", "expect": 239045}
   },
   {
    "id": "deletions",
    "display": "−4,834",
    "quoted_in": ["UPSTREAM-COMPARISON.md"],
-   "check": {"kind": "git", "op": "diffstat", "revs": ["v0.9.0", "ab4a336"], "field": "deletions", "expect": 4834}
+   "check": {"kind": "git", "op": "diffstat", "revs": ["v0.9.0", "fb900b6"], "field": "deletions", "expect": 4834}
   },
   {
    "id": "tracked-current",
-   "display": "1,617 tracked files",
+   "display": "1,621 tracked files",
    "quoted_in": ["UPSTREAM-COMPARISON.md"],
-   "check": {"kind": "git", "op": "treefiles", "rev": "ab4a336", "expect": 1617}
+   "check": {"kind": "git", "op": "treefiles", "rev": "fb900b6", "expect": 1621}
   },
   {
    "id": "tracked-upstream",
@@ -59,7 +59,7 @@
    "id": "tests-current",
    "display": "183 test modules under `tests/`",
    "quoted_in": ["UPSTREAM-COMPARISON.md"],
-   "check": {"kind": "git", "op": "treefiles", "rev": "ab4a336", "path": "tests", "match": "test_*.py", "expect": 183}
+   "check": {"kind": "git", "op": "treefiles", "rev": "fb900b6", "path": "tests", "match": "test_*.py", "expect": 183}
   },
   {
    "id": "tests-upstream",
@@ -71,13 +71,13 @@
    "id": "bench-pages",
    "display": "68 benchmark evidence READMEs",
    "quoted_in": ["UPSTREAM-COMPARISON.md"],
-   "check": {"kind": "git", "op": "treefiles", "rev": "ab4a336", "path": "docs/benchmarks", "match": "README.md", "expect": 68}
+   "check": {"kind": "git", "op": "treefiles", "rev": "fb900b6", "path": "docs/benchmarks", "match": "README.md", "expect": 68}
   },
   {
    "id": "requirements",
    "display": "31 numbered requirements",
    "quoted_in": ["UPSTREAM-COMPARISON.md"],
-   "check": {"kind": "git", "op": "treefiles", "rev": "ab4a336", "path": "docs/development/requirements", "match": "REQ-*.md", "expect": 31}
+   "check": {"kind": "git", "op": "treefiles", "rev": "fb900b6", "path": "docs/development/requirements", "match": "REQ-*.md", "expect": 31}
   },
   {
    "id": "release-commits",

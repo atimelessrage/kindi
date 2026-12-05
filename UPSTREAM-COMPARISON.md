@@ -4,9 +4,9 @@
 §0 has the full read. Official 0.9.0 is the current release and §1 is the live gap.
 
 **Current comparison:** official Kindi **0.9.0** (`c71b77a`, tag `v0.9.0`, released 2026-12-01)
-against this tree at **`ab4a336`** (2026-12-04, the parent of the commit that updates this page).
-The release tag is an ancestor: **0 commits behind**. This fork is **1,293 commits ahead** with
-**1,464 changed files (+238,470/−4,834)**, **1,617 tracked files against 294 tracked files**,
+against this tree at **`fb900b6`** (2026-12-04, the commit that adds this page's Dory PR records).
+The release tag is an ancestor: **0 commits behind**. This fork is **1,294 commits ahead** with
+**1,468 changed files (+239,045/−4,834)**, **1,621 tracked files against 294 tracked files**,
 **183 test modules under `tests/` against 0 test modules under `tests/`**, **78 claim gates / 833 re-derived
 numbers against 0**, **68 benchmark evidence READMEs against 0** (plus one upstream stock-parity
 `RESULTS.md` page), and **31 numbered requirements against 0**. Official 0.9.0 has no pytest modules
@@ -61,14 +61,14 @@ current comparison. The four 0.8.1-targeted PR updates are prepared in
 ## 1. Baseline and how the delta is measured
 
 This is a git comparison, not a re-run of the 0.9 engines. The commands below produce every headline
-count; they were run at `ab4a336` against `v0.9.0`:
+count; they were run at `fb900b6` against `v0.9.0`:
 
 ```sh
-git rev-list --count ab4a336..v0.9.0                 # 0 commits behind (tag is an ancestor)
-git rev-list --count v0.9.0..ab4a336                 # 1293 commits ahead
-git diff --shortstat v0.9.0 ab4a336                  # 1464 files, +238470, -4834
-git diff --diff-filter=D --name-only v0.9.0 ab4a336  # the three folded paths named above
-git ls-tree -r --name-only ab4a336 | wc -l           # 1617 tracked files
+git rev-list --count fb900b6..v0.9.0                 # 0 commits behind (tag is an ancestor)
+git rev-list --count v0.9.0..fb900b6                 # 1294 commits ahead
+git diff --shortstat v0.9.0 fb900b6                  # 1468 files, +239045, -4834
+git diff --diff-filter=D --name-only v0.9.0 fb900b6  # the three folded paths named above
+git ls-tree -r --name-only fb900b6 | wc -l           # 1621 tracked files
 git ls-tree -r --name-only v0.9.0 | wc -l            # 294 upstream files
 git ls-tree -r --name-only ab4a336 -- tests | grep '/test_.*\.py$' | wc -l      # 183 test modules
 git ls-tree -r --name-only v0.9.0 -- tests | grep '/test_.*\.py$' | wc -l      # 0
@@ -91,7 +91,7 @@ means the path does not exist at `v0.9.0`, not merely that it is unwired.
 | fork capability | what it is | evidence / status |
 |---|---|---|
 | **Intel Arc / OpenCL path** | `kindi/intel_engine.py` gives `KINDI_DEVICE=intel` a dense-pack decode path through the same `Runner`/`Openings`/`Turns` contract as CPU/CUDA; `intel_step.py` and the Q5_K/Q6_K kernels are the kernel layer. Official 0.9.0 has no `kindi/intel*` path. | The 27B Arc page records 240.569 ms/step with `kv.device_bytes: 0`; `tests/test_intel_engine.py` is the fake-device test, and `tests/test_intel_server.py` is the hardware/pack-gated live server test (skipped without an Arc card). |
-| **Dory 1.0 4B intake and reference kernels** | `kindi/dory.py` recognizes the architecture and plans its virtual layer order; `tools/dory_reference.py` is the K-quant reference; `intel_q5k.py`/`intel_q6k.py` provide the Arc Q5_K/Q6_K GEMV path. Official 0.9.0 has no `kindi/dory.py` and no Dory tool. Metadata intake is PR **#98**; the diagnostic reference is draft PR **#99**, which is NumPy-only and excludes the fork's Arc device path. | The released file loads through the reference; the k=1 golden gate is **3/4** token-for-token, and the Arc Q5_K/Q6_K path is 30.8x/35.5x faster at the same first token/top-5. `tests/test_dory_reference.py` and `tests/test_intel_q5k.py`/`test_intel_q6k.py` pin the harness and kernels. |
+| **Dory 1.0 4B intake and reference kernels** | `kindi/dory.py` recognizes the architecture and plans its virtual layer order; `tools/dory_reference.py` is the K-quant reference; `intel_q5k.py`/`intel_q6k.py` provide the Arc Q5_K/Q6_K GEMV path. Official 0.9.0 has no `kindi/dory.py` and no Dory tool. Metadata intake is PR **#98**; the diagnostic reference is draft PR **#99**, which is NumPy-only and excludes the fork's Arc device path. | The fork's Arc run reaches **3/4 at k=1 and 3/4 at k=2**; #99's NumPy-only host path is **15/32 on p4**, so the **4/4 gate is open**. The Arc Q5_K/Q6_K path is 30.8x/35.5x faster at the same first token/top-5. `tests/test_dory_reference.py` and `tests/test_intel_q5k.py`/`test_intel_q6k.py` pin the harness and kernels. |
 | **Fork CPU engine** | The batched CPU engine (`kindi/cpu.py`, `kindi/kcpu.c`) keeps `KINDI_KV=q8_0` (int8 values plus one fp16 scale per 32), per-layer and batched decode. The fork deliberately does not merge upstream's SSE2 CPU tier: AVX is the supported fast path, with a CPU fallback for older x86. | q8_0 is the same greedy tokens as f16 on the 2B and 27B; the 27B cache is 34,816 B/token instead of 65,536. Evidence `docs/benchmarks/2026-11-30-i7-8086k-27b-cpu-q8-kv/`; tests `test_cpu_kv.py`, `test_cpu_batch*.py`, `test_cpu_avx_fallback.py`. |
 | **Dense tandem and parked K/V** | `kindi/tandem.py` places a dense CPU head against the GPU plan owner; parked prefix blocks are shared/reference-counted. Official 0.9.0 has no `tandem.py`. | The historical 27B 24K peak is 7,721 → 6,091 MiB, holding 49,152 tokens where the unsplit path reduces to 30,976. A second card or a fresh 0.9 A/B is still required for a current speed claim. |
 | **Placement/quality toolchain** | `kindi/plan.py`, `kindi/autotune.py`, `kindi/kld.py`, `kindi/calib.py`, `kindi/grammar_prewarm.py` and the backend registry (`kindi/backends/`) are retained. Official 0.9.0 has its own `kindi plan` command but no `kindi/plan.py`; the fork keeps its placement/tandem integration. `kindi/caps.py`, `cards.py` and `route.py` are shared names but the fork keeps its implementations. | Plan/tandem/autotune/backend tests are CPU-only: `test_plan.py`, `test_tandem.py`, `test_autotune.py`, `test_alternatives.py`, `tests/backends/`. The dtype/grammar prewarm tests pin the process-shared mask path. |
@@ -727,7 +727,7 @@ is mode A speculation at an explicit k=4, and it is no longer the default (mode 
 | 5 | Structured output on the non-dense families (Gemma 4, Lightning, Nanbeige) | all four families pass the CPU end-to-end gate, but only the dense 2B has had the GPU grammar gate; Lightning's GPU verify/bench gate is closed (5 exact + 7 ties, 0 fail; read 788.3–821.3, write 165.96–167.41 tok/s at ctx 8192; `docs/benchmarks/2026-11-16-i7-8086k-rtx4060ti-lightning-30b/RESULTS.md`) | the same grammar gate that closed for the dense 2B, on each family's GPU path |
 | 6 | `install.ps1` complete install | a real run on 2026-11-17 covered PC checks, rootfs download with a SHA256SUMS match, `wsl --import`, systemd, the GPU check and the Start-menu/uninstall entries (94 s); Docker integration, the model download and a served request were skipped | a clean box with Docker; then `/health` and one chat completion |
 | 7 | `kindi autotune` two-card and MoE candidates | one card and no Lightning pack; `tp-2-*` and `dcache-*` are unit-tested only | a second card and a Lightning pack; a placement-changing winner still needs `kindi verify` |
-| 8 | Dory 1.0 4B (looped normalized-GPT, the fork's newest intake) | `kindi/dory.py` and `tests/test_dory.py` cover metadata, the virtual layer plan and the refusal; there is no converter, nGPT sublayer, looped engine, pack or catalog row; the K-quant reference is **3/4 at k=1 and 3/4 at k=2**, so the 4/4 gate is open. Intake is PR **#98**; the reference is draft PR **#99** | an engine, then `kindi verify` on the released pack at k=1-4 (`docs/DORY.md` is the acceptance contract) |
+| 8 | Dory 1.0 4B (looped normalized-GPT, the fork's newest intake) | `kindi/dory.py` and `tests/test_dory.py` cover metadata, the virtual layer plan and the refusal; there is no converter, nGPT sublayer, looped engine, pack or catalog row; the fork's Arc K-quant reference is **3/4 at k=1 and 3/4 at k=2**, while #99's NumPy-only host path is **15/32 on p4**, so the 4/4 gate is open. Intake is PR **#98**; the reference is draft PR **#99** | an engine, then `kindi verify` on the released pack at k=1-4 (`docs/DORY.md` is the acceptance contract) |
 | 8 | Five legacy cards, Arc A770, Intel iGPU | no physical cards (the A770 is in transit); iGPU G1+ needs an 11th-gen+ iGPU and oneAPI | MANUAL-HELP §4 |
 | 9 | AVX-512 / AMX CPU kernels | no host can compile or verify; the 2026-11-09 draft stays archived and `kindi caps` reports the flags only | an AVX-512 host, then kernels and tests |
 | 10 | Calibration's `>=20 s` startup clause | NVIDIA tuning is 0.2 s; the clause needs HIP | a HIP rig |
