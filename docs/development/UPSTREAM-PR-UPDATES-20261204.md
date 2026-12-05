@@ -1,5 +1,9 @@
 # Upstream PR update pack — #59, #57, #54, #61
 
+> **Historical (superseded 2026-12-05).** This pack targets v0.8.1. #59, #57, #54 and #61
+> shipped in Kindi 0.9.0 and were closed. Do not use these bodies for a new update; see
+> [`UPSTREAM-CONTRIBUTION-PLAN-20261205.md`](UPSTREAM-CONTRIBUTION-PLAN-20261205.md).
+
 - **Date:** 2026-12-04
 - **Requested target:** official Kindi **0.8.1** (`888ef75`, tag `v0.8.1`, 2026-11-28)
 - **Pack baseline:** `fb900b6` (the commit that adds this pack); official 0.9.0 (`c71b77a`) is newer and is the live comparison in
