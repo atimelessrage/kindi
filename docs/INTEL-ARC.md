@@ -56,6 +56,20 @@ and 222.747 ([run](benchmarks/2026-11-29-i7-8086k-arc-a770-k8v4-kv/README.md)). 
 had dropped CUDA's `q4_block` helper while keeping `k_store_k8v4`; it is restored and pinned by a
 source test (no CUDA compiler on this host).
 
+**Qwen4-35B-A3B (2026-12-05).** Unsloth's 2-part `UD-IQ4_NL` file (30.8 GiB, 41 blocks) now has a Qwen4 expert path:
+`tools/qwen4_arc_reference.py --device Arc` runs the routed Q4_K/IQ4_XS/Q5_K gate/up/down matvecs on the A770 through
+`kindi/intel_q4k.py`, `kindi/intel_iq4xs.py` (next to the existing Q5_K/Q6_K kernels) and
+`kindi/qwen4exp_arc.py`, with a 10 GiB LRU hot set over whole experts. The dense layers, attention, the shared expert
+and the 10.7 GiB per-layer embedding table stay in the fp32/host reference. `blk.40` is the file's MTP block
+(`nextn_predict_layers=1`), so the reference and CPU engines run 40 main layers, not 41. This is a reference forward,
+not a serving engine: no OpenAI server, batched prefill, prompt cache or tok/s claim, and no full-device residency
+(the main-layer experts alone are 17.0 GiB). `kindi intel-support FILE --device-name Arc` reports the geometry and the
+command. Live on the A770, the 5-token prompt `The capital of France is` gave ` Paris.` (ids `[11751, 13]`), 40
+layers, prompt 91.243 s, one decode 2.393 s and 1,093 cached experts (1.95 GiB, 0 evictions); no token-exact gate or
+speed claim
+([run](benchmarks/2026-12-05-i7-8086k-arc-a770-qwen4/README.md)).
+
+
 The kernel inventory - every op one 27B decode step needs, what the Arc code has of it, and the
 cheapest-first build order - is kept separately in [INTEL-ARC-KERNELS.md](INTEL-ARC-KERNELS.md).
 It is a planning review: its estimates are labelled, and the measured figures it quotes come from
@@ -90,6 +104,30 @@ is therefore zero, and the row decode stays on the host beside the token id.
 A butterfly detail worth keeping: walking each stage in blocks leaves the last stage's pairs on one
 lane, and those dependent local-memory reads dominate the call; walking the stage flat, one pair per
 lane, keeps the CPU's arithmetic and costs less than half. Barriers were never the problem.
+
+## M2 resident decode: 1.7x, and the 80% gap (2026-12-05)
+
+The opt-in `KINDI_INTEL_RESIDENT=1` path (`intel-run --resident`, `intel-step --resident`) now keeps
+the residual stream on the card for the whole layer loop. The layer's pending block output is folded
+into `h` by `rms_sum` (`add == 2`) at the next norm, and only the embedding row enters and the final
+logits row (or argmax) leaves. Measured on the A770, eight greedy tokens per pack: **2B 58.928 ->
+34.121 ms/token (1.73x, 29.31 tok/s)**, **4B 86.492 -> 48.223 (1.79x, 20.74)**, **9B 97.838 -> 59.276
+(1.65x, 16.87)** and **27B 218.517 -> 126.002 (1.73x, 7.94)**; 22% of the enqueues go away with the
+per-layer reads and uploads. The 27B teacher-forced oracle is token-exact for two steps, max
+|dlogit| 1.109e-04. This is still M2: the server path stays host-attention and refuses the resident
+mode, and no support claim moves. The 27B is at 22% of the P100's 36.0 tok/s, so the 80% row
+(~28.8-30.7 tok/s) needs the 4-launch/layer fusion and a 5-trit pack, not a different arithmetic;
+INT4 is 2x the current 2-bit pack and DPAS does not help a batch-1 GEMV. Full comparison and the
+corrected v0.9.0 rows: [resident page](benchmarks/2026-12-05-i7-8086k-arc-a770-resident/README.md).
+
+**2026-12-05 fusion follow-up:** the resident layer now fuses its four small-kernel pairs by
+default: residual/RMS/fold (`norm_fold`), FFN silu+fold (`silu_fold`), GDN mix+fold
+(`gdn_mix_fold`), and the second norm+fold. The 27B drops from 1,527 to 1,286 launches per token
+and the paired A/B saves 4.212 ms/token (2.9%); the 2B saves 6.34% and the 4B/9B 2.86%/5.78%.
+The 27B teacher-forced gate is still token-exact (max |dlogit| 1.11e-04). This is **four launches
+removed per GDN layer**, not four launches per layer total; applying the 4.212 ms delta to the
+tracked 126.002 ms row projects ~121.8 ms, still 3.74x from the 30.72 tok/s target. Evidence
+[fusions page](benchmarks/2026-12-05-i7-8086k-arc-a770-resident-fusions/README.md).
 
 ## Goal
 

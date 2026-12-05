@@ -3,8 +3,8 @@
  "title": "The fork's delta against official Kindi v0.8.0 (and the earlier v0.7.x/v0.6.1 figures), re-derived from the tags",
  "measured": "2026-11-29",
  "commit": "3f0d38c",
- "command": "git rev-list --count / git diff --shortstat / diff --name-only against official tag v0.7.1 (1cb59d2) and HEAD 7cab9d8, with v0.7.2 (22af8d4) for the newest-release gap; the no-PR figures use `commits` and `paths` with exclude_glob refs/*/pr/* (the local pre-rebase PR snapshots: branches for the open PRs and the pr/<name>-merged tags for the merged-and-deleted ones; matching both namespaces keeps the footprint stable); the v0.6.1 numbers stay pinned to v0.6.1 (7fececb), its parent dce89df, v0.6.0 (179710c) and ee2ba46",
- "notes": "UPSTREAM-COMPARISON.md now reports v0.8.0 at 3f0d38c: 0 commits behind (the tag is an ancestor), 1,149 ahead, 1,324 files (+222,777/-3,184), 1,460 tracked files against 251, 31 requirements, one upstream path absent by name (kindi/reference-bonsai25-27b.json). The release itself (v0.7.2..v0.8.0) is 6 commits and 78 files (+7,662/-397): the five fork PRs #47, #51, #63, #64 and #75 plus the release commit, so those PRs are contained by content and closeable. What 0.8.0 carries that the fork does not is §4.0 (upstream's vram.py bus-id Monitor, its tc_turing.py, its tp.py edits and that reference JSON). CPU-only: no CUDA device, no 0.8.0 engine pack, no Windows run. The earlier reads stay pinned to 067be84 (v0.7.2, 3 behind / 813 ahead) and d58dbf0 (v0.7.1, 0 behind).",
+ "command": "git rev-list --count / git diff --shortstat / diff --name-only against official tag v0.7.1 (1cb59d2) and d58dbf0 for the no-PR figures, with v0.7.2 (22af8d4) for the newest-release gap; the no-PR figures use the tracked `snapshot` checks over the local pre-rebase PR tips (branches for the open PRs and the pr/<name>-merged tags for the merged-and-deleted ones), so a clean clone re-derives them without a moving local ref; the v0.6.1 numbers stay pinned to v0.6.1 (7fececb), its parent dce89df, v0.6.0 (179710c) and ee2ba46",
+ "notes": "UPSTREAM-COMPARISON.md now reports v0.8.0 at 3f0d38c: 0 commits behind (the tag is an ancestor), 1,149 ahead, 1,324 files (+222,777/-3,184), 1,460 tracked files against 251, 31 requirements, one upstream path absent by name (kindi/reference-bonsai25-27b.json). The release itself (v0.7.2..v0.8.0) is 6 commits and 78 files (+7,662/-397): the five fork PRs #47, #51, #63, #64 and #75 plus the release commit, so those PRs are contained by content and closeable. What 0.8.0 carries that the fork does not is \u00a74.0 (upstream's vram.py bus-id Monitor, its tc_turing.py, its tp.py edits and that reference JSON). CPU-only: no CUDA device, no 0.8.0 engine pack, no Windows run. The earlier reads stay pinned to 067be84 (v0.7.2, 3 behind / 813 ahead) and d58dbf0 (v0.7.1, 0 behind).",
  "evidence": [
   "ref:v0.6.0",
   "ref:v0.6.1",
@@ -16,7 +16,8 @@
   "ref:7cab9d8",
   "ref:d58dbf0",
   "ref:3f0d38c",
-  "ref:v0.8.0"
+  "ref:v0.8.0",
+  "docs/development/upstream-delta-pr-snapshot.json"
  ],
  "numbers": [
   {
@@ -55,7 +56,7 @@
   },
   {
    "id": "v061-deletions",
-   "display": "−43",
+   "display": "\u221243",
    "quoted_in": [
     "UPSTREAM-COMPARISON.md"
    ],
@@ -106,7 +107,7 @@
   },
   {
    "id": "v061-commit-deletions",
-   "display": "−36",
+   "display": "\u221236",
    "quoted_in": [
     "UPSTREAM-COMPARISON.md"
    ],
@@ -392,48 +393,35 @@
     "UPSTREAM-COMPARISON.md"
    ],
    "check": {
-    "kind": "git",
-    "op": "commits",
-    "revs": [
-     "v0.7.1",
-     "d58dbf0"
-    ],
-    "expect": 800,
-    "exclude_glob": "refs/*/pr/*"
+    "kind": "snapshot",
+    "file": "docs/development/upstream-delta-pr-snapshot.json",
+    "field": "commits",
+    "expect": 800
    }
   },
   {
    "id": "v071-pr-footprint",
-   "display": "113 of the 1,079 changed files",
+   "display": "113 files in the PR footprint (90 of the 1,079 changed files)",
    "quoted_in": [
     "UPSTREAM-COMPARISON.md"
    ],
    "check": {
-    "kind": "git",
-    "op": "paths",
-    "revs": [
-     "v0.7.1",
-     "d58dbf0"
-    ],
-    "field": "union",
-    "exclude_glob": "refs/*/pr/*",
+    "kind": "snapshot",
+    "file": "docs/development/upstream-delta-pr-snapshot.json",
+    "field": "pr_files",
     "expect": 113
    }
   },
   {
    "id": "v071-no-pr-files",
-   "display": "989 changed files",
+   "display": "989 changed files outside the PR footprint",
    "quoted_in": [
     "UPSTREAM-COMPARISON.md"
    ],
    "check": {
-    "kind": "git",
-    "op": "paths",
-    "revs": [
-     "v0.7.1",
-     "d58dbf0"
-    ],
-    "exclude_glob": "refs/*/pr/*",
+    "kind": "snapshot",
+    "file": "docs/development/upstream-delta-pr-snapshot.json",
+    "field": "no_pr_files",
     "expect": 989
    }
   },
@@ -538,7 +526,7 @@
   },
   {
    "id": "refresh-deletions",
-   "display": "−115",
+   "display": "\u2212115",
    "quoted_in": [
     "UPSTREAM-COMPARISON.md"
    ],
@@ -621,7 +609,7 @@
   },
   {
    "id": "v072b-deletions",
-   "display": "−2,327",
+   "display": "\u22122,327",
    "quoted_in": [
     "UPSTREAM-COMPARISON.md"
    ],
@@ -745,7 +733,7 @@
   },
   {
    "id": "v071b-deletions",
-   "display": "−2,269",
+   "display": "\u22122,269",
    "quoted_in": [
     "UPSTREAM-COMPARISON.md"
    ],
@@ -828,7 +816,7 @@
   },
   {
    "id": "v080-deletions",
-   "display": "−3,184",
+   "display": "\u22123,184",
    "quoted_in": [
     "UPSTREAM-COMPARISON.md"
    ],
@@ -952,7 +940,7 @@
   },
   {
    "id": "v080-release-deletions",
-   "display": "−397",
+   "display": "\u2212397",
    "quoted_in": [
     "UPSTREAM-COMPARISON.md"
    ],

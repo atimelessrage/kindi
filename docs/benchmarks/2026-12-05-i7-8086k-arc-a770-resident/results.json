@@ -1,0 +1,77 @@
+{
+  "measured": "2026-12-05",
+  "host": "Intel Arc A770 16 GB, OpenCL 3.0 NEO 32.0.101.9175, Windows 11, i7-8086K, Python 3.13",
+  "command": "python -m kindi intel-run --pack <PACK> --prompt \"The capital of France is\" --tokens 8 --device-name Arc --json; repeat with --resident",
+  "packs": {
+    "2b": {
+      "default_ms": 58.928,
+      "resident_ms": 34.121,
+      "enqueues_default": 739,
+      "enqueues_resident": 577,
+      "speedup": 1.727,
+      "default_tps": 16.9699,
+      "resident_tps": 29.3075
+    },
+    "4b": {
+      "default_ms": 86.492,
+      "resident_ms": 48.223,
+      "enqueues_default": 983,
+      "enqueues_resident": 767,
+      "speedup": 1.7936,
+      "default_tps": 11.5618,
+      "resident_tps": 20.737
+    },
+    "9b": {
+      "default_ms": 97.838,
+      "resident_ms": 59.276,
+      "enqueues_default": 983,
+      "enqueues_resident": 767,
+      "speedup": 1.6505,
+      "default_tps": 10.221,
+      "resident_tps": 16.8702
+    },
+    "27b": {
+      "default_ms": 218.517,
+      "resident_ms": 126.002,
+      "enqueues_default": 1959,
+      "enqueues_resident": 1527,
+      "speedup": 1.7342,
+      "default_tps": 4.5763,
+      "resident_tps": 7.9364
+    }
+  },
+  "teacher_27b": {
+    "steps": 2,
+    "match": 2,
+    "max_abs_diff": [
+      7.009506225585938e-05,
+      0.00011086463928222656
+    ],
+    "ms": [
+      142.684,
+      130.658
+    ],
+    "mean_ms": 136.671
+  },
+  "references": {
+    "p100_27b_tps": 36.0,
+    "current_3060_27b_tps": 41.1,
+    "current_4060ti_8gb_27b_tps": 38.1,
+    "mean_27b_tps": 38.4,
+    "mean_80pct_tps": 30.72,
+    "p100_80pct_tps": 28.8
+  },
+  "resident_path": {
+    "knob": "KINDI_INTEL_RESIDENT=1 / --resident",
+    "enqueues_removed_27b": 432,
+    "server_mode_refused": true
+  },
+  "extras": {
+    "fused_attention_27b_ms": 125.832,
+    "one_block_max_abs": 1.79e-07,
+    "p100_percent": 22.1,
+    "five_trit_bytes_saved_gb": 1.36,
+    "gemv_ms": 47.4,
+    "non_gemv_ms": 79.0
+  }
+}

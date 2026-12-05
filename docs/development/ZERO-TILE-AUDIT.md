@@ -65,7 +65,8 @@ models in general. No GPU, model load, speed test or support claim is involved.
 
 ## Test specification
 
-`tests/test_zero_tile_audit.py` pins the external behavior, not private calls:
+`tests/test_zero_tile_audit.py` pins the external behavior, not private calls;
+`tests/test_zero_tile_combine.py` owns the committed aggregate rebuild:
 
 - a synthetic pack with known all-zero and mixed tiles gives exact zero-trit
   and tile counts at all three shapes;
@@ -75,6 +76,8 @@ models in general. No GPU, model load, speed test or support claim is involved.
   are checked (12 of 80 tiles is a candidate; 0.1500000001 is not);
 - zero scales are counted separately from trit tiles, and the committed
   per-tensor CSV aggregates back to every pack total;
+- the committed `results.json` is rebuilt exactly from the four full per-pack
+  reports, so the aggregate and the per-pack evidence cannot drift apart;
 - slot batching is an implementation choice that cannot change the report, and
   accepted custom tile shapes are tile-aware even when they do not divide the
   default 32-slot batch;
@@ -93,6 +96,8 @@ reproducible with:
 
 ```sh
 python -m tools.zero_tile_audit PACK --json report.json --csv tensors.csv --top 5
+python -m tools.zero_tile_combine report-2b.json report-4b.json report-9b.json report-27b.json \
+  --measured 2026-12-05 --host "i7-8086K, Windows, CPU only" --json results.json
 ```
 
 Limits: only the four local packs were measured; a future pack or a different

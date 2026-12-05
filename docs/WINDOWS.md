@@ -6,9 +6,9 @@ Docker, checks the GPU, and runs the normal Kindi installer inside. Then Windows
 `http://localhost:8093/v1`, the same as on Linux.
 
 On Windows with an NVIDIA card, the upstream project also publishes a
-[native Kindi package](https://github.com/ahtx/kindi/releases/tag/v0.8.0) without WSL: extract
-`kindi-0.8.0-windows-x64.zip` and run `Install Kindi.cmd` inside the extracted folder (that package is
-0.8.0, not a fork release; see [the native Windows requirements](INSTALL.md#native-windows-without-wsl)).
+[native Kindi package](https://github.com/ahtx/kindi/releases/tag/v0.9.6) without WSL: extract
+`kindi-0.9.6-windows-x64.zip` and run `Install Kindi.cmd` inside the extracted folder (that package is
+upstream 0.9.6, not a fork release; see [the native Windows requirements](INSTALL.md#native-windows-without-wsl)).
 The fork does not publish a Windows bundle yet.
 
 The source tree also runs natively: the CPU engine is verified on the 2B/4B/9B, and the 2026-11-19 run
@@ -146,7 +146,7 @@ image, the distribution, systemd, the GPU check, the Windows items) ran for real
 | distribution | `wsl --import KindiInstallerTest <wsl-root>\wsl` (WSL2), a Linux user named after the Windows account, `systemd=on` and that user as the default written to `/etc/wsl.conf`, distro restarted (other distributions kept running) |
 | resources | WSL memory 16 GB of 32 (the script says `-WslMemoryGB 24` is the way to raise it) |
 | GPU in WSL | `nvidia-smi -L` inside the distribution: `GPU 0: NVIDIA GeForce RTX 4060 Ti (UUID: GPU-78de4e15…)` — the Windows driver reaches WSL2 as documented |
-| Linux installer | the *then-published* `install.sh` reported **0.6.1**, checked the machine (GPU 0 sm_89, 8188 MiB), listed the supported setups and picked setup 1 (27B on GPU 0, context 65536, profile `pascal8`, `kindi` container on port 8093), then stopped at its own `--dry-run` before building the image. This was the historical run; the 0.7.0-fork bundle now sets both installers to **0.7.0-fork** |
+| Linux installer | the *then-published* `install.sh` reported **0.6.1**, checked the machine (GPU 0 sm_89, 8188 MiB), listed the supported setups and picked setup 1 (27B on GPU 0, context 65536, profile `pascal8`, `kindi` container on port 8093), then stopped at its own `--dry-run` before building the image. This was the historical run; the 0.9.6-fork bundle now sets both installers to **0.9.6-fork** |
 | Windows check | no server to poll, so the localhost check was skipped exactly as a dry run predicts |
 | Windows items | Start-menu folder with `KindiInstallerTest Console`, `KindiInstallerTest Shell (WSL)` and `Uninstall KindiInstallerTest`; Settings > Apps entry `KindiInstallerTest (WSL2)`; no desktop shortcut (`-NoDesktopShortcut`); no scheduled task; `keepAlivePid: 0` in `state.json` |
 
@@ -170,7 +170,7 @@ Two things this run showed and did not hide:
 - **The Windows and Linux installers used to report different versions.** At the time of this
   run the published `install.sh` said **0.6.1**, while `install.ps1` (`$KindiWinVersion`) and
   this tree's `install.sh` said **0.6.0**, so Settings > Apps showed 0.6.0 for a distribution
-  that held 0.6.1. Both installers, the package and the image tags now name **0.9.0-fork**, and
+  that held 0.6.1. Both installers, the package and the image tags now name **0.9.6-fork**, and
   `tests/test_version_consistency.py` pins the three literals together so they cannot drift again.
   Publishing the bundle remains the release-owner step tracked in
   [MANUAL-HELP-NEEDED.md](MANUAL-HELP-NEEDED.md) and [RELEASE-CHECKLIST.md](RELEASE-CHECKLIST.md);

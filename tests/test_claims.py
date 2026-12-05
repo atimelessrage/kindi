@@ -2,7 +2,7 @@
 
 Two layers of tests:
 
-* the repository's own claims must reproduce from their tracked artifacts and all six registered
+* the repository's own claims must reproduce from their tracked artifacts and all nine registered
   docs must still quote them (`tools/check_claims.py` run for real), and
 * the checker itself must fail when a doc number drifts, when an artifact moves, when evidence is
   not tracked, or when a doc starts citing a benchmark run no claim accounts for. A checker that
@@ -68,7 +68,7 @@ def _problems(root):
 
 
 def test_repository_claims_reproduce():
-    """Every claimed number in the six docs is re-derived here, from tracked evidence."""
+    """Every claimed number in the nine docs is re-derived here, from tracked evidence."""
     result = subprocess.run([sys.executable, os.path.join(ROOT, "tools", "check_claims.py"),
                              ROOT], stdout=subprocess.PIPE, stderr=subprocess.PIPE,
                             universal_newlines=True)
@@ -100,16 +100,15 @@ def test_repository_citations_are_accounted_for():
     problems, registry, outstanding, cites = check_claims.check_registry(claims, ROOT)
     assert not problems, problems
     assert cites, "the registry's docs cite no benchmark runs; the coverage rule would be vacuous"
-    assert set(check_claims.load_registry(ROOT)["docs"]) == {
-        "docs/BACKENDS.md", "docs/ROADMAP.md", "UPSTREAM-COMPARISON.md",
-        "docs/AUTOTUNE.md", "docs/FP8-BF16.md", "docs/BENCHMARKS.md",
-        "docs/MTP.md", "docs/BONSAI-2-SUPPORT.md", "docs/INTEL-ARC-KERNELS.md",
-    }
+    with open(os.path.join(ROOT, "docs", "development", "CLAIMS-BASELINE.json"), encoding="utf-8") as handle:
+        baseline = json.load(handle)
+    assert set(registry["docs"]) == set(baseline["docs"]), registry["docs"]
     # The MTP, Bonsai 2.5 and Arc-kernel docs cite device-run pages that no claim JSON owns yet:
-    # each is debt with its reason, and the count is pinned so a new unclaimed citation is argued for
-    assert len(registry["unclaimed"]) == 15, registry["unclaimed"]
+    # each is debt with its reason, and the reviewed baseline pins the count so a new unclaimed
+    # citation is argued for without editing this test.
+    assert len(registry["unclaimed"]) == baseline["unclaimed"], registry["unclaimed"]
     assert all(entry["reason"].strip() for entry in registry["unclaimed"])
-    assert outstanding == 15, "benchmark citations listed as debt grew to %d" % outstanding
+    assert outstanding == baseline["unclaimed"], "benchmark citations listed as debt grew to %d" % outstanding
 
 
 def test_bare_benchmark_scripts_are_not_run_citations():
@@ -375,3 +374,34 @@ def test_the_tracked_mtp_gate_artifacts_rederive_the_published_numbers():
     assert run("gate-i8", "identity", "16/45") == "16/45"
     assert run("gate-i8", "accept", "11/162") == "11/162"
     assert abs(run("gate-i8", "max_rowvec_gap", 3.020) - 3.020) <= 3.020 * 0.002
+
+
+def test_pr_ref_globs_name_their_namespaces_and_do_not_match_local_branches(tmp_path):
+    """A fresh clone without the remote PR refs fails loudly instead of silently counting zero."""
+    root = tmp_path / "repo"
+    root.mkdir()
+
+    def git(*args):
+        return subprocess.run(["git"] + list(args), cwd=root, check=True,
+                              capture_output=True, text=True).stdout.strip()
+
+    git("init", "-q")
+    git("config", "user.email", "claims@example.invalid")
+    git("config", "user.name", "Claims Test")
+    (root / "a.txt").write_text("a", encoding="utf-8")
+    git("add", "a.txt")
+    git("commit", "-q", "-m", "base")
+    git("tag", "base")
+    (root / "b.txt").write_text("b", encoding="utf-8")
+    git("add", "b.txt")
+    git("commit", "-q", "-m", "next")
+    head = git("rev-parse", "HEAD")
+    git("update-ref", "refs/remotes/myfork/pr/one", head)
+    git("update-ref", "refs/tags/pr/one", head)
+    git("update-ref", "refs/heads/pr/moving", head)
+    globs = ["refs/remotes/myfork/pr/*", "refs/tags/pr/*"]
+    assert check_claims._refs(str(root), globs) == ["refs/remotes/myfork/pr/one", "refs/tags/pr/one"]
+    assert check_claims._git_value(str(root), {
+        "op": "commits", "revs": ["base", "HEAD"], "exclude_globs": globs}) == 0
+    with pytest.raises(check_claims.ClaimError, match="no refs match"):
+        check_claims._refs(str(root), "refs/remotes/other/pr/*")

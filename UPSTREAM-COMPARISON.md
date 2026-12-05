@@ -1,4 +1,6 @@
-# This fork vs official Kindi 0.9.0
+# This fork vs official Kindi 0.8.1, 0.9.0 and 0.9.6
+
+Official **0.9.6** (`93ac6b0`) is merged, including the 0.9.5 Qwen4-35B-A3B text path and 0.9.6 tool-call and OOM fixes. The comparison below records historical 0.9.0 snapshots, not the current tree.
 
 Official Kindi **0.9.0** is the annotated tag `v0.9.0` (tag object `5c14d41`), peeled to commit
 **`c71b77a`**, which is also upstream `main`, released 2026-12-01. The fork is **0 commits behind**
@@ -7,11 +9,11 @@ it in both snapshots below.
 | snapshot | commit | comparison | changed files | tracked files | tests |
 |---|---|---|---|---|---|
 | **Requested v0.9.0 comparison** | **`25ebcd7`** (2026-12-03; 19 commits after merge `282a7f1`) | **0 commits behind / 1,271 commits ahead** | **1,441 changed files (+233,486/−4,797)** | **1,594 tracked files** against 294 tracked files | **177 test modules under `tests/`** against 0 |
-| **Live tree** | **`6674c4a`** (2026-12-05) | **0 commits behind / 1,301 commits ahead** | **1,471 changed files (+239,776/−4,834)** | **1,624 tracked files** against 294 tracked files | **184 test modules under `tests/`** against 0 |
+| **Later snapshot** | **`6674c4a`** (2026-12-05) | **0 commits behind / 1,301 commits ahead** | **1,471 changed files (+239,776/−4,834)** | **1,624 tracked files** against 294 tracked files | **184 test modules under `tests/`** against 0 |
 
-The requested snapshot has **66 benchmark evidence READMEs**; the live tree has **68 benchmark
+The requested snapshot has **66 benchmark evidence READMEs**; the later snapshot has **68 benchmark
 evidence READMEs** (plus one upstream stock-parity `RESULTS.md` page). Both have **31 numbered
-requirements**. The live registry has **78 claim gates / 841 re-derived numbers** against 0.
+requirements**. Its registry had **78 claim gates / 841 re-derived numbers** against 0.
 Official 0.9.0 has **0 test modules under `tests/`**, no `.github/` tree and no claims registry; its
 three `tests/` files are DSV4.1 data fixtures, and it ships one root-level `test_inkling2_engine.py`
 verification script, renamed here to `tools/verify_inkling2.py`. Thirty commits have landed since
@@ -42,7 +44,7 @@ Inkling script above.
 
 This is git arithmetic plus the tracked evidence pages, not a re-run of the 0.9 engines. The two
 snapshots are deliberately separate: `25ebcd7` is the requested 1,271-ahead snapshot, 19 commits
-after the `282a7f1` merge, and `6674c4a` is the live tree.
+after the `282a7f1` merge, and `6674c4a` is a later historical snapshot.
 
 ```sh
 git rev-parse 'v0.9.0^{}'                           # c71b77a: the release commit
@@ -53,8 +55,8 @@ git ls-tree -r --name-only 25ebcd7 | wc -l          # 1,594 tracked files
 git ls-tree -r --name-only c71b77a | wc -l          # 294 upstream files
 git ls-tree -r --name-only 25ebcd7 -- tests | grep '/test_.*\.py$' | wc -l   # 177 test modules
 
-git rev-list --count 6674c4a..c71b77a               # 0 commits behind at the live tree
-git rev-list --count c71b77a..6674c4a               # 1,301 commits ahead at the live tree
+git rev-list --count 6674c4a..c71b77a               # 0 commits behind at the later snapshot
+git rev-list --count c71b77a..6674c4a               # 1,301 commits ahead at the later snapshot
 git diff --shortstat c71b77a 6674c4a                # 1,471 files, +239,776, -4,834
 git ls-tree -r --name-only 6674c4a | wc -l          # 1,624 tracked files
 git ls-tree -r --name-only 6674c4a -- tests | grep '/test_.*\.py$' | wc -l   # 184 test modules
@@ -100,7 +102,7 @@ the path does not exist at `v0.9.0`, not merely that it is unwired.
 | **Server hardening** | On top of the merged 0.9 routes: finite-only JSON with a 128-level depth cap; 100,000-character grammar/schema cap; 1,000,000-character rendered-prompt cap across chat/tokenize/Messages/count; nosniff/DENY/no-referrer/CSP response headers; shared relay pump with worker-future retrieval and exactly-once gate release; bounded `KINDI_KEEPALIVE_S`; atomic cache directory swaps with `.old` recovery; race-safe session stats/prune. | Pinned by `test_kindi_check_contract.py`, `test_relay_slot.py`, `test_cache_atomic.py`, `test_turn_durability.py`, `test_server.py`, `test_jsongrammar.py`, `test_env_seconds.py`, `test_plain_kv.py`, `test_server_sessions.py`. The focused server/relay/cache/JSON/session gate is green; `test_server_sessions.py` pins the session races separately. |
 | **Speculation/MTP work** | The fork keeps its 27B q40 MTP measurements, DSpine plumbing, Flash-Next adapter, adaptive draft policy and lookup draft path. Official 0.9.0 has its own MTP/FlashNext work; this row is about the fork's measured layers and exactness records, not a claim that upstream has none. | `docs/MTP.md`, `test_draft_policy.py`, `test_lookup.py`, `test_bonsai25_mtp.py`, `test_spec_env.py`; MTP k=1 is measured at 3/45 and no speed claim is made. |
 
-The fork's release identity is `0.9.0-fork`. That is a fork release, not an official 0.9.0 artifact:
+The fork's release identity is `0.9.6-fork`. That is a fork release, not an official 0.9.0 artifact:
 the release page and container tags are not published, and `README.md` says the installer URLs
 return 404 until the release owner uploads them.
 
@@ -108,7 +110,7 @@ return 404 until the release owner uploads them.
 
 This is the largest difference. Official 0.9.0 ships no pytest modules under `tests/` and no CI
 workflow (it does ship one root-level Inkling verification script). This tree ships a verification
-system around the same code:
+system around the same code; the counts below describe the `6674c4a` snapshot:
 
 | verification layer | this fork | official 0.9.0 |
 |---|---|---|
@@ -169,7 +171,7 @@ for this page.
   upstream's PCI-bus `Monitor`, the fork's `tc_turing.py` plus the upstream adapter behind an opt-in,
   and the fork's `tp.py` edits. These are deliberate, documented divergences, not missing engine
   paths.
-- **Release artifacts are not published.** The fork version is `0.9.0-fork`; official 0.9.0's release
+- **Release artifacts are not published.** The fork version is `0.9.6-fork`; official 0.9.0's release
   page, images and installer hashes are upstream's, and the fork's installer URLs are not live yet.
 - **Official 0.9.0's model gates are not reproduced here.** The merged engines are present; the
   official verify numbers for A3B, Ornith, Qwen3.8-27B, MiniCPM5 and LFM3 remain upstream evidence
@@ -177,7 +179,7 @@ for this page.
 
 ## 6. Historical baselines
 
-The live comparison is §1-§5. The rest of this page is the retained 0.8.x-and-earlier evidence
+The historical 0.9.0 comparison is §1-§5. The rest of this page is the retained 0.8.x-and-earlier evidence
 archive, kept because its counts and measurements are registered claims and because it records the
 merge history. For the record, the 0.7.1 read was **1,095 files (+160,189/−2,269)**, and the 0.8.0
 release itself was **78 files (+7,662/−397)**.
@@ -205,8 +207,8 @@ git rev-list --count v0.8.0..v0.8.1                 # 2 release commits
 git diff --shortstat v0.8.0 v0.8.1                   # 10 files, +40, -36
 ```
 
-This is the requested historical baseline, not the live gap: official 0.9.0 is newer and §1 is the
-current comparison. The four 0.8.1-targeted PR updates are prepared in
+This is a historical baseline, not the live gap: official 0.9.6 is newer and §1 records historical
+0.9.0 comparisons. The four 0.8.1-targeted PR updates are prepared in
 [`docs/development/UPSTREAM-PR-UPDATES-20261204.md`](docs/development/UPSTREAM-PR-UPDATES-20261204.md).
 
 ## Historical: 0a. The 0.8.0 merge (2026-11-28)
@@ -676,8 +678,7 @@ comm -23 mine.txt pr.txt | wc -l                                          # 989 
 ```
 
 The gap is roughly nine-tenths documentation and tests, with the rest in `kindi/`, `tools/`, root files, the
-bridge, CI and the container files. In other words **113 of the 1,079 changed files** - about a tenth - are
-covered by any PR, and the substance of what is unproposed is the table above plus everything landed since the
+bridge, CI and the container files. The PRs touch **113 files in the PR footprint (90 of the 1,079 changed files)** - under a tenth of the final diff - and **989 changed files outside the PR footprint**; the substance of what is unproposed is the table above plus everything landed since the
 release: the backend registry and its six adapters (REQ-0019 T4.1-T4.4, including the `llamacpp` wildcard), the
 Anthropic `/v1/messages` endpoint (REQ-0028) and the dialect-parity `kindi selftest`, the Arc A770 probes and the
 four-rows-per-work-item packed GEMV (REQ-0020 M1-M2, **1.357x** at 4096x8192), the Ternary Bonsai 2.5 27B intake

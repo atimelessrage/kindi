@@ -134,16 +134,17 @@ DENSE_GB, HEAD_GB, RESERVE_GB = 4.17, 0.82, 1.2
 
 class Engine(object):
     """The interface the Lightning backend drives (reset, prefill, step, snapshot, restore, candidates, generate,
-    pos, ctx), over kindi.qwen4exp_gpu.Model. The prompt goes through Model.logits on a kept state; the decode
-    steps through the CUDA-graph decoder loaded from a copy of it."""
+    pos, ctx), over the qwen35moe_gpu dispatcher (open_gpu): qwen4exp (Flash-Next / Qwen4), qwen35moe (A3B) or
+    qwen35 dense. The prompt goes through Model.logits on a kept state; the decode steps through the CUDA-graph
+    decoder loaded from a copy of it."""
 
     def __init__(self, path, ctx, log=print, lora=None):
         import torch
 
-        from .qwen4exp_gpu import Model
+        from .cores import default_cpu_list
+        from .qwen35moe_gpu import open_gpu as Model  # qwen4exp (Flash-Next / Qwen4), qwen35moe (A3B) or qwen35 dense
         self.torch = torch
         devs = [int(x) for x in os.environ.get("KINDI_FN_CARDS", "0").split(",") if x.strip() != ""]
-        from .cores import default_cpu_list
         # the CPU expert pool: one thread per physical core of every socket (KINDI_FN_CPUS overrides; 0.7 had 0-15)
         cpus = os.environ.get("KINDI_FN_CPUS", os.environ.get("KINDI_MOE_CPUS0")) or default_cpu_list()
         t0 = time.time()
@@ -454,6 +455,20 @@ class CPUDecode:
         return self._gen is not None
 
 
+PROTOCOL_TAGS = ("<think>", "</think>", "<tool_call>", "</tool_call>")
+
+
+def _stop_ids(tok):
+    """The end tokens of a qwen4exp/Qwen4 reply, without the protocol tags.
+
+    In ggml-org's Qwen4-35B-A3B GGUF the thinking and tool-call tags are control tokens
+    (type 3). They are part of the reply there, not its end; stopping on them ended every
+    reply at </think> or <tool_call>.
+    """
+    stop = {tok.eos} | {i for i, kind in enumerate(tok.types) if kind == 3}
+    return stop - {tok.sid[tag] for tag in PROTOCOL_TAGS if tag in tok.sid}
+
+
 class FlashNextBackend(LightningBackend):
     """The Lightning backend's chat handling with the Flash-Next engine, tokenizer and sampling defaults"""
 
@@ -468,7 +483,7 @@ class FlashNextBackend(LightningBackend):
         # model's training (as text pieces, a thinking-off reply starts with <|im_end|>: an empty answer)
         self.tok = LightningTokenizer(GGUF(self.path).kv, user_defined=True)
         self.tok.tokens = self.tok.vocab
-        self.stop_ids = {self.tok.eos} | {i for i, t in enumerate(self.tok.types) if t == 3}
+        self.stop_ids = _stop_ids(self.tok)
         self.im_start = self.tok.sid[_lg.IM_START]
         self.cpu = os.environ.get("KINDI_DEVICE", "gpu").lower() == "cpu"
         engine = CPUDecode if self.cpu else Engine
@@ -572,7 +587,40 @@ class FlashNextBackend(LightningBackend):
             return int(idx[0])
         return int(rng.choice(idx, p=p))
 
+    def drop_state(self):
+        """after an engine error (a CUDA out-of-memory): forget the kept prompt, its snapshot and the decoder's live
+        state, and give PyTorch's cached blocks back, so the next request starts from a clean card"""
+        import torch
+        self._prompt, self.snap, self.cached = [], [], []
+        eng = self.eng
+        if not self.cpu:
+            eng.reset()
+            eng.live = False
+            for d in getattr(eng.gm, "devices", []):
+                with torch.cuda.device(d):
+                    torch.cuda.empty_cache()
+
     def _read(self, ids):
+        """_read_once(); a CUDA out-of-memory there (before any token of the reply exists) is logged, the kept state is
+        dropped and the cached blocks given back, and the prompt is read once more from a clean card. 0.9.5 (reality,
+        3090, all experts on the card, 2.6 GB free): a 15K-token agent prompt read after a load test's requests ran
+        out of card memory and the error went back to the client, with no journal line."""
+        import torch
+        try:
+            return self._read_once(ids)
+        except torch.cuda.OutOfMemoryError as e:
+            self.log(self.name + ": CUDA out of memory reading a %d-token prompt (%s); kept state dropped, reading "
+                     "it again from a clean card" % (len(ids), str(e).splitlines()[0][:160] if str(e) else ""))
+        self.drop_state()
+        try:
+            return self._read_once(ids)
+        except torch.cuda.OutOfMemoryError as e:
+            self.log(self.name + ": CUDA out of memory again for the %d-token prompt: %s" % (len(ids), e))
+            self.drop_state()
+            raise RuntimeError("kindi: the card has no room for this %d-token prompt now (out of memory after "
+                               "freeing the kept state); retry, or lower the context" % len(ids)) from e
+
+    def _read_once(self, ids):
         """the kept state holds the last prompt (not its reply): reuse it when ids continues that prompt, or the copy
         at its last assistant header; else read from the start"""
         eng = self.eng

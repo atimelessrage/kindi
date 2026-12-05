@@ -1,0 +1,144 @@
+{
+  "gate": "arc-a770-resident-fusions-20261205",
+  "title": "Arc A770 resident decode: four small-kernel pair fusions, 241 fewer 27B launches and 4.212 ms saved",
+  "measured": "2026-12-05",
+  "commit": "e87dfea",
+  "command": "python tools/intel_resident_fuse_ab.py --pack <PACK> --prompt \"Once upon a time,\" --steps 64 --cycles 3 --out <JSON>; KINDI_INTEL_ARGMAX=0 python -m kindi intel-step --resident --pack ~/.kindi/packs/bonsai-2.5-27b --steps 2 --device-name Arc --json",
+  "notes": "One A770 16 GB on Windows through the OpenCL C path. The A/B is one process, three alternated 64-step cycles, state reset per arm; KINDI_INTEL_FUSE=1 is the fused default and 0 is the split fallback. The split 27B arm ran hot at 146.174 ms, so the paired delta is the fusion result; the 121.79 ms after-fusion row applies that delta to the tracked cooler 126.002 ms resident row and is a projection. The 27B teacher-forced oracle is token-exact at the pre-fusion dlogit bands. Not a support claim: Windows only, no Linux/oneAPI, no server resident mode, no 5-trit or GEMV-group fusion.",
+  "evidence": [
+    "docs/benchmarks/2026-12-05-i7-8086k-arc-a770-resident-fusions/README.md",
+    "docs/benchmarks/2026-12-05-i7-8086k-arc-a770-resident-fusions/results.json"
+  ],
+  "numbers": [
+    {
+      "id": "27b-fused-ms",
+      "display": "141.962",
+      "quoted_in": [
+        "docs/benchmarks/2026-12-05-i7-8086k-arc-a770-resident-fusions/README.md"
+      ],
+      "check": {
+        "kind": "json",
+        "file": "docs/benchmarks/2026-12-05-i7-8086k-arc-a770-resident-fusions/results.json",
+        "pointer": "/packs/27b/fused_ms",
+        "expect": 141.962
+      }
+    },
+    {
+      "id": "27b-split-ms",
+      "display": "146.174",
+      "quoted_in": [
+        "docs/benchmarks/2026-12-05-i7-8086k-arc-a770-resident-fusions/README.md"
+      ],
+      "check": {
+        "kind": "json",
+        "file": "docs/benchmarks/2026-12-05-i7-8086k-arc-a770-resident-fusions/results.json",
+        "pointer": "/packs/27b/split_ms",
+        "expect": 146.174
+      }
+    },
+    {
+      "id": "27b-saved-ms",
+      "display": "4.212",
+      "quoted_in": [
+        "docs/benchmarks/2026-12-05-i7-8086k-arc-a770-resident-fusions/README.md"
+      ],
+      "check": {
+        "kind": "json",
+        "file": "docs/benchmarks/2026-12-05-i7-8086k-arc-a770-resident-fusions/results.json",
+        "pointer": "/packs/27b/saved_ms",
+        "expect": 4.212
+      }
+    },
+    {
+      "id": "27b-fused-enqueues",
+      "display": "1,286",
+      "quoted_in": [
+        "docs/benchmarks/2026-12-05-i7-8086k-arc-a770-resident-fusions/README.md"
+      ],
+      "check": {
+        "kind": "json",
+        "file": "docs/benchmarks/2026-12-05-i7-8086k-arc-a770-resident-fusions/results.json",
+        "pointer": "/packs/27b/fused_enqueues",
+        "expect": 1286
+      }
+    },
+    {
+      "id": "27b-split-enqueues",
+      "display": "1,527",
+      "quoted_in": [
+        "docs/benchmarks/2026-12-05-i7-8086k-arc-a770-resident-fusions/README.md"
+      ],
+      "check": {
+        "kind": "json",
+        "file": "docs/benchmarks/2026-12-05-i7-8086k-arc-a770-resident-fusions/results.json",
+        "pointer": "/packs/27b/split_enqueues",
+        "expect": 1527
+      }
+    },
+    {
+      "id": "2b-fused-ms",
+      "display": "38.069",
+      "quoted_in": [
+        "docs/benchmarks/2026-12-05-i7-8086k-arc-a770-resident-fusions/README.md"
+      ],
+      "check": {
+        "kind": "json",
+        "file": "docs/benchmarks/2026-12-05-i7-8086k-arc-a770-resident-fusions/results.json",
+        "pointer": "/packs/2b/fused_ms",
+        "expect": 38.069
+      }
+    },
+    {
+      "id": "2b-split-ms",
+      "display": "40.644",
+      "quoted_in": [
+        "docs/benchmarks/2026-12-05-i7-8086k-arc-a770-resident-fusions/README.md"
+      ],
+      "check": {
+        "kind": "json",
+        "file": "docs/benchmarks/2026-12-05-i7-8086k-arc-a770-resident-fusions/results.json",
+        "pointer": "/packs/2b/split_ms",
+        "expect": 40.644
+      }
+    },
+    {
+      "id": "2b-saved-percent",
+      "display": "6.34%",
+      "quoted_in": [
+        "docs/benchmarks/2026-12-05-i7-8086k-arc-a770-resident-fusions/README.md"
+      ],
+      "check": {
+        "kind": "json",
+        "file": "docs/benchmarks/2026-12-05-i7-8086k-arc-a770-resident-fusions/results.json",
+        "pointer": "/packs/2b/saved_percent",
+        "expect": 6.34
+      }
+    },
+    {
+      "id": "27b-estimated-after-ms",
+      "display": "121.8",
+      "quoted_in": [
+        "docs/benchmarks/2026-12-05-i7-8086k-arc-a770-resident-fusions/README.md"
+      ],
+      "check": {
+        "kind": "json",
+        "file": "docs/benchmarks/2026-12-05-i7-8086k-arc-a770-resident-fusions/results.json",
+        "pointer": "/gap/estimated_after_fusion_ms",
+        "expect": 121.79
+      }
+    },
+    {
+      "id": "27b-target-gap",
+      "display": "3.74x",
+      "quoted_in": [
+        "docs/benchmarks/2026-12-05-i7-8086k-arc-a770-resident-fusions/README.md"
+      ],
+      "check": {
+        "kind": "json",
+        "file": "docs/benchmarks/2026-12-05-i7-8086k-arc-a770-resident-fusions/results.json",
+        "pointer": "/gap/remaining_to_target_x",
+        "expect": 3.74
+      }
+    }
+  ]
+}

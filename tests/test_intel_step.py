@@ -908,3 +908,217 @@ def test_the_render_says_the_logit_comparison_was_skipped():
     assert "skipped (argmax: no logits row)" in text
     assert "nan" not in text                      # a real NaN still prints as nan, a skip does not
     assert "max|dlogit| 0.000263" in text          # the step that did compare keeps its number
+
+def test_resident_fusions_are_one_launch_each(monkeypatch):
+    """The three resident pair fusions replace six small launches with three.
+
+    This pins the dispatch, not a GPU: `norm_fold` replaces rms_sum+fold_sign,
+    `silu_fold` replaces silu_mul+fold_sign, and `gdn_mix_fold` replaces
+    gdn_mix+fold_sign.  The local sizes are pinned too: the norm kernel needs the
+    two reduction arrays plus one Hadamard block and a scalar, and each elementwise
+    kernel needs one Hadamard block.
+    """
+    launched, locals_seen = [], []
+
+    class _Dev(object):
+        lib, queue = object(), 77
+        norm_fold, silu_fold, gdn_mix_fold = object(), object(), object()
+        enqueues = 0
+
+    def fake_launch(_lib, _queue, _kernel, total, local, _report, key):
+        launched.append((key, total, local))
+
+    def fake_local(_lib, _kernel, _index, nbytes):
+        locals_seen.append(nbytes)
+
+    monkeypatch.setattr(intel_step, "_launch", fake_launch)
+    monkeypatch.setattr(intel_step, "_local_arg", fake_local)
+    monkeypatch.setattr(intel_step, "_set_arg", lambda *a: None)
+
+    step = intel_step.ArcStep.__new__(intel_step.ArcStep)
+    step.dev = _Dev()
+    step.report = {"returncodes": {}}
+    step.use_fused = True
+    step.D, step.HB, step.NFF = 5120, 1024, 17408
+    step.NV, step.HK, step.NK = 48, 128, 16
+    step.h, step.res, step.xn, step.xp = 1, 2, 3, 4
+    step.ybuf, step.ybuf2, step.outn = 5, 6, 7
+    step.norm_buf = {"w": 8}
+    step.sign_buf = {5120: 9, 17408: 10, 6144: 11}
+
+    step._norm_fold_resident("w", 100)
+    step._silu_fold_resident(17408)
+    step._gdn_mix_fold_resident(200, 6144)
+
+    assert [x[0] for x in launched] == ["clEnqueueNormFold", "clEnqueueSiluFold",
+                                       "clEnqueueGdnMixFold"]
+    assert [x[1] for x in launched] == [256, 17 * 256, 6 * 256]
+    assert locals_seen == [1024, 1024, 4096, 4, 4096, 4096]
+    assert step.dev.enqueues == 3
+
+    # The fused norm keeps each h element on the lane that wrote it.  A block
+    # that is not a whole number of reduction lanes would make a fold lane read
+    # another lane's write, so it is refused rather than raced.
+    step.D, step.HB = 2000, 1000
+    with pytest.raises(ValueError, match="not a multiple of the 256-lane"):
+        step._norm_fold_fused("w")
+
+
+def test_fused_kernels_are_only_compiled_under_the_fused_define():
+    """The default build must not compile the resident pair kernels.
+
+    Their sources are always loaded as strings, but each fused kernel sits inside
+    `#ifdef KINDI_FUSED`; only a resident fused device adds `-DKINDI_FUSED=1`.
+    This keeps the host/server path and the `intel-norm` probe from compiling
+    local-memory kernels they never launch.
+    """
+    for src, names in ((intel_step.NORM_SOURCE, ("norm_fold",)),
+                       (intel_step.GATES_SOURCE, ("silu_fold", "gdn_mix_fold"))):
+        start = src.index("#ifdef KINDI_FUSED")
+        end = src.index("#endif", start)
+        for name in names:
+            at = src.index("__kernel void " + name)
+            assert start < at < end
+
+
+def test_fused_build_options_are_added_only_for_fused_devices():
+    """The device passes the define only when it was constructed for fused kernels."""
+    dev = intel_step._Device.__new__(intel_step._Device)
+    dev.fused = False
+    assert dev._fused_options() is None
+    assert dev._fused_options(b"-DKINDI_NO_HALF8=1") == b"-DKINDI_NO_HALF8=1"
+    dev.fused = True
+    assert dev._fused_options() == b"-DKINDI_FUSED=1"
+    assert dev._fused_options(b"-DKINDI_NO_HALF8=1") == \
+        b"-DKINDI_FUSED=1 -DKINDI_NO_HALF8=1"
+
+
+@pytest.mark.skipif(os.environ.get("KINDI_INTEL_LIVE") != "1",
+                    reason="needs an Intel GPU and the 2B pack")
+def test_resident_live_matches_default(monkeypatch):
+    """The opt-in resident path must produce the same tokens as the host-residual path.
+
+    `KINDI_INTEL_RESIDENT=1` keeps h and the layer intermediates on the card, which removes
+    the per-layer uploads and blocking reads.  It changes the arithmetic order in the GEMV
+    reductions (the same phase split both paths use), so token identity against the default
+    path is the gate; the measured speedup belongs on the benchmark page, not in this test.
+    """
+    pack = os.path.expanduser("~/.kindi/packs/bonsai-2b")
+    if not os.path.isdir(pack):
+        pytest.skip("no 2B pack")
+    monkeypatch.delenv("KINDI_INTEL_RESIDENT", raising=False)
+    base = intel_step.run_step(pack, None, 1, device_name="Arc")
+    monkeypatch.setenv("KINDI_INTEL_RESIDENT", "1")
+    resident = intel_step.run_step(pack, None, 1, device_name="Arc")
+    assert base["ok"] and resident["ok"]
+    assert resident.get("resident") is True
+    assert resident.get("fused") is True
+    assert [s["tok"] for s in base["steps"]] == [s["tok"] for s in resident["steps"]]
+    assert [s["got_tok"] for s in base["steps"]] == [s["got_tok"] for s in resident["steps"]]
+
+
+@pytest.mark.skipif(os.environ.get("KINDI_INTEL_LIVE") != "1",
+                    reason="needs an Intel GPU and the 2B pack")
+def test_resident_fused_live_matches_split(monkeypatch):
+    """The fused resident pairs must be token-identical to the split pair path, and
+    must launch fewer kernels.  This is the A/B switch `KINDI_INTEL_FUSE=0`."""
+    pack = os.path.expanduser("~/.kindi/packs/bonsai-2b")
+    if not os.path.isdir(pack):
+        pytest.skip("no 2B pack")
+    monkeypatch.setenv("KINDI_INTEL_RESIDENT", "1")
+    monkeypatch.setenv("KINDI_INTEL_FUSE", "1")
+    fused = intel_step.run_step(pack, None, 2, device_name="Arc")
+    monkeypatch.setenv("KINDI_INTEL_FUSE", "0")
+    split = intel_step.run_step(pack, None, 2, device_name="Arc")
+    assert fused["ok"] and split["ok"]
+    assert fused.get("fused") is True and split.get("fused") is False
+    assert [s["tok"] for s in fused["steps"]] == [s["tok"] for s in split["steps"]]
+    assert [s["got_tok"] for s in fused["steps"]] == [s["got_tok"] for s in split["steps"]]
+    assert fused["enqueues_per_step"] < split["enqueues_per_step"]
+
+
+@pytest.mark.parametrize("flag", ["KINDI_INTEL_GATES", "KINDI_INTEL_DELTA"])
+def test_resident_refuses_a_host_gate_or_delta_fallback(monkeypatch, flag):
+    """The resident loop always uses the device gates/delta, so a host A/B fallback is invalid."""
+    monkeypatch.setenv("KINDI_INTEL_RESIDENT", "1")
+    monkeypatch.setenv(flag, "0")
+    with pytest.raises(ValueError, match="needs the device gates and delta rule"):
+        intel_step.ArcStep("unused")
+
+
+@pytest.mark.parametrize("value", ["0", "false", "off"])
+def test_resident_refuses_explicit_host_attention(monkeypatch, value):
+    """Resident decode has no host K/V; an explicit ATTN=0 must fail, not be ignored."""
+    monkeypatch.setenv("KINDI_INTEL_RESIDENT", "1")
+    monkeypatch.setenv("KINDI_INTEL_ATTN", value)
+    with pytest.raises(ValueError, match="device attention path"):
+        intel_step.ArcStep("unused")
+
+
+@pytest.mark.skipif(os.environ.get("KINDI_INTEL_LIVE") != "1",
+                    reason="needs an Intel GPU and the 27B pack")
+def test_resident_27b_live_matches_default(monkeypatch):
+    """The 27B resident path must match the host path for two teacher-forced steps.
+
+    `KINDI_INTEL_ARGMAX=0` keeps the logits row, so this pins the dlogit band the
+    evidence page quotes, not only the token ids.  The fused path is the default
+    resident mode; the two steps cover the second layer's pending residual add.
+    """
+    pack = os.path.expanduser("~/.kindi/packs/bonsai-2.5-27b")
+    if not os.path.isdir(pack):
+        pytest.skip("no 27B pack")
+    monkeypatch.setenv("KINDI_INTEL_ARGMAX", "0")
+    monkeypatch.delenv("KINDI_INTEL_RESIDENT", raising=False)
+    base = intel_step.run_step(pack, None, 2, device_name="Arc")
+    monkeypatch.setenv("KINDI_INTEL_RESIDENT", "1")
+    resident = intel_step.run_step(pack, None, 2, device_name="Arc")
+    assert base["ok"] and resident["ok"]
+    assert resident.get("fused") is True
+    assert len(resident["steps"]) == 2
+    assert [s["tok"] for s in base["steps"]] == [s["tok"] for s in resident["steps"]]
+    assert [s["got_tok"] for s in base["steps"]] == [s["got_tok"] for s in resident["steps"]]
+    assert all(s["max_abs_diff"] is not None and s["max_abs_diff"] < 1e-3
+               for s in resident["steps"])
+
+
+@pytest.mark.parametrize("name", ["bonsai-4b", "bonsai-9b"])
+@pytest.mark.skipif(os.environ.get("KINDI_INTEL_LIVE") != "1",
+                    reason="needs an Intel GPU and the 4B/9B packs")
+def test_resident_4b_9b_live_matches_split(monkeypatch, name):
+    """The wider packs' fused/split rows are token-identical on hardware.
+
+    The 9B path is the 4,096-wide Hadamard block, the largest local-memory shape;
+    the tracked `results.json` rows record the same 64-token check.
+    """
+    pack = os.path.expanduser("~/.kindi/packs/" + name)
+    if not os.path.isdir(pack):
+        pytest.skip("no %s pack" % name)
+    monkeypatch.setenv("KINDI_INTEL_RESIDENT", "1")
+    monkeypatch.setenv("KINDI_INTEL_FUSE", "1")
+    fused = intel_step.run_step(pack, None, 2, device_name="Arc")
+    monkeypatch.setenv("KINDI_INTEL_FUSE", "0")
+    split = intel_step.run_step(pack, None, 2, device_name="Arc")
+    assert fused["ok"] and split["ok"]
+    assert fused.get("fused") is True and split.get("fused") is False
+    assert [s["tok"] for s in fused["steps"]] == [s["tok"] for s in split["steps"]]
+    assert [s["got_tok"] for s in fused["steps"]] == [s["got_tok"] for s in split["steps"]]
+    assert fused["enqueues_per_step"] < split["enqueues_per_step"]
+
+
+@pytest.mark.parametrize(("value", "default", "want"), [
+    ("", False, False),
+    ("0", True, False),
+    ("false", True, False),
+    ("no", True, False),
+    ("off", True, False),
+    ("1", False, True),
+    ("true", False, True),
+    (None, False, False),
+    (None, True, True),
+])
+def test_env_on_normalizes_boolean_switches(monkeypatch, value, default, want):
+    if value is None:
+        monkeypatch.delenv("KINDI_TEST_SWITCH", raising=False)
+    else:
+        monkeypatch.setenv("KINDI_TEST_SWITCH", value)
+    assert intel_step._env_on("KINDI_TEST_SWITCH", default) is want

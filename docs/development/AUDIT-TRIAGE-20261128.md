@@ -1249,8 +1249,9 @@ scheduler lifecycle stay deferred.
 
 This report audited `6674c4a4` and reproduced the CLI lifecycle, `/reset` slicing,
 content/tool-argument boundaries, session prune timestamp and JSON-body cost. The quick wins and
-the CPU-reachable high-impact slices were fixed in the current tree; the structural and product
-slices below are explicitly deferred rather than silently claimed.
+the CPU-reachable high-impact slices were fixed in commit `e57711a`; the structural and product
+slices below are explicitly deferred rather than silently claimed. Its merge with main is in progress:
+server conflict resolution and post-merge checks are still required, so these are pre-merge findings.
 
 | item | verdict |
 |---|---|
@@ -1279,3 +1280,31 @@ slices below are explicitly deferred rather than silently claimed.
 - `python -m kindi.config_reference` regenerated the reference after the server line shifts; `--check` is green. `python -m compileall -q kindi` is clean; `python -m ruff` is not installed on this host, so the quality ratchet was not run.
 - Three audit passes were run. Pass 1 found the `None`/empty content gap, a leaked block `.tmp.npz` and a lock-failure escape; pass 2 found the silent internal tool-argument fallback; all were fixed and pinned. Pass 3 found no new concrete regression, only the documented structural deferrals and missing contention/torn-file tests.
 - No GPU, CUDA, model-pack or multi-process cache run was possible here; HIF-2's barrier test and HIF-6's slow-`np.savez` liveness test remain recommended, not claimed.
+
+### `SeaglassAlphaFree_ReviewAudit_202612051441`
+
+This report is the newest open backlog; its snapshot is `fdf126a` (the two harness commits after it,
+`b7926c1` and `3836fe6`, are already covered by the rows above). The three red/correctness findings
+and the documentation omissions are resolved; the structural and strategic rewrites remain deferred
+because they are not current correctness defects.
+
+| report item | current status |
+|---|---|
+| DSV4.1 independent HTTP edge (permissive JSON, no prompt cap, LAN default) | **fixed**: `kindi.dsv41_server` now uses the shared strict `jsonbody.load_json_body` (finite numbers, 128-level nesting), the shared `request_limits` prompt walk and 1,000,000-character cap before `Engine.count`, and defaults `--host` to `127.0.0.1`; a non-loopback bind without `--api-key` is refused (explicit `KINDI_ALLOW_NO_AUTH=1` override remains). The new tests cover parser depth/finiteness, the cap before count, the endpoint, the guard, and the CLI default/refusal. |
+| CPU first-use library builds race and leave partial inputs | **fixed**: both `fn_cpu.lib` and `qx_cpu.lib` call `kindi.cpu_build.build_shared`, which compiles in a private cache directory, links a candidate, and publishes with `os.replace` (a Windows loaded-DLL collision reuses the first complete file). A cold-start test runs two builders concurrently and a failure test checks cleanup. |
+| Claims red gate (`315/923` versus `113/989`) | **fixed**: all three historic no-PR claims now read `docs/development/upstream-delta-pr-snapshot.json`, a tracked snapshot validated against `v0.7.1..d58dbf0` (every commit is in range and the PR/no-PR file sets partition the diff). A clean clone therefore re-derives 800/1,079/113/989 without the local PR refs; the ref globs only document how the snapshot was generated. The `UPSTREAM-COMPARISON.md` block uses `d58dbf0`. |
+| Claims docs/count are hardcoded in the test | **fixed**: the reviewed `docs/development/CLAIMS-BASELINE.json` records the nine docs and 15 reasoned debts; `test_repository_citations_are_accounted_for` compares the registry to that baseline. |
+| A3B manual CPU setup omits PyTorch | **fixed**: `docs/A3B.md` names the PyTorch dependency for a manual CPU-only install (the installer venv supplies it). |
+| DSV4.1 networking default and request caps are undocumented | **fixed**: `docs/DEEPSEEK.md` documents loopback, keyed LAN, the explicit no-auth override, authentication on the inventory routes, and the body/prompt/JSON caps. |
+| Split `server.py`, one prompt/session contract, one stream relay | **deferred** structural work; public `K.generate`, CLI, config and wire formats stay stable until each extraction has contract tests. The DSV4.1 boundary was extracted only where it shared a real defect with the main server. |
+| Scheduler lifecycle, optional backend extras, hot-path measurement, real-backend harness | **deferred** strategic items; they need hardware or a staged design, and no current correctness failure is hidden by leaving them. |
+
+Focused verification for this report:
+
+- `python -m pytest -q tests/test_dsv41_server.py` -> **51 passed**.
+- `python -m pytest -q tests/test_server.py tests/test_upstream_096.py tests/test_cpu_build_shared.py` -> **147 passed** (a separate command; the DSv4.1 file is not in that selection; the CPU file now runs a two-process cold start).
+- `python -m pytest -q tests/test_claims.py` -> **23 passed**; `python tools/check_claims.py` -> **OK 78 gates, 833 numbers re-derived**.
+- `python -m kindi.config_reference --check` and `python tools/check_python_quality.py` -> green.
+
+No hardware, GPU, pack, container or installer run was performed; the DSV4.1 and CPU changes are
+covered by unit tests and a real first-use build is still the recommended post-merge check.

@@ -144,6 +144,8 @@ def _default_text(node, src):
     """a literal string's value, or the default expression as it is written"""
     if isinstance(node, ast.Constant) and isinstance(node.value, str):
         return node.value
+    if isinstance(node, ast.Constant) and isinstance(node.value, bool):
+        return "1" if node.value else "0"
     return " ".join((ast.get_source_segment(src, node) or "").split())
 
 
@@ -165,14 +167,16 @@ def env_vars(paths=None):
             helper = (isinstance(node, ast.Call) and node.args
                       and isinstance(node.args[0], ast.Constant) and isinstance(node.args[0].value, str)
                       and ((isinstance(node.func, ast.Name)
-                            and node.func.id in ("_env_int", "env_seconds", "env_seconds_or_exit"))
+                            and node.func.id in ("_env_int", "_env_on", "env_seconds",
+                                                 "env_seconds_or_exit"))
                            or (isinstance(node.func, ast.Attribute)
                                and node.func.attr in ("env_seconds", "env_seconds_or_exit"))))
             if helper:
                 # a typed reader, `_env_int("NAME", default)` or `config.env_seconds("NAME", default)`:
-                # the startup wrapper is the same read with a SystemExit on a bad value; the name is a
-                # literal at the call site, so the knob is still a read here even though `os.environ` is
-                # touched once inside the helper under a variable name
+                # the startup wrapper is the same read with a SystemExit on a bad value; `_env_on` is
+                # the boolean sibling used by the Arc probes. The name is a literal at the call site,
+                # so the knob is still a read here even though `os.environ` is touched once inside
+                # the helper under a variable name.
                 assert isinstance(node, ast.Call)
                 arg = node.args[0]
                 if not isinstance(arg, ast.Constant) or not isinstance(arg.value, str):

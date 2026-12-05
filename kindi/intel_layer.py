@@ -82,12 +82,15 @@ SOURCE = """
    serial sum, which is why the probe counts how often the float it writes still matches. */
 __kernel void nop(__global float *o) { if (get_global_id(0) == 0) { o[0] = 1.0f; } }
 
-__kernel void rms_sum(__global const float *h, __global const float *res, __global float *sig,
+__kernel void rms_sum(__global float *h, __global const float *res, __global float *sig,
                       uint n, uint add, __local float *lhi, __local float *llo) {
     uint t = get_local_id(0), nt = get_local_size(0);
     float hi = 0.0f, lo = 0.0f;
     for (uint e = t; e < n; e += nt) {
+        /* add == 2 is the resident decode path: fold the pending block output into
+           the residual in place, so the next layer reads the accumulated h. */
         float xf = add ? (h[e] + res[e]) : h[e];
+        if (add == 2) { h[e] = xf; }
         float v = xf * xf, pe = fma(xf, xf, -v);   /* xf*xf is exactly v + pe */
         float s = hi + v, bb = s - hi;
         lo += (hi - (s - bb)) + (v - bb) + pe;
@@ -150,6 +153,82 @@ __kernel void fold_sign(__global const float *h, __global const float *res, __gl
     float sc = 1.0f / sqrt((float)hb);
     for (uint j = t; j < hb; j += nt) { xp[base + j] = o[j] * sc; }
 }
+
+#ifdef KINDI_FUSED
+/* The resident pair fusion: rms_sum(add) and fold_sign in one work-group.
+   A single work-group owns the whole vector: it computes the same compensated
+   reduction as rms_sum, keeps the reciprocal RMS in local memory, then walks the
+   Hadamard blocks one at a time with the exact stage order of fold_sign.  A global
+   barrier is not available in OpenCL 1.2, so the blocks are serialized instead of
+   the old one-work-group-per-block launch; that is the measured trade (one launch
+   saved per norm instead of D/HB fold groups in parallel).  The arithmetic is the
+   same operation order: the truncation-free square pair, the tree reduction, the
+   (h*s)*w product, the sign multiply and the butterflies. */
+__kernel void norm_fold(__global float *h, __global const float *res,
+                        __global const float *w, __global const float *sg,
+                        __global float *xn, __global float *xp,
+                        uint n, uint hb, uint add,
+                        __local float *lhi, __local float *llo,
+                        __local float *o, __local float *scal) {
+    uint t = get_local_id(0), nt = get_local_size(0);
+    float hi = 0.0f, lo = 0.0f;
+    for (uint e = t; e < n; e += nt) {
+        float xf = add ? (h[e] + res[e]) : h[e];
+        if (add == 2) { h[e] = xf; }
+        float v = xf * xf, pe = fma(xf, xf, -v);
+        float s = hi + v, bb = s - hi;
+        lo += (hi - (s - bb)) + (v - bb) + pe;
+        hi = s;
+    }
+    lhi[t] = hi;
+    llo[t] = lo;
+    barrier(CLK_LOCAL_MEM_FENCE);
+    for (uint st = nt >> 1; st > 0; st >>= 1) {
+        if (t < st) {
+            float a = lhi[t], b = lhi[t + st], s = a + b, bb = s - a;
+            lhi[t] = s;
+            llo[t] += (a - (s - bb)) + (b - bb) + llo[t + st];
+        }
+        barrier(CLK_LOCAL_MEM_FENCE);
+    }
+    if (t == 0) {
+        float nf = (float)n;
+        float q = lhi[0] / nf;
+        float rem = fma(-q, nf, lhi[0]);
+        float accn = q + (rem + llo[0]) / nf;
+        scal[0] = 1.0f / sqrt(accn + 1e-6f);
+    }
+    barrier(CLK_LOCAL_MEM_FENCE);
+    float sig = scal[0];
+    uint blocks = n / hb;
+    for (uint b = 0; b < blocks; b++) {
+        uint base = b * hb;
+        for (uint j = t; j < hb; j += nt) {
+            uint e = base + j;
+            /* add == 2 already wrote the sum into h in the reduction phase; add == 1
+               is the non-mutating residual path and still needs the addition here. */
+            float xf = (add == 1) ? (h[e] + res[e]) : h[e];
+            float x = (xf * sig) * w[e];
+            xn[e] = x;
+            o[j] = sg[e] * x;
+        }
+        barrier(CLK_LOCAL_MEM_FENCE);
+        for (uint step = 1; step < hb; step <<= 1) {
+            uint per = step << 1;
+            for (uint m = t; m < (hb >> 1); m += nt) {
+                uint i = (m / step) * per + (m % step);
+                float a = o[i], c = o[i + step];
+                o[i] = a + c;
+                o[i + step] = a - c;
+            }
+            barrier(CLK_LOCAL_MEM_FENCE);
+        }
+        float sc = 1.0f / sqrt((float)hb);
+        for (uint j = t; j < hb; j += nt) { xp[base + j] = o[j] * sc; }
+        barrier(CLK_LOCAL_MEM_FENCE);   /* next block overwrites o */
+    }
+}
+#endif
 """
 
 

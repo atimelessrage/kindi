@@ -41,10 +41,28 @@ python -m tools.zero_tile_audit PACK
 python -m tools.zero_tile_audit PACK --json report.json --csv tensors.csv --top 5
 ```
 
-`results.json` aggregates the four per-pack JSON reports; `per-tensor.csv` is
-the concatenation of their `--csv` rows. The committed-data test re-sums every
-row back to each pack total, so the aggregate cannot drift silently from the
-per-tensor evidence.
+`results.json` aggregates the four full per-pack JSON reports kept under
+[`reports/`](reports/); `per-tensor.csv` is the concatenation of their `--csv`
+rows. Rebuild the aggregate from those reports with:
+
+```sh
+python -m tools.zero_tile_combine \
+  docs/benchmarks/2026-12-05-i7-8086k-cpu-zero-tile-audit/reports/bonsai-2b.json \
+  docs/benchmarks/2026-12-05-i7-8086k-cpu-zero-tile-audit/reports/bonsai-4b.json \
+  docs/benchmarks/2026-12-05-i7-8086k-cpu-zero-tile-audit/reports/bonsai-9b.json \
+  docs/benchmarks/2026-12-05-i7-8086k-cpu-zero-tile-audit/reports/bonsai-2.5-27b.json \
+  --measured 2026-12-05 --host "i7-8086K, Windows, CPU only" \
+  --json docs/benchmarks/2026-12-05-i7-8086k-cpu-zero-tile-audit/results.json
+```
+
+Pack order follows the argument order, so the four paths above reproduce the
+committed order (a glob would sort 2.5 27B first). `decision` is `no-go` when no
+report lists a tile candidate and `candidate` otherwise; the combiner does not
+apply the roadmap's timing, exactness or memory gates.
+
+The committed-data tests rebuild `results.json` from the four reports and
+re-sum every CSV row back to each pack total, so the aggregate cannot drift
+silently from the per-pack evidence.
 
 ## Results
 

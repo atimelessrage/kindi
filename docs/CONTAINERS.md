@@ -1,18 +1,18 @@
 # Release-target container images
 
-Kindi's `0.9.0-fork` container images are **release targets in GitHub's registry, not published
+Kindi's `0.9.6-fork` container images are **release targets in GitHub's registry, not published
 images**. This bundle has not pushed them. The tags become live only after `kindi verify` (the
 token-for-token check against llama.cpp) passes on a real card for each backend and the release is
 published. Until then, build locally with [DOCKER.md](DOCKER.md).
 
 | Release-target image | For |
 |---|---|
-| `ghcr.io/atimelessrage/kindi:0.9.0-fork-cuda` (moving `cuda`/`latest` after publication) | NVIDIA cards from Kepler on (CUDA 10.2 in the image), and the CPU engine |
-| `ghcr.io/atimelessrage/kindi:0.9.0-fork-rocm6` (moving `rocm6` after publication) | AMD RDNA3 graphics (ROCm 6.3 in the image) |
-| `ghcr.io/atimelessrage/kindi:0.9.0-fork-rocm7` (moving `rocm7` after publication) | AMD RDNA 3.5 graphics (ROCm 7 in the image) |
+| `ghcr.io/atimelessrage/kindi:0.9.6-fork-cuda` (moving `cuda`/`latest` after publication) | NVIDIA cards from Kepler on (CUDA 10.2 in the image), and the CPU engine |
+| `ghcr.io/atimelessrage/kindi:0.9.6-fork-rocm6` (moving `rocm6` after publication) | AMD RDNA3 graphics (ROCm 6.3 in the image) |
+| `ghcr.io/atimelessrage/kindi:0.9.6-fork-rocm7` (moving `rocm7` after publication) | AMD RDNA 3.5 graphics (ROCm 7 in the image) |
 
 `cuda`, `rocm6`, `rocm7` and `latest` move to each new release, so a reproducible deployment
-names the version tag (`ghcr.io/atimelessrage/kindi:0.9.0-fork-cuda`). Each release tag points to an
+names the version tag (`ghcr.io/atimelessrage/kindi:0.9.6-fork-cuda`). Each release tag points to an
 image that passed `kindi verify` (the token-for-token check against llama.cpp) on a real card before
 it was published. The moving tags move only when the versioned targets above are published. The last verified fork images were the 0.6.0 tags: `0.6.0-cuda` on NVIDIA GeForce
 RTX 3080; `0.6.0-rocm6` on AMD Radeon Graphics (with HSA_OVERRIDE_GFX_VERSION=11.0.2);
@@ -28,9 +28,9 @@ The cuda image has two paths, and the entry point selects one for each model. Th
 | Path | Software | Models | Cards and driver |
 |---|---|---|---|
 | CuPy | Python 3.6, CuPy 9.6, NVRTC 10.2 (**legacy image; current source needs 3.10+**) | Bonsai, Nanbeige, Inkling, Lightning and the other CuPy engines | Kepler and newer, driver 470 or newer |
-| qwen | Python 3.11 and PyTorch 2.6.0 for CUDA 12.4, NVRTC 12.4 | Qwen3.8-Flash-Next, Qwen3.6-35B-A3B, Ornith-1.5, Qwen3.8-27B dense | Pascal (sm_60) to Hopper (sm_90), a driver for CUDA 12 (525 or newer) |
+| qwen | Python 3.11 and PyTorch 2.6.0 for CUDA 12.4, NVRTC 12.4 | Qwen3.8-Flash-Next, Qwen3.6-35B-A3B, Ornith-1.5, Qwen4-35B-A3B, Qwen3.8-27B dense | Pascal (sm_60) to Hopper (sm_90), a driver for CUDA 12 (525 or newer) |
 
-Give a qwen model as a GGUF file in the volume (`KINDI_MODEL=/data/models/<file>.gguf`). The entry point reads the GGUF or the pack and starts the qwen path. It stops with one line that names the reason if the driver or a card cannot run it: a 470 driver, a Kepler or Maxwell card, or an RTX 50 card (sm_120; the CUDA 12.4 build has no kernels for it). Use `install.sh --model flashnext`, `--model a3b` or `--model ornith` on those hosts. Each path logs one line that names its NVRTC, for example `CuPy path: Python 3.6, CuPy; NVRTC 10.2 ...` or `qwen path: Python 3.11, PyTorch; NVRTC 12.4 ...`. The images do not run DeepSeek V4.1 Flash. Its installer sets it up natively. See [QWEN27B-DENSE.md](QWEN27B-DENSE.md) for the 27B. See [DOCKER.md](DOCKER.md).
+Give a qwen model as a GGUF file in the volume (`KINDI_MODEL=/data/models/<file>.gguf`). The entry point reads the GGUF or the pack and starts the qwen path. It stops with one line that names the reason if the driver or a card cannot run it: a 470 driver, a Kepler or Maxwell card, or an RTX 50 card (sm_120; the CUDA 12.4 build has no kernels for it). Use `install.sh --model flashnext`, `--model a3b`, `--model ornith` or `--model qwen4` on those hosts. Each path logs one line that names its NVRTC, for example `CuPy path: Python 3.6, CuPy; NVRTC 10.2 ...` or `qwen path: Python 3.11, PyTorch; NVRTC 12.4 ...`. The images do not run DeepSeek V4.1 Flash. Its installer sets it up natively. See [QWEN27B-DENSE.md](QWEN27B-DENSE.md) for the 27B. See [DOCKER.md](DOCKER.md).
 
 ## Host requirements
 
@@ -81,7 +81,7 @@ The settings go in the environment or in a `.env` file beside the compose file:
 | Setting | Default | |
 |---|---|---|
 | `KINDI_MODEL` | `bonsai-4b` | a model id, or a GGUF file in the container (see below) |
-| `KINDI_TAG` | `cuda` (`rocm6` in `compose.amd.yaml`) | the image tag, for example `0.9.0-fork-cuda` |
+| `KINDI_TAG` | `cuda` (`rocm6` in `compose.amd.yaml`) | the image tag, for example `0.9.6-fork-cuda` |
 | `KINDI_PORT` | `8093` | the port on the host |
 | `KINDI_BIND` | `127.0.0.1` | `0.0.0.0` serves the network: then set `KINDI_API_KEY` |
 | `KINDI_API_KEY` | empty | clients must then send `Authorization: Bearer <key>` |

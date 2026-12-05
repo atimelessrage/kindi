@@ -178,6 +178,7 @@ class Q5KMatVec(object):
         self.buffers = {}
         self._scratch_buffers = {}
         self.shapes = {}
+        self.sizes = {}
         self.bytes = 0
         self.calls = 0
         # The output scratch is reused across matmul calls: the Dory reference
@@ -279,7 +280,24 @@ class Q5KMatVec(object):
                                self.report, "clCreateBuffer_" + str(key))
         self.buffers[key] = handle
         self.shapes[key] = (rows, cols)
+        self.sizes[key] = int(data.nbytes)
         self.bytes += int(data.nbytes)
+
+    def remove(self, key):
+        """Release one uploaded tensor and its device buffer.
+
+        A caller that streams many tensors (``kindi.qwen4exp_arc.ArcExperts``) owns a
+        bounded hot set and needs per-tensor eviction; no kernel is in flight between
+        calls, so releasing the weight buffer here is safe.
+        """
+        handle = self.buffers.pop(key, None)
+        lib = self.lib
+        if handle is None or lib is None:
+            return False
+        lib.clReleaseMemObject(handle)
+        self.shapes.pop(key, None)
+        self.bytes -= self.sizes.pop(key, 0)
+        return True
 
     def has(self, key):
         return key in self.buffers
@@ -366,6 +384,8 @@ class Q5KMatVec(object):
         for handle in self.buffers.values():
             lib.clReleaseMemObject(handle)
         self.buffers = {}
+        self.sizes = {}
+        self.bytes = 0
         for name in ("kernel", "program"):
             handle = getattr(self, name)
             if handle:

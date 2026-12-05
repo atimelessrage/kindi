@@ -1,5 +1,60 @@
 # Changelog
 
+## 0.9.6-fork (2026-12-05)
+
+- Official Kindi 0.9.6 (tag `v0.9.6`, commit `93ac6b0`) is merged into the fork. It brings the 0.9.5
+  Qwen4-35B-A3B text engine (Q4_K_M, `install.sh --model qwen4`) and Qwen tokenizer fix, and the
+  0.9.6 fixes for newline-preserving tool-call arguments, tool calls truncated with complete
+  arguments, engine-error logging and a prompt-read CUDA out-of-memory retry.
+- The fork keeps its CPU engine, Intel Arc server/reference work, Dory kernels, plan/tensor-core/tandem
+  backends and server hardening authoritative where the trees overlap. Upstream's SSE2 CPU tier is
+  deliberately not merged because it conflicts with the fork's batched CPU engine; AVX remains the
+  supported CPU baseline.
+- The qwen4exp server engine now uses upstream's `qwen35moe_gpu.open_gpu` dispatcher, so Qwen4,
+  Qwen3.6/Ornith A3B, Qwen3.8-27B dense and LoRA resolve to the right card engine; the fork's direct
+  `qwen4exp_gpu.Model` import had bypassed that dispatch (and passed it a `lora` argument it did not
+  accept).
+- Version strings, installers, release URLs, container tags, notices and the configuration reference
+  are current for 0.9.6-fork. No model pack or CUDA device was available here, so the merged engines
+  carry no new speed claim from this host.
+
+### Official Kindi 0.9.6
+
+#### Fixes
+
+- Qwen tool calls kept or lost newlines in argument values. Files that a tool call wrote lost their last newline, and edit texts changed, so edits failed to match and agents looped. The values now keep their newlines.
+- A reply that ran out of tokens inside a tool call returned the raw `<tool_call>` text as the answer. The server now keeps the call when every required argument is present.
+- The server logs every engine error, with the end of the traceback. A CUDA out-of-memory error went to the client with no log line.
+- Fixes out-of-memory errors when a long prompt follows a long conversation.
+- A CUDA out-of-memory error while a prompt is read now frees the kept state and reads the prompt once more. A second error returns a clear message.
+
+#### Unchanged
+
+Everything else is Kindi 0.9.5.
+
+### Official Kindi 0.9.5
+
+#### New models
+
+- Qwen4-35B-A3B (Qwen, Apache-2.0) generates text on one card with the CPU for the experts, from the `Q4_K_M` file (32.9 GB). `kindi verify` matches 185 of 194 reference tokens. Install it with `install.sh --model qwen4`. See [docs/A3B.md](docs/A3B.md).
+
+#### Speeds
+
+Same file, same context and same card for each pair of numbers. Tokens per second.
+
+- Qwen4-35B-A3B on an RTX 3060 12 GB with 40 CPU threads (20,480 context): write 57.4 (llama.cpp 50.6, with `--n-cpu-moe 22`). Read 1,165 for a 2,048-token prompt (llama.cpp 583) and 1,257 for an 8,192-token prompt (llama.cpp 672).
+- Qwen4-35B-A3B on an RTX 3090 24 GB (20,480 context): write 122.0 (llama.cpp 112.4). Read 3,777 for a 2,048-token prompt (llama.cpp 3,296) and 3,860 for an 8,192-token prompt (llama.cpp 3,678).
+
+The tests used the same `Q4_K_M` file for both engines, on cloud-based test systems.
+
+#### Known limit
+
+Qwen4-35B-A3B: greedy output can differ from other engines after the first tokens on some prompts; higher-precision expert math is planned for 1.0.
+
+#### Unchanged
+
+Everything else is Kindi 0.9.0: the models, cards, commands and API features of that release work as before.
+
 ## 0.9.0-fork (2026-12-03)
 
 - Upstream Kindi 0.9.0 is merged into the fork. The tree gains the Qwen3.6-35B-A3B and Ornith-1.5-35B-A3B

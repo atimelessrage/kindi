@@ -53,8 +53,15 @@ def _device_index():
 
 def _server_modes():
     """Refuse the Arc modes saved openings/turns cannot represent."""
+    resident = os.environ.get("KINDI_INTEL_RESIDENT", "0").strip().lower()
+    if resident not in ("", "0", "false", "no", "off"):
+        raise SystemExit(
+            "kindi: KINDI_INTEL_RESIDENT=1 keeps the residual and device K/V on the Arc; "
+            "the server path needs host K/V for saved openings and turns. Unset it for "
+            "`kindi serve`; `kindi intel-run --resident`/`intel-step --resident` are the "
+            "supported probes for the resident path.")
     attn = os.environ.get("KINDI_INTEL_ATTN", "0").strip().lower()
-    if attn not in ("", "0"):
+    if attn not in ("", "0", "false", "no", "off"):
         raise SystemExit(
             "kindi: the Arc server path needs host attention for its saved openings and turns; "
             "unset KINDI_INTEL_ATTN (the device-attention path keeps K/V only on the card). "
@@ -94,6 +101,12 @@ class ArcEngine(object):
             from .intel_step import ArcStep
 
             step = ArcStep(pack, ctx=ctx, device=dev, device_name=name)
+        # A caller-supplied step is a test seam, but it can still be a resident one;
+        # that mode has no host K/V and cannot serve a restored opening.
+        if getattr(step, "use_resident", False) or getattr(step, "use_attn", False):
+            raise SystemExit(
+                "kindi: the Arc server path cannot use a resident step or a device-attention "
+                "step (no host K/V); use a default ArcStep or `kindi intel-run --resident`.")
         # Sampling, penalties and grammars need the row; K11's saved read is not
         # compatible with the server contract.
         step.use_argmax = False

@@ -1962,7 +1962,8 @@ def test_prompt_size_walks_every_rendered_string_and_skips_images():
                                                      "parameters": {"type": "object", "properties": {
                                                          "image_url": {"type": "string"}}}}}],
     }
-    size = server._prompt_chars(req)
+    from kindi.request_limits import prompt_chars
+    size = prompt_chars(req)
     assert size >= 3 + 2 + 40 + 30 + len(args)
     assert size < 100000, "the image data URL was counted as prompt text"
     # a tool schema property named image_url is a schema, not an image part; its subtree counts
@@ -1974,7 +1975,7 @@ def test_prompt_size_walks_every_rendered_string_and_skips_images():
                                                              "image_url": {
                                                                  "type": "string",
                                                                  "description": "D" * 5000}}}}}]}
-    assert server._prompt_chars(schema_req) >= 5000
+    assert prompt_chars(schema_req) >= 5000
     rendered = chat.render(req["messages"], req["tools"], variant="qwen35")
     rendered = rendered[0] if isinstance(rendered, tuple) else rendered
     assert "R" * 40 in rendered and "N" * 30 in rendered
@@ -2077,7 +2078,8 @@ def test_image_payloads_are_skipped_only_in_message_content():
             "name": "f", "parameters": {"type": "object", "properties": {
                 "p": {"type": "image_url", "description": "T" * 7000}}}}}],
     }
-    size = server._prompt_chars(req)
+    from kindi.request_limits import prompt_chars
+    size = prompt_chars(req)
     assert size >= 12000, size
     assert size < 20000, "the image data URL was counted as prompt text"
 

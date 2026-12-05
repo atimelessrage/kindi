@@ -21,7 +21,7 @@ Ampere, Ada and Blackwell cards and on AVX2 CPUs.
 | RAM | The file is read from host RAM. 32 GB or more is recommended; with 64 GB or more the installer page-locks the experts, which the fast prompt path needs |
 | CPU | x86-64 with AVX2. The CPU runs the experts that are not on the card: more cores give more speed |
 | Disk | about 24 GB free |
-| Software | Linux, the NVIDIA driver, Python 3.10 or newer with `venv`, gcc |
+| Software | Linux, the NVIDIA driver, Python 3.10 or newer with `venv`, gcc, PyTorch (the installer's venv provides it; a manual CPU-only setup needs `pip install torch --index-url https://download.pytorch.org/whl/cpu`) |
 
 ## Install
 
@@ -88,7 +88,8 @@ Fast mode is on by default (see [FLASHNEXT.md](FLASHNEXT.md)). `KINDI_FAST=0` gi
 ## CPU only (no graphics card)
 
 Kindi 0.9 runs the model on the CPU alone. The CPU engine reads the experts in place from the GGUF file. It drafts with
-the MTP head on the CPU. The CPU must support AVX2. Use 32 GB of RAM or more. `kindi verify` passes with 191 of 194
+the MTP head on the CPU. The CPU must support AVX2. Use 32 GB of RAM or more. The CPU decoder imports PyTorch for its
+logits, so a manual CPU-only install needs the `torch` package as well (the installer's venv already has it). `kindi verify` passes with 191 of 194
 reference tokens, the same as on a card.
 
 ## Ornith-1.5-35B-A3B
@@ -128,8 +129,65 @@ ec92815) ran at its fastest setting that fits (`--n-cpu-moe 20`).
 
 In fast mode the drafted output is not token-identical to plain output. On the exact path it is token-identical.
 
+## Qwen4-35B-A3B
+
+Kindi 0.9.5 runs Qwen4-35B-A3B (Qwen, Apache-2.0), text only. It has the architecture of Qwen3.8-Flash-Next at a
+smaller size: 40 layers (30 Gated DeltaNet, 10 sparse attention), four residual streams of 2,048, an n-gram embedding
+table, and 256 experts of which the router picks 8, plus a shared expert. Kindi runs it with the Flash-Next engine.
+
+```bash
+bash install.sh --model qwen4
+```
+
+The file: `ggml-org/Qwen4-35B-A3B-GGUF`, the Q4_K_M GGUF in 3 shards (32.9 GB in all). The installer checks each
+shard's sha256, runs `kindi verify`, and installs the service `kindi-qwen4.service` on `127.0.0.1:8105`. The model id
+is `qwen4-35b-a3b`. Use 48 GB of RAM or more: the n-gram table (12 GB) stays in host memory.
+
+### Unsloth's 2-part IQ4_NL file
+
+`unsloth/Qwen4-35B-A3B-GGUF`'s `UD-IQ4_NL` file is two shards (30.8 GiB) and is recognized directly: `kindi convert`
+writes its pack manifest, and the reference and CPU engines read the same 40 blocks. Its one structural difference is
+that it has **41 blocks**: `blk.40` is the MTP head's block (`nextn_predict_layers=1`), so the model is the first 40
+blocks. Kindi subtracts that count from `block_count` in the reference and the CPU engine; without it, the reference
+would run `blk.40` as a main layer and the CPU engine would write past its layer array. The official 40-block file has
+no `nextn` row and is unchanged. The MTP block is not run by this path (the 0.9.5 engine's MTP is a separate feature).
+
+The file's routed experts use Q4_K, IQ4_XS and Q5_K blocks (17.0 GiB; the MTP block adds 0.5 GiB). On an Arc A770, the Qwen4 reference can run
+those expert matvecs on the card with a bounded hot set, while the dense path, attention, the shared expert and the
+10.7 GiB per-layer embedding table stay in host memory:
+
+```bash
+python tools/qwen4_arc_reference.py \
+  --model /path/Qwen4-35B-A3B-UD-IQ4_NL-00001-of-00002.gguf \
+  --device Arc --hot-gb 10 --prompt "The capital of France is" --n-new 4
+```
+
+This is a **reference path, not a serving engine**: there is no `kindi serve`, prompt cache, batched prefill or speed
+claim for Qwen4 on the Arc. `kindi intel-support FILE --device-name Arc` prints the file's shape, the expert cache
+ceiling and that command without loading a weight.
+
+`kindi verify` reads 9 prompts and 194 generated tokens teacher-forced against a reference run of llama.cpp on the same
+file. The release file gives 185 of 194 on an RTX 3090 and 186 of 194 on an RTX 3060; every miss is a near-tie.
+
+Speeds, in tokens per second, from the same `Q4_K_M` file in both engines at 20,480 context, on cloud-based test systems (llama.cpp on the RTX 3060 uses `--n-cpu-moe 22`):
+
+| | RTX 3060 12 GB, 40 CPU threads: Kindi | llama.cpp | RTX 3090 24 GB: Kindi | llama.cpp |
+|---|---|---|---|---|
+| Writing | 57.4 | 50.6 | 122.0 | 112.4 |
+| Reading a 2,048-token prompt | 1,165 | 583 | 3,777 | 3,296 |
+| Reading an 8,192-token prompt | 1,257 | 672 | 3,860 | 3,678 |
+
+Known limit: greedy output can differ from other engines after the first tokens on some prompts; higher-precision expert math is planned for 1.0.
+
+Thinking is on by default. `"chat_template_kwargs": {"enable_thinking": false}` turns it off. Tool calls use the
+model's chat template; Kindi returns them as OpenAI `tool_calls`.
+
+Not in 0.9.5: image input, the MTP head (drafting), AMD cards, and Intel cards as a serving engine. The Unsloth
+2-part file's Arc *reference* path above is not a server and makes no speed claim.
+
 ## Licenses
 
+- Qwen4-35B-A3B and its GGUF file: Apache-2.0 (Qwen's release; ggml-org's conversion).
 - Qwen3.6-35B-A3B and its GGUF file: Apache-2.0 (Qwen's release; ggml-org's conversion).
 - Ornith-1.5-35B-A3B and its GGUF file: MIT (ornith-ai).
 - Kindi: AGPL-3.0 (LICENSE).

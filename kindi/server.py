@@ -55,7 +55,7 @@ from . import runtime as runtime_view
 from .api import anthropic
 from .api import errors as api_errors
 from .api import responses as responses_api
-from .api.auth import bearer_matches
+from .api.auth import bearer_matches, bind_refusal, health_is_detailed, is_loopback
 from .cache import Cancelled, Runner, pinned_fallbacks
 from .constrained import STRUCTURED_TYPES, is_structured
 from .engine import EOS
@@ -67,15 +67,17 @@ from .gen_common import looping as _looping
 from .gen_common import response_format_grammar as _response_format_grammar
 from .gen_common import response_format_schema as _response_format_schema
 from .grammar_prewarm import GrammarPrewarm
+from .jsonbody import MAX_JSON_DEPTH, JSONBodyError
+from .jsonbody import loads as load_json_body
 from .jsonio import load_json
+from .request_limits import IMAGE_PART_TYPES, MAX_TOKENIZE_CHARS
+from .request_limits import PROMPT_TOO_LARGE as _PROMPT_TOO_LARGE
+from .request_limits import prompt_too_large as _prompt_too_large
 from .sampling import EngineFault, Sampler
 
 # while a long prompt is read nothing else is sent: an SSE comment this often keeps the stream alive and tells the
 # client how far the read is (Node's fetch, which pi uses, drops a body that is silent for 300 s)
 KEEPALIVE_S = config.env_seconds_or_exit("KINDI_KEEPALIVE_S", 10.0, maximum=config.KEEPALIVE_MAX_S)
-
-class _NonFiniteJSON(ValueError):
-    """A JSON literal that Python accepts but JSON forbids (NaN/Infinity or an overflowing float)."""
 
 class RequestError(ValueError):
     """A malformed client request. It is a 400 and must never touch the prompt cache."""
@@ -95,17 +97,6 @@ def _finite_number(value):
         return math.isfinite(value)
     except (OverflowError, TypeError):
         return False
-
-def _reject_json_constant(value):
-    """Python's decoder accepts NaN/Infinity by default; JSON does not."""
-    raise _NonFiniteJSON("%s is not a JSON number" % value)
-
-def _finite_json_float(text):
-    """Reject 1e9999, which float() turns into infinity and json.loads otherwise accepts."""
-    value = float(text)
-    if not math.isfinite(value):
-        raise _NonFiniteJSON("a JSON number is outside the finite range")
-    return value
 
 MAX_JSON_NODES = 200_000
 
@@ -174,7 +165,6 @@ MAX_BODY_MB = _env_int("KINDI_MAX_BODY_MB", os.environ.get("KINDI_MAX_BODY_MB", 
 MAX_BODY_BYTES = MAX_BODY_MB * 1024 * 1024
 # JSON nesting is bounded separately from bytes: 16 MiB of "[" is still a cheap body to send
 # and an expensive one to validate/compile. Real API objects and schemas are far shallower.
-MAX_JSON_DEPTH = 128
 _RESERVED_REQUEST_KEYS = ("_kindi_check", "_kindi_session", "_grammar")
 
 # One engine runs one request; this bounds how many clients may wait behind it (KINDI_QUEUE_MAX=0: no waiting).
@@ -182,16 +172,10 @@ MAX_QUEUE = _env_int("KINDI_QUEUE_MAX", os.environ.get("KINDI_QUEUE_MAX", "8"), 
 
 # Tokenizer/detokenizer are host-only but still bounded work: a 16 MiB body of text or ids can block
 # the event loop far longer than any useful request. These caps keep a malformed or hostile body a 400.
-MAX_TOKENIZE_CHARS = 1_000_000
 MAX_DETOKENIZE_IDS = 100_000
 # A GBNF grammar or JSON schema is compiled synchronously in the request path; the 16 MiB body cap
 # alone still allows a parse that blocks the event loop. Real grammars are far smaller than this.
 MAX_GRAMMAR_CHARS = 100_000
-
-# One wording for every route: the OpenAI envelope carries it in `param: messages`; the Anthropic
-# envelope has no `param`, so the message itself names the field.
-_PROMPT_TOO_LARGE = ("messages content is too large to tokenize (max %d characters of message/tool text)"
-                     % MAX_TOKENIZE_CHARS)
 
 # The access-log record of the request on this task. The middleware sets it; the generator wrapper
 # receives the same dict because the engine runs on the GPU thread, where a context variable does not
@@ -299,14 +283,9 @@ def _parse_json_body(raw):
     this runs on a worker thread.
     """
     try:
-        value = json.loads(raw.decode("utf-8"), parse_constant=_reject_json_constant,
-                           parse_float=_finite_json_float)
-    except RecursionError:
-        raise RequestError("the body is nested too deeply") from None
-    except _NonFiniteJSON:
-        raise RequestError("the body contains a non-finite number; JSON numbers must be finite") from None
-    except (UnicodeDecodeError, ValueError):
-        raise RequestError("the body is not JSON") from None
+        value = load_json_body(raw, MAX_JSON_DEPTH)
+    except JSONBodyError as e:
+        raise RequestError(str(e)) from None
     problem = _json_problem(value, MAX_JSON_DEPTH)
     if problem == "large":
         raise RequestError("the body has too many values")
@@ -368,66 +347,10 @@ def _projector_health(pack, cfg):
 
     return dict(mmproj.policy(pack, cfg))
 
-_IMAGE_PART_TYPES = ("image_url", "image", "input_image")
-# Fields that hold an image's bytes or URL. They are skipped only inside a message's content,
-# where the payload is not prompt text; the same `type` in a tool schema is a property name and
-# its values are still rendered.
-_IMAGE_PAYLOAD_KEYS = frozenset(("image_url", "image", "input_image", "source", "data", "url"))
-
-
 def _is_image_part(part):
     """An OpenAI-compatible content part that carries an image."""
-    return (part.get("type") in _IMAGE_PART_TYPES
+    return (part.get("type") in IMAGE_PART_TYPES
             or "image_url" in part or "image" in part)
-
-
-def _prompt_chars(req):
-    """The characters of every string a chat template can render from a request.
-
-    A recursive walk over `messages`, `tools` and `chat_template_kwargs` counts the fields an
-    explicit list missed (`reasoning_content`, tool function and property names) and cannot drift
-    when a template learns a new one. Only the payload keys of an image part inside
-    `messages[*].content` are skipped: there the type tag names a binary/URL part, while the same
-    tag in a tool schema is a JSON Schema property whose description is prompt text. `system` and
-    `prompt` are counted after the route translates them into messages (Ollama and the Anthropic
-    bridge do); a chat request's ignored copies are not.
-    """
-    if not isinstance(req, dict):
-        return 0
-    total = 0
-    stack = []
-    messages = req.get("messages")
-    if isinstance(messages, list):
-        for message in messages:
-            if not isinstance(message, dict):
-                stack.append((message, False))
-                continue
-            for key, value in message.items():
-                total += len(key)
-                stack.append((value, key == "content"))
-    else:
-        stack.append((messages, False))
-    stack.append((req.get("tools"), False))
-    stack.append((req.get("chat_template_kwargs"), False))
-    while stack:
-        value, image_part = stack.pop()
-        if isinstance(value, str):
-            total += len(value)
-        elif isinstance(value, list):
-            stack.extend((item, image_part) for item in value)
-        elif isinstance(value, dict):
-            is_image = image_part and (value.get("type") in _IMAGE_PART_TYPES
-                                       or "image_url" in value or "image" in value)
-            for key, item in value.items():
-                total += len(key)             # tool property names are rendered too
-                if is_image and key in _IMAGE_PAYLOAD_KEYS:
-                    continue
-                stack.append((item, False))
-    return total
-
-
-def _prompt_too_large(req):
-    return _prompt_chars(req) > MAX_TOKENIZE_CHARS
 
 
 def _validate_messages_and_tools(req, image_error=_IMAGE_UNSUPPORTED):
@@ -651,11 +574,6 @@ def _validate_request(req, image_error=_IMAGE_UNSUPPORTED, variant=None):
     if req.get("top_logprobs") is not None and req["top_logprobs"] > 20:
         _request_error("top_logprobs must be at most 20")
     return req
-
-def _is_loopback(host):
-    """True for the default local bind addresses; a network bind needs an explicit security warning."""
-    h = str(host or "").strip().lower()
-    return h in ("127.0.0.1", "localhost", "::1") or h.startswith("127.")
 
 def _two_cards():
     from .backends.gemma4 import two_cards
@@ -1625,11 +1543,22 @@ def _after_engine_error(K, e):
     stats = getattr(K, "stats", None)
     if isinstance(stats, dict):
         stats["errors"] = stats.get("errors", 0) + 1
+    # every engine error reaches the journal (0.9.5: a CUDA out-of-memory went back to the client with no log line)
+    import traceback
+    oom = "out of memory" in str(e).lower() or type(e).__name__ == "OutOfMemoryError"
+    print("[kindi] engine error%s: %s: %s" % (" (CUDA out of memory)" if oom else "", type(e).__name__, e), flush=True)
+    print("".join(traceback.format_exception(type(e), e, e.__traceback__)[-6:]), flush=True)
     r = getattr(K, "runner", None)
     if r is not None:
         try:
             r.eng.reset(); r.tokens = []; r.ckpt.clear()
         except Exception:  # noqa: BLE001 - reset is best-effort; the engine is being discarded anyway
+            pass
+    fb = getattr(K, "nanbeige", None)            # the Flash-Next / Qwen backend keeps its prompt state on the card
+    if oom and fb is not None and hasattr(fb, "drop_state"):
+        try:
+            fb.drop_state()
+        except Exception:
             pass
     if getattr(K, "cp", None) is None or os.environ.get("KINDI_DEVICE", "gpu").strip().lower() in ("cpu", "intel"):
         return                                   # the CPU and Arc engines have no CUDA context to lose
@@ -1757,10 +1686,11 @@ def create_app(cfg, log=print):
     from fastapi.responses import JSONResponse, Response, StreamingResponse
 
     host = cfg.get("host", "127.0.0.1")
-    if not cfg.get("api_key") and not _is_loopback(host):
-        if os.environ.get("KINDI_ALLOW_NO_AUTH") != "1":
-            raise SystemExit("refusing to serve on %s without an API key; bind 127.0.0.1 or set --api-key "
-                             "(KINDI_ALLOW_NO_AUTH=1 overrides)" % host)
+    allow_no_auth = os.environ.get("KINDI_ALLOW_NO_AUTH") == "1"
+    refusal = bind_refusal(host, cfg.get("api_key"), allow_no_auth)
+    if refusal:
+        raise SystemExit(refusal)
+    if not cfg.get("api_key") and not is_loopback(host):
         log("warning: serving on %s without api_key because KINDI_ALLOW_NO_AUTH=1; every session and "
             "completion route is open" % host)
     log("[kindi] building engine for %s ..." % cfg.get("model_name", "model"))
@@ -2160,10 +2090,8 @@ def create_app(cfg, log=print):
         # api_key is set: /health is often exposed so a container or LAN monitor can poll it, and that probe must
         # not become an unauthenticated inventory/usage endpoint for a network bind.
         body = {"ok": True, "kindi": __version__, "commit": COMMIT, "model": model_id, "ctx": K.eng.ctx}
-        if cfg["api_key"]:
-            if not _auth(request):
-                return body
-        elif not _is_loopback(cfg.get("host", "127.0.0.1")):
+        if not health_is_detailed(cfg.get("host", "127.0.0.1"), cfg["api_key"],
+                                  request.headers.get("Authorization", "")):
             return body
         free = total = 0
         if K.cp is not None and os.environ.get("KINDI_DEVICE", "gpu") != "cpu":
