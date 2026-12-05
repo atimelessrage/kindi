@@ -131,7 +131,7 @@ direct sites.
 | `KINDI_CONFIG` | (unset) | `kindi/config.py:181` (+1 more) |
 | `KINDI_CONTAINER_PATH` | (unset) | `kindi/container.py:324` (+1 more) |
 | `KINDI_CPU_CACHE` | (unset) | `kindi/cpu.py:287` (+8 more) |
-| `KINDI_CPU_ISA` | (empty) or `auto` | `kindi/__main__.py:754` (+1 more) |
+| `KINDI_CPU_ISA` | (empty) or `auto` | `kindi/__main__.py:758` (+1 more) |
 | `KINDI_CPU_QUOTA` | `1` | `kindi/cores.py:218` |
 | `KINDI_CUDA_ARCH` | `sm_86` | `kindi/dsv41.py:50` |
 | `KINDI_D1` | `1` or `0` | `kindi/spec.py:767` (+1 more) |
@@ -229,13 +229,10 @@ direct sites.
 | `KINDI_INKLING_SELFCHECK` | `1` | `kindi/inkling2_gen.py:164` |
 | `KINDI_INKLING_SPEC` | `1` | `kindi/inkling2_gen.py:158` |
 | `KINDI_INKLING_SPEC_K` | `3` | `kindi/inkling2_gen.py:156` |
-| `KINDI_INTEL_ARGMAX` | `1` | `kindi/intel_step.py:1098` |
-| `KINDI_INTEL_ATTN` | `0` | `kindi/intel_engine.py:56` (+1 more) |
-| `KINDI_INTEL_ATTN_FUSED` | `0` | `kindi/intel_step.py:1095` |
-| `KINDI_INTEL_DELTA` | `1` | `kindi/intel_step.py:1085` |
+| `KINDI_INTEL_ATTN` | `0` | `kindi/intel_engine.py:63` (+1 more) |
 | `KINDI_INTEL_DEVICES` | (empty) | `kindi/intel_engine.py:40` |
-| `KINDI_INTEL_DEVICE_NAME` | (unset) | `kindi/intel_engine.py:93` |
-| `KINDI_INTEL_GATES` | `1` | `kindi/intel_step.py:1084` |
+| `KINDI_INTEL_DEVICE_NAME` | (unset) | `kindi/intel_engine.py:100` |
+| `KINDI_INTEL_RESIDENT` | `0` | `kindi/__main__.py:576` (+2 more) |
 | `KINDI_IO_REPORT` | (unset) | `kindi/autotune.py:40` (+1 more) |
 | `KINDI_K420_MAX_EXPS` | `64` | `kindi/inkling2_gpu.py:277` |
 | `KINDI_K420_SPLIT` | `0.10` | `kindi/inkling2_gpu.py:264` |
@@ -244,7 +241,7 @@ direct sites.
 | `KINDI_KQ_SELFCHECK` | `1` | `kindi/kq_gen.py:153` |
 | `KINDI_KV` | (empty) or `q8_0` | `kindi/cpu.py:100` (+9 more) |
 | `KINDI_KV_CACHE` | (unset) | `kindi/nanbeige.py:275` (+1 more) |
-| `KINDI_KV_EXPERIMENTAL` | `0` | `kindi/intel_step.py:257` (+6 more) |
+| `KINDI_KV_EXPERIMENTAL` | `0` | `kindi/intel_step.py:270` (+6 more) |
 | `KINDI_LEGACY_ENGINE_PATH` | (unset) | `kindi/engine.py:1103` |
 | `KINDI_LFM_PCHUNK` | `256` | `kindi/lfm3.py:214` |
 | `KINDI_LLAMACPP_API_KEY` | (unset) | `kindi/backends/llamacpp.py:120` |

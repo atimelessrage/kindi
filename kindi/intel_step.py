@@ -23,9 +23,14 @@ What runs where, per layer (2B geometry: 24 layers, every 4th attention, the res
   K7 path. Finally (K11) the head argmax (`argmax_row`: one
   256-lane work-group, strict `>` so ties resolve to the first index like np.argmax) --
   the 993 KiB logits row never comes back, only the token.
-  One enqueue per kernel, one blocking read per GEMV group; the residual stream itself stays on
-  the host (uploads are 2 KB, the `h += y` adds are host numpy), so every enqueue is counted
-  and timed.
+  One enqueue per kernel, one blocking read per GEMV group; in the default path the residual
+  stream stays on the host (uploads are 2 KB, the `h += y` adds are host numpy), so every
+  enqueue is counted and timed.
+- **Resident opt-in (`KINDI_INTEL_RESIDENT=1` / `--resident`):** `h` and the layer intermediates
+  stay on the card for the whole layer loop.  `rms_sum` folds the pending block output into `h`
+  (`add == 2`), only the embedding row enters and the final logits/argmax leaves, and the 2B/4B/
+  9B/27B probes are 1.65-1.79x faster.  It requires the f16 device-attention path; the server
+  refuses it because saved openings need host K/V.
 - **Host (numpy, fp32, mirroring `kcpu.c`):** the gate+permute and FFN `silu(g)*u`.
   The host K/V cache is reset per run but stays unread on the device path; the argmax
   is host-side only with `KINDI_INTEL_ARGMAX=0` (oracle dlogit comparison needs the row);
@@ -82,6 +87,14 @@ from .intel_ternary import MAX_PARTS, PHASE, _launch_2d
 CODES_CHUNK = 2 << 30
 
 DEFAULT_STEPS = 4
+
+
+def _env_on(name, default=False):
+    """Read a boolean KINDI_* switch; empty, 0, false, no and off are all off."""
+    value = os.environ.get(name)
+    if value is None:
+        return bool(default)
+    return value.strip().lower() not in ("", "0", "false", "no", "off")
 
 
 def _validate_codes(bc, nbytes=None):
@@ -490,6 +503,28 @@ __kernel void concat4(__global const float *a, __global const float *b,
     if (i < nb) { o[na + i] = b[i]; }
     if (i < nc) { o[na + nb + i] = c[i]; }
     if (i < nd) { o[na + nb + nc + i] = d[i]; }
+}
+
+/* Resident-mode bridge kernels.  The default ArcStep keeps the residual stream on the host
+   and pays one upload plus one blocking read per layer phase.  With KINDI_INTEL_RESIDENT=1
+   the residual stays in `h`, these kernels update it in place, and the layer's intermediate
+   vectors stay in device buffers until the head reads the final row. */
+__kernel void residual_add(__global float *h, __global const float *y, uint n) {
+    uint i = get_global_id(0);
+    if (i < n) { h[i] += y[i]; }
+}
+
+/* GDN gate + permute + silu, exactly the host expression in ArcStep._gdn:
+   m[i] = silu(zv[src]) * outn[src], with the q/k/v head permutation applied on the device. */
+__kernel void gdn_mix(__global const float *outn, __global const float *zv,
+                      __global float *m, uint NV, uint HK, uint NK) {
+    uint i = get_global_id(0);
+    if (i >= NV * HK) { return; }
+    uint grp = i / HK, hd = i % HK;
+    uint rep = NV / NK;
+    uint src = hd + HK * ((grp / rep) + NK * (grp % rep));
+    float g = zv[src];
+    m[i] = (g / (1.0f + exp(-g))) * outn[src];
 }
 
 /* K7: the GDN delta rule on the device, one work-group per v head.
@@ -968,6 +1003,8 @@ class _Device(object):
         self.attndec = self._kernel(gates_program, b"attn_decode")
         self.attnfused = self._kernel(gates_program, b"attn_fused")
         self.argmax = self._kernel(gates_program, b"argmax_row")
+        self.residual_add = self._kernel(gates_program, b"residual_add")
+        self.gdn_mix = self._kernel(gates_program, b"gdn_mix")
 
     def _build(self, source, kernel_name, options=None):
         code = ctypes.c_int(0)
@@ -1074,28 +1111,41 @@ class _Device(object):
 
 
 class ArcStep(object):
-    """One decode token on the Arc: device folds + GEMVs + gates/conv, host delta/attention state."""
+    """One decode token on the Arc: device folds + GEMVs + gates/conv, host or resident state."""
 
     def __init__(self, pack_dir, loader=None, opener=None, device=0, device_name=None, ctx=2048,
                  kv=None):
         self.report = {"returncodes": {}, "warnings": [], "platforms": [], "pack": {"dir": pack_dir},
                        "loader": {"available": True}, "ok": False}
         self.pack_dir = pack_dir
-        self.use_gates = os.environ.get("KINDI_INTEL_GATES", "1") != "0"
-        self.use_delta = self.use_gates and os.environ.get("KINDI_INTEL_DELTA", "1") != "0"
+        self.use_gates = _env_on("KINDI_INTEL_GATES", True)
+        self.use_delta = self.use_gates and _env_on("KINDI_INTEL_DELTA", True)
+        # Resident mode keeps the residual stream and the layer intermediates on the card:
+        # it requires the f16 device-attention path, because the host attention path returns
+        # a vector that would have to be uploaded on every layer.  Opt-in while it is measured.
+        self.use_resident = _env_on("KINDI_INTEL_RESIDENT", False)
+        if self.use_resident and not (self.use_gates and self.use_delta):
+            raise ValueError(
+                "kindi: KINDI_INTEL_RESIDENT=1 needs the device gates and delta rule; "
+                "unset KINDI_INTEL_GATES/KINDI_INTEL_DELTA (they are host fallbacks and "
+                "would each force a residual round trip).")
         # ARC-1 lands exact but with no measured win (27B 587.7 -> 591.2/595.5 ms/step,
         # page benchmarks/2026-11-27-i7-8086k-arc-a770-bonsai25-27b-k9k10/), so the K7
         # path stays the default until an attention kernel measures faster.
-        self.use_attn = os.environ.get("KINDI_INTEL_ATTN", "0") != "0"
+        attn = _env_on("KINDI_INTEL_ATTN", False)
+        self.use_attn = self.use_resident or attn
+        if self.use_resident and os.environ.get("KINDI_INTEL_ATTN") is not None and not attn:
+            raise ValueError(
+                "kindi: KINDI_INTEL_RESIDENT=1 needs the device attention path; "
+                "unset KINDI_INTEL_ATTN (host attention would upload every layer's output).")
         # ARC-1f fuses K9+K10 into one launch per attention layer (no qr/kro round-trip),
         # op-for-op identical to the split path; measured a wash at 27B (barrier plus a
         # live q+acc private pair costs what the launch saves), so the split kernels stay
         # the default and KINDI_INTEL_ATTN_FUSED=1 opts into the fused form for A/B.
-        self.use_attn_fused = (self.use_attn
-                               and os.environ.get("KINDI_INTEL_ATTN_FUSED", "0") != "0")
+        self.use_attn_fused = self.use_attn and _env_on("KINDI_INTEL_ATTN_FUSED", False)
         # K11 removes the final host download (993 KiB of logits at 27B vocab); the physics
         # says win-or-wash, and the 27B page below either confirms it or flips this to 0.
-        self.use_argmax = os.environ.get("KINDI_INTEL_ARGMAX", "1") != "0"
+        self.use_argmax = _env_on("KINDI_INTEL_ARGMAX", True)
         manifest = json.load(open(os.path.join(pack_dir, "kindi_pack.json"), encoding="utf-8"))
         self.manifest = manifest
         d = manifest["dimensions"]
@@ -1126,6 +1176,7 @@ class ArcStep(object):
         self.dev = _Device(loader or DEFAULT_LOADER, opener, device, device_name, self.report,
                            attn_options=_attn_build_options(self.HD))
         self._load_pack()
+        self.report["resident"] = bool(self.use_resident)
         inv = np.float64(self.rope_base) ** (-2.0 * np.arange(self.rh) / self.rope_dim)
         th = np.arange(self.ctx, dtype=np.float64)[:, None] * inv[None, :]
         self.cos, self.sin = np.cos(th).astype(np.float32), np.sin(th).astype(np.float32)
@@ -1225,8 +1276,11 @@ class ArcStep(object):
         # READ_WRITE allocation is measurably slower for the hot small buffers (a blanket change
         # cost 220 -> 566 ms/step on the 27B), so the one-sided flags stay where the kernels
         # honour them: h/xp/... are written by the host or one kernel and only read by others.
-        self.h = dev.buffer(z, CL_MEM_WRITE_ONLY, "clCreateBufferH")
-        self.res = dev.buffer(z, CL_MEM_WRITE_ONLY, "clCreateBufferRes")
+        # Resident mode reads and updates the residual in place, so h/res need both
+        # directions; the default path keeps the one-sided flags it was measured with.
+        hot_flags = CL_MEM_READ_WRITE if self.use_resident else CL_MEM_WRITE_ONLY
+        self.h = dev.buffer(z, hot_flags, "clCreateBufferH")
+        self.res = dev.buffer(z, hot_flags, "clCreateBufferRes")
         self.xn = dev.buffer(z, CL_MEM_WRITE_ONLY, "clCreateBufferXn")
         self.xp = dev.buffer(z, CL_MEM_WRITE_ONLY, "clCreateBufferXp")
         self.ybuf = dev.buffer(np.zeros(self.vocab, dtype=np.float32), CL_MEM_WRITE_ONLY,
@@ -1353,6 +1407,7 @@ class ArcStep(object):
     def reset(self):
         self.M = {il: np.zeros((self.NV, self.HK, self.HK), dtype=np.float32) for il in range(self.NL)}
         self._xn_cache = None
+        self._pending = None
         self.conv = {il: np.zeros(3 * self.CC, dtype=np.float32) for il in range(self.NL)}
         if self.kv in ("q8_0", "k8v4"):
             self.Kc = {il: np.zeros((self.ctx, self.NKV, self.HD), dtype=np.int8)
@@ -1458,6 +1513,70 @@ class ArcStep(object):
         _local_arg(lib, fold, 10, self.HB * 4)
         _launch(lib, dev.queue, fold, (width // self.HB) * FOLD_LANES, FOLD_LANES,
                 self.report, "clEnqueueFoldOnly")
+        dev.enqueues += 1
+
+    def _norm_fold_resident(self, w_name, add_buf=None):
+        """Resident norm+fold: accumulate the pending block output in h, then fold it.
+
+        `rms_sum` adds `add_buf` into `h` in place (add == 2) and writes only the
+        reciprocal RMS into `sig`; `fold_sign` then computes `(h * sig) * w` and
+        writes `xn`/`xp`.  The default path uploads h before each layer; here the
+        next layer reads the accumulated h without a host read or upload.
+        """
+        dev = self.dev
+        lib, rms, fold = dev.lib, dev.rms, dev.fold
+        D, HB = self.D, self.HB
+        _set_arg(lib, rms, 0, ctypes.c_void_p(int(self.h)))
+        _set_arg(lib, rms, 1, ctypes.c_void_p(int(add_buf if add_buf is not None else self.h)))
+        _set_arg(lib, rms, 2, ctypes.c_void_p(int(self.sig)))
+        _set_arg(lib, rms, 3, ctypes.c_uint32(D))
+        _set_arg(lib, rms, 4, ctypes.c_uint32(2 if add_buf is not None else 0))
+        _local_arg(lib, rms, 5, RMS_LANES * 4)
+        _local_arg(lib, rms, 6, RMS_LANES * 4)
+        _launch(lib, dev.queue, rms, RMS_LANES, RMS_LANES, self.report, "clEnqueueRmsSum")
+        dev.enqueues += 1
+        _set_arg(lib, fold, 0, ctypes.c_void_p(int(self.h)))
+        _set_arg(lib, fold, 1, ctypes.c_void_p(int(self.h)))
+        _set_arg(lib, fold, 2, ctypes.c_void_p(int(self.norm_buf[w_name])))
+        _set_arg(lib, fold, 3, ctypes.c_void_p(int(self.sign_buf[D])))
+        _set_arg(lib, fold, 4, ctypes.c_void_p(int(self.sig)))
+        _set_arg(lib, fold, 5, ctypes.c_void_p(int(self.xn)))
+        _set_arg(lib, fold, 6, ctypes.c_void_p(int(self.xp)))
+        _set_arg(lib, fold, 7, ctypes.c_uint32(D))
+        _set_arg(lib, fold, 8, ctypes.c_uint32(HB))
+        _set_arg(lib, fold, 9, ctypes.c_uint32(0))
+        _local_arg(lib, fold, 10, HB * 4)
+        _launch(lib, dev.queue, fold, (D // HB) * FOLD_LANES, FOLD_LANES, self.report,
+                "clEnqueueFoldSign")
+        dev.enqueues += 1
+
+    def _fold_resident(self, src, width, sign_width):
+        """Fold a device vector in `src` into xp, without a host upload or a host read."""
+        dev = self.dev
+        lib, fold = dev.lib, dev.fold
+        _set_arg(lib, fold, 0, ctypes.c_void_p(int(src)))
+        _set_arg(lib, fold, 1, ctypes.c_void_p(int(src)))
+        _set_arg(lib, fold, 2, ctypes.c_void_p(int(self.ones)))
+        _set_arg(lib, fold, 3, ctypes.c_void_p(int(self.sign_buf[sign_width])))
+        _set_arg(lib, fold, 4, ctypes.c_void_p(int(self.ones)))
+        _set_arg(lib, fold, 5, ctypes.c_void_p(int(self.xn)))
+        _set_arg(lib, fold, 6, ctypes.c_void_p(int(self.xp)))
+        _set_arg(lib, fold, 7, ctypes.c_uint32(width))
+        _set_arg(lib, fold, 8, ctypes.c_uint32(self.HB))
+        _set_arg(lib, fold, 9, ctypes.c_uint32(0))
+        _local_arg(lib, fold, 10, self.HB * 4)
+        _launch(lib, dev.queue, fold, (width // self.HB) * FOLD_LANES, FOLD_LANES,
+                self.report, "clEnqueueFoldResident")
+        dev.enqueues += 1
+
+    def _residual_add(self, y, n):
+        """h += y on the device; the next norm/fold reads h without a host round trip."""
+        dev = self.dev
+        lib = dev.lib
+        _set_arg(lib, dev.residual_add, 0, ctypes.c_void_p(int(self.h)))
+        _set_arg(lib, dev.residual_add, 1, ctypes.c_void_p(int(y)))
+        _set_arg(lib, dev.residual_add, 2, ctypes.c_uint32(n))
+        _launch(lib, dev.queue, dev.residual_add, n, 1, self.report, "clEnqueueResidualAdd")
         dev.enqueues += 1
 
     def _gemv(self, name):
@@ -1616,6 +1735,32 @@ class ArcStep(object):
         y = self._gemv(p + "ssm_out.weight")
         return h, y
 
+    def _gdn_resident(self, il):
+        """GDN layer with h and the layer intermediates resident on the card.
+
+        The norm+fold reads h, the gates/delta kernels keep their state and output on the
+        device, `gdn_mix` applies the host expression `silu(zv[perm]) * outn[perm]`, the fold
+        consumes that device vector, and the ssm_out GEMV becomes the pending residual for the
+        next norm.  No blocking read and no host upload occurs inside the layer.
+        """
+        NV, NK, HK, CC = self.NV, self.NK, self.HK, self.CC
+        p = "blk.%d." % il
+        self._norm_fold_resident(p + "attn_norm.weight", self._pending)
+        self._pending = None
+        bufs, _gate_rows = self._gdn_delta_launch(il, p, CC, NV, NK, HK)
+        dev, lib = self.dev, self.dev.lib
+        _set_arg(lib, dev.gdn_mix, 0, ctypes.c_void_p(int(self.outn)))
+        _set_arg(lib, dev.gdn_mix, 1, ctypes.c_void_p(int(bufs[1])))
+        _set_arg(lib, dev.gdn_mix, 2, ctypes.c_void_p(int(self.res)))
+        _set_arg(lib, dev.gdn_mix, 3, ctypes.c_uint32(NV))
+        _set_arg(lib, dev.gdn_mix, 4, ctypes.c_uint32(HK))
+        _set_arg(lib, dev.gdn_mix, 5, ctypes.c_uint32(NK))
+        _launch(lib, dev.queue, dev.gdn_mix, NV * HK, 1, self.report, "clEnqueueGdnMix")
+        dev.enqueues += 1
+        self._fold_resident(self.res, NV * HK, NV * HK)
+        self._gemv_queue(p + "ssm_out.weight", self.ybuf)
+        self._pending = self.ybuf
+
     def _gdn_device(self, il, p, CC, NV):
         # K5 + K6 launches, no reads: ssm_gates reads the folded input xn (resident since
         # _norm_fold) and the uploaded gate weights; conv1d_silu reads the qkv GEMV output
@@ -1665,10 +1810,13 @@ class ArcStep(object):
         return (raw[:CC].copy(), raw[CC:CC + NV].copy(),
                 raw[CC + NV:CC + 2 * NV].copy(), raw[CC + 2 * NV:].copy())
 
-    def _gdn_delta(self, il, p, CC, NV, NK, HK):
-        # K7 on the device: l2norm_heads normalizes the q/k rows of cs in place, gdn_delta
-        # runs the delta rule per head into outn, and one concat4 read returns [outn|zv] -
-        # fewer bytes than the [cs|gb|gg|zv] read it replaces (gb/gg stay on the device).
+    def _gdn_delta_launch(self, il, p, CC, NV, NK, HK):
+        """Launch K7 and leave its output in device buffers; no host read.
+
+        Returns the qkv/gate GEMV buffers and the gate row count.  `_gdn_delta` uses the same
+        launch sequence and then performs the group read the default host path needs; the
+        resident path feeds `outn` and `bufs[1]` straight into `gdn_mix`.
+        """
         dev, lib = self.dev, self.dev.lib
         bufs, gate_rows = self._gdn_device(il, p, CC, NV)
         _set_arg(lib, dev.l2norm, 0, ctypes.c_void_p(int(self.cs)))
@@ -1690,8 +1838,14 @@ class ArcStep(object):
         _set_arg(lib, dev.delta, 11, ctypes.c_uint32(NV))
         _set_arg(lib, dev.delta, 12, ctypes.c_uint32(HK))
         _launch_2d_local(lib, dev.queue, dev.delta, NV, HK, 1, HK, self.report,
-                           "clEnqueueGdnDelta")
+                         "clEnqueueGdnDelta")
         dev.enqueues += 1
+        return bufs, gate_rows
+
+    def _gdn_delta(self, il, p, CC, NV, NK, HK):
+        # K7 on the device, then the group read the host path needs: [outn|zv].
+        dev, lib = self.dev, self.dev.lib
+        bufs, gate_rows = self._gdn_delta_launch(il, p, CC, NV, NK, HK)
         on, zn = NV * HK, gate_rows
         _set_arg(lib, dev.concat4, 0, ctypes.c_void_p(int(self.outn)))
         _set_arg(lib, dev.concat4, 1, ctypes.c_void_p(int(bufs[1])))
@@ -1803,6 +1957,90 @@ class ArcStep(object):
         y = self._gemv(p + "attn_output.weight")
         return h, y
 
+    def _attn_device_resident(self, il, p, pos, NH, NKV, HD, rh, G, bufs):
+        """Split K9/K10 attention writing to `res`, with no host round trip."""
+        dev, lib = self.dev, self.dev.lib
+        Kdev, Vdev = self._device_kv()
+        ai = self.attn_layers.index(il)
+        moff = ai * self.ctx * self.NKV * self.HD
+        qnw, knw = self.qnwk[il]
+        _set_arg(lib, dev.qkrope, 0, ctypes.c_void_p(int(bufs[0])))
+        _set_arg(lib, dev.qkrope, 1, ctypes.c_void_p(int(bufs[1])))
+        _set_arg(lib, dev.qkrope, 2, ctypes.c_void_p(int(bufs[2])))
+        _set_arg(lib, dev.qkrope, 3, ctypes.c_void_p(int(qnw)))
+        _set_arg(lib, dev.qkrope, 4, ctypes.c_void_p(int(knw)))
+        _set_arg(lib, dev.qkrope, 5, ctypes.c_void_p(int(self.qr)))
+        _set_arg(lib, dev.qkrope, 6, ctypes.c_void_p(int(self.kro)))
+        _set_arg(lib, dev.qkrope, 7, ctypes.c_void_p(int(Kdev)))
+        _set_arg(lib, dev.qkrope, 8, ctypes.c_void_p(int(Vdev)))
+        _set_arg(lib, dev.qkrope, 9, ctypes.c_void_p(int(self.cosall)))
+        _set_arg(lib, dev.qkrope, 10, ctypes.c_void_p(int(self.sinall)))
+        _set_arg(lib, dev.qkrope, 11, ctypes.c_uint32(moff))
+        _set_arg(lib, dev.qkrope, 12, ctypes.c_uint32(pos))
+        _set_arg(lib, dev.qkrope, 13, ctypes.c_uint32(NH))
+        _set_arg(lib, dev.qkrope, 14, ctypes.c_uint32(NKV))
+        _set_arg(lib, dev.qkrope, 15, ctypes.c_uint32(HD))
+        _set_arg(lib, dev.qkrope, 16, ctypes.c_uint32(rh))
+        _launch(lib, dev.queue, dev.qkrope, NH + NKV, 1, self.report, "clEnqueueQkNormRope")
+        dev.enqueues += 1
+        _set_arg(lib, dev.attndec, 0, ctypes.c_void_p(int(self.qr)))
+        _set_arg(lib, dev.attndec, 1, ctypes.c_void_p(int(Kdev)))
+        _set_arg(lib, dev.attndec, 2, ctypes.c_void_p(int(Vdev)))
+        _set_arg(lib, dev.attndec, 3, ctypes.c_uint32(moff))
+        _set_arg(lib, dev.attndec, 4, ctypes.c_void_p(int(bufs[0])))
+        _set_arg(lib, dev.attndec, 5, ctypes.c_void_p(int(self.res)))
+        _set_arg(lib, dev.attndec, 6, ctypes.c_uint32(NH))
+        _set_arg(lib, dev.attndec, 7, ctypes.c_uint32(G))
+        _set_arg(lib, dev.attndec, 8, ctypes.c_uint32(NKV))
+        _set_arg(lib, dev.attndec, 9, ctypes.c_uint32(HD))
+        _set_arg(lib, dev.attndec, 10, ctypes.c_uint32(pos + 1))
+        _launch(lib, dev.queue, dev.attndec, NH, 1, self.report, "clEnqueueAttnDecode")
+        dev.enqueues += 1
+
+    def _attn_fused_resident(self, il, p, pos, NH, NKV, HD, rh, G, bufs):
+        """Fused K9+K10 attention writing to `res`, with no host round trip."""
+        dev, lib = self.dev, self.dev.lib
+        Kdev, Vdev = self._device_kv()
+        ai = self.attn_layers.index(il)
+        moff = ai * self.ctx * self.NKV * self.HD
+        qnw, knw = self.qnwk[il]
+        _set_arg(lib, dev.attnfused, 0, ctypes.c_void_p(int(bufs[0])))
+        _set_arg(lib, dev.attnfused, 1, ctypes.c_void_p(int(bufs[1])))
+        _set_arg(lib, dev.attnfused, 2, ctypes.c_void_p(int(bufs[2])))
+        _set_arg(lib, dev.attnfused, 3, ctypes.c_void_p(int(qnw)))
+        _set_arg(lib, dev.attnfused, 4, ctypes.c_void_p(int(knw)))
+        _set_arg(lib, dev.attnfused, 5, ctypes.c_void_p(int(Kdev)))
+        _set_arg(lib, dev.attnfused, 6, ctypes.c_void_p(int(Vdev)))
+        _set_arg(lib, dev.attnfused, 7, ctypes.c_void_p(int(self.cosall)))
+        _set_arg(lib, dev.attnfused, 8, ctypes.c_void_p(int(self.sinall)))
+        _set_arg(lib, dev.attnfused, 9, ctypes.c_uint32(moff))
+        _set_arg(lib, dev.attnfused, 10, ctypes.c_uint32(pos))
+        _set_arg(lib, dev.attnfused, 11, ctypes.c_void_p(int(self.res)))
+        _set_arg(lib, dev.attnfused, 12, ctypes.c_uint32(NH))
+        _set_arg(lib, dev.attnfused, 13, ctypes.c_uint32(NKV))
+        _set_arg(lib, dev.attnfused, 14, ctypes.c_uint32(G))
+        _set_arg(lib, dev.attnfused, 15, ctypes.c_uint32(HD))
+        _set_arg(lib, dev.attnfused, 16, ctypes.c_uint32(rh))
+        _set_arg(lib, dev.attnfused, 17, ctypes.c_uint32(pos + 1))
+        _launch(lib, dev.queue, dev.attnfused, NH, NH, self.report, "clEnqueueAttnFused")
+        dev.enqueues += 1
+
+    def _attn_resident(self, il, pos):
+        NH, NKV, HD, rh = self.NH, self.NKV, self.HD, self.rh
+        G = NH // NKV
+        p = "blk.%d." % il
+        self._norm_fold_resident(p + "attn_norm.weight", self._pending)
+        self._pending = None
+        bufs, _ = self._gemv_launch([p + "attn_q.weight", p + "attn_k.weight",
+                                     p + "attn_v.weight"])
+        if self.use_attn_fused:
+            self._attn_fused_resident(il, p, pos, NH, NKV, HD, rh, G, bufs)
+        else:
+            self._attn_device_resident(il, p, pos, NH, NKV, HD, rh, G, bufs)
+        self._fold_resident(self.res, NH * HD, NH * HD)
+        self._gemv_queue(p + "attn_output.weight", self.ybuf)
+        self._pending = self.ybuf
+
     def _attn(self, il, h, pos):
         NH, NKV, HD, rh = self.NH, self.NKV, self.HD, self.rh
         G = NH // NKV
@@ -1891,6 +2129,51 @@ class ArcStep(object):
         rows = self._gemv_queue(p + "ffn_down.weight", self.ybuf)
         return dev.read(self.ybuf, rows, "clEnqueueReadY")[:rows]
 
+    def _ffn_resident(self, il):
+        """FFN with silu(gate)*up and the down residual kept on the card."""
+        p = "blk.%d." % il
+        dev, lib = self.dev, self.dev.lib
+        self._norm_fold_resident(p + "post_attention_norm.weight", self._pending)
+        self._pending = None
+        for i, name in enumerate((p + "ffn_gate.weight", p + "ffn_up.weight")):
+            self._gemv_queue(name, (self.ybuf, self.ybuf2)[i])
+        NFF = self.NFF
+        _set_arg(lib, dev.silu_mul, 0, ctypes.c_void_p(int(self.ybuf)))
+        _set_arg(lib, dev.silu_mul, 1, ctypes.c_void_p(int(self.ybuf2)))
+        _set_arg(lib, dev.silu_mul, 2, ctypes.c_void_p(int(self.res)))
+        _set_arg(lib, dev.silu_mul, 3, ctypes.c_uint32(NFF))
+        _launch(lib, dev.queue, dev.silu_mul, NFF, 1, self.report, "clEnqueueSiluMul")
+        dev.enqueues += 1
+        self._fold_resident(self.res, NFF, NFF)
+        self._gemv_queue(p + "ffn_down.weight", self.ybuf)
+        self._pending = self.ybuf
+
+    def _step_resident(self, tok, pos, head=True):
+        """One token with h resident on the device; only the final head leaves it."""
+        h = self._embed(tok)
+        self.dev.write(self.h, h, "clEnqueueWriteH")
+        self._pending = None
+        for il in range(self.NL):
+            if il in self.attn_layers:
+                self._attn_resident(il, pos)
+            else:
+                self._gdn_resident(il)
+            self._ffn_resident(il)
+        if not head:
+            # The caller only warms the state in this mode; apply the final pending
+            # block output so the returned residual matches the default path.
+            if self._pending is not None:
+                self._residual_add(self._pending, self.D)
+                self._pending = None
+            return self.dev.read(self.h, self.D, "clEnqueueReadH")[:self.D]
+        self._norm_fold_resident("output_norm.weight", self._pending)
+        self._pending = None
+        if self.use_argmax:
+            bufs, _ = self._gemv_launch([self.head])
+            return self._argmax_device(bufs[0], self.vocab)
+        logits = self._gemv(self.head)
+        return int(np.argmax(logits)), logits
+
     def _embed(self, tok):
         """kc embed(): h = sD * FWHT_blocks(row), the sign applied after the transform."""
         row = _row(self.bcodes, self.dpm16, self.bc["token_embd.weight"], tok).astype(np.float32)
@@ -1914,6 +2197,8 @@ class ArcStep(object):
         if not 0 <= int(pos) < self.ctx:
             # the K/V cache is indexed by pos: an out-of-range position would write past it
             raise ValueError("kindi: position %d is outside the context (0..%d)" % (pos, self.ctx - 1))
+        if self.use_resident:
+            return self._step_resident(tok, pos, head=head)
         h = self._embed(tok)
         for il in range(self.NL):
             if il in self.attn_layers:

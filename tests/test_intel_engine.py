@@ -407,3 +407,41 @@ def test_the_server_adapter_refuses_a_quantized_or_device_attention_cache(tmp_pa
             os.environ.pop("KINDI_INTEL_ATTN", None)
         else:
             os.environ["KINDI_INTEL_ATTN"] = old
+
+
+def test_the_server_refuses_the_resident_probe_mode(monkeypatch):
+    """The resident path keeps K/V on the card, so saved openings cannot restore it."""
+    monkeypatch.setenv("KINDI_INTEL_RESIDENT", "1")
+    with pytest.raises(SystemExit, match="resident"):
+        intel_engine._server_modes()
+
+
+def test_the_server_refuses_an_injected_resident_step(tmp_path):
+    """The constructor's test seam must not bypass the host-K/V rule."""
+    step = _FakeStep()
+    step.use_resident = True
+    with pytest.raises(SystemExit, match="resident step"):
+        _engine(tmp_path, step)
+
+
+def test_the_server_accepts_an_empty_resident_variable(monkeypatch):
+    """An empty value is off for the step, so it must be off for the server too."""
+    monkeypatch.setenv("KINDI_INTEL_RESIDENT", "")
+    intel_engine._server_modes()
+    monkeypatch.setenv("KINDI_INTEL_RESIDENT", "false")
+    intel_engine._server_modes()
+
+
+def test_the_server_refuses_an_injected_device_attention_step(tmp_path):
+    """Device attention has no host K/V, whether resident or not."""
+    step = _FakeStep()
+    step.use_attn = True
+    with pytest.raises(SystemExit, match="device-attention"):
+        _engine(tmp_path, step)
+
+
+def test_the_server_treats_empty_and_false_attention_as_off(monkeypatch):
+    monkeypatch.setenv("KINDI_INTEL_ATTN", "")
+    intel_engine._server_modes()
+    monkeypatch.setenv("KINDI_INTEL_ATTN", "false")
+    intel_engine._server_modes()

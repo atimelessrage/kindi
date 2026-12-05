@@ -908,3 +908,78 @@ def test_the_render_says_the_logit_comparison_was_skipped():
     assert "skipped (argmax: no logits row)" in text
     assert "nan" not in text                      # a real NaN still prints as nan, a skip does not
     assert "max|dlogit| 0.000263" in text          # the step that did compare keeps its number
+
+@pytest.mark.skipif(os.environ.get("KINDI_INTEL_LIVE") != "1",
+                    reason="needs an Intel GPU and the 2B pack")
+def test_resident_live_matches_default(monkeypatch):
+    """The opt-in resident path must produce the same tokens as the host-residual path.
+
+    `KINDI_INTEL_RESIDENT=1` keeps h and the layer intermediates on the card, which removes
+    the per-layer uploads and blocking reads.  It changes the arithmetic order in the GEMV
+    reductions (the same phase split both paths use), so token identity against the default
+    path is the gate; the measured speedup belongs on the benchmark page, not in this test.
+    """
+    pack = os.path.expanduser("~/.kindi/packs/bonsai-2b")
+    if not os.path.isdir(pack):
+        pytest.skip("no 2B pack")
+    monkeypatch.delenv("KINDI_INTEL_RESIDENT", raising=False)
+    base = intel_step.run_step(pack, None, 1, device_name="Arc")
+    monkeypatch.setenv("KINDI_INTEL_RESIDENT", "1")
+    resident = intel_step.run_step(pack, None, 1, device_name="Arc")
+    assert base["ok"] and resident["ok"]
+    assert resident.get("resident") is True
+    assert [s["tok"] for s in base["steps"]] == [s["tok"] for s in resident["steps"]]
+    assert [s["got_tok"] for s in base["steps"]] == [s["got_tok"] for s in resident["steps"]]
+
+
+@pytest.mark.parametrize("flag", ["KINDI_INTEL_GATES", "KINDI_INTEL_DELTA"])
+def test_resident_refuses_a_host_gate_or_delta_fallback(monkeypatch, flag):
+    """The resident loop always uses the device gates/delta, so a host A/B fallback is invalid."""
+    monkeypatch.setenv("KINDI_INTEL_RESIDENT", "1")
+    monkeypatch.setenv(flag, "0")
+    with pytest.raises(ValueError, match="needs the device gates and delta rule"):
+        intel_step.ArcStep("unused")
+
+
+@pytest.mark.parametrize("value", ["0", "false", "off"])
+def test_resident_refuses_explicit_host_attention(monkeypatch, value):
+    """Resident decode has no host K/V; an explicit ATTN=0 must fail, not be ignored."""
+    monkeypatch.setenv("KINDI_INTEL_RESIDENT", "1")
+    monkeypatch.setenv("KINDI_INTEL_ATTN", value)
+    with pytest.raises(ValueError, match="device attention path"):
+        intel_step.ArcStep("unused")
+
+
+@pytest.mark.skipif(os.environ.get("KINDI_INTEL_LIVE") != "1",
+                    reason="needs an Intel GPU and the 27B pack")
+def test_resident_27b_live_matches_default(monkeypatch):
+    """The 27B resident path must produce the same teacher-forced token as the host path."""
+    pack = os.path.expanduser("~/.kindi/packs/bonsai-2.5-27b")
+    if not os.path.isdir(pack):
+        pytest.skip("no 27B pack")
+    monkeypatch.delenv("KINDI_INTEL_RESIDENT", raising=False)
+    base = intel_step.run_step(pack, None, 1, device_name="Arc")
+    monkeypatch.setenv("KINDI_INTEL_RESIDENT", "1")
+    resident = intel_step.run_step(pack, None, 1, device_name="Arc")
+    assert base["ok"] and resident["ok"]
+    assert [s["tok"] for s in base["steps"]] == [s["tok"] for s in resident["steps"]]
+    assert [s["got_tok"] for s in base["steps"]] == [s["got_tok"] for s in resident["steps"]]
+
+
+@pytest.mark.parametrize(("value", "default", "want"), [
+    ("", False, False),
+    ("0", True, False),
+    ("false", True, False),
+    ("no", True, False),
+    ("off", True, False),
+    ("1", False, True),
+    ("true", False, True),
+    (None, False, False),
+    (None, True, True),
+])
+def test_env_on_normalizes_boolean_switches(monkeypatch, value, default, want):
+    if value is None:
+        monkeypatch.delenv("KINDI_TEST_SWITCH", raising=False)
+    else:
+        monkeypatch.setenv("KINDI_TEST_SWITCH", value)
+    assert intel_step._env_on("KINDI_TEST_SWITCH", default) is want

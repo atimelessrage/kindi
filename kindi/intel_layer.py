@@ -82,12 +82,15 @@ SOURCE = """
    serial sum, which is why the probe counts how often the float it writes still matches. */
 __kernel void nop(__global float *o) { if (get_global_id(0) == 0) { o[0] = 1.0f; } }
 
-__kernel void rms_sum(__global const float *h, __global const float *res, __global float *sig,
+__kernel void rms_sum(__global float *h, __global const float *res, __global float *sig,
                       uint n, uint add, __local float *lhi, __local float *llo) {
     uint t = get_local_id(0), nt = get_local_size(0);
     float hi = 0.0f, lo = 0.0f;
     for (uint e = t; e < n; e += nt) {
+        /* add == 2 is the resident decode path: fold the pending block output into
+           the residual in place, so the next layer reads the accumulated h. */
         float xf = add ? (h[e] + res[e]) : h[e];
+        if (add == 2) { h[e] = xf; }
         float v = xf * xf, pe = fma(xf, xf, -v);   /* xf*xf is exactly v + pe */
         float s = hi + v, bb = s - hi;
         lo += (hi - (s - bb)) + (v - bb) + pe;

@@ -153,6 +153,16 @@ launches, not a 1:1 transcription) to buy time.
 ([ARC-1 page](benchmarks/2026-11-27-i7-8086k-arc-a770-bonsai25-27b-k9k10/README.md),
 2B exactness page `../2026-11-27-i7-8086k-arc-a770-bonsai25-2b-k9k10/`).
 
+**Measured update, 2026-12-05 - the full step is 126.0 ms resident.** Keeping `h` on the card and
+folding each block's pending output into the next norm (`KINDI_INTEL_RESIDENT=1`) removes the
+per-layer reads/uploads and 432 of 1,959 enqueues, moving the 27B from 218.517 to **126.002 ms/token
+(7.94 tok/s)**; the 2B/4B/9B move to 34.121/48.223/59.276 ms. That still leaves roughly the measured
+**47.4 ms GEMV + 79 ms of small kernels/state/attention**, so the 30-33 tok/s projection in section 5
+is unchanged: it needs the 4-launch/layer fusion, and the GEMV side needs the 5-trit pack (5 trits
+in a byte versus the Arc pack's 4) to cut 20% of the bytes. INT4 would increase the stream (4 bits
+vs 2), and DPAS is a prefill/batch tool, not a batch-1 decode fix. Full comparison and the corrected
+v0.9.0 rows: [resident page](benchmarks/2026-12-05-i7-8086k-arc-a770-resident/README.md).
+
 ## 6. Build order (cheapest first, by dependency depth and reuse)
 
 ### Phase A - first honest 27B token (2-3 d)

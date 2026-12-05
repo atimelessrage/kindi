@@ -572,6 +572,8 @@ def cmd_intel_step(cfg, a):
     """cmd_kindi `intel-step`: one full decode step of the pack on an Intel GPU, tested against the CPU engine."""
     from . import intel_step
 
+    if getattr(a, "resident", False):
+        os.environ["KINDI_INTEL_RESIDENT"] = "1"
     report = intel_step.run_step(a.pack, None, a.steps, loader=a.loader, device=a.device,
                                  device_name=a.device_name)
     if a.json:
@@ -598,6 +600,8 @@ def cmd_intel_run(cfg, a):
     ids = tok.encode(text)
     if not ids:
         raise SystemExit("intel-run: the prompt encodes to no tokens")
+    if getattr(a, "resident", False):
+        os.environ["KINDI_INTEL_RESIDENT"] = "1"
     report = intel_step.run_generate(a.pack, ids, a.tokens, loader=a.loader, device=a.device,
                                      device_name=a.device_name, ctx=a.ctx, tok=tok)
     report["prompt"] = a.prompt
@@ -1120,6 +1124,8 @@ def _build_parser():
     s.add_argument("--device-name", default=None, metavar="SUBSTR",
                    help="pick the GPU whose name contains SUBSTR (e.g. Arc) instead of --device")
     s.add_argument("--loader", default=None, help="OpenCL loader name/path (default: the host loader)")
+    s.add_argument("--resident", action="store_true",
+                   help="keep the residual and layer intermediates on the card (opt-in; requires device attention)")
     s.add_argument("--json", action="store_true", help="print the whole report as JSON")
     s = sub.add_parser("intel-run", help="greedy-decode a prompt on an Intel GPU: the Arc step in a loop, no CPU engine, so packs larger than RAM can run")
     s.add_argument("--pack", required=True, help="a pack directory written by kindi convert")
@@ -1131,6 +1137,8 @@ def _build_parser():
     s.add_argument("--device-name", default=None, metavar="SUBSTR",
                    help="pick the GPU whose name contains SUBSTR (e.g. Arc) instead of --device")
     s.add_argument("--loader", default=None, help="OpenCL loader name/path (default: the host loader)")
+    s.add_argument("--resident", action="store_true",
+                   help="keep the residual and layer intermediates on the card (opt-in; requires device attention)")
     s.add_argument("--json", action="store_true", help="print the whole report as JSON")
     s = sub.add_parser("intel-cl", help="compile and run OpenCL vector-add/GEMM on an Intel GPU (no model, no backend)")
     s.add_argument("--n", type=int, default=1048576, help="vector-add elements (default 1048576, max 16777216)")

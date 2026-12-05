@@ -105,6 +105,21 @@ A butterfly detail worth keeping: walking each stage in blocks leaves the last s
 lane, and those dependent local-memory reads dominate the call; walking the stage flat, one pair per
 lane, keeps the CPU's arithmetic and costs less than half. Barriers were never the problem.
 
+## M2 resident decode: 1.7x, and the 80% gap (2026-12-05)
+
+The opt-in `KINDI_INTEL_RESIDENT=1` path (`intel-run --resident`, `intel-step --resident`) now keeps
+the residual stream on the card for the whole layer loop. The layer's pending block output is folded
+into `h` by `rms_sum` (`add == 2`) at the next norm, and only the embedding row enters and the final
+logits row (or argmax) leaves. Measured on the A770, eight greedy tokens per pack: **2B 58.928 ->
+34.121 ms/token (1.73x, 29.31 tok/s)**, **4B 86.492 -> 48.223 (1.79x, 20.74)**, **9B 97.838 -> 59.276
+(1.65x, 16.87)** and **27B 218.517 -> 126.002 (1.73x, 7.94)**; 22% of the enqueues go away with the
+per-layer reads and uploads. The 27B teacher-forced oracle is token-exact for two steps, max
+|dlogit| 1.109e-04. This is still M2: the server path stays host-attention and refuses the resident
+mode, and no support claim moves. The 27B is at 22% of the P100's 36.0 tok/s, so the 80% row
+(~28.8-30.7 tok/s) needs the 4-launch/layer fusion and a 5-trit pack, not a different arithmetic;
+INT4 is 2x the current 2-bit pack and DPAS does not help a batch-1 GEMV. Full comparison and the
+corrected v0.9.0 rows: [resident page](benchmarks/2026-12-05-i7-8086k-arc-a770-resident/README.md).
+
 ## Goal
 
 Kindi should support the Intel Arc A770 16 GB as a first-class Kindi platform:
