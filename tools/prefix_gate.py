@@ -54,7 +54,12 @@ def _is_int(value: object) -> TypeGuard[int]:
 
 
 def _number(value: object) -> TypeGuard[int | float]:
-    return isinstance(value, (int, float)) and not isinstance(value, bool) and math.isfinite(value)
+    if isinstance(value, bool) or not isinstance(value, (int, float)):
+        return False
+    try:
+        return math.isfinite(value)
+    except (OverflowError, TypeError, ValueError):
+        return False
 
 
 def _p50(values):
@@ -74,12 +79,15 @@ def validate(report, min_speedup=MIN_SPEEDUP):
     """
     failures = []
     summary = {"prefix_tokens": None, "warm_turns": 0, "restart_turn": None,
-               "speedup": None, "turns": []}
+               "speedup": None}
+    if not _number(min_speedup) or min_speedup < MIN_SPEEDUP:
+        _bad(failures, "min_speedup must be a finite number of at least 1.10")
+        min_speedup = MIN_SPEEDUP
     if not isinstance(report, dict):
         _bad(failures, "report must be a JSON object")
         return {"ok": False, "failures": failures, "summary": summary}
 
-    if report.get("schema") != _SCHEMA:
+    if not _is_int(report.get("schema")) or report["schema"] != _SCHEMA:
         _bad(failures, "schema must be %d" % _SCHEMA)
     model = report.get("model")
     if not isinstance(model, str) or not model.strip():
@@ -119,7 +127,7 @@ def validate(report, min_speedup=MIN_SPEEDUP):
         if not _is_int(n) or n < 0:
             _bad(failures, "turn %d has an invalid number" % i)
             continue
-        if mode not in by_mode:
+        if not isinstance(mode, str) or mode not in by_mode:
             _bad(failures, "turn %d has an invalid mode" % i)
             continue
         if n in by_mode[mode]:
@@ -164,9 +172,11 @@ def validate(report, min_speedup=MIN_SPEEDUP):
             if (not isinstance(reply, list) or not reply
                     or any(not _is_int(t) for t in reply)):
                 _bad(failures, "%s %s reply_tokens must be a non-empty integer list" % (label, mode))
-            summary["turns"].append({"turn": n, "mode": mode, "cached": cached,
-                                     "prompt_s": seconds})
-
+            if n == 0 and _is_int(p) and _is_int(prefix) and p < prefix:
+                _bad(failures, "%s %s cold prompt %d is shorter than the stable prefix %d"
+                     % (label, mode, p, prefix))
+            if n == 0 and _is_int(suffix) and suffix != 0:
+                _bad(failures, "%s %s cold new suffix must be 0" % (label, mode))
         if (a.get("prompt_tokens") != b.get("prompt_tokens")
                 or a.get("new_suffix_tokens") != b.get("new_suffix_tokens")):
             _bad(failures, "%s must use the same prompt and new suffix in both modes" % label)
@@ -184,6 +194,13 @@ def validate(report, min_speedup=MIN_SPEEDUP):
             cached = a.get("cached_tokens")
             prompt = a.get("prompt_tokens")
             suffix = a.get("new_suffix_tokens")
+            if _is_int(suffix) and suffix <= 0:
+                _bad(failures, "%s new suffix must be positive" % label)
+            previous_prompt = on.get(n - 1, {}).get("prompt_tokens")
+            if (_is_int(previous_prompt) and _is_int(prompt) and _is_int(suffix)
+                    and prompt < previous_prompt + suffix):
+                _bad(failures, "%s prompt growth %d is below previous prompt %d plus new suffix %d"
+                     % (label, prompt, previous_prompt, suffix))
             if _is_int(cached) and _is_int(prefix) and cached < prefix - CHECKPOINT_QUANTUM:
                 where = " after restart" if _is_int(restart) and n >= restart + 1 else ""
                 _bad(failures, "%s%s cached %d is below the stable prefix minus %d"
@@ -202,10 +219,13 @@ def validate(report, min_speedup=MIN_SPEEDUP):
             on_p50, off_p50 = _p50(on_s), _p50(off_s)
             if on_p50 and off_p50:
                 speedup = off_p50 / on_p50
-                summary["speedup"] = round(speedup, 3)
-                if speedup < min_speedup:
-                    _bad(failures, "warm p50 must be at least %.2fx the cache-off read (got %.3fx)"
-                         % (min_speedup, speedup))
+                if not math.isfinite(speedup):
+                    _bad(failures, "warm p50 speedup must be finite")
+                else:
+                    summary["speedup"] = round(speedup, 3)
+                    if speedup < min_speedup:
+                        _bad(failures, "warm p50 must be at least %.2fx the cache-off read (got %.3fx)"
+                             % (min_speedup, speedup))
         else:
             _bad(failures, "every warm turn needs a positive prompt_s for the p50 check")
     else:
@@ -235,10 +255,10 @@ def main(argv=None):
             report = json.load(handle)
     except (OSError, ValueError) as exc:
         result = {"ok": False, "failures": ["could not read report: %s" % exc], "summary": {}}
-        print(json.dumps(result, sort_keys=True))
+        print(json.dumps(result, sort_keys=True, allow_nan=False))
         return 2
     result = validate(report, min_speedup=args.min_speedup)
-    print(json.dumps(result, sort_keys=True) if args.json else _text(result))
+    print(json.dumps(result, sort_keys=True, allow_nan=False) if args.json else _text(result))
     return 0 if result["ok"] else 1
 
 
