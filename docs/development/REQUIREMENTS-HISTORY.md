@@ -15,7 +15,7 @@ the state at that commit.
 | [REQ-0003](requirements/REQ-0003.md) | Tensor-core plans are exact or explicitly refused | active | `f25509f9ba89` | `f25509f9ba89` |
 | [REQ-0004](requirements/REQ-0004.md) | CPU inference is exact and ISA-safe | active | `f25509f9ba89` | `d5652608c0b8` |
 | [REQ-0005](requirements/REQ-0005.md) | The serving boundary is predictable and bounded | active | `f25509f9ba89` | `70a6f764c899` |
-| [REQ-0006](requirements/REQ-0006.md) | Prefix caches are exact and invalidate safely | active | `f25509f9ba89` | `2708c89f0774` |
+| [REQ-0006](requirements/REQ-0006.md) | Prefix caches are exact and invalidate safely | active | `f25509f9ba89` | `efad43ab4fb6` |
 | [REQ-0007](requirements/REQ-0007.md) | Sampling settings are explicit and reproducible | active | `f25509f9ba89` | `f25509f9ba89` |
 | [REQ-0008](requirements/REQ-0008.md) | The installer classifies cards and edits safely | active | `f25509f9ba89` | `f25509f9ba89` |
 | [REQ-0009](requirements/REQ-0009.md) | Configuration precedence and references are consistent | active | `f25509f9ba89` | `70a6f764c899` |
