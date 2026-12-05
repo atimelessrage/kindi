@@ -2,7 +2,7 @@
 
 - **Date:** 2026-12-04
 - **Requested target:** official Kindi **0.8.1** (`888ef75`, tag `v0.8.1`, 2026-11-28)
-- **Current tree:** `fb900b6`; official 0.9.0 (`c71b77a`) is newer and is the live comparison in
+- **Pack baseline:** `fb900b6` (the commit that adds this pack); official 0.9.0 (`c71b77a`) is newer and is the live comparison in
   `UPSTREAM-COMPARISON.md`
 - **Purpose:** the four copy/paste PR bodies below, plus the exact rebase/test work each update needs
 
@@ -20,9 +20,9 @@
 | **#61** | `prep/15-grammar-server-081` (`9db7702`) | Rebased **after #54**; three `server.py` conflicts resolved while keeping 0.8.1's `apierr` envelope and the grammar checks | **71 passed** (`test_server_grammar`, `test_gbnf`, `test_gbnf_recursion`, `test_token_classes`) |
 
 These are prepared **local** branches. The original `pr/13-dtypes`, `pr/11-config-reference`, `pr/08-gbnf`
-and `pr/15-grammar-server` refs still point at their pre-0.8.1 heads, and none of these four prepared
-rebases has been pushed. That
-keeps the maintainer's 0.9 queue untouched until the user or maintainer asks for the push.
+and `pr/15-grammar-server` refs still point at their pre-0.8.1 heads; none of these four prepared
+rebases has been pushed. That keeps the maintainer's 0.9 queue untouched until the user or maintainer
+asks for the push.
 
 ## 2. Branch update steps
 
