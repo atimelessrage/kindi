@@ -527,6 +527,7 @@ __kernel void gdn_mix(__global const float *outn, __global const float *zv,
     m[i] = (g / (1.0f + exp(-g))) * outn[src];
 }
 
+#ifdef KINDI_FUSED
 /* The resident pair fusions.  The elementwise stage and the signed FWHT used to be
    two launches with a round trip through a scratch buffer; each fused kernel writes
    xn and xp directly, in the same operation order as the pair it replaces.  One
@@ -583,6 +584,7 @@ __kernel void gdn_mix_fold(__global const float *outn, __global const float *zv,
     float sc = 1.0f / sqrt((float)hb);
     for (uint j = t; j < hb; j += nt) { xp[base + j] = o[j] * sc; }
 }
+#endif
 
 /* K7: the GDN delta rule on the device, one work-group per v head.
 ///
@@ -1042,7 +1044,8 @@ class _Device(object):
             raise ValueError("clCreateCommandQueue returned %s" % _hex(code.value))
         self.device_handle = device_handle
         self.handles = handles
-        self.rms_program = self._build(NORM_SOURCE, "rms_sum")
+        self.rms_program = self._build(NORM_SOURCE, "rms_sum",
+                                       options=self._fused_options())
         self.rms = self._kernel(self.rms_program, b"rms_sum")
         self.fold = self._kernel(self.rms_program, b"fold_sign")
         self.norm_fold = (self._kernel(self.rms_program, b"norm_fold")
@@ -1053,7 +1056,8 @@ class _Device(object):
         concat_program = self._build(CONCAT_SOURCE, "concat3")
         self.concat = self._kernel(concat_program, b"concat3")
         self.silu_mul = self._kernel(concat_program, b"silu_mul")
-        gates_program = self._build(GATES_SOURCE, "ssm_gates", options=self.attn_options)
+        gates_program = self._build(GATES_SOURCE, "ssm_gates",
+                                    options=self._fused_options(self.attn_options))
         self.gates = self._kernel(gates_program, b"ssm_gates")
         self.conv1d = self._kernel(gates_program, b"conv1d_silu")
         self.concat4 = self._kernel(gates_program, b"concat4")
@@ -1069,6 +1073,17 @@ class _Device(object):
                           if self.fused else None)
         self.gdn_mix_fold = (self._kernel(gates_program, b"gdn_mix_fold")
                              if self.fused else None)
+
+    def _fused_options(self, base=None):
+        """The build options that include the fused resident kernels.
+
+        The guarded sources compile the pair kernels only under KINDI_FUSED, so a
+        non-resident device or the `intel-norm` probe does not compile the local-memory
+        kernels it will never launch.  `base` carries options such as NO_HALF8.
+        """
+        if not self.fused:
+            return base
+        return b"-DKINDI_FUSED=1" + (b" " + base if base else b"")
 
     def _build(self, source, kernel_name, options=None):
         code = ctypes.c_int(0)
@@ -1600,6 +1615,10 @@ class ArcStep(object):
         if D % HB:
             raise ValueError("kindi: width %d is not a multiple of the %d-wide Hadamard block"
                              % (D, HB))
+        if HB % RMS_LANES:
+            raise ValueError("kindi: Hadamard block %d is not a multiple of the %d-lane "
+                             "reduction; norm_fold cannot keep each h element on one lane"
+                             % (HB, RMS_LANES))
         _set_arg(lib, k, 0, ctypes.c_void_p(int(self.h)))
         _set_arg(lib, k, 1, ctypes.c_void_p(int(add_buf if add_buf is not None else self.h)))
         _set_arg(lib, k, 2, ctypes.c_void_p(int(self.norm_buf[w_name])))

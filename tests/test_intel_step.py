@@ -956,6 +956,42 @@ def test_resident_fusions_are_one_launch_each(monkeypatch):
     assert locals_seen == [1024, 1024, 4096, 4, 4096, 4096]
     assert step.dev.enqueues == 3
 
+    # The fused norm keeps each h element on the lane that wrote it.  A block
+    # that is not a whole number of reduction lanes would make a fold lane read
+    # another lane's write, so it is refused rather than raced.
+    step.D, step.HB = 2000, 1000
+    with pytest.raises(ValueError, match="not a multiple of the 256-lane"):
+        step._norm_fold_fused("w")
+
+
+def test_fused_kernels_are_only_compiled_under_the_fused_define():
+    """The default build must not compile the resident pair kernels.
+
+    Their sources are always loaded as strings, but each fused kernel sits inside
+    `#ifdef KINDI_FUSED`; only a resident fused device adds `-DKINDI_FUSED=1`.
+    This keeps the host/server path and the `intel-norm` probe from compiling
+    local-memory kernels they never launch.
+    """
+    for src, names in ((intel_step.NORM_SOURCE, ("norm_fold",)),
+                       (intel_step.GATES_SOURCE, ("silu_fold", "gdn_mix_fold"))):
+        start = src.index("#ifdef KINDI_FUSED")
+        end = src.index("#endif", start)
+        for name in names:
+            at = src.index("__kernel void " + name)
+            assert start < at < end
+
+
+def test_fused_build_options_are_added_only_for_fused_devices():
+    """The device passes the define only when it was constructed for fused kernels."""
+    dev = intel_step._Device.__new__(intel_step._Device)
+    dev.fused = False
+    assert dev._fused_options() is None
+    assert dev._fused_options(b"-DKINDI_NO_HALF8=1") == b"-DKINDI_NO_HALF8=1"
+    dev.fused = True
+    assert dev._fused_options() == b"-DKINDI_FUSED=1"
+    assert dev._fused_options(b"-DKINDI_NO_HALF8=1") == \
+        b"-DKINDI_FUSED=1 -DKINDI_NO_HALF8=1"
+
 
 @pytest.mark.skipif(os.environ.get("KINDI_INTEL_LIVE") != "1",
                     reason="needs an Intel GPU and the 2B pack")

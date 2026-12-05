@@ -2,7 +2,7 @@
   "gate": "arc-a770-resident-fusions-20261205",
   "title": "Arc A770 resident decode: four small-kernel pair fusions, 241 fewer 27B launches and 4.212 ms saved",
   "measured": "2026-12-05",
-  "commit": "unreleased",
+  "commit": "e87dfea",
   "command": "python tools/intel_resident_fuse_ab.py --pack <PACK> --prompt \"Once upon a time,\" --steps 64 --cycles 3 --out <JSON>; KINDI_INTEL_ARGMAX=0 python -m kindi intel-step --resident --pack ~/.kindi/packs/bonsai-2.5-27b --steps 2 --device-name Arc --json",
   "notes": "One A770 16 GB on Windows through the OpenCL C path. The A/B is one process, three alternated 64-step cycles, state reset per arm; KINDI_INTEL_FUSE=1 is the fused default and 0 is the split fallback. The split 27B arm ran hot at 146.174 ms, so the paired delta is the fusion result; the 121.79 ms after-fusion row applies that delta to the tracked cooler 126.002 ms resident row and is a projection. The 27B teacher-forced oracle is token-exact at the pre-fusion dlogit bands. Not a support claim: Windows only, no Linux/oneAPI, no server resident mode, no 5-trit or GEMV-group fusion.",
   "evidence": [

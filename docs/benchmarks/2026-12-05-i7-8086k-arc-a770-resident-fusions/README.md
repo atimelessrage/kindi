@@ -52,6 +52,11 @@ python tools/intel_resident_fuse_ab.py --pack <PACK> \
   --prompt "Once upon a time," --steps 64 --cycles 3 --out <JSON>
 ```
 
+Each row records the arm's total `enqueues` and `enqueues_per_step`; the
+summary's `fused_enqueues`/`split_enqueues` are per step, which is what
+`results.json` quotes.  The tool now forces `KINDI_INTEL_FUSE=1` before
+construction and compares every cycle's token row, not only the first.
+
 | pack | split ms/step | fused ms/step | saved | saved % | fused tok/s |
 |---|---:|---:|---:|---:|---:|
 | Bonsai 2 2B | 40.644 | 38.069 | 2.575 | 6.34% | 26.27 |
@@ -73,10 +78,14 @@ made.
   `tests/test_intel_step.py::test_resident_fused_live_matches_split`.
 - The 27B teacher-forced oracle (`KINDI_INTEL_ARGMAX=0`, two steps) is token
   exact: tokens 9624 / 271, max |dlogit| **7.01e-05** and **1.11e-04**, the
-  same bands as the pre-fusion resident gate. Enqueues are 1,286/step.
-- The 4B and 9B fused runs produced the same 8 greedy tokens as their split
+  same bands as the pre-fusion resident gate. Enqueues are 1,286/step. The
+  automated `test_resident_27b_live_matches_default` is a one-step token gate;
+  the two-step dlogit rows are the manual oracle recorded in `results.json`.
+- The 4B and 9B fused runs produced the same greedy rows as their split
   runs. The 9B exercises the 4,096-wide Hadamard block, so the one-work-group
-  `norm_fold` path is covered at the largest local-memory shape.
+  `norm_fold` path is covered at the largest local-memory shape. The merged
+  64-token rows for all four packs, with SHA-256 digests, are tracked in
+  `results.json`; the harness compares every cycle's row, not only the first.
 - A GPU-free test pins the three fused dispatches and their local sizes:
   `tests/test_intel_step.py::test_resident_fusions_are_one_launch_each`.
 

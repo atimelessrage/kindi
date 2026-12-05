@@ -154,6 +154,7 @@ __kernel void fold_sign(__global const float *h, __global const float *res, __gl
     for (uint j = t; j < hb; j += nt) { xp[base + j] = o[j] * sc; }
 }
 
+#ifdef KINDI_FUSED
 /* The resident pair fusion: rms_sum(add) and fold_sign in one work-group.
    A single work-group owns the whole vector: it computes the same compensated
    reduction as rms_sum, keeps the reciprocal RMS in local memory, then walks the
@@ -227,6 +228,7 @@ __kernel void norm_fold(__global float *h, __global const float *res,
         barrier(CLK_LOCAL_MEM_FENCE);   /* next block overwrites o */
     }
 }
+#endif
 """
 
 

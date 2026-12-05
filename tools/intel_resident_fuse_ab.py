@@ -40,6 +40,9 @@ def main():
     args = ap.parse_args()
 
     os.environ["KINDI_INTEL_RESIDENT"] = "1"
+    # The fused kernels are compiled only for a fused device.  Force that before
+    # construction; an inherited FUSE=0 must not make the fused arm launch None.
+    os.environ["KINDI_INTEL_FUSE"] = "1"
     tokenizer = intel_step.load_tokenizer(args.pack)
     prefix = [int(t) for t in tokenizer.encode(args.prompt)]
     stop = intel_step._stop_ids(tokenizer)
@@ -83,8 +86,14 @@ def main():
             rows.append({"cycle": cycle, "fused": fused, "ms": ms,
                          "median_ms": round(statistics.median(ms), 3),
                          "mean_ms": round(statistics.mean(ms), 3),
-                         "enqueues": runner.dev.enqueues, "tokens": got_tokens})
-            tokens.setdefault(fused, got_tokens)
+                         "enqueues": runner.dev.enqueues,
+                         "enqueues_per_step": round(runner.dev.enqueues / len(ms), 3),
+                         "tokens": got_tokens})
+            if fused not in tokens:
+                tokens[fused] = got_tokens
+            elif got_tokens != tokens[fused]:
+                raise SystemExit("token identity broken in cycle %d (%s)"
+                                 % (cycle, "fused" if fused else "split"))
             print(json.dumps({k: rows[-1][k] for k in
                               ("cycle", "fused", "median_ms", "mean_ms", "enqueues")}),
                   flush=True)
@@ -106,8 +115,10 @@ def main():
         "split_median_ms": round(statistics.median([m for row in split_ms for m in row]), 3),
         "fused_mean_ms": round(statistics.mean([m for row in fused_ms for m in row]), 3),
         "split_mean_ms": round(statistics.mean([m for row in split_ms for m in row]), 3),
-        "fused_enqueues": next(x["enqueues"] for x in rows if x["fused"]),
-        "split_enqueues": next(x["enqueues"] for x in rows if not x["fused"]),
+        "fused_enqueues": next(x["enqueues_per_step"] for x in rows if x["fused"]),
+        "split_enqueues": next(x["enqueues_per_step"] for x in rows if not x["fused"]),
+        "fused_enqueues_total": next(x["enqueues"] for x in rows if x["fused"]),
+        "split_enqueues_total": next(x["enqueues"] for x in rows if not x["fused"]),
     }
     result["saved_ms"] = round(result["split_median_ms"] - result["fused_median_ms"], 3)
     result["saved_percent"] = round(100.0 * result["saved_ms"] / result["split_median_ms"], 2)
