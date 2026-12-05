@@ -1,0 +1,107 @@
+{
+ "gate": "upstream-delta-090",
+ "title": "The fork's delta against official Kindi v0.9.0, re-derived from the tag",
+ "measured": "2026-12-04",
+ "commit": "ab4a336",
+ "command": "git rev-list --count ab4a336..v0.9.0; git rev-list --count v0.9.0..ab4a336; git diff --shortstat v0.9.0 ab4a336; git ls-tree -r --name-only ab4a336; git ls-tree -r --name-only v0.9.0; test-module and evidence counts use treefiles with the path/match in each check; release counts use v0.8.1..v0.9.0",
+ "notes": "UPSTREAM-COMPARISON.md reports v0.9.0 at ab4a336: 0 commits behind (the tag is an ancestor), 1,293 ahead, 1,464 files (+238,470/-4,834), 1,617 tracked files against 294, 183 test modules under tests/ against 0 under tests/, 68 benchmark evidence READMEs, and 31 requirements. The release itself (v0.8.1..v0.9.0) is 13 commits and 118 files (+57,313/-540). Numbers are git arithmetic, not a re-run of the 0.9 engines; the full CPU gate remains the one recorded at 1449ba2.",
+ "evidence": [
+  "ref:v0.9.0",
+  "ref:c71b77a",
+  "ref:ab4a336",
+  "ref:282a7f1",
+  "ref:v0.8.1"
+ ],
+ "numbers": [
+  {
+   "id": "behind",
+   "display": "0 commits behind",
+   "quoted_in": ["UPSTREAM-COMPARISON.md"],
+   "check": {"kind": "git", "op": "commits", "revs": ["ab4a336", "v0.9.0"], "expect": 0}
+  },
+  {
+   "id": "ahead",
+   "display": "1,293 commits ahead",
+   "quoted_in": ["UPSTREAM-COMPARISON.md"],
+   "check": {"kind": "git", "op": "commits", "revs": ["v0.9.0", "ab4a336"], "expect": 1293}
+  },
+  {
+   "id": "files",
+   "display": "1,464 changed files",
+   "quoted_in": ["UPSTREAM-COMPARISON.md"],
+   "check": {"kind": "git", "op": "diffstat", "revs": ["v0.9.0", "ab4a336"], "field": "files", "expect": 1464}
+  },
+  {
+   "id": "insertions",
+   "display": "+238,470",
+   "quoted_in": ["UPSTREAM-COMPARISON.md"],
+   "check": {"kind": "git", "op": "diffstat", "revs": ["v0.9.0", "ab4a336"], "field": "insertions", "expect": 238470}
+  },
+  {
+   "id": "deletions",
+   "display": "−4,834",
+   "quoted_in": ["UPSTREAM-COMPARISON.md"],
+   "check": {"kind": "git", "op": "diffstat", "revs": ["v0.9.0", "ab4a336"], "field": "deletions", "expect": 4834}
+  },
+  {
+   "id": "tracked-current",
+   "display": "1,617 tracked files",
+   "quoted_in": ["UPSTREAM-COMPARISON.md"],
+   "check": {"kind": "git", "op": "treefiles", "rev": "ab4a336", "expect": 1617}
+  },
+  {
+   "id": "tracked-upstream",
+   "display": "294 tracked files",
+   "quoted_in": ["UPSTREAM-COMPARISON.md"],
+   "check": {"kind": "git", "op": "treefiles", "rev": "v0.9.0", "expect": 294}
+  },
+  {
+   "id": "tests-current",
+   "display": "183 test modules under `tests/`",
+   "quoted_in": ["UPSTREAM-COMPARISON.md"],
+   "check": {"kind": "git", "op": "treefiles", "rev": "ab4a336", "path": "tests", "match": "test_*.py", "expect": 183}
+  },
+  {
+   "id": "tests-upstream",
+   "display": "0 test modules under `tests/`",
+   "quoted_in": ["UPSTREAM-COMPARISON.md"],
+   "check": {"kind": "git", "op": "treefiles", "rev": "v0.9.0", "path": "tests", "match": "test_*.py", "expect": 0}
+  },
+  {
+   "id": "bench-pages",
+   "display": "68 benchmark evidence READMEs",
+   "quoted_in": ["UPSTREAM-COMPARISON.md"],
+   "check": {"kind": "git", "op": "treefiles", "rev": "ab4a336", "path": "docs/benchmarks", "match": "README.md", "expect": 68}
+  },
+  {
+   "id": "requirements",
+   "display": "31 numbered requirements",
+   "quoted_in": ["UPSTREAM-COMPARISON.md"],
+   "check": {"kind": "git", "op": "treefiles", "rev": "ab4a336", "path": "docs/development/requirements", "match": "REQ-*.md", "expect": 31}
+  },
+  {
+   "id": "release-commits",
+   "display": "13 commits",
+   "quoted_in": ["UPSTREAM-COMPARISON.md"],
+   "check": {"kind": "git", "op": "commits", "revs": ["v0.8.1", "v0.9.0"], "expect": 13}
+  },
+  {
+   "id": "release-files",
+   "display": "118 files",
+   "quoted_in": ["UPSTREAM-COMPARISON.md"],
+   "check": {"kind": "git", "op": "diffstat", "revs": ["v0.8.1", "v0.9.0"], "field": "files", "expect": 118}
+  },
+  {
+   "id": "release-insertions",
+   "display": "+57,313",
+   "quoted_in": ["UPSTREAM-COMPARISON.md"],
+   "check": {"kind": "git", "op": "diffstat", "revs": ["v0.8.1", "v0.9.0"], "field": "insertions", "expect": 57313}
+  },
+  {
+   "id": "release-deletions",
+   "display": "−540",
+   "quoted_in": ["UPSTREAM-COMPARISON.md"],
+   "check": {"kind": "git", "op": "diffstat", "revs": ["v0.8.1", "v0.9.0"], "field": "deletions", "expect": 540}
+  }
+ ]
+}

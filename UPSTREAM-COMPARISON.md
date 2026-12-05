@@ -1,149 +1,185 @@
-# This fork vs official Kindi 0.8.0
+# This fork vs official Kindi 0.8.1 and 0.9.0
 
-This is the fork's live comparison against the **newest official release, Kindi v0.8.0** (`88d6b61`,
-published 2026-11-27). It was named `CURRENT-VS-KINDI-0.7.md` until 2026-11-26 and is linked from the
-README as `UPSTREAM-COMPARISON.md`. The 0.7.2 and 0.7.1 blocks below are kept as the previous reads.
+**Requested 0.8.1 baseline:** official Kindi **0.8.1** (`888ef75`, tag `v0.8.1`, 2026-11-28);
+§0 has the full read. Official 0.9.0 is the current release and §1 is the live gap.
 
-**How to read it.** The headline counts are re-derived at the baseline commit each block names, and every
-one of them is registered in `docs/claims/upstream-delta.json`, so `python tools/check_claims.py` fails on a
-number that no longer reproduces. Comparisons against older releases (`v0.7.1`, `v0.7.0`, `v0.6.1`) are kept
-as *historical records*: they say which release they measured and are never presented as the current gap.
-The benchmark figures in §3 and §4 were taken on the stock release named in their row, mostly `v0.6.1` at a
-time when it was the newest release; they were not re-run against 0.7.2 because this host has no CUDA
-device, no model packs for the 0.7.x engines and no second card.
+**Current comparison:** official Kindi **0.9.0** (`c71b77a`, tag `v0.9.0`, released 2026-12-01)
+against this tree at **`ab4a336`** (2026-12-04, the parent of the commit that updates this page).
+The release tag is an ancestor: **0 commits behind**. This fork is **1,293 commits ahead** with
+**1,464 changed files (+238,470/−4,834)**, **1,617 tracked files against 294 tracked files**,
+**183 test modules under `tests/` against 0 test modules under `tests/`**, **78 claim gates / 833 re-derived
+numbers against 0**, **68 benchmark evidence READMEs against 0** (plus one upstream stock-parity
+`RESULTS.md` page), and **31 numbered requirements against 0**. Official 0.9.0 has no pytest modules
+under `tests/`, no `.github/` tree and no claims registry; the three files under its `tests/` are
+DSV4.1 data fixtures. It does ship one root-level `test_inkling2_engine.py` verification script,
+which the fork renames to `tools/verify_inkling2.py`.
 
-## TLDR - too long didnt read
+Every 0.9.0 release path is accounted for: three are deleted or folded and one is renamed. The
+release is merged rather than cherry-picked: the merge commit is `282a7f1`, and overlapping files
+resolve to the fork's implementation. The release itself is 13 commits and 118 files
+(+57,313/−540) on top of `v0.8.1`. The three deleted paths are `kindi/anthropic.py` and
+`kindi/apierr.py` (older duplicate copies; the served code is `kindi/api/anthropic.py` and
+`kindi/api/errors.py`) and `kindi/reference-bonsai25-27b.json` (the 27B MTP reference lives in the
+pack's `mtp_blk64.npz` sidecar, and `tests/test_bonsai25_mtp.py` asserts the standalone file stays
+absent); the rename is the root-level Inkling script above.
 
-**The comparison at the 0.8.0 baseline:** official Kindi **v0.8.0** (commit `88d6b61`, published
-2026-11-27) against this fork at **`3f0d38c`** on `merge/upstream-0.8.0` (the 0.8.0 merge `cb8f779`, its
-phase-4 close-out `79605dd`, and the Arc and audit rounds since). Re-derived 2026-11-29: **0 commits
-behind** - the tag is an ancestor of this history - and **1,149 commits ahead**, **1,324 changed files
-(+222,777/−3,184)**, **1,460 tracked files against 251 upstream**, 31 numbered requirements. The one
-upstream path absent by name is `kindi/reference-bonsai25-27b.json` (dropped in the merge's phase 4,
-where the 27B MTP reference became the pack's own sidecar), so it is the only `--diff-filter=D` hit.
+**Short version.** Official 0.9.0 adds the new A3B/Ornith/Qwen3.8/LoRA/MiniCPM/LFM3 engines, the
+Responses API, HTTP sessions, structured output, `kindi plan`, the verify cache and the new CUDA
+container path. All of that is merged. What the official release does not carry is the fork's Intel
+Arc/OpenCL path, Dory, the batched CPU engine with q8_0 K/V, the tandem/placement toolchain, the
+additional server-hardening layer (strict finite JSON/depth, request caps, response headers, relay
+and cache recovery), and the verification system that pins them: tests, claims, hardware evidence,
+requirements, and CI.
 
-**The newest release is merged, not ported.** `v0.8.0` is **6 commits past v0.7.2** with **78 files in
-the release** (+7,662/−397), five of them its PRs: #47 (the CUDA driver through `gpudrv`), #51
-(`bench --sample-vram`), #63 (admission limits), #64 (the Anthropic Messages API) and #75 (Turing tensor
-cores for the `KINDI_TC=1` path). All five commits are ancestors here, so those PRs can be closed
-upstream as included (§3a); with the earlier included set, ten of the fork's PRs are closeable. What
-0.8.0 still does not carry is in §4.0: upstream's `vram.py` bus-id monitor, its `tc_turing.py`
-architecture, its `tp.py` edits and that reference JSON.
+## 0. The 0.8.1 baseline (requested)
 
-**The 2026-11-26 read (at `067be84`), for the record:** **3 commits behind**, **813 commits ahead**,
-**1,097 changed files (+159,595/−2,327)**, **1,227 tracked files against 235 upstream**, 31 numbered
-requirements. Against `v0.7.1` (`1cb59d2`) the same tree read **0 behind, 813 ahead, 1,095 files
-(+160,189/−2,269)**.
+Official Kindi **0.8.1** is the annotated tag `v0.8.1` (commit `888ef75`, tagged 2026-11-28).
+Against this tree at **`ab4a336`**, it is **0 commits behind** and **1,306 commits ahead**, with
+**1,510 changed files (+294,408/−3,999)**, **1,617 tracked files against 251**, **183 test modules
+under `tests/` against 0**, **68 benchmark evidence READMEs** and **31 numbered requirements**. The
+0.8.1 release itself is **2 commits** and **10 files** (+40/−36) over 0.8.0: the version bump, two
+README edits and the starlette-0.19 middleware constructor fix.
 
-**The comparison:** official Kindi **v0.7.2** (commit `22af8d4`, published 2026-11-25) against this fork at
-**`067be84`** on `merge/upstream-0.7.0` (the 0.7.0 merge `35e4697`, the v0.7.1 and v0.7.2 content ports, and the
-rounds since). Re-derived 2026-11-26: **3 commits behind** - the three release commits themselves, whose
-content is in the tree - and **813 commits ahead**, **1,097 changed files (+159,595/−2,327)**, **1,227
-tracked files against 235 upstream**, 31 numbered requirements. Against `v0.7.1` (`1cb59d2`) the same tree
-reads **0 behind, 813 ahead, 1,095 files (+160,189/−2,269)**.
+The commands reproduce the section:
 
-**The 2026-11-25 read, for the record (at `6852b83`):** **3 commits behind, 807 ahead, 1,094 files
-(+158,609/−2,325), 1,224 tracked files against 235**; against `v0.7.1`, 0 behind and 807 ahead with 1,092
-files (+159,203/−2,267).
+```sh
+git rev-list --count ab4a336..v0.8.1                 # 0 commits behind
+git rev-list --count v0.8.1..ab4a336                 # 1,306 commits ahead
+git diff --shortstat v0.8.1 ab4a336                  # 1,510 changed files, +294,408, -3,999
+git ls-tree -r --name-only ab4a336 | wc -l           # 1,617 tracked files
+git ls-tree -r --name-only v0.8.1 | wc -l            # 251 tracked files
+git ls-tree -r --name-only ab4a336 -- tests | grep '/test_.*\.py$' | wc -l      # 183 test modules
+git ls-tree -r --name-only v0.8.1 -- tests | grep '/test_.*\.py$' | wc -l      # 0
+git rev-list --count v0.8.0..v0.8.1                 # 2 release commits
+git diff --shortstat v0.8.0 v0.8.1                   # 10 files, +40, -36
+```
 
-**The newest release is ported by content.** GitHub's latest release is **Kindi 0.7.2** (`22af8d4`, tag object
-`787f63a`, published 2026-11-25T02:05:13Z): **3 commits** and **26 files** on top of `v0.7.1`. All of it is in this
-tree now (commit `6852b83`): the two `load_json` fixes were already here, and the 2026-11-24 round added the LoRA
-adapter path, the router's OpenAI error bodies and the 0.7.2-fork version. Only the commits themselves are absent:
-**3 commits past v0.7.1 that this history does not contain**. Of the 235 upstream paths, 233 have the same
-name here, one is renamed (`test_inkling2_engine.py` -> `tools/verify_inkling2.py`, 98% similarity) and one is
-folded (`kindi/apierr.py` into `kindi/api/errors.py`, which carries the same body contract plus `OpenAIError`
-and `response`). `git diff --diff-filter=D --name-only v0.7.2 HEAD` lists only `kindi/apierr.py`.
+This is the requested historical baseline, not the live gap: official 0.9.0 is newer and §1 is the
+current comparison. The four 0.8.1-targeted PR updates are prepared in
+[`docs/development/UPSTREAM-PR-UPDATES-20261204.md`](docs/development/UPSTREAM-PR-UPDATES-20261204.md).
 
-**Branch state (2026-11-26):** `merge/upstream-0.7.0` and this session's worktree are the same commit
-(`067be84`) and clean, and every number on this page is measured there. `origin/main` is the 3-commit v0.7.2
-line, ported by content above. `main` and `myfork/main` are the same commit (`a4ab5d9`), a separate line that
-holds the fork-PR history and the branch cleanup: since the `v0.7.1` merge base it has 862 commits this branch
-does not and this branch has 126 it does not. Syncing the two lines is a task of its own, so no count here mixes
-them - the 2026-11-25 snapshot above was taken when the two were one commit. The `pr/*` linked worktrees and the
-`wip/*` branches hold either the open PRs' own deltas or work that is already in `067be84` by content - the five
-backend adapters and their contract (`kindi/backends/*`), the dense tandem runtime and its placements
-(`kindi/tandem.py`, the plan engine). Checked with `git cherry` per branch and by the modules themselves; nothing
-on a local branch is missing from `067be84`
-except the open PRs' diffs, which are review artefacts rather than unreleased work.
+## 1. Baseline and how the delta is measured
 
-**What 0.7.1 adds (now in the tree):** the **Inkling 2 Mini** engine (`inkling2.py`, `inkling2_gpu.cu`,
-`inkling2_cpu.c`, `inkling2_quant.py`, the `kindi inkling` command and the `kindi_inkling2` server backend; the
-upstream notes measure 120.9 tok/s read and 19.8 tok/s write on a GTX 1080 at 2,048 context), **Flash-Next drafting
-for sampled requests** (`sampling.spec_accept` takes the draft's distribution; `KINDI_FN_DRAFT_SAMPLED=0` opts
-out), **one CPU thread per physical core** (`kindi/cores.py`, used by the dense CPU engines, the Flash-Next expert
-pool and the DeepSeek pools) and the `check_prompt` engine-lock fix for backend models. **None of these was run on
-this host** (no CUDA device, no Inkling pack), so they are present and CPU-reachable-tested only.
+This is a git comparison, not a re-run of the 0.9 engines. The commands below produce every headline
+count; they were run at `ab4a336` against `v0.9.0`:
 
-**The 0.7.1 changelog names `tools/check_warp_masks.py`, but the tag does not ship it.** The fork wrote it
-(`tools/check_warp_masks.py` + 14 tests + `tools/warp_mask_baseline.json`): 404 intrinsic sites classified, 7
-reviewed sub-warp masks, 0 unguarded legacy intrinsics. Writing it found two real hazards, both fixed: `chunk.cu`
-`k_q8x_T2` bypassed the file's own `KSHFLX` macro and `kindi.cu` `wsum_d`/`wsum_f` used bare `__shfl_xor` on every
-arch.
+```sh
+git rev-list --count ab4a336..v0.9.0                 # 0 commits behind (tag is an ancestor)
+git rev-list --count v0.9.0..ab4a336                 # 1293 commits ahead
+git diff --shortstat v0.9.0 ab4a336                  # 1464 files, +238470, -4834
+git diff --diff-filter=D --name-only v0.9.0 ab4a336  # the three folded paths named above
+git ls-tree -r --name-only ab4a336 | wc -l           # 1617 tracked files
+git ls-tree -r --name-only v0.9.0 | wc -l            # 294 upstream files
+git ls-tree -r --name-only ab4a336 -- tests | grep '/test_.*\.py$' | wc -l      # 183 test modules
+git ls-tree -r --name-only v0.9.0 -- tests | grep '/test_.*\.py$' | wc -l      # 0
+git ls-tree -r --name-only v0.9.0 | grep '^\.github/' | wc -l             # 0
+git rev-list --count v0.8.1..v0.9.0                 # 13 release commits
+git diff --shortstat v0.8.1 v0.9.0                   # 118 files, +57313, -540
+```
 
-**The earlier reads stay as records.** Before the 2026-11-25 audit round (`d58dbf0`) the v0.7.1 read was **0 commits behind, 800 commits ahead, 1,079
-changed files (+155,723/−2,262), 1,211 tracked files against 232 upstream**, no upstream file missing
-against `v0.7.1` (the two 0.7.2 paths named above are the only exception), 31 numbered
-requirements. Before the 0.7.2 port (`7cab9d8`) the same read was 797 commits / 1,077 files / 1,209 tracked.
- The 2026-11-24 measurement of the same comparison (778 commits / 1,027 files / 1,159 tracked at
-`3288ba1`), the earlier v0.7.1 one (722 commits / 980 files / 1,133 tracked at `e19850e`) and the v0.7.0 one (702
-commits / 931 files against `8298a0f` at `35e4697`) are kept as the record; the numbers below them are 0.6.1-era runs
-and are unchanged.
+The release commit is `c71b77a` ("Kindi 0.9.0"), a single squashed release commit on top of
+`7a74d7d`; the fork merge is `282a7f1` ("Merge upstream v0.9.0, keeping the fork's engine work").
+The 0.9.0 changelog names the model, speed, server, usability and fix groups summarized below. No
+0.9.0 engine or pack was run for this page on this host; the measurements quoted in the fork rows are
+the dated evidence pages they name, not a fresh A/B against 0.9.0.
 
-**What 0.7.0 brought in (now in the tree):** the Flash-Next engine (`qwen4exp_*`, `qx_cpu.c`, `qx_gpu.cu`), the
-multi-slot serving stack (`slots.py`, the `*_R` row kernels in `spec.cu`, `--slots`, `KINDI_SLOTS_*`), placement and
-routing tools (`place.py` as `kindi place`, `route.py` as `kindi route`, `cards.py` as `kindi cards`), the request-field
-validator (`oai.py`, upstream #38), the pack-size gate (`packcheck.py`), DeepSeek V4.1 expert-card calibration
-(`dsv41_xcal.py`), the native Windows launcher and tray monitor (`windows/`), `docs/FLASHNEXT.md`, and the upstream
-0.7.0 test and doc updates. It also fixes upstream issue #44 (the Gemma 4 pinned-host leak) the way this fork did, and carries four of this
-fork's PRs by content (see the PR status below).
+## 2. What this fork has that official 0.9.0 lacks
 
-**Still the fork's own - historical runs on 0.6.1-era hardware (not re-measured since):** the tensor-core plan path (**354.9 vs 180.5 tok/s** on the 2B
-`gen @100`, **118.3 vs 83.8** on the 9B), same-settings decode parity (every median within **2.6%**, **12/12**
-token-exact), the 27B tandem memory split (**7,721 -> 6,091 MiB** peak, 49,152 tokens where unsplit reduces to 30,976),
-the adaptive draft policy (**+15.8%** on the 2B), mode A's **k=1** default (**1.12-1.13x**), sessions, `kindi plan` /
-`kindi caps` / `kindi autotune` / `kindi kld` / `kindi io`, the JSON-schema/GBNF engine and server wiring, the
-process-shared grammar prewarm, and the `0.7.1-fork` release identity. Those numbers were **not** re-benchmarked after
-this merge (no CUDA or model packs on this host).
+Every row below names the implementation and the evidence that keeps it honest. "Absent upstream"
+means the path does not exist at `v0.9.0`, not merely that it is unwired.
 
-**Caveats:** the `0.7.1-fork` release is still unpublished; no GPU path added by 0.7.0 has been run here, so
-**multi-slot serving and the Flash-Next engine are present but not wired into this fork's server** (the fork's server
-does not call `slots.py` or the Flash-Next adapter); DeepSeek V4.1, DSpine, Nanbeige 4.3, Gemma 4 E4B and the
-Lightning/Nanbeige structured-output paths remain unverified; `/health` still reports `commit: null` from the
-placeholder.
+| fork capability | what it is | evidence / status |
+|---|---|---|
+| **Intel Arc / OpenCL path** | `kindi/intel_engine.py` gives `KINDI_DEVICE=intel` a dense-pack decode path through the same `Runner`/`Openings`/`Turns` contract as CPU/CUDA; `intel_step.py` and the Q5_K/Q6_K kernels are the kernel layer. Official 0.9.0 has no `kindi/intel*` path. | The 27B Arc page records 240.569 ms/step with `kv.device_bytes: 0`; `tests/test_intel_engine.py` is the fake-device test, and `tests/test_intel_server.py` is the hardware/pack-gated live server test (skipped without an Arc card). |
+| **Dory 1.0 4B intake and reference kernels** | `kindi/dory.py` recognizes the architecture and plans its virtual layer order; `tools/dory_reference.py` is the K-quant reference; `intel_q5k.py`/`intel_q6k.py` provide the Arc Q5_K/Q6_K GEMV path. Official 0.9.0 has no `kindi/dory.py` and no Dory tool. Metadata intake is PR **#98**; the diagnostic reference is draft PR **#99**, which is NumPy-only and excludes the fork's Arc device path. | The released file loads through the reference; the k=1 golden gate is **3/4** token-for-token, and the Arc Q5_K/Q6_K path is 30.8x/35.5x faster at the same first token/top-5. `tests/test_dory_reference.py` and `tests/test_intel_q5k.py`/`test_intel_q6k.py` pin the harness and kernels. |
+| **Fork CPU engine** | The batched CPU engine (`kindi/cpu.py`, `kindi/kcpu.c`) keeps `KINDI_KV=q8_0` (int8 values plus one fp16 scale per 32), per-layer and batched decode. The fork deliberately does not merge upstream's SSE2 CPU tier: AVX is the supported fast path, with a CPU fallback for older x86. | q8_0 is the same greedy tokens as f16 on the 2B and 27B; the 27B cache is 34,816 B/token instead of 65,536. Evidence `docs/benchmarks/2026-11-30-i7-8086k-27b-cpu-q8-kv/`; tests `test_cpu_kv.py`, `test_cpu_batch*.py`, `test_cpu_avx_fallback.py`. |
+| **Dense tandem and parked K/V** | `kindi/tandem.py` places a dense CPU head against the GPU plan owner; parked prefix blocks are shared/reference-counted. Official 0.9.0 has no `tandem.py`. | The historical 27B 24K peak is 7,721 → 6,091 MiB, holding 49,152 tokens where the unsplit path reduces to 30,976. A second card or a fresh 0.9 A/B is still required for a current speed claim. |
+| **Placement/quality toolchain** | `kindi/plan.py`, `kindi/autotune.py`, `kindi/kld.py`, `kindi/calib.py`, `kindi/grammar_prewarm.py` and the backend registry (`kindi/backends/`) are retained. Official 0.9.0 has its own `kindi plan` command but no `kindi/plan.py`; the fork keeps its placement/tandem integration. `kindi/caps.py`, `cards.py` and `route.py` are shared names but the fork keeps its implementations. | Plan/tandem/autotune/backend tests are CPU-only: `test_plan.py`, `test_tandem.py`, `test_autotune.py`, `test_alternatives.py`, `tests/backends/`. The dtype/grammar prewarm tests pin the process-shared mask path. |
+| **Server hardening** | On top of the merged 0.9 routes: finite-only JSON with a 128-level depth cap; 100,000-character grammar/schema cap; 1,000,000-character rendered-prompt cap across chat/tokenize/Messages/count; nosniff/DENY/no-referrer/CSP response headers; shared relay pump with worker-future retrieval and exactly-once gate release; bounded `KINDI_KEEPALIVE_S`; atomic cache directory swaps with `.old` recovery; race-safe session stats/prune. | Pinned by `test_kindi_check_contract.py`, `test_relay_slot.py`, `test_cache_atomic.py`, `test_turn_durability.py`, `test_server.py`, `test_jsongrammar.py`, `test_env_seconds.py`, `test_plain_kv.py`, `test_server_sessions.py`. The 249-test focused gate covers the other listed surfaces; `test_server_sessions.py` pins the session races separately. |
+| **Speculation/MTP work** | The fork keeps its 27B q40 MTP measurements, DSpine plumbing, Flash-Next adapter, adaptive draft policy and lookup draft path. Official 0.9.0 has its own MTP/FlashNext work; this row is about the fork's measured layers and exactness records, not a claim that upstream has none. | `docs/MTP.md`, `test_draft_policy.py`, `test_lookup.py`, `test_bonsai25_mtp.py`, `test_spec_env.py`; MTP k=1 is measured at 3/45 and no speed claim is made. |
 
-**Upstream status (2026-11-23):** **33 fork PRs (#47-#79) are open and 0 are merged**; 7 are drafts (#67-#71, #74, #76)
-and external #37 (`JohnUzoka/kindi`, target `dce89df`) is open and dirty. The repository still has no CI check suites
-and no maintainer review has landed. Their union is **122 paths**: **92 of the 931 changed paths** in the 0.7.0 delta
-and 30 paths that the merge now matches upstream on. **Four are in 0.7.0 by content** - #48 (host RAM capped at the
-container cgroup limit), #49 (a tokenizer pack inconsistency fails loudly), #72 (mode A speculation defaults to k=1) and
-#76 (Hadamard-4096 packs default to exact tensor-core activations) - because upstream squashes a release into one
-commit; they can be closed upstream as included. **2026-11-24 update:** the other 28 PR branches (#50-#71, #73-#75,
-#77-#79) were rebased onto `v0.7.0` (`8298a0f`) and force-pushed with `--force-with-lease`, so each PR now diffs
-against the official release; local pre-rebase tips are kept at `refs/backup/pr-<name>-pre070`. #47 was left
-untouched: 0.7.0 already carries the equivalent Windows loader (`libcuda_name()`/`libcuda()`), so rebasing it
-would leave only tests against a renamed API. That leaves 33 open PRs, of which 28 are rebased, 4 are in 0.7.0
-by content, and 1 (#47) is superseded.
+The fork's 0.9.0 release identity is `0.9.0-fork`. That is a fork release, not an official 0.9.0
+artifact: the release pages and container tags are not published, and `README.md` says the installer
+URLs return 404 until the release owner uploads them.
 
-**Current status (2026-11-25, re-checked against the GitHub API):** **33 fork PRs (#47-#79) are open and 0 are
-merged**; 7 are drafts (#67-#71, #74, #76), and external #37 is open. Upstream has 9 closed PRs and none of them is
-this fork's, so the fork has still never had a pull request merged. After the official v0.7.1 (`1cb59d2`) merge, **31 of the 33
-branches were rebased onto it** and force-pushed to `myfork` with `--force-with-lease`; #37 was left untouched.
-**#47 (Windows CUDA-driver detection) and #48 (host RAM at the cgroup limit) are now in 0.7.1 by content** - 0.7.1's
-`kindi/hostram.py` carries `_cgroup_dirs`/`_cgroup_limit`/`_cgroup_usage` - so both can be closed as included, which
-leaves 31 rebased, 2 included and no superseded branch. A merge rehearsal on `1cb59d2` found a 14-PR conflict-free
-foundation (#49, #50, #59, #60, #73, #57, #55, #72, #54, #61, #65, #66, #75, #51; #67 and #68 follow); the rest
-conflict in `kindi/__main__.py`, `kindi/server.py`, `kindi/backends/__init__.py` or the token-class/engine files.
+## 3. Where this fork adds verification
 
-Report date: **2026-11-26**. Baseline: this fork at **`067be84`** against official **Kindi 0.7.2** (tag
-`v0.7.2`, commit `22af8d4`, released 2026-11-25) on this fork's `merge/upstream-0.7.0` branch; the previous
-pin was `d58dbf0` against `v0.7.1` (`1cb59d2`). The v0.7.0 comparison that
-produced most of this report used `8298a0f` at the merge commit `35e4697`, and the 0.6.1-era figures below were
-measured at `60a039b`. The earlier comparison, its 0.6.1 measurements and the
-round-by-round history stay in `detailed-fork-changelog.md`; the speeds and quality figures below are the 0.6.1-era runs
-at `60a039b` unless a table says otherwise.
+This is the largest difference. Official 0.9.0 ships no pytest modules under `tests/` and no CI
+workflow (it does ship one root-level Inkling verification script). This tree ships a verification
+system around the same code:
 
-## 0a. The 0.8.0 merge (2026-11-28)
+| verification layer | this fork | official 0.9.0 |
+|---|---|---|
+| Python test modules | **183 test modules under `tests/`** | **0 test modules under `tests/`** (three DSV4.1 data files only; one root-level Inkling script, renamed here) |
+| CI jobs | **9** in `.github/workflows/ci.yml` | no `.github/` tree |
+| Claims registry | **78 gates / 833 re-derived numbers**; `tools/check_claims.py` fails on a quote that no longer reproduces | none |
+| Benchmark evidence | **68** `docs/benchmarks/**/README.md` pages, with the runs and settings they name | one `RESULTS.md` page (the v0.8.0 stock-parity gate), not this evidence set |
+| Requirements | **31** numbered `REQ-*.md` files tracing tests to requirements | none |
+| Coverage floors | `tools/check_coverage.py` plus per-module floors in `tests/coverage_floors.json` | none |
+| Quality ratchet | Ruff, mypy, Pyright and Pylint against `tools/python_quality_baseline.json`; CI refuses new findings | none |
+| Secret/generated-doc gates | secret history scan, `config_reference --check`, `project_memory --check`, `support_matrix --check` | none |
+
+The CI jobs are: CPU tests with coverage floors, minimum Python 3.10, dependency audit (report-only),
+CPU engine build/smoke, Windows CPU/config boundary, installer ShellCheck, CUDA static analysis,
+secret scan, and bridge smoke. The CPU gate recorded on the current source is **2,383 passed / 57
+skipped / 0 failed in 389.03 s**, with quality **182 Ruff / 53 mypy / 798 Pyright / 243 Pylint**. Those
+are recorded results at `1449ba2`; the subsequent commits are documentation/handoff only.
+
+`kindi selftest` is the end-to-end runtime gate: it proves the installed pack, tokenizer, engine and
+both HTTP dialects (OpenAI chat and Anthropic `/v1/messages`) in one command, and the installer runs
+it after install. Official 0.9.0 has no `kindi/selftest.py`; the implementation is
+`kindi/selftest.py` with `kindi selftest` and `kindi selftest --url`.
+
+The tests that matter most for the fork-only surfaces are:
+
+- **Contract and boundary:** `test_kindi_check_contract.py` (all served generator backends return
+  prompt ids), `test_relay_slot.py` (worker errors, submit failure, exactly-once gate release),
+  `test_cache_atomic.py` (failed directory swap preserves the old checkpoint), `test_turn_durability.py`,
+  `test_server.py`, `test_jsongrammar.py`, `test_env_seconds.py`, `test_plain_kv.py`.
+- **API conformance:** `tests/api/` drives the OpenAI error envelope, the official OpenAI client, and
+  the Responses SDK through non-streaming, streaming, function-call and error paths.
+- **Property models:** `tests/property_models.py` plus `test_property_cache.py` and the grammar/sampler
+  laws; the models are independent of `kindi` so a shared bug cannot make both sides agree.
+- **Hardware-gated:** `test_intel_server.py`, `test_intel_step.py`, `test_intel_q5k.py`,
+  `test_intel_q6k.py` and `test_dory_reference.py` pin the Arc and Dory paths; the live server tests
+  skip without the card and pack.
+- **Repository integrity:** `test_agents_handoff.py` keeps this handoff and the worktree table at the
+  real HEAD, `test_import_layers.py` blocks the server/backend import cycle from returning,
+  `test_claims.py` pins the evidence registry, and `test_no_secrets.py` covers the secret history.
+
+Verification is not uniform. The 0.9.0 A3B/Ornith/Qwen3.8/LoRA/MiniCPM/LFM3 engines are merged, but
+no pack was run on this host; the CPU and fake-engine suites cannot prove CUDA kernels. The Arc and
+Dory gates are real hardware runs on the A770 where their pages say so, and are skipped otherwise.
+These are the recorded evidence pages; no new GPU, pack, container or Windows run was performed
+for this page.
+
+## 4. What official 0.9.0 has that this fork does not
+
+- **Three paths are folded or deleted, not silently lost.** `kindi/anthropic.py` and
+  `kindi/apierr.py` were older duplicate modules; the served copies are the tested
+  `kindi/api/anthropic.py` and `kindi/api/errors.py`. The 27B MTP reference JSON is in the pack
+  sidecar instead of a standalone file.
+- **The upstream SSE2 CPU tier is deliberately absent.** It conflicts with the fork's batched CPU
+  engine, and AVX is the supported fast path here; CPUs without AVX still get the fallback engine.
+- **The 0.8-era implementation choices remain:** the fork's injectable VRAM monitor instead of
+  upstream's PCI-bus `Monitor`, the fork's `tc_turing.py` plus the upstream adapter behind an opt-in,
+  and the fork's `tp.py` edits. These are deliberate, documented divergences, not missing engine
+  paths.
+- **Release artifacts are not published.** The fork version is `0.9.0-fork`; official 0.9.0's release
+  page, images and installer hashes are upstream's, and the fork's installer URLs are not live yet.
+- **Official 0.9.0's model gates are not reproduced here.** The merged engines are present; the
+  official verify numbers for A3B, Ornith, Qwen3.8-27B, MiniCPM5 and LFM3 remain upstream evidence
+  until this host has the packs and cards to run them.
+
+## 5. Historical comparisons (0.8.0 and earlier; kept as records)
+
+The sections below were written against official 0.8.0 and earlier. Their counts, feature lists and
+status tables are historical: they are retained because their numbers are registered in
+`docs/claims/` and because they carry the detailed merge, PR and measurement history. Do not use
+them for the current gap; use §1 above. For the record, the 0.7.1 read was **1,095 files
+(+160,189/−2,269)**, and the 0.8.0 release itself was **78 files (+7,662/−397)**.
+
+## Historical: 0a. The 0.8.0 merge (2026-11-28)
 
 | question | answer |
 |---|---|
@@ -155,7 +191,7 @@ at `60a039b` unless a table says otherwise.
 | **Not carried** | §4.0: upstream's `vram.py` bus-id `Monitor`, its `tc_turing.py`, its `tp.py` edits, and `kindi/reference-bonsai25-27b.json`. |
 | **Verification** | CPU-only: full gate **2023 passed, 53 skipped, 0 failed**, quality ratchet 189/53/822/245, and the claims/support-matrix/config-reference/project-memory checks green at `3f0d38c`. The 0.8.0 engines themselves (Turing TC, Turbo, the Flash-Next adapter, admission's reference class) have not run on this host. |
 
-## 0. The 0.7.0 merge (2026-11-23)
+## Historical: 0. The 0.7.0 merge (2026-11-23)
 
 | question | answer |
 |---|---|
@@ -170,7 +206,7 @@ at `60a039b` unless a table says otherwise.
 | **Analyser scope note** | The vendored, unwired Flash-Next modules (`kindi/qwen4exp_*.py`, `kindi/qx_*.py`) are outside Pyright's and Pylint's scope until a GPU run makes them part of the served surface (`pyrightconfig.json`, `VENDORED_UNWIRED` in `tools/check_python_quality.py`); Ruff and mypy still cover them. |
 | **Merge defects fixed** | Undefined `slots`/`_slots`/`bc_all`/`dp_all` names that a partial auto-merge left behind, a duplicate `tc_hp_for`, a shadowed `_busy` that turned every 429 into a 500, a streaming path that called a nonexistent `K.acquire`, an unused `mem`/`loop`, `qwen4exp_mtp`'s undefined `hst`, and 43 naked `json.load(open(...))` sites converted to `jsonio.load_json`. |
 
-## What changed since the last report update
+## Historical: what changed since the last report update
 
 **2026-11-29 (this update): the baseline is v0.8.0, merged rather than ported.** The fork took official
 **Kindi v0.8.0** (`88d6b61`, published 2026-11-27) as `cb8f779` on 2026-11-28 and closed the merge out
@@ -242,7 +278,7 @@ The delta moved with them: **778 → 797 commits**, **1,027 → 1,077 changed fi
 +154,573/−2,238**, **1,159 → 1,209 tracked files** against 232 upstream. No engine speed or quality figure in §3 or
 §4 was re-measured in this refresh; the Arc numbers are probe measurements on the installed card, not engine runs.
 
-## 1. Baseline
+## Historical: 1. Baseline
 
 > **Current baseline: this fork at `3f0d38c` (2026-11-29) against official `v0.8.0` (`88d6b61`).**
 > **0 commits behind** (the tag is an ancestor), **1,149 commits ahead**, **1,324 changed files
@@ -387,7 +423,7 @@ surface is the part measured; the GPU and model paths were not re-run for this s
 A previously clean coverage run at `539a504` remains **1,241 passed / 28 skipped / 0 failed**.
 The preview chips are computed at render time from the committed baseline and its shortstat, and show the working-tree delta separately when it differs.
 
-## 2. Upstream features already present here (the 0.6.x table; 0.7.x arrivals are in §0)
+## Historical: 2. Upstream features already present here (the 0.6.x table; 0.7.x arrivals are in §0)
 
 | 0.6.0 item | in this tree | status here |
 |---|---|---|
@@ -399,7 +435,7 @@ The preview chips are computed at render time from the committed baseline and it
 | Turn-save cache (`turn_keep`, `turn_disk_mb`), priority scheduler, `/v1/tokenize` + `/detokenize`, `dry_run` | present (merged) | CPU-tested; the Windows run covered the installer, not this path (§4.3) |
 | New card classes (M5000 sm_52 fix, Lightning offers, DSpine profile) | present (merged) | rig-measured cards remain `not measured` except the 4060 Ti (§4) |
 
-## 3. What this fork has beyond official 0.7.2
+## Historical: 3. What this fork has beyond official 0.7.2
 
 Every row is absent from `v0.7.2` unless it says otherwise. The measurements were taken against stock
 `v0.6.1` when it was the newest release, on the hardware named in each row; they were not re-run against
@@ -442,7 +478,7 @@ Every row is absent from `v0.7.2` unless it says otherwise. The measurements wer
 | **Mode A now defaults to its measured k=1 win** (`kindi/spec.py`, 2026-11-19) | explicit `KINDI_SPEC=mtp` now defaults to `KINDI_SPEC_K=1`; the 2B path is 4/4 token-exact, 160/160 tokens with 65/94 drafts accepted on the live ctx-1024 check. k=4 remains available but no longer silently selected; the other drafters keep k=4 (`docs/MTP.md`) |
 | **Controlled 9B CPU-only vs CPU+GPU tandem pairs** (2026-11-19/20) | three controlled `cpu-first` six-layer pairs at ctx 24,576: three-run median CPU-only **2.4** vs tandem **14.8** tok/s at 24K (**6.2x** over CPU-only), **4.1x** at 100 with runs spanning **3.0x-4.2x**. Run 3 after a passive >7 h cooldown reproduced run 2's tandem row within 8% and its CPU row within 4-10% except CPU-only 24K (1.8 -> 2.4, +33%), so run 2 was not a run-wide outlier; run 1 is the high side. Run 1 verified both placements 4/4, 133/133; runs 2-3 were throughput only. Corrects the old cross-run shallow-context 4.3x; the split stays below the full-GPU 9B row and buys headroom only. `docs/benchmarks/2026-11-19-i7-8086k-rtx4060ti-9b-controlled/` |
 
-## 3a. Upstream pull-request coverage (measured 2026-11-25; 0.8.0 pass 2026-11-29)
+## Historical: 3a. Upstream pull-request coverage (measured 2026-11-25; 0.8.0 pass 2026-11-29)
 
 > **2026-11-29: v0.8.0 ships five of the fork's PRs, so they can be closed upstream as included.** The
 > release's own commit subjects name them - #47 (`gpudrv` CUDA driver), #51 (`bench --sample-vram`), #63
@@ -456,7 +492,7 @@ Every row is absent from `v0.7.2` unless it says otherwise. The measurements wer
 > now closeable as included**; the rest of #47-#79 stay open proposals, and external #37 is still open
 > and dirty.
 
-## 3a. Upstream pull-request coverage (measured 2026-11-25)
+## Historical: 3a. Upstream pull-request coverage (measured 2026-11-25)
 
 > **2026-11-26: five branches left the fork because the maintainer took their content by hand.** Upstream's own
 > `CHANGELOG.md` credits #48, #49, #72 and #76's `tc_hp_for` default in 0.7.0 and #50 and #58 in 0.7.2 (the
@@ -625,7 +661,7 @@ open branches.
 tests or measurements that no PR proposes; it is an inventory of what could be proposed next,
 not a promise that each item should be.
 
-## 4. What is worse, missing or unverified against official 0.8.0
+## Historical: 4. What is worse, missing or unverified against official 0.8.0
 
 The rows below §4.1 are the 0.6.1-era measurements they name and were not re-run against 0.8.0 (no
 CUDA device, no 0.8.0 engine packs, one card). §4.0 is the 0.8.0-specific answer: what the release
@@ -691,7 +727,7 @@ is mode A speculation at an explicit k=4, and it is no longer the default (mode 
 | 5 | Structured output on the non-dense families (Gemma 4, Lightning, Nanbeige) | all four families pass the CPU end-to-end gate, but only the dense 2B has had the GPU grammar gate; Lightning's GPU verify/bench gate is closed (5 exact + 7 ties, 0 fail; read 788.3–821.3, write 165.96–167.41 tok/s at ctx 8192; `docs/benchmarks/2026-11-16-i7-8086k-rtx4060ti-lightning-30b/RESULTS.md`) | the same grammar gate that closed for the dense 2B, on each family's GPU path |
 | 6 | `install.ps1` complete install | a real run on 2026-11-17 covered PC checks, rootfs download with a SHA256SUMS match, `wsl --import`, systemd, the GPU check and the Start-menu/uninstall entries (94 s); Docker integration, the model download and a served request were skipped | a clean box with Docker; then `/health` and one chat completion |
 | 7 | `kindi autotune` two-card and MoE candidates | one card and no Lightning pack; `tp-2-*` and `dcache-*` are unit-tested only | a second card and a Lightning pack; a placement-changing winner still needs `kindi verify` |
-| 8 | Dory 1.0 4B (looped normalized-GPT, the fork's newest intake) | `kindi/dory.py` and `tests/test_dory.py` cover metadata, the virtual layer plan and the refusal; there is no converter, nGPT sublayer, looped engine, pack or catalog row, and the K-quant reference forward has not been run, let alone 4/4 k=1 exactness | an engine, then `kindi verify` on the released pack at k=1-4 (`docs/DORY.md` is the acceptance contract) |
+| 8 | Dory 1.0 4B (looped normalized-GPT, the fork's newest intake) | `kindi/dory.py` and `tests/test_dory.py` cover metadata, the virtual layer plan and the refusal; there is no converter, nGPT sublayer, looped engine, pack or catalog row; the K-quant reference is **3/4 at k=1 and 3/4 at k=2**, so the 4/4 gate is open. Intake is PR **#98**; the reference is draft PR **#99** | an engine, then `kindi verify` on the released pack at k=1-4 (`docs/DORY.md` is the acceptance contract) |
 | 8 | Five legacy cards, Arc A770, Intel iGPU | no physical cards (the A770 is in transit); iGPU G1+ needs an 11th-gen+ iGPU and oneAPI | MANUAL-HELP §4 |
 | 9 | AVX-512 / AMX CPU kernels | no host can compile or verify; the 2026-11-09 draft stays archived and `kindi caps` reports the flags only | an AVX-512 host, then kernels and tests |
 | 10 | Calibration's `>=20 s` startup clause | NVIDIA tuning is 0.2 s; the clause needs HIP | a HIP rig |
@@ -806,7 +842,7 @@ trees, exits non-zero on the first differing token, and refreshes the tracked
 `parity-report.json`. The captured run is **12/12 exact**. The page records the plain-engine/exact-head settings and the
 limits; it makes no speed claim and does not replace the §4.6 A/B.
 
-## 5. Model and hardware status
+## Historical: 5. Model and hardware status
 
 **Rig.** i7-8086K (6 cores / 12 threads), RTX 4060 Ti 8 GB with the full **BAR1 8192 MiB**
 window, 2026-11-18. Every engine measurement in §3 and §4 was taken on that card. An Arc A770 16 GB was
@@ -840,7 +876,7 @@ measured, not assumed (`docs/MTP.md`). The adaptive draft-policy controller
 27B parity (40.1 vs 40.1 tok/s), exactness identical in both. The generalized
 arbitrary-draft-GGUF harness stays a separate gate.
 
-## 6. Evidence
+## Historical: 6. Evidence
 
 - §1's git commands (`git merge-base --is-ancestor`, `rev-list --count`,
   `diff --shortstat`, `diff --diff-filter=D`, `ls-tree`, `ls-files`).

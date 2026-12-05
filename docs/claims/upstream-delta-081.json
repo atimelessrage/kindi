@@ -1,0 +1,100 @@
+{
+ "gate": "upstream-delta-081",
+ "title": "The fork's delta against official Kindi v0.8.1, re-derived from the tag",
+ "measured": "2026-12-04",
+ "commit": "ab4a336",
+ "command": "git rev-list --count ab4a336..v0.8.1; git rev-list --count v0.8.1..ab4a336; git diff --shortstat v0.8.1 ab4a336; git ls-tree -r --name-only ab4a336; git ls-tree -r --name-only v0.8.1; test-module and evidence counts use treefiles with the path/match in each check; release counts use v0.8.0..v0.8.1",
+ "notes": "UPSTREAM-COMPARISON.md reports the requested v0.8.1 baseline at ab4a336: 0 commits behind (the tag is an ancestor), 1,306 ahead, 1,510 files (+294,408/-3,999), 1,617 tracked files against 251, 183 test modules under tests/ against 0, 68 benchmark evidence READMEs, and 31 requirements. The release itself (v0.8.0..v0.8.1) is 2 commits and 10 files (+40/-36). Official 0.9.0 remains the current release; the 0.8.1 numbers are a requested historical baseline, not a re-run of any engine.",
+ "evidence": [
+  "ref:v0.8.1",
+  "ref:888ef75",
+  "ref:ab4a336",
+  "ref:v0.8.0"
+ ],
+ "numbers": [
+  {
+   "id": "behind",
+   "display": "0 commits behind",
+   "quoted_in": ["UPSTREAM-COMPARISON.md"],
+   "check": {"kind": "git", "op": "commits", "revs": ["ab4a336", "v0.8.1"], "expect": 0}
+  },
+  {
+   "id": "ahead",
+   "display": "1,306 commits ahead",
+   "quoted_in": ["UPSTREAM-COMPARISON.md"],
+   "check": {"kind": "git", "op": "commits", "revs": ["v0.8.1", "ab4a336"], "expect": 1306}
+  },
+  {
+   "id": "files",
+   "display": "1,510 changed files",
+   "quoted_in": ["UPSTREAM-COMPARISON.md"],
+   "check": {"kind": "git", "op": "diffstat", "revs": ["v0.8.1", "ab4a336"], "field": "files", "expect": 1510}
+  },
+  {
+   "id": "insertions",
+   "display": "294,408",
+   "quoted_in": ["UPSTREAM-COMPARISON.md"],
+   "check": {"kind": "git", "op": "diffstat", "revs": ["v0.8.1", "ab4a336"], "field": "insertions", "expect": 294408}
+  },
+  {
+   "id": "deletions",
+   "display": "3,999",
+   "quoted_in": ["UPSTREAM-COMPARISON.md"],
+   "check": {"kind": "git", "op": "diffstat", "revs": ["v0.8.1", "ab4a336"], "field": "deletions", "expect": 3999}
+  },
+  {
+   "id": "tracked-current",
+   "display": "1,617 tracked files",
+   "quoted_in": ["UPSTREAM-COMPARISON.md"],
+   "check": {"kind": "git", "op": "treefiles", "rev": "ab4a336", "expect": 1617}
+  },
+  {
+   "id": "tracked-upstream",
+   "display": "1,617 tracked files against 251",
+   "quoted_in": ["UPSTREAM-COMPARISON.md"],
+   "check": {"kind": "git", "op": "treefiles", "rev": "v0.8.1", "expect": 251}
+  },
+  {
+   "id": "tests-current",
+   "display": "183 test modules",
+   "quoted_in": ["UPSTREAM-COMPARISON.md"],
+   "check": {"kind": "git", "op": "treefiles", "rev": "ab4a336", "path": "tests", "match": "test_*.py", "expect": 183}
+  },
+  {
+   "id": "bench-pages",
+   "display": "68 benchmark evidence READMEs",
+   "quoted_in": ["UPSTREAM-COMPARISON.md"],
+   "check": {"kind": "git", "op": "treefiles", "rev": "ab4a336", "path": "docs/benchmarks", "match": "README.md", "expect": 68}
+  },
+  {
+   "id": "requirements",
+   "display": "31 numbered requirements",
+   "quoted_in": ["UPSTREAM-COMPARISON.md"],
+   "check": {"kind": "git", "op": "treefiles", "rev": "ab4a336", "path": "docs/development/requirements", "match": "REQ-*.md", "expect": 31}
+  },
+  {
+   "id": "release-commits",
+   "display": "2 commits",
+   "quoted_in": ["UPSTREAM-COMPARISON.md"],
+   "check": {"kind": "git", "op": "commits", "revs": ["v0.8.0", "v0.8.1"], "expect": 2}
+  },
+  {
+   "id": "release-files",
+   "display": "10 files",
+   "quoted_in": ["UPSTREAM-COMPARISON.md"],
+   "check": {"kind": "git", "op": "diffstat", "revs": ["v0.8.0", "v0.8.1"], "field": "files", "expect": 10}
+  },
+  {
+   "id": "release-insertions",
+   "display": "+40",
+   "quoted_in": ["UPSTREAM-COMPARISON.md"],
+   "check": {"kind": "git", "op": "diffstat", "revs": ["v0.8.0", "v0.8.1"], "field": "insertions", "expect": 40}
+  },
+  {
+   "id": "release-deletions",
+   "display": "−36",
+   "quoted_in": ["UPSTREAM-COMPARISON.md"],
+   "check": {"kind": "git", "op": "diffstat", "revs": ["v0.8.0", "v0.8.1"], "field": "deletions", "expect": 36}
+  }
+ ]
+}
