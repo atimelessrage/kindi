@@ -1,38 +1,45 @@
-<p align="center"><img src="assets/kindi-banner.svg?v=0.9.0-fork" alt="Kindi 0.9.0-fork: language models on low-cost GPUs, from a 1 GB Quadro K420 to the RTX 50 series, the CMP 170HX and Radeon graphics. Ternary Bonsai 2B to 27B, AH-Nanbeige4.3-33B, Nemotron 3.5 Lightning 30B-A3B, DeepSeek-V4.1-Flash, Qwen3.8-Flash-Next and Inkling 2 Mini." width="100%"></p>
+<p align="center"><img src="assets/kindi-banner.svg?v=0.9.6-fork" alt="Kindi 0.9.6-fork: language models on low-cost GPUs, from a 1 GB Quadro K420 to the RTX 50 series, the CMP 170HX and Radeon graphics. Ternary Bonsai 2B to 27B, AH-Nanbeige4.3-33B, Nemotron 3.5 Lightning 30B-A3B, DeepSeek-V4.1-Flash, Qwen3.8-Flash-Next, Qwen3.6-35B-A3B, Qwen4-35B-A3B and Inkling 2 Mini." width="100%"></p>
 
-# Kindi 0.9.0-fork
+# Kindi 0.9.6-fork
 
 [![License: AGPL-3.0](https://img.shields.io/badge/license-AGPL--3.0-blue.svg)](LICENSE)
 [![Commercial licenses available](https://img.shields.io/badge/commercial%20licenses-available-green.svg)](COMMERCIAL-LICENSE.md)
-[![Fork release v0.9.0-fork](https://img.shields.io/badge/release-v0.9.0--fork-lightgrey.svg)](https://github.com/atimelessrage/kindi/releases/tag/v0.9.0-fork)
+[![Fork release v0.9.6-fork](https://img.shields.io/badge/release-v0.9.6--fork-lightgrey.svg)](https://github.com/atimelessrage/kindi/releases/tag/v0.9.6-fork)
 
 Kindi is a custom inference engine for language models on low-cost GPUs. It runs Prism ML's ternary
-Bonsai models (2B, 4B, 9B and 27B), AH-Nanbeige4.3-33B, Nemotron 3.5 Lightning 30B-A3B, DeepSeek-V4.1-Flash and Qwen3.8-Flash-Next.
+Bonsai models (2B, 4B, 9B and 27B), Ternary Bonsai 2.5 27B, AH-Nanbeige4.3-33B,
+Nemotron 3.5 Lightning 30B-A3B, DeepSeek-V4.1-Flash, Qwen3.8-Flash-Next, Qwen3.6-35B-A3B, Qwen4-35B-A3B and Ornith-1.5-35B-A3B.
 Kindi supports NVIDIA cards from the 1 GB Quadro K420 (Kepler) to the RTX 50 series and the CMP 170HX. It also
 supports AMD Radeon 780M, 840M and 8060S graphics, and x86-64 CPUs. The OpenAI-compatible server has a prompt
 cache, tool calls, a thinking mode and speculative decoding. With the exact head, the greedy output is the same as
-the output of llama.cpp for the same model file, token for token. Version 0.9.0-fork is this fork's release, based
-on official Kindi 0.9.0 (`c71b77a`): it carries the 0.9 model engines (Qwen3.6-35B-A3B, Qwen3.8-27B dense,
-MiniCPM5-2B, LFM3-1.7B and LoRA), the OpenAI Responses API and chat sessions, plus the fork's own
-CPU engine, Intel Arc/OpenCL probe and reference work, plan/tensor-core/tandem backends and server hardening. It is not an official
-release.
+the output of llama.cpp for the same model file, token for token. Version 0.9.6-fork is this fork's release, based
+on official Kindi 0.9.6 (`93ac6b0`): it carries the 0.9 model engines (Qwen3.6-35B-A3B, Qwen4-35B-A3B text,
+Qwen3.8-27B dense, MiniCPM5-2B, LFM3-1.7B and LoRA), the OpenAI Responses API and chat sessions, the 0.9.5
+Qwen tokenizer fix and the 0.9.6 tool-call, engine-error and prompt-read OOM fixes, plus the fork's own
+CPU engine, Intel Arc/OpenCL server and reference work, plan/tensor-core/tandem backends and server hardening.
+It is not an official release.
 
-**What the 0.9.0 merge adds:** official Kindi 0.9.0 is in this tree by content - the A3B/Qwen3.5 engines
-(`kindi_qwen4exp`), the KQ/LFM3 and MiniCPM5 engines (`kindi_kq`), the LoRA paths and Loop9B's reference-only
-modules (present but not wired into serve), the Responses
-API, `kindi plan`, the verify-once cache and `kindi serve --lora`. The fork keeps its own CPU, Intel Arc
-probe/reference and Dory code authoritative where the two implementations overlap. Upstream's SSE2 CPU tier is **not** merged:
-that kernel rewrite conflicts with the fork's batched CPU engine, so x86-64 still requires AVX (AVX2/F16C is
-the fast path). The new CUDA engines are merged and wired where a compatible backend exists, but they have not
-been run on this host (no weights, CUDA install or suitable GPU), so they are experimental here and this tree
-makes no speed claim for them. Every speed number in the upstream release notes is upstream's, measured on
-their cards ([docs/SPEED.md](docs/SPEED.md)).
+**What the 0.9.6 merge adds:** official Kindi 0.9.6 is in this tree by content - the A3B/Qwen3.5 family engine
+(`kindi_qwen4exp`) with 0.9.5's Qwen4-35B-A3B text path, Qwen4 CPU variant and Qwen tokenizer pre-tokenizer, the
+KQ/LFM3 and MiniCPM5 engines (`kindi_kq`), the LoRA paths and Loop9B's reference-only modules (present but not
+wired into serve), the Responses API, `kindi plan`, the verify-once cache and `kindi serve --lora`. The 0.9.6 fixes
+for newline-preserving tool arguments, tool calls truncated with complete arguments, engine-error logging and a
+prompt-read CUDA OOM retry are merged too. The fork keeps its own CPU, Intel Arc server/reference and Dory code
+authoritative where the two implementations overlap. Upstream's SSE2 CPU tier is **not** merged: that kernel
+rewrite conflicts with the fork's batched CPU engine, so x86-64 still requires AVX (AVX2/F16C is the fast path).
+The new CUDA engines are merged and wired where a compatible backend exists, but they have not been run on this
+host (no weights, CUDA install or suitable GPU), so they are experimental here and this tree makes no speed claim
+for them. Every speed number in the upstream release notes is upstream's, measured on their cards
+([docs/SPEED.md](docs/SPEED.md)).
 
 **What works today:** Ternary-Bonsai-2.5 27B converts and runs on the CPU engine (the `-mtp` file's draft head is
-recorded, not used to draft). The fork's Intel Arc work has device-level OpenCL measurements: a 27B pack probe and
-Dory's Q5_K/Q6_K reference GEMVs ([docs/INTEL-ARC.md](docs/INTEL-ARC.md), [docs/DORY.md](docs/DORY.md)). There is
-no Intel engine path and no Intel support claim, and the 0.9 CUDA engines have no Arc path.
+recorded, not used to draft). The fork's Intel Arc work includes a dense Bonsai server path (`KINDI_DEVICE=intel`)
+and device-level OpenCL measurements: a 27B pack probe and Dory's Q5_K/Q6_K reference GEMVs
+([docs/INTEL-ARC.md](docs/INTEL-ARC.md), [docs/DORY.md](docs/DORY.md)). Arc is not claimed for the 0.9 CUDA engines.
+Qwen4 text is merged but has not been run on this host.
 
+**Kindi 0.9.6** fixes Qwen tool calls (argument values lost their newlines), logs engine errors in the server and handles a CUDA out-of-memory error while a prompt is read ([CHANGELOG](CHANGELOG.md)).
+**Kindi 0.9.5** adds Qwen4-35B-A3B (Qwen, Apache-2.0; text, [docs/A3B.md](docs/A3B.md#qwen4-35b-a3b)).
 **Kindi 0.9** adds Qwen3.6-35B-A3B and Ornith-1.5-35B-A3B (ornith-ai, MIT) on one card with the CPU for the experts, and on the CPU alone, both with an MTP head
 ([docs/A3B.md](docs/A3B.md)). Bonsai 4B and 9B use the tensor cores by default and write 2.0 to 2.2 times faster on an
 RTX 3080. Experimental: Qwen3.8-27B dense ([docs/QWEN27B-DENSE.md](docs/QWEN27B-DENSE.md)), LoRA adapters
@@ -79,6 +86,7 @@ Two more results:
 | AMD Radeon 780M, 840M, 8060S | Bonsai 2B to 27B (the 27B needs 32 GB of system memory or more) |
 | x86-64 CPU | Bonsai 2B, 4B and 9B, Qwen3.6-35B-A3B and Ornith-1.5-35B-A3B (the CPU engine; AVX required, AVX2/F16C for the fast path) |
 | One NVIDIA card (4 GB or more) and 32 GB of RAM or more | Qwen3.6-35B-A3B and Ornith-1.5-35B-A3B ([docs/A3B.md](docs/A3B.md)) |
+| One NVIDIA card (8 GB or more) and 48 GB of RAM or more | Qwen4-35B-A3B ([docs/A3B.md](docs/A3B.md#qwen4-35b-a3b)) |
 | Experimental, NVIDIA cards | Qwen3.8-27B dense, MiniCPM5-2B, LFM3-1.7B, LoRA adapters |
 | One NVIDIA card with 12 GB or more and 512 GB of RAM (or less RAM and an NVMe drive) | DeepSeek-V4.1-Flash |
 
@@ -99,16 +107,16 @@ The measured cards and the per-card settings: [docs/CARDS.md](docs/CARDS.md).
 Linux x86-64:
 
 ```bash
-curl -fsSL https://github.com/atimelessrage/kindi/releases/download/v0.9.0-fork/install.sh | bash
+curl -fsSL https://github.com/atimelessrage/kindi/releases/download/v0.9.6-fork/install.sh | bash
 ```
 
 Windows 10 and 11 (PowerShell; the installer sets up WSL2):
 
 ```powershell
-irm https://github.com/atimelessrage/kindi/releases/download/v0.9.0-fork/install.ps1 | iex
+irm https://github.com/atimelessrage/kindi/releases/download/v0.9.6-fork/install.ps1 | iex
 ```
 
-Both one-liners fetch the `v0.9.0-fork` release artifacts. That release is not published yet (the fork's releases page
+Both one-liners fetch the `v0.9.6-fork` release artifacts. That release is not published yet (the fork's releases page
 still carries only `v0.5.0-installer`), so until the release owner uploads it those two URLs return 404; a checkout
 runs the same installers directly (`bash install.sh --dry-run`).
 
@@ -151,7 +159,7 @@ By [Amir Husain](https://www.amirhusain.com).
 - [Troubleshooting](#troubleshooting)
 - [License](#license)
 - [Inkling 2 Mini (experimental)](#inkling-2-mini-experimental)
-- [Qwen3.6-35B-A3B and Ornith-1.5-35B-A3B](docs/A3B.md)
+- [Qwen3.6-35B-A3B, Ornith-1.5-35B-A3B and Qwen4-35B-A3B](docs/A3B.md)
 - [LoRA adapters (experimental)](docs/LORA.md)
 - [Qwen3.8-27B dense (experimental)](docs/QWEN27B-DENSE.md)
 - [MiniCPM5 and LFM3 (experimental)](docs/NEW-MODELS-0.9.md)
@@ -212,9 +220,9 @@ context to the free card memory. On the K420 1 GB, Kindi uses about 870 MB of it
 
 ### Containers: ready-made images
 
-The fork's `0.9.0-fork` container tags are **release targets, not published images**:
-`ghcr.io/atimelessrage/kindi` with tags `0.9.0-fork-cuda` (NVIDIA and the CPU engine),
-`0.9.0-fork-rocm6` (AMD RDNA3) and `0.9.0-fork-rocm7` (AMD RDNA 3.5). They become live only
+The fork's `0.9.6-fork` container tags are **release targets, not published images**:
+`ghcr.io/atimelessrage/kindi` with tags `0.9.6-fork-cuda` (NVIDIA and the CPU engine),
+`0.9.6-fork-rocm6` (AMD RDNA3) and `0.9.6-fork-rocm7` (AMD RDNA 3.5). They become live only
 after `kindi verify` passes on a real card for each backend and the release is published; this
 bundle has not pushed them. The moving `cuda`, `latest`, `rocm6` and `rocm7` tags move only at
 publication. Until then, build locally below.
@@ -238,22 +246,22 @@ supports CUDA 10.2 and compute capability 3.0.
 
 ```sh
 git clone https://github.com/atimelessrage/kindi.git && cd kindi
-docker build -t kindi:0.9.0-fork -f docker/Dockerfile .   # downloads the CUDA 10.2 toolkit (~2.5 GB), ~15 minutes
+docker build -t kindi:0.9.6-fork -f docker/Dockerfile .   # downloads the CUDA 10.2 toolkit (~2.5 GB), ~15 minutes
 ```
 
-For AMD RDNA3 graphics, build `docker/Dockerfile.rocm` instead (`kindi-rocm:0.9.0-fork`, about 6 GB to download). For
-RDNA 3.5 graphics, build `docker/Dockerfile.rocm7` (`kindi-rocm7:0.9.0-fork`, about 9 GB to download). See
+For AMD RDNA3 graphics, build `docker/Dockerfile.rocm` instead (`kindi-rocm:0.9.6-fork`, about 6 GB to download). For
+RDNA 3.5 graphics, build `docker/Dockerfile.rocm7` (`kindi-rocm7:0.9.6-fork`, about 9 GB to download). See
 [docs/AMD.md](docs/AMD.md).
 
-You can also use the release archive. Download `kindi-0.9.0-fork.tar.gz` from the
-[v0.9.0-fork release](https://github.com/atimelessrage/kindi/releases/tag/v0.9.0-fork), then run
-`tar xzf kindi-0.9.0-fork.tar.gz && cd kindi-0.9.0-fork` and build the image with the same `docker build` command.
+You can also use the release archive. Download `kindi-0.9.6-fork.tar.gz` from the
+[v0.9.6-fork release](https://github.com/atimelessrage/kindi/releases/tag/v0.9.6-fork), then run
+`tar xzf kindi-0.9.6-fork.tar.gz && cd kindi-0.9.6-fork` and build the image with the same `docker build` command.
 
 Check that Docker sees the GPU (create `~/.kindi` first, so it belongs to you and not to root):
 
 ```sh
 mkdir -p ~/.kindi
-docker run --rm --gpus all -u $(id -u):$(id -g) -v ~/.kindi:/data kindi:0.9.0-fork info
+docker run --rm --gpus all -u $(id -u):$(id -g) -v ~/.kindi:/data kindi:0.9.6-fork info
 ```
 
 To prove a built image end to end (pack, tokenizer, engine, `/health` and one chat, all inside
@@ -288,7 +296,7 @@ Convert it once into Kindi's weight pack (about a minute; exact - the same weigh
 
 ```sh
 # Docker
-docker run --rm -u $(id -u):$(id -g) -v ~/.kindi:/data kindi:0.9.0-fork convert /data/Ternary-Bonsai-2-2B-PTQ1_0.gguf
+docker run --rm -u $(id -u):$(id -g) -v ~/.kindi:/data kindi:0.9.6-fork convert /data/Ternary-Bonsai-2-2B-PTQ1_0.gguf
 # native
 python3 -m kindi convert ~/.kindi/Ternary-Bonsai-2-2B-PTQ1_0.gguf          # writes ~/.kindi/pack
 ```
@@ -296,7 +304,7 @@ python3 -m kindi convert ~/.kindi/Ternary-Bonsai-2-2B-PTQ1_0.gguf          # wri
 Check the engine against llama.cpp's reference output:
 
 ```sh
-docker run --rm --gpus all -u $(id -u):$(id -g) -v ~/.kindi:/data kindi:0.9.0-fork verify
+docker run --rm --gpus all -u $(id -u):$(id -g) -v ~/.kindi:/data kindi:0.9.6-fork verify
 ```
 
 ```
@@ -315,14 +323,14 @@ measures the generation speed (see [Performance](#performance)).
 Optional - build the cluster file for the fast output head (about 2 minutes):
 
 ```sh
-docker run --rm --gpus all -u $(id -u):$(id -g) -v ~/.kindi:/data kindi:0.9.0-fork fast-head
+docker run --rm --gpus all -u $(id -u):$(id -g) -v ~/.kindi:/data kindi:0.9.6-fork fast-head
 ```
 
 ## Run the server
 
 ```sh
 docker run -d --name kindi --restart unless-stopped --gpus all -u $(id -u):$(id -g) \
-    -p 127.0.0.1:8093:8093 -v ~/.kindi:/data kindi:0.9.0-fork
+    -p 127.0.0.1:8093:8093 -v ~/.kindi:/data kindi:0.9.6-fork
 # native:  python3 -m kindi serve
 ```
 
@@ -618,9 +626,9 @@ Kindi exists because of the models it runs. Thank you to the teams that release 
   for the GSQ-RCO IQ3_S GGUF that Kindi runs.
 - Thinking Machines Lab for Inkling 2 Mini and its DSpark drafter, and Unsloth for the Inkling 2 Mini GGUF conversion.
 
-- The [Qwen](https://huggingface.co/Qwen/Qwen3.6-35B-A3B) team at Alibaba Cloud for Qwen3.6-35B-A3B (Apache-2.0) and
-  Qwen3.8-27B, and for the MTP head of Qwen3.6-35B-A3B. Thank you to
-  [ggml-org](https://huggingface.co/ggml-org/Qwen3.6-35B-A3B-GGUF) and
+- The [Qwen](https://huggingface.co/Qwen/Qwen4-35B-A3B) team at Alibaba Cloud for Qwen4-35B-A3B (Apache-2.0),
+  [Qwen3.6-35B-A3B](https://huggingface.co/Qwen/Qwen3.6-35B-A3B) (Apache-2.0) and Qwen3.8-27B, and for the MTP head of
+  Qwen3.6-35B-A3B. Thank you to [ggml-org](https://huggingface.co/ggml-org/Qwen4-35B-A3B-GGUF) and
   [lmstudio-community](https://huggingface.co/lmstudio-community) for the GGUF conversions of these models.
 - [ornith-ai](https://huggingface.co/ornith-ai/Ornith-1.5-35B-A3B-GGUF) for Ornith-1.5-35B-A3B (MIT).
 - [OpenBMB](https://huggingface.co/openbmb/MiniCPM5-2B) for MiniCPM5-2B and

@@ -13,6 +13,7 @@ tag-like vocabulary entries (<...>) that the merges cannot produce from their ow
 import re
 
 from .tokenizer import _B2U, _cat, bpe, gpt2_bytes
+from .tokenizer import pretoken as qwen_pretoken
 
 _UPPER = ("Lu", "Lt", "Lm", "Lo")
 _LOWER = ("Ll", "Lm", "Lo")
@@ -154,6 +155,13 @@ class LightningTokenizer(object):
         self.control = [s for s, t in zip(self.vocab, self.types, strict=False) if t == 3]
         whole = self.control + ([s for s, t in zip(self.vocab, self.types, strict=False) if t == 4] if user_defined else [])
         self.cache = {}
+        # the pre-tokenizer of the file: the Qwen family (pre "qwen2", "qwen35", "qwen4": Qwen3.6-35B-A3B, Ornith-1.5,
+        # Qwen3.8-Flash-Next, Qwen4-35B-A3B) keeps letter runs whole ([\p{L}\p{M}]+: "toLowerCase" is one piece);
+        # pixtral (Nemotron) splits them at case changes ("to" "Lower" "Case"). With the pixtral split on a Qwen file
+        # the model read its own code back in pieces it never produced and "fixed" typos that were not there.
+        # Set before the added-token scan below: _plain() reads it.
+        pre = str(kv.get("tokenizer.ggml.pre") or "")
+        self.pretoken = qwen_pretoken if pre.startswith("qwen") else pretoken
         self.added = []
         if added_tags:              # tag-like normal tokens the merges never produce: added tokens (see the top)
             tag = re.compile(r"^<[^<>\s]+>$")
@@ -179,7 +187,7 @@ class LightningTokenizer(object):
     def _plain(self, text):
         """the ids of text with no special tokens in it: pre-tokenizer pieces, then the merges"""
         out = []
-        for w in pretoken(text):
+        for w in self.pretoken(text):
             ids = self.cache.get(w)
             if ids is None:
                 b = gpt2_bytes(w)

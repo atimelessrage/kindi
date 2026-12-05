@@ -1531,11 +1531,22 @@ def _after_engine_error(K, e):
     stats = getattr(K, "stats", None)
     if isinstance(stats, dict):
         stats["errors"] = stats.get("errors", 0) + 1
+    # every engine error reaches the journal (0.9.5: a CUDA out-of-memory went back to the client with no log line)
+    import traceback
+    oom = "out of memory" in str(e).lower() or type(e).__name__ == "OutOfMemoryError"
+    print("[kindi] engine error%s: %s: %s" % (" (CUDA out of memory)" if oom else "", type(e).__name__, e), flush=True)
+    print("".join(traceback.format_exception(type(e), e, e.__traceback__)[-6:]), flush=True)
     r = getattr(K, "runner", None)
     if r is not None:
         try:
             r.eng.reset(); r.tokens = []; r.ckpt.clear()
         except Exception:  # noqa: BLE001 - reset is best-effort; the engine is being discarded anyway
+            pass
+    fb = getattr(K, "nanbeige", None)            # the Flash-Next / Qwen backend keeps its prompt state on the card
+    if oom and fb is not None and hasattr(fb, "drop_state"):
+        try:
+            fb.drop_state()
+        except Exception:
             pass
     if getattr(K, "cp", None) is None or os.environ.get("KINDI_DEVICE", "gpu").strip().lower() in ("cpu", "intel"):
         return                                   # the CPU and Arc engines have no CUDA context to lose

@@ -1,10 +1,12 @@
-# This fork vs official Kindi 0.8.1 and 0.9.0
+# This fork vs official Kindi 0.8.1, 0.9.0 and 0.9.6
 
 **Requested 0.8.1 baseline:** official Kindi **0.8.1** (`888ef75`, tag `v0.8.1`, 2026-11-28);
-§0 has the full read. Official 0.9.0 is the current release and §1 is the live gap.
+§0 has the full read. Official 0.9.0 is the detailed baseline below; official **0.9.6** (`93ac6b0`)
+is now merged as well, adding the 0.9.5 Qwen4-35B-A3B text path and the 0.9.6 tool-call and OOM fixes.
 
-**Current comparison:** official Kindi **0.9.0** (`c71b77a`, tag `v0.9.0`, released 2026-12-01)
-against this tree at **`fb900b6`** (2026-12-04, the commit that adds this page's Dory PR records).
+**Current comparison:** the detailed numbers below are the official **0.9.0** baseline (`c71b77a`,
+tag `v0.9.0`, released 2026-12-01) against this tree at **`fb900b6`** (2026-12-04, the commit that
+adds this page's Dory PR records); official 0.9.6 is merged on top and is the current tip.
 The release tag is an ancestor: **0 commits behind**. This fork is **1,294 commits ahead** with
 **1,468 changed files (+239,045/−4,834)**, **1,621 tracked files against 294 tracked files**,
 **183 test modules under `tests/` against 0 test modules under `tests/`**, **78 claim gates / 833 re-derived
@@ -98,7 +100,7 @@ means the path does not exist at `v0.9.0`, not merely that it is unwired.
 | **Server hardening** | On top of the merged 0.9 routes: finite-only JSON with a 128-level depth cap; 100,000-character grammar/schema cap; 1,000,000-character rendered-prompt cap across chat/tokenize/Messages/count; nosniff/DENY/no-referrer/CSP response headers; shared relay pump with worker-future retrieval and exactly-once gate release; bounded `KINDI_KEEPALIVE_S`; atomic cache directory swaps with `.old` recovery; race-safe session stats/prune. | Pinned by `test_kindi_check_contract.py`, `test_relay_slot.py`, `test_cache_atomic.py`, `test_turn_durability.py`, `test_server.py`, `test_jsongrammar.py`, `test_env_seconds.py`, `test_plain_kv.py`, `test_server_sessions.py`. The 249-test focused gate covers the other listed surfaces; `test_server_sessions.py` pins the session races separately. |
 | **Speculation/MTP work** | The fork keeps its 27B q40 MTP measurements, DSpine plumbing, Flash-Next adapter, adaptive draft policy and lookup draft path. Official 0.9.0 has its own MTP/FlashNext work; this row is about the fork's measured layers and exactness records, not a claim that upstream has none. | `docs/MTP.md`, `test_draft_policy.py`, `test_lookup.py`, `test_bonsai25_mtp.py`, `test_spec_env.py`; MTP k=1 is measured at 3/45 and no speed claim is made. |
 
-The fork's 0.9.0 release identity is `0.9.0-fork`. That is a fork release, not an official 0.9.0
+The fork's 0.9.0 release identity is `0.9.6-fork`. That is a fork release, not an official 0.9.0
 artifact: the release pages and container tags are not published, and `README.md` says the installer
 URLs return 404 until the release owner uploads them.
 
@@ -165,7 +167,7 @@ for this page.
   upstream's PCI-bus `Monitor`, the fork's `tc_turing.py` plus the upstream adapter behind an opt-in,
   and the fork's `tp.py` edits. These are deliberate, documented divergences, not missing engine
   paths.
-- **Release artifacts are not published.** The fork version is `0.9.0-fork`; official 0.9.0's release
+- **Release artifacts are not published.** The fork version is `0.9.6-fork`; official 0.9.0's release
   page, images and installer hashes are upstream's, and the fork's installer URLs are not live yet.
 - **Official 0.9.0's model gates are not reproduced here.** The merged engines are present; the
   official verify numbers for A3B, Ornith, Qwen3.8-27B, MiniCPM5 and LFM3 remain upstream evidence
