@@ -5,6 +5,7 @@ These are requirement-level tests: the observable output of the tool-call parser
 server's error accounting, the prompt-read retry and the Qwen4 identity/reference data.
 No model pack, CUDA device or PyTorch install is needed.
 """
+import contextlib
 import json
 import sys
 import types
@@ -58,10 +59,15 @@ def test_the_a3b_library_build_compiles_its_third_source(monkeypatch, tmp_path):
     from kindi import fn_cpu
     calls = []
 
+    sources = {}
+
     def check_call(cmd, *args, **kwargs):
         calls.append(list(cmd))
         if "-o" in cmd:
             open(cmd[cmd.index("-o") + 1], "wb").close()
+        if "-c" in cmd:
+            with open(cmd[-1], encoding="utf-8") as f:
+                sources[fn_cpu.os.path.basename(cmd[-1])] = f.read()
 
     monkeypatch.setattr(fn_cpu, "_lib", None)
     monkeypatch.setattr(fn_cpu, "VARIANT", "qwen35moe")
@@ -72,6 +78,8 @@ def test_the_a3b_library_build_compiles_its_third_source(monkeypatch, tmp_path):
     compiled = [c for c in calls if "-c" in c]
     assert len(compiled) == 3
     assert any(fn_cpu.os.path.basename(c[-1]).startswith("xstore_") for c in compiled)
+    assert any(name.startswith("fnmodel_") and "#define FM_A3B 1" in text
+               for name, text in sources.items())
 
 
 def test_the_qwen4_server_engine_dispatches_through_open_gpu(monkeypatch):
@@ -224,6 +232,41 @@ def test_flashnext_does_not_stop_on_its_protocol_tags():
 
     stop = qwen4exp_gen._stop_ids(Tok())
     assert stop == {1}
+
+
+def test_drop_state_releases_the_kept_prompt_snapshot_and_cached_blocks(monkeypatch):
+    """The real 0.9.6 recovery path: after an OOM the next request must start from a clean card."""
+    events = []
+
+    class Cuda(object):
+        @staticmethod
+        def device(index):
+            events.append(("device", index))
+            return contextlib.nullcontext()
+
+        @staticmethod
+        def empty_cache():
+            events.append(("empty_cache",))
+
+    class Engine(object):
+        live = True
+
+        def reset(self):
+            events.append(("reset",))
+
+    engine = Engine()
+    engine.gm = types.SimpleNamespace(devices=[0, 1])
+    backend = object.__new__(qwen4exp_gen.FlashNextBackend)
+    backend.cpu = False
+    backend.eng = engine
+    backend._prompt, backend.snap, backend.cached = [1, 2], [3], [4]
+    monkeypatch.setitem(sys.modules, "torch", types.SimpleNamespace(cuda=Cuda()))
+    backend.drop_state()
+    assert backend._prompt == [] and backend.snap == [] and backend.cached == []
+    assert engine.live is False
+    assert events == [("reset",), ("device", 0), ("empty_cache",),
+                      ("device", 1), ("empty_cache",)]
+
 
 
 # --- the server's error accounting ---------------------------------------------------------
