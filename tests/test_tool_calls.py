@@ -48,6 +48,14 @@ def test_multiple_calls_keep_their_order():
     assert [json.loads(c["function"]["arguments"])["city"] for c in calls] == ["Paris", "Rome"]
 
 
+def test_a_call_for_a_tool_not_offered_is_dropped():
+    text = ('<tool_call>\n<function=delete_everything>\n<parameter=path>\n/tmp\n'
+            '</parameter>\n</function>\n</tool_call>')
+    content, calls = chat.parse_tool_calls(text, TOOLS)
+    assert calls == []
+    assert "delete_everything" in content       # the raw call is not lost, just not accepted
+
+
 def test_untyped_parameter_keeps_a_json_object():
     text = ('<tool_call>\n<function=extra>\n<parameter=opts>\n{"a": 1}\n</parameter>\n'
             "</function>\n</tool_call>")

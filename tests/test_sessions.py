@@ -322,6 +322,21 @@ def test_prune_only_removes_old_resolved_by_default(tmp_path):
         st.prune(older_than_days=-1)
 
 
+def test_prune_normalizes_a_legacy_naive_timestamp(tmp_path):
+    """A record list/get accept can carry a timestamp without an offset; prune must not crash."""
+    st = SessionStore(str(tmp_path))
+    rec = st.create(title="legacy")
+    st.set_status(rec["id"], "resolved")
+    with open(st.path(rec["id"]), encoding="utf-8") as f:
+        raw = json.load(f)
+    raw["updated"] = "2020-01-01T00:00:00"
+    with open(st.path(rec["id"]), "w", encoding="utf-8") as f:
+        json.dump(raw, f)
+    assert st.get(rec["id"])["updated"] == "2020-01-01T00:00:00"
+    assert [r["id"] for r in st.prune(older_than_days=30, dry_run=True)] == [rec["id"]]
+    assert st.prune(older_than_days=30)[0]["id"] == rec["id"]
+
+
 def test_sessions_prune_cli(tmp_path, capsys):
     from kindi.__main__ import main
     root = str(tmp_path)

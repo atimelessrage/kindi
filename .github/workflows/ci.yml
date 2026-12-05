@@ -146,6 +146,11 @@ jobs:
           tests/test_cpu_threads.py
           tests/test_startup.py
           tests/test_tokenizer.py
+          tests/test_sessions.py
+          tests/test_server_sessions.py
+          tests/test_cli_chat.py
+          tests/test_cache_atomic.py
+          tests/test_turn_durability.py
 
   installer-shell:
     name: Installer shell checks

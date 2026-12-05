@@ -1085,6 +1085,13 @@ a missing, corrupt or non-object manifest by name instead of letting a raw trace
   floor is at or below its measured value (88.2 / 16.38 / 87.92 / 41.79 / 34.08 / 44.32 / 58.39).
 - The same run with the host-only real-file test deselected (the clean-CI condition) -> **114 passed,
   5 skipped, 1 deselected**; `intel_mtp` measures **87.61** and all seven floors pass.
+- Re-verified the seven existing floors on 2026-12-05 with the ten-file focused set (the seven module
+  files plus `test_mtp_same_rows.py`, `test_intel_q5k.py` and `test_intel_q6k.py`;
+  `--cov=kindi --cov-branch --cov-report=json:coverage-focus-20261205.json`) -> **133 passed, 5 skipped**:
+  `intel_cl` 88.20, `intel_layer` 16.38, `intel_mtp` 90.63, `intel_pack` 41.79, `intel_step` 33.84,
+  `intel_ternary` 44.32 and `mtp_cpu` 58.39. The seven floors were already present at HEAD: `df3e5bf`
+  added them and `5e5ca92` lowered only `intel_step` from 34 to 33. None changed in this pass; all remain at
+  or below these measurements. This is the focused seven-floor check, not the full 55-floor gate.
 - `git diff --check` -> clean.
 - The final audit ran the full CPU suite with coverage at `783c98b`: **2,272 passed, 55 skipped, 2 failed**;
   both failures (the stale config reference and the history baseline) are fixed and their focused tests are
@@ -1237,3 +1244,38 @@ scheduler lifecycle stay deferred.
 - `python -m pytest -q tests/test_kindi_check_contract.py tests/test_relay_slot.py tests/test_cache_atomic.py tests/test_turn_durability.py tests/test_server.py tests/test_jsongrammar.py tests/test_env_seconds.py tests/test_plain_kv.py tests/test_convert.py` -> **249 passed**.
 - `python -m kindi.config_reference --check` -> exit 0; `git diff --check` -> clean.
 - No GPU, pack, container or SDK/installer run; the 21:05 report supplied no executable evidence.
+
+## 2026-12-05: `Buffy_ReviewAudit_202612050327.txt` (whole-tree review)
+
+This report audited `6674c4a4` and reproduced the CLI lifecycle, `/reset` slicing,
+content/tool-argument boundaries, session prune timestamp and JSON-body cost. The quick wins and
+the CPU-reachable high-impact slices were fixed in the current tree; the structural and product
+slices below are explicitly deferred rather than silently claimed.
+
+| item | verdict |
+|---|---|
+| QW-1 `kindi chat` close | **fixed**: `cmd_chat` closes its engine in `finally`, including a generation exception; `tests/test_cli_chat.py` counts one close on both paths. |
+| QW-2 `/reset` + `--resume` | **fixed**: reset moves `seed_len` with the rebuilt message list; the resumed session keeps the old turns and appends the post-reset pair. |
+| QW-3 LRU stamp fsync | **fixed**: `_dump_json(..., durable=False)` keeps the hit-path stamp flush/rename but skips `fsync`; initial saves stay durable. `tests/test_turn_durability.py` and `test_cache_decisions.py` assert no hit-path fsync. |
+| QW-4 content blocks | **fixed**: only text parts with a string value are accepted; `None`, empty/whitespace strings, empty lists, missing text and unknown/audio/file types are 400s for non-assistant messages. Valid assistant tool-call content is unchanged. Pinned in `tests/test_server_boundaries.py`. |
+| QW-5 naive prune timestamps | **fixed**: a naive legacy timestamp is interpreted as UTC; `tests/test_sessions.py` covers the old resolved record. |
+| QW-6 `--system` on resume | **fixed**: `_chat_seed` replaces a stored system message and drops duplicates, so exactly one reaches generation. |
+| QW-7 tool arguments | **fixed**: ingress parses non-empty string arguments and requires a JSON object; invalid/non-object values are 400s, not 500s. Internal/resumed history still renders safely, but now emits a `RuntimeWarning` naming the tool instead of silently dropping parameters. `tests/test_server_boundaries.py` and `test_chat_template.py` pin both render paths. |
+| HIF-1 event-loop blocking | **fixed**: JSON decode/depth/node budget runs in `run_in_threadpool`; async session create/read/status/tag use `_session_locked` and a dedicated `_session_call`, so store locks/fsyncs do not run on the loop. The 16 MiB cap, depth limit, 400 shapes and sync route behavior are preserved. |
+| HIF-2 cache exclusion | **partial**: `Openings.save`/`Turns._write` now hold a per-root cross-process writer lock (POSIX `flock`, Windows `msvcrt`), matching `SessionStore`; fixed temp/backup names remain. A full per-entry multi-writer protocol and its two-process barrier test are deferred; one writer per `state_dir` is documented. |
+| HIF-3 cache durability | **partial**: every state/tail/block/token file is fsynced before publish, `_replace_dir` fsyncs its parent, `SessionStore._write_text` fsyncs its parent, and a failed turn write calls `_gc` to roll back newly published blocks. Windows directory fsync is a documented limit. Startup still validates names/sizes and load falls back on a damaged payload; a torn-file restart test and authoritative content validation remain open. |
+| HIF-4 session router extraction | **deferred**: the HIF-1 thread boundary removes the event-loop correctness issue; a router extraction would be a large, separate structural change with no wire benefit. |
+| HIF-5 session quotas | **deferred**: limits are a product/config contract (reject at 413/507, protect records, retention schedule) and need an explicit policy; no silent deletion was added. |
+| HIF-6 opening save stalls | **partial**: the host-RAM half-free guard skips a save that would OOM and counts it; the host copy still runs on the engine thread and there is no background opening writer. The background writer is deferred. |
+| HIF-7 preflight burst | **fixed**: `create_app` bounds `check_prompt` to two concurrent preflights while keeping `pre_reject`'s fast 400/413 path. No throughput claim is made. |
+| SU-1 test coverage/CI | **partial**: new CLI, boundary, session, cache-durability and cache-decision tests; the Windows job now runs the session, CLI and cache durability files so the `msvcrt` branches are exercised. Two-process cache and liveness-under-slow-store tests remain open. |
+| SU-2 cache operations docs | **partial**: `docs/CONFIGURATION.md` now states one writer per `state_dir`; a startup owner-pid warning and `/health` lock status are deferred with the multi-writer work. |
+| SU-3/SU-4 server decomposition/pagination | **deferred**: both are larger design/product changes; no URL, schema or default exposure was changed. |
+
+### Checks
+
+- `python -m pytest -q tests/test_cli_chat.py tests/test_server_boundaries.py tests/test_sessions.py tests/test_turn_durability.py tests/test_cache_decisions.py tests/test_cache_atomic.py tests/test_server_sessions.py tests/test_server.py tests/test_agents_handoff.py tests/test_config_reference.py tests/test_project_memory.py tests/test_no_secrets.py tests/test_chat_template.py` -> **274 passed, 1 skipped** (the skip is the POSIX-only lock path on this Windows host).
+- `python -m pytest -q tests/test_cache_decisions.py tests/test_cache_atomic.py tests/test_turn_durability.py` -> **56 passed** after the fsync/lock/cleanup changes.
+- `python -m kindi.config_reference` regenerated the reference after the server line shifts; `--check` is green. `python -m compileall -q kindi` is clean; `python -m ruff` is not installed on this host, so the quality ratchet was not run.
+- Three audit passes were run. Pass 1 found the `None`/empty content gap, a leaked block `.tmp.npz` and a lock-failure escape; pass 2 found the silent internal tool-argument fallback; all were fixed and pinned. Pass 3 found no new concrete regression, only the documented structural deferrals and missing contention/torn-file tests.
+- No GPU, CUDA, model-pack or multi-process cache run was possible here; HIF-2's barrier test and HIF-6's slow-`np.savez` liveness test remain recommended, not claimed.

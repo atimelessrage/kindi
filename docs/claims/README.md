@@ -25,7 +25,7 @@ them). The checker enforces three things for every one of them:
    doc says so.
 
 A fourth rule keeps the registry from being optional: **every `docs/benchmarks/<dir>` any of the
-six docs cite must be claimed, or listed under `unclaimed` in `REGISTRY.json` with a reason.** A new
+nine docs cite must be claimed, or listed under `unclaimed` in `REGISTRY.json` with a reason.** A new
 citation with no claim and no entry fails the check, so evidence cannot appear in a doc without an
 owner.
 
@@ -87,7 +87,7 @@ file to `docs/development/AGENTS-HISTORY.md`-style history or delete it with the
 
 ## Coverage today
 
-67 gates, 726 numbers. Fifteen citations are listed as debt (`unclaimed` in `REGISTRY.json`, each with
+78 gates, 841 numbers. Fifteen citations are listed as debt (`unclaimed` in `REGISTRY.json`, each with
 its reason): the MTP, Bonsai 2.5 and Arc-kernel docs cite device-run pages no claim JSON owns yet, so
 those numbers stay their page's own report. The newest MTP page owns its own: its identity counts,
 accept counts and row-vector gaps are re-derived from the two tracked `.npz` artifacts (`npz` checks). Every `docs/benchmarks/<dir>` cited by the nine

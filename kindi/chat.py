@@ -11,6 +11,7 @@ import json
 import os
 import re
 import uuid
+import warnings
 
 from .jsonio import load_json
 
@@ -156,7 +157,16 @@ def render(messages, tools=None, enable_thinking=False, variant="qwen35", reason
                     try:
                         args = json.loads(args) if args.strip() else {}
                     except ValueError:
+                        warnings.warn("tool call %r has invalid JSON arguments; rendering no parameters"
+                                      % (f.get("name"),), RuntimeWarning, stacklevel=2)
                         args = {}
+                if not isinstance(args, dict):
+                    # Boundary validation rejects non-object JSON strings; this also keeps an
+                    # imported/internal history safe instead of raising AttributeError. The
+                    # warning makes the silent data loss visible to the caller.
+                    warnings.warn("tool call %r has non-object arguments; rendering no parameters"
+                                  % (f.get("name"),), RuntimeWarning, stacklevel=2)
+                    args = {}
                 for an, av in (args or {}).items():
                     out += "<parameter=" + an + ">\n" + _argval(av) + "\n</parameter>\n"
                 out += "</function>\n</tool_call>"
@@ -251,7 +261,16 @@ def _render27(messages, tools, enable_thinking, reasoning_effort, preserve_think
                     try:
                         args = json.loads(args) if args.strip() else {}
                     except ValueError:
+                        warnings.warn("tool call %r has invalid JSON arguments; rendering no parameters"
+                                      % (f.get("name"),), RuntimeWarning, stacklevel=2)
                         args = {}
+                if not isinstance(args, dict):
+                    # Boundary validation rejects non-object JSON strings; this also keeps an
+                    # imported/internal history safe instead of raising AttributeError. The
+                    # warning makes the silent data loss visible to the caller.
+                    warnings.warn("tool call %r has non-object arguments; rendering no parameters"
+                                  % (f.get("name"),), RuntimeWarning, stacklevel=2)
+                    args = {}
                 for an, av in (args or {}).items():
                     out += "<parameter=" + an + ">\n" + _argval27(av) + "\n</parameter>\n"
                 out += "</function>\n</tool_call>"
@@ -281,6 +300,8 @@ def parse_tool_calls(text, tools):
     calls = []
     for m in TC_RE.finditer(text):
         name = m.group(1).strip()
+        if tools and name not in schema:
+            continue                    # an unoffered function is not a call the request can accept
         props = schema.get(name, {})
         args = {}
         for pm in PAR_RE.finditer(m.group(2)):

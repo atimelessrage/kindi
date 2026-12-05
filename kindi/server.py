@@ -48,6 +48,7 @@ import uuid
 from typing import Any, NoReturn
 
 import numpy as np
+from starlette.concurrency import run_in_threadpool
 
 from . import COMMIT, __version__, chat, config
 from . import runtime as runtime_view
@@ -106,18 +107,58 @@ def _finite_json_float(text):
         raise _NonFiniteJSON("a JSON number is outside the finite range")
     return value
 
-def _json_depth(value, limit):
-    """True when a parsed JSON value nests deeper than `limit`."""
+MAX_JSON_NODES = 200_000
+
+def _json_problem(value, depth_limit):
+    """Why a parsed JSON value is too expensive to walk, or None.
+
+    Depth is not the only cheap-to-send/expensive-to-walk shape: a flat array of hundreds of
+    thousands of values is shallow. The node budget bounds both the recursive walk and the
+    validation work that follows it, while remaining far above real message/tool payloads.
+    """
     stack = [(value, 1)]
+    nodes = 0
     while stack:
         node, depth = stack.pop()
-        if depth > limit:
-            return True
+        nodes += 1
+        if nodes > MAX_JSON_NODES:
+            return "large"
+        if depth > depth_limit:
+            return "deep"
         if isinstance(node, dict):
             stack.extend((child, depth + 1) for child in node.values())
         elif isinstance(node, list):
             stack.extend((child, depth + 1) for child in node)
-    return False
+    return None
+
+def _json_depth(value, limit):
+    """True when a parsed JSON value nests deeper than `limit` (kept for callers/tests)."""
+    return _json_problem(value, limit) == "deep"
+
+def _gbnf_literal(text):
+    """A GBNF string literal for a tool name (quotes, backslashes and controls escaped)."""
+    out = []
+    for ch in text:
+        if ch in ('"', "\\"):
+            out.append("\\" + ch)
+        elif ord(ch) < 32 or ord(ch) == 127:
+            out.append("\\x%02x" % ord(ch))
+        else:
+            out.append(ch)
+    return '"' + "".join(out) + '"'
+
+
+def _tool_name_grammar(names):
+    """GBNF for a forced call's function name: one of `names`, then '>', then any text.
+
+    The 27B can write an unoffered name when a forced `<function=` opening leaves the name
+    to it. This constrains only that name; once the '>' is emitted the server drops the
+    constraint, so argument text is unrestricted.
+    """
+    from .gbnf import Grammar
+    choices = " | ".join(_gbnf_literal(n) for n in names)
+    return Grammar.from_string('root ::= (%s) ">" .*' % choices)
+
 
 def _env_int(name, raw, minimum=0):
     """Parse a server limit at import time with an actionable startup error."""
@@ -250,13 +291,37 @@ class RateLimiter(object):
 class RequestTooLarge(ValueError):
     """The request body exceeds MAX_BODY_BYTES: an HTTP 413, not an engine error."""
 
+def _parse_json_body(raw):
+    """Decode and bound one JSON body; runs off the event loop.
+
+    `json.loads` and the depth/node walk are synchronous CPU work. A legal 16 MiB body is an
+    effective request to block `/health`, streaming status and every other connection unless
+    this runs on a worker thread.
+    """
+    try:
+        value = json.loads(raw.decode("utf-8"), parse_constant=_reject_json_constant,
+                           parse_float=_finite_json_float)
+    except RecursionError:
+        raise RequestError("the body is nested too deeply") from None
+    except _NonFiniteJSON:
+        raise RequestError("the body contains a non-finite number; JSON numbers must be finite") from None
+    except (UnicodeDecodeError, ValueError):
+        raise RequestError("the body is not JSON") from None
+    problem = _json_problem(value, MAX_JSON_DEPTH)
+    if problem == "large":
+        raise RequestError("the body has too many values")
+    if problem:
+        raise RequestError("the body is nested too deeply")
+    return value
+
 async def _read_json_body(request):
     """Read and parse a JSON body with a hard size cap.
 
     `await request.json()` reads an unbounded body into memory. This server can be bound to 0.0.0.0, so a
     LAN client must not be able to make the process allocate an arbitrarily large string before the API key
     or the request shape is checked. The declared Content-Length is checked first; `stream()` then enforces
-    the same cap even when the header is missing or lies.
+    the same cap even when the header is missing or lies. Decode/depth walk runs in the threadpool, not on
+    the event loop.
     """
     limit = getattr(request.app.state, "max_body_bytes", MAX_BODY_BYTES)
     declared = request.headers.get("content-length")
@@ -272,18 +337,7 @@ async def _read_json_body(request):
         body.extend(piece)
         if len(body) > limit:
             raise RequestTooLarge("the request body is larger than %d bytes" % limit)
-    try:
-        value = json.loads(body.decode("utf-8"), parse_constant=_reject_json_constant,
-                           parse_float=_finite_json_float)
-    except RecursionError:
-        raise RequestError("the body is nested too deeply") from None
-    except _NonFiniteJSON:
-        raise RequestError("the body contains a non-finite number; JSON numbers must be finite") from None
-    except (UnicodeDecodeError, ValueError):
-        raise RequestError("the body is not JSON") from None
-    if _json_depth(value, MAX_JSON_DEPTH):
-        raise RequestError("the body is nested too deeply")
-    return value
+    return await run_in_threadpool(_parse_json_body, bytes(body))
 
 _IMAGE_UNSUPPORTED = "this pack has no vision weights; image input is not supported"
 _IMAGE_NO_PROJECTOR = ("this pack declares vision weights (mmproj), but no Kindi build implements a "
@@ -399,14 +453,25 @@ def _validate_messages_and_tools(req, image_error=_IMAGE_UNSUPPORTED):
             _request_error("messages[%d].content must be a string or a list" % i)
         if m.get("images"):
             _request_error("%s (messages[%d].images)" % (image_error, i))
+        if role != "assistant" and (content is None or (isinstance(content, str) and not content.strip())):
+            _request_error("messages[%d].content must contain text" % i)
         if isinstance(content, list):
+            text_seen = False
+            if not content and role != "assistant":
+                _request_error("messages[%d].content must not be empty" % i)
             for j, part in enumerate(content):
                 if not isinstance(part, dict):
                     _request_error("messages[%d].content[%d] must be an object" % (i, j))
                 if _is_image_part(part):
                     _request_error("%s (messages[%d].content[%d])" % (image_error, i, j))
-                if "text" in part and not isinstance(part["text"], str):
+                if part.get("type") != "text":
+                    _request_error("messages[%d].content[%d].type must be text" % (i, j))
+                text = part.get("text")
+                if not isinstance(text, str):
                     _request_error("messages[%d].content[%d].text must be a string" % (i, j))
+                text_seen = text_seen or bool(text.strip())
+            if role != "assistant" and not text_seen:
+                _request_error("messages[%d].content must contain text" % i)
         if role == "assistant":
             calls = m.get("tool_calls")
             if calls is not None:
@@ -417,7 +482,15 @@ def _validate_messages_and_tools(req, image_error=_IMAGE_UNSUPPORTED):
                     if not isinstance(fn, dict) or not isinstance(fn.get("name"), str):
                         _request_error("messages[%d].tool_calls[%d] needs a function name" % (i, j))
                     args = fn.get("arguments")
-                    if args is not None and not isinstance(args, (str, dict)):
+                    if isinstance(args, str):
+                        if args.strip():
+                            try:
+                                decoded = json.loads(args)
+                            except (ValueError, RecursionError):
+                                _request_error("messages[%d].tool_calls[%d].arguments must be valid JSON" % (i, j))
+                            if not isinstance(decoded, dict):
+                                _request_error("messages[%d].tool_calls[%d].arguments must be a JSON object" % (i, j))
+                    elif args is not None and not isinstance(args, dict):
                         _request_error("messages[%d].tool_calls[%d].arguments must be a string or object" % (i, j))
 
     tools = req.get("tools")
@@ -1156,6 +1229,15 @@ class Kindi(GrammarPrewarm):
             # constrained vocabulary into reasoning and spend the answer's tokens on it
             think = False
         forced = oai.forced_call_prefix(force) if force is not None else ""
+        name_grammar = name_state = None
+        if force == "":                       # a forced call whose function name the model chooses
+            names = oai.tool_names(tools)
+            if len(names) > 1:
+                try:
+                    name_grammar = _tool_name_grammar(names)
+                    name_state = name_grammar.start()
+                except ValueError as e:           # a pathological name: leave the name open
+                    self.log("tool-name constraint skipped: %s" % e)
         if grammar is not None:
             think = False                                # a structured reply is the whole reply
         budget = req.get("thinking_budget_tokens") or req.get("thinking_budget") or cfg.get("thinking_budget") or 0
@@ -1222,7 +1304,8 @@ class Kindi(GrammarPrewarm):
         self.busy["phase"] = "generating"
         pen = rp != 1.0 and rlast != 0
         if hasattr(self.eng, "spec_begin"):
-            if pen or pp or grammar is not None or (min_p > 0 and temperature > 0):  # the speculative paths do not apply these: no drafts
+            if (pen or pp or grammar is not None or name_grammar is not None
+                    or (min_p > 0 and temperature > 0)):  # the speculative paths do not apply these: no drafts
                 self.eng.spec_begin(False)
             else:                                              # speculative decoding (KINDI_SPEC), min-p included
                 self.eng.spec_begin(temperature <= 0, temperature, top_p, top_k, rng, min_p)
@@ -1267,6 +1350,8 @@ class Kindi(GrammarPrewarm):
             return pp, mask
 
         allowed = None
+        if name_grammar is not None:
+            allowed = name_grammar.vocab_allowed(name_state, self.grammar_texts())
         if grammar is not None:
             allowed = grammar.vocab_allowed(gstate, self.grammar_texts())
             if grammar.done(gstate):
@@ -1284,6 +1369,13 @@ class Kindi(GrammarPrewarm):
                 self.busy["generated"] = len(gen)
                 piece = dec.decode(self.tok.decode_bytes(tok))
                 text += piece
+                if name_grammar is not None:
+                    name_state = name_grammar.advance(name_state, piece)
+                    if name_state is None:
+                        raise RuntimeError(
+                            "tool-name grammar rejected token %r it had allowed" % piece)
+                    if name_grammar.done(name_state):   # the name and '>' are complete: arguments are free
+                        name_grammar = name_state = None
                 if grammar is not None:
                     advanced = grammar.advance(gstate, piece)
                     if advanced is None:
@@ -1336,6 +1428,8 @@ class Kindi(GrammarPrewarm):
                             yield item
                         nxt = self.runner.step(ft)
                 allowed = None
+                if name_grammar is not None:
+                    allowed = name_grammar.vocab_allowed(name_state, self.grammar_texts())
                 if grammar is not None:
                     allowed = grammar.vocab_allowed(gstate, self.grammar_texts())
                     if grammar.done(gstate):
@@ -1676,6 +1770,15 @@ def create_app(cfg, log=print):
         log("[kindi] engine construction failed")
         raise
     log("[kindi] engine ready for %s" % cfg.get("model_name", "model"))
+    # Prompt validation happens before admission (`Gate.pre_reject` holds no slot), so a burst of
+    # requests could put an unbounded number of full prompts on the default executor. Keep the
+    # fast 400/413 path, but bound the expensive counts to the queue budget's size.
+    preflight = threading.BoundedSemaphore(2)
+
+    def preflight_check(req):
+        with preflight:
+            return K.check_prompt(req)
+
     if getattr(K, "variant", None) == "bonsai27":
         log("[kindi] reasoning_effort: low (unsupported by the 2.5 card) and high both render the xhigh "
             "instruction; this line is the only notice, the response does not echo it (DEC-0013)")
@@ -2130,7 +2233,7 @@ def create_app(cfg, log=print):
             return _err(400, "return_tokens must be a boolean", "invalid_request_error", param="return_tokens")
         try:
             if req.get("messages") is not None:   # a chat request: the whole prompt, as the chat endpoint builds it
-                ids = await asyncio.get_event_loop().run_in_executor(None, K.check_prompt, dict(req, stream=False))
+                ids = await asyncio.get_event_loop().run_in_executor(None, preflight_check, dict(req, stream=False))
             else:
                 text = req.get("content", req.get("prompt"))
                 if not isinstance(text, str):
@@ -2361,7 +2464,7 @@ def create_app(cfg, log=print):
         # once (a queued request used to wait for the request ahead of it, then fail), and a dry run ends here
         dry = bool(req.get("dry_run") or req.get("kindi_dry_run"))
         try:
-            ids = await asyncio.get_event_loop().run_in_executor(None, K.check_prompt, req)
+            ids = await asyncio.get_event_loop().run_in_executor(None, preflight_check, req)
         except ContextOverflow as e:
             if dry:
                 return {"object": "kindi.prompt_count", "model": model_id, "fits": False, "max_model_len": K.eng.ctx,
@@ -2598,7 +2701,7 @@ def create_app(cfg, log=print):
         except ValueError as e:
             return _anthropic_error(400, str(e))
         try:
-            ids = await asyncio.get_event_loop().run_in_executor(None, K.check_prompt, req)
+            ids = await asyncio.get_event_loop().run_in_executor(None, preflight_check, req)
         except Exception as e:  # noqa: BLE001 - a prompt the engine cannot tokenize is a request error
             return _anthropic_error(400, str(e))
         return {"input_tokens": len(ids or [])}
@@ -2634,7 +2737,7 @@ def create_app(cfg, log=print):
         # fails (a stub engine, a prompt the engine cannot tokenize) reports 0 there and the real usage later.
         input_tokens = 0
         try:
-            ids = await asyncio.get_event_loop().run_in_executor(None, K.check_prompt, req)
+            ids = await asyncio.get_event_loop().run_in_executor(None, preflight_check, req)
             input_tokens = len(ids or [])
         except OverflowError as e:
             return _anthropic_error(400, str(e))
@@ -2759,7 +2862,9 @@ def create_app(cfg, log=print):
         r = await _a_chat(request, dict(chat_req, stream=True, stream_options={"include_usage": True}))
         if not isinstance(r, StreamingResponse):
             return r                                 # the chat endpoint's own error body (too long, busy, ...)
-        tr = responses_api.Stream(body.get("model") or model_id, chat_req)
+        # The response echoes the Responses request, not the chat body it was translated to:
+        # flat function tools and a flat tool_choice are part of the /v1/responses wire format.
+        tr = responses_api.Stream(body.get("model") or model_id, body)
 
         async def events():
             it = r.body_iterator
@@ -2800,6 +2905,15 @@ def create_app(cfg, log=print):
     # Each request gets its own store, so the lock must live in the app: two concurrent
     # status/tag posts would otherwise race their read-modify-write.
     _SESSIONS_LOCK = threading.Lock()
+
+    def _session_locked(fn):
+        """Run a store operation under the app lock, in the caller's worker thread."""
+        with _SESSIONS_LOCK:
+            return fn()
+
+    async def _session_call(fn):
+        """Keep file locks/fsyncs off the event loop for the async session routes."""
+        return await run_in_threadpool(_session_locked, fn)
 
     def _session_store():
         root = cfg.get("state_dir") or os.path.join(os.getcwd(), ".kindi")
@@ -2877,9 +2991,8 @@ def create_app(cfg, log=print):
                 return _err(400, "messages[%d].content must be a string" % i,
                             "invalid_request_error", param="messages")
             messages.append((role, content))
-        with _SESSIONS_LOCK:
-            rec = _session_store().create(title=title, messages=messages, tags=tags,
-                                          status=status, protected=protected)
+        rec = await _session_call(lambda: _session_store().create(
+            title=title, messages=messages, tags=tags, status=status, protected=protected))
         return rec
 
     @app.get("/sessions/{sid}")
@@ -2909,11 +3022,12 @@ def create_app(cfg, log=print):
         if not _auth(request):
             return _err(401, "invalid API key", "authentication_error")
         if action == "read":
-            with _SESSIONS_LOCK:
+            def read():
                 rec, err = _session_or_none(sid)
                 if err is not None:
                     return err
                 return _session_summary(_session_store().mark_read(rec["id"]))
+            return await _session_call(read)
         try:
             body = await _read_json_body(request)
         except RequestTooLarge as e:
@@ -2931,7 +3045,7 @@ def create_app(cfg, log=print):
             tag = body.get("tag")
             if not isinstance(tag, str) or not tag.strip():
                 return _err(400, "tag must be a non-empty string", "invalid_request_error", param="tag")
-        with _SESSIONS_LOCK:
+        def mutate():
             rec, err = _session_or_none(sid)
             if err is not None:
                 return err
@@ -2939,6 +3053,8 @@ def create_app(cfg, log=print):
             if action == "status":
                 return _session_summary(store.set_status(rec["id"], body.get("status")))
             return _session_summary(store.add_tag(rec["id"], body.get("tag")))
+
+        return await _session_call(mutate)
 
     async def _sessions_status(request: Request, sid: str):
         return await _sessions_post(request, sid, "status")

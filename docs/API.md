@@ -203,7 +203,8 @@ happened, so the endpoint is *available*, not *compatible*.
 stores a response. `input` is a string or a list of message items (`message`/`input_text`, `function_call`,
 `function_call_output`), and `instructions` becomes a leading system message. Function tools use the flat
 Responses shape (`{"type": "function", "name": ..., "parameters": ...}`); `tool_choice` accepts `auto`,
-`none`, `required` or a named function.
+`none`, `required` or a named function. `required` forces the only offered tool when there is one; with
+several offered, the generated function name is constrained to the offered set (the model still chooses).
 
 Generation fields are `max_output_tokens` (mapped to `max_tokens`), `temperature`, `top_p`, `top_k`, `seed`,
 `parallel_tool_calls`, `stream` and `text.format` (`{"type": "text"}` only). The stateless fields
@@ -227,10 +228,14 @@ run is still open.
 ## Sessions (REQ-0016)
 
 The server also exposes the chat session history that `kindi chat` records
-(host-only; these routes never touch the engine, the GPU or the prompt
-cache). All of them require the API key when one is set (401 otherwise) and
-use the same error envelope; session ids are the store's 12-hex ids, and any
-other id (including path-shaped input) is a 400, never a file read.
+(host-only means host store: these routes never touch the engine, the GPU or
+the prompt cache, but they are HTTP routes and follow the server's bind and
+API-key policy). All of them require the API key when one is set (401
+otherwise) and use the same error envelope; session ids are the store's
+12-hex ids, and any other id (including path-shaped input) is a 400, never a
+file read. Writes are serialized across processes, but the store has no
+server-enforced session-count or byte quota; use `kindi sessions prune` for
+retention.
 
 | route | returns |
 |---|---|

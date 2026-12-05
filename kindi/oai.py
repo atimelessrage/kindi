@@ -30,6 +30,11 @@ def _tool_names(tools):
     return [((t.get("function") or t).get("name")) for t in tools or [] if isinstance(t, dict)]
 
 
+def tool_names(tools):
+    """The non-empty function names a request offers."""
+    return [n for n in _tool_names(tools) if n]
+
+
 def check_response_format(req, structured=False):
     """structured: this server builds a decode grammar from json_object/json_schema/grammar itself (the dense,
     Gemma 4, Lightning and Nanbeige paths in kindi/server.py), so those types are left to it instead of refused."""
@@ -61,7 +66,11 @@ def tool_choice(req, can_force):
     if tc == "none":
         return None, None
     if tc == "required":
-        name = ""
+        # With one tool there is only one valid answer, so force that name. With several, the
+        # server constrains the generated name to one of the offered functions; `""` tells it
+        # to open the call and constrain the name instead of choosing one for the model.
+        names = tool_names(tools)
+        name = names[0] if len(names) == 1 else ""
     elif isinstance(tc, dict) and tc.get("type") == "function" and isinstance(tc.get("function"), dict):
         name = tc["function"].get("name") or ""
         if not name:

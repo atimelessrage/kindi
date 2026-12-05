@@ -350,6 +350,22 @@ def cmd_serve(cfg, a):
     return 0
 
 
+def _chat_seed(a, seeded):
+    """The initial message list for `kindi chat`, with exactly one leading system message.
+
+    A resumed session can already carry a system message. Passing --system as well used to
+    prepend a second one, which `chat.render` rejects ("System message must be at the
+    beginning"). The command-line value replaces the stored one; without it the first stored
+    system message is kept and later duplicates are dropped.
+    """
+    body = [m for m in seeded if m.get("role") != "system"]
+    if a.system:
+        system = {"role": "system", "content": a.system}
+    else:
+        system = next((m for m in seeded if m.get("role") == "system"), None)
+    return ([system] if system is not None else []) + body
+
+
 def cmd_chat(cfg, a):
     _require_pack(cfg)
     _setup_gpu_env(cfg)
@@ -358,46 +374,53 @@ def cmd_chat(cfg, a):
     msgs, seed_len = [], 0
     if a.resume:
         rec, seeded = _resume_chat(cfg, a.resume)
-        msgs = [{"role": "system", "content": a.system}] if a.system else []
-        msgs += seeded
+        msgs = _chat_seed(a, seeded)
         seed_len = len(msgs)
         print("resumed session %s (%d prior turns)" % (rec["id"], len(seeded)))
     elif a.system:
         msgs.append({"role": "system", "content": a.system})
     print("Kindi %s - type a message, /reset to start over, /exit to quit." % __version__)
-    while True:
-        try:
-            line = input("\nyou> ")
-        except (EOFError, KeyboardInterrupt):
-            print()
-            break
-        if line.strip() in ("/exit", "/quit"):
-            break
-        if line.strip() == "/reset":
-            msgs = msgs[:1] if a.system else []
-            continue
-        if not line.strip():
-            continue
-        msgs.append({"role": "user", "content": line})
-        sys.stdout.write("kindi> ")
-        reply = ""
-        for kind, val in K.generate({"messages": msgs, "temperature": a.temperature, "max_tokens": a.max_tokens}):
-            if kind == "text":
-                reply += val
-                sys.stdout.write(val)
-                sys.stdout.flush()
-            elif kind == "done":        # "reasoning" pieces are plain strings and carry no timing
-                sys.stdout.write("\n  (%.1f tokens/s)" % val["timing"]["gen_tok_s"])
-        msgs.append({"role": "assistant", "content": reply})
-    if not a.no_record:
-        if a.resume:
-            sid = _append_chat(cfg, a.resume, msgs[seed_len:])
-            if sid:
-                print("\nappended to session %s (kindi sessions list)" % sid)
-        else:
-            sid = _record_chat(cfg, msgs)
-            if sid:
-                print("\nsaved session %s (kindi sessions list)" % sid)
+    try:
+        while True:
+            try:
+                line = input("\nyou> ")
+            except (EOFError, KeyboardInterrupt):
+                print()
+                break
+            if line.strip() in ("/exit", "/quit"):
+                break
+            if line.strip() == "/reset":
+                # Keep only the leading system message, and move the append boundary with it:
+                # the old seed_len pointed past the reset, so every post-reset turn was lost.
+                msgs = msgs[:1] if msgs and msgs[0].get("role") == "system" else []
+                seed_len = len(msgs)
+                continue
+            if not line.strip():
+                continue
+            msgs.append({"role": "user", "content": line})
+            sys.stdout.write("kindi> ")
+            reply = ""
+            for kind, val in K.generate({"messages": msgs, "temperature": a.temperature, "max_tokens": a.max_tokens}):
+                if kind == "text":
+                    reply += val
+                    sys.stdout.write(val)
+                    sys.stdout.flush()
+                elif kind == "done":        # "reasoning" pieces are plain strings and carry no timing
+                    sys.stdout.write("\n  (%.1f tokens/s)" % val["timing"]["gen_tok_s"])
+            msgs.append({"role": "assistant", "content": reply})
+        if not a.no_record:
+            if a.resume:
+                sid = _append_chat(cfg, a.resume, msgs[seed_len:])
+                if sid:
+                    print("\nappended to session %s (kindi sessions list)" % sid)
+            else:
+                sid = _record_chat(cfg, msgs)
+                if sid:
+                    print("\nsaved session %s (kindi sessions list)" % sid)
+    finally:
+        close = getattr(K, "close", None)
+        if close is not None:
+            close()
 
 
 def cmd_head(cfg, a):

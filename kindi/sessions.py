@@ -115,6 +115,22 @@ def _now():
     return datetime.datetime.now(datetime.timezone.utc).isoformat(timespec="seconds")
 
 
+def _fsync_dir(path):
+    """Best-effort parent-directory fsync after an atomic rename (POSIX only)."""
+    if os.name == "nt":
+        return
+    try:
+        fd = os.open(path, os.O_RDONLY)
+    except OSError:
+        return
+    try:
+        os.fsync(fd)
+    except OSError:
+        pass
+    finally:
+        os.close(fd)
+
+
 class SessionStore(object):
     """One JSON file per session in a directory; no GPU, no pack needed."""
 
@@ -240,6 +256,8 @@ class SessionStore(object):
                 when = datetime.datetime.fromisoformat(str(rec.get("updated") or ""))
             except ValueError:
                 continue          # an unparseable timestamp is not evidence it is old
+            if when.tzinfo is None:
+                when = when.replace(tzinfo=datetime.timezone.utc)   # legacy/hand-edited record
             if when < cutoff:
                 row = {"id": rec["id"], "title": rec.get("title", "untitled"),
                        "status": rec.get("status"), "updated": rec.get("updated")}
@@ -450,6 +468,7 @@ class SessionStore(object):
                 f.flush()
                 os.fsync(f.fileno())
             os.replace(tmp, path)
+            _fsync_dir(os.path.dirname(path))
         except BaseException:
             try:
                 os.unlink(tmp)

@@ -1,5 +1,6 @@
 """Prompt-cache decisions that need no engine: prefix matching, spacing, parking, eviction,
 and the saved-opening K/V restore path."""
+import contextlib
 import json
 import os
 from types import SimpleNamespace
@@ -94,6 +95,10 @@ class _CupyLikeKv(object):
     def dtype(self):
         return self.data.dtype
 
+    @property
+    def nbytes(self):
+        return self.data.nbytes
+
     def __getitem__(self, key):
         return _CupyLikeKvSlice(self, key)
 
@@ -148,6 +153,65 @@ def test_saved_opening_restores_kv_prefix_through_the_cupy_set_path(tmp_path):
     np.testing.assert_array_equal(eng.Vc[0].data[:p], np.full((p, 2, 2), 4, dtype=np.float16))
     assert np.all(eng.Kc[0].data[p:] == -1) and np.all(eng.Vc[0].data[p:] == -1)
     assert eng.Kc[0].set_calls == 1 and eng.Vc[0].set_calls == 1
+
+
+def test_loading_a_saved_opening_does_not_fsync_its_recency_stamp(tmp_path, monkeypatch):
+    """A cache hit must not add a disk flush just to update `used`."""
+    eng = _FakeOpeningEngine()
+    openings = cache.Openings(eng, str(tmp_path / "openings"), 4, lambda *a: None)
+    tokens = [11, 12, 13]
+    openings.save(tokens, [np.array([7], dtype=np.float32)], [np.array([8], dtype=np.float32)])
+
+    def no_fsync(fd):
+        raise AssertionError("opening load fsynced a recency stamp")
+
+    monkeypatch.setattr(cache.os, "fsync", no_fsync)
+    assert openings.load(openings.key_of(tokens))[0] == 3
+
+
+def test_saved_opening_save_refuses_a_copy_that_does_not_fit_host_ram(monkeypatch, tmp_path):
+    """The opening path had no host-RAM guard; a long context could OOM the container."""
+    from kindi import hostram
+
+    eng = _FakeOpeningEngine(ctx=8)
+    openings = cache.Openings(eng, str(tmp_path / "openings"), 4, lambda *a: None)
+    monkeypatch.setattr(hostram, "available", lambda: 1)
+    openings.save([1, 2, 3], [np.array([7], dtype=np.float32)], [np.array([8], dtype=np.float32)])
+    assert openings.save_failures == 1
+    assert openings.entries == {}
+
+
+def test_a_saved_opening_fsyncs_its_data_before_publishing(tmp_path, monkeypatch):
+    """meta.json was durable; state/tokens could reach the rename without a flush (HIF-3)."""
+    eng = _FakeOpeningEngine()
+    openings = cache.Openings(eng, str(tmp_path / "openings"), 4, lambda *a: None)
+    calls = []
+    real_fsync = cache.os.fsync
+
+    def count(fd):
+        calls.append(fd)
+        return real_fsync(fd)
+
+    monkeypatch.setattr(cache.os, "fsync", count)
+    openings.save([1, 2, 3], [np.array([7], dtype=np.float32)], [np.array([8], dtype=np.float32)])
+    assert len(calls) >= 3          # state.npz, tokens.npy and meta.json
+    assert openings.load(openings.key_of([1, 2, 3]))[0] == 3
+
+
+def test_an_opening_save_that_cannot_lock_is_skipped(monkeypatch, tmp_path):
+    """A lock timeout/read-only root is a cache miss, not an exception on the request path."""
+    eng = _FakeOpeningEngine()
+    openings = cache.Openings(eng, str(tmp_path / "openings"), 4, lambda *a: None)
+
+    @contextlib.contextmanager
+    def fail(root):
+        raise OSError("lock unavailable")
+        yield
+
+    monkeypatch.setattr(cache, "_cache_lock", fail)
+    openings.save([1, 2, 3], [np.array([7], dtype=np.float32)], [np.array([8], dtype=np.float32)])
+    assert openings.save_failures == 1
+    assert openings.entries == {}
 
 
 def test_saved_opening_save_failure_is_counted(monkeypatch, tmp_path):

@@ -26,6 +26,8 @@ individual value. The Docker image sets
 
 Relative path values are resolved against the server process's current working directory, not against the directory containing the config file. Start the server from the intended directory, or use absolute paths (or `~/...`) in `pack`, `state_dir` and the corresponding `KINDI_*` environment variables.
 
+The supported topology is one process per `state_dir`: `kindi serve` and `kindi chat` may both build a cache, but their opening/turn entries and LRU decisions are process-local. Writes are serialized by a best-effort cross-process lock, yet a shared root can still evict another process's entries; run each server with its own `--state-dir` (for example one per GPU). The session store has its own cross-process lock and keeps working independently.
+
 ### Server
 
 | key | default | |

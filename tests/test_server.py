@@ -572,6 +572,47 @@ def _drive_constrained(script, schema=None, response_format=None):
     return done
 
 
+class _DraftGuardEngine(_StopEngine):
+    def __init__(self):
+        self.calls = []
+
+    def spec_begin(self, *args):
+        self.calls.append(args)
+
+
+def _drive_required_tool(script, tools, engine=None):
+    """Drive the real generate loop for a required tool call with a character tokenizer."""
+    K = _constrained_kindi(list(script))
+    if engine is not None:
+        K.eng = engine
+    K.grammar_texts = lambda: [chr(i) for i in range(256)]
+    req = {"messages": [{"role": "user", "content": "weather?"}], "max_tokens": 128,
+           "temperature": 0.0, "top_p": 1.0, "top_k": 0, "tools": tools,
+           "tool_choice": "required"}
+    items = list(K.generate(req))
+    return next(v for kind, v in items if kind == "done"), K
+
+
+def test_required_multi_tool_generation_only_emits_offered_names():
+    """The open `<function=` prefix is constrained to the offered names, not model memory."""
+    tools = [{"type": "function", "function": {"name": "get_weather", "parameters": {
+        "type": "object", "properties": {"city": {"type": "string"}}, "required": ["city"]}}},
+             {"type": "function", "function": {"name": "get_time", "parameters": {
+                 "type": "object", "properties": {"city": {"type": "string"}}, "required": ["city"]}}}]
+    call = ('get_weather>\n<parameter=city>\nParis\n</parameter>\n</function>\n</tool_call>')
+    done, _ = _drive_required_tool([ord(c) for c in call] + [server.EOS[0]], tools)
+    assert done["finish"] == "tool_calls"
+    assert done["tool_calls"][0]["function"]["name"] == "get_weather"
+    assert json.loads(done["tool_calls"][0]["function"]["arguments"]) == {"city": "Paris"}
+
+    with pytest.raises(AssertionError):       # "weather" is not an offered function name
+        _drive_required_tool([ord(c) for c in "weather>"], tools)
+
+    engine = _DraftGuardEngine()
+    _done, _ = _drive_required_tool([ord(c) for c in call] + [server.EOS[0]], tools, engine)
+    assert engine.calls == [(False,)]       # drafts must not bypass the name constraint
+
+
 def test_constrained_generate_produces_schema_valid_json():
     schema = {"type": "object",
               "properties": {"name": {"type": "string"}, "age": {"type": "integer"}},
@@ -1835,6 +1876,36 @@ def test_responses_maps_a_chat_tool_call_to_a_function_call(app_client):
     assert len(calls) == 1
     assert calls[0]["name"] == "get_weather"
     assert json.loads(calls[0]["arguments"]) == {"city": "Paris"}
+
+
+def test_responses_echoes_the_flat_responses_request_shape(app_client):
+    """The response object is wire-format Responses, not the chat body it was translated to."""
+    client, K = app_client
+    tools = [{"type": "function", "name": "get_weather",
+              "description": "Get the current weather for a city",
+              "parameters": {"type": "object", "properties": {"city": {"type": "string"}}}}]
+    choice = {"type": "function", "name": "get_weather"}
+    K.tool_calls = [{"id": "call_1", "type": "function", "function": {
+        "name": "get_weather", "arguments": "{\"city\": \"Paris\"}"}}]
+    payload = {"input": "weather?", "tools": tools, "tool_choice": choice,
+               "parallel_tool_calls": False, "metadata": {"trace": "abc"}}
+    r = client.post("/v1/responses", json=payload)
+    assert r.status_code == 200, r.text
+    body = r.json()
+    assert body["tools"] == tools
+    assert body["tool_choice"] == choice
+    assert body["parallel_tool_calls"] is False
+    assert body["metadata"] == {"trace": "abc"}
+
+    r = client.post("/v1/responses", json=dict(payload, stream=True))
+    assert r.status_code == 200, r.text
+    first = next(line[6:] for line in r.text.splitlines()
+                 if line.startswith("data: ") and '"type": "response.created"' in line)
+    created = json.loads(first)["response"]
+    assert created["tools"] == tools
+    assert created["tool_choice"] == choice
+    assert created["parallel_tool_calls"] is False
+    assert created["metadata"] == {"trace": "abc"}
 
 
 def test_an_unexpected_engine_error_is_generic_and_keeps_the_request_id(app_client):

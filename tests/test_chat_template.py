@@ -188,7 +188,8 @@ def test_unparseable_tool_call_arguments_render_no_parameters():
                      "function": {"name": "f", "arguments": "{not json"}}]},
                 {"role": "tool", "content": "ok"}]
     for variant in ("qwen35", "bonsai27"):
-        body, _ = chat.render(messages, tools=[tool], variant=variant)
+        with pytest.warns(RuntimeWarning, match="no parameters"):
+            body, _ = chat.render(messages, tools=[tool], variant=variant)
         assert "<tool_call>\n<function=f>\n</function>\n</tool_call>" in body
 
 

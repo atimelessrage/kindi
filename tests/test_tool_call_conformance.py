@@ -7,7 +7,7 @@ calls; calls for tools the request did not offer are dropped.
 """
 import json
 
-from kindi import gemma4_tools, nanbeige_gen
+from kindi import gemma4_tools, nanbeige_gen, oai
 from kindi.dsv41_server import truncated_tool_calls
 from kindi.lightning_gen import calls_of, close_call, cut_calls, normalize_calls
 
@@ -107,6 +107,26 @@ def test_nanbeige_truncated_call_has_no_markup_leak():
     for c in calls:
         assert "<tool_call>" not in c["function"]["arguments"]
         assert "<parameter" not in c["function"]["arguments"]
+
+
+def test_required_with_one_tool_forces_that_tool_name():
+    # `required` with one tool has one valid answer; the old empty opening let the model
+    # write `<function=call>` (an unoffered name) on the 27B pack.
+    shown, force = oai.tool_choice({"tools": TOOLS, "tool_choice": "required"}, can_force=True)
+    assert force == "get_weather"
+    assert shown == TOOLS
+    assert oai.forced_call_prefix(force) == "<tool_call>\n<function=get_weather>\n"
+
+
+def test_required_with_several_tools_leaves_the_name_for_the_server_to_constrain():
+    # The empty opening let the 27B write "weather" for get_weather on a live request. The server
+    # now constrains the generated name to the offered set; all tools stay visible to the model.
+    tools = TOOLS + [{"type": "function", "function": {"name": "get_time", "parameters": {}}}]
+    shown, force = oai.tool_choice({"tools": tools, "tool_choice": "required"}, can_force=True)
+    assert force == ""
+    assert shown == tools
+    assert oai.forced_call_prefix(force) == "<tool_call>\n<function="
+    assert oai.tool_names(tools) == ["get_weather", "get_time"]
 
 
 def test_lightning_normalize_slips():
@@ -210,6 +230,7 @@ class _Cp(object):
 
 def _fake_k():
     from types import SimpleNamespace
+
     from kindi.config import DEFAULTS
     return SimpleNamespace(
         cfg=dict(DEFAULTS, max_tokens=32, temperature=0.0, top_p=1.0, top_k=0),

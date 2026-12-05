@@ -209,6 +209,57 @@ def test_a_failed_write_removes_its_temporary_directory(tmp_path, monkeypatch):
     assert not [name for name in left if name.endswith(".tmp")], left
 
 
+def test_a_failed_state_write_does_not_leave_unreferenced_blocks(tmp_path, monkeypatch):
+    """Blocks are published before the turn state; a later failure must GC the orphan blocks."""
+    import numpy as np
+
+    from kindi.cache import Turns
+
+    eng = SimpleNamespace(ctx=4096,
+                          Kc=[np.zeros((4096, 2), np.float32)], Vc=[np.zeros((4096, 2), np.float32)],
+                          M=[np.zeros(2, np.float32)], conv=[np.zeros(2, np.float32)])
+    turns = Turns(eng, str(tmp_path / "turns"), keep=4, disk_mb=64, log=lambda *a, **k: None)
+    real_savez = np.savez
+
+    def fail_state(path, **arrays):
+        if os.path.basename(path) == "state.npz":
+            raise OSError(28, "No space left on device")
+        return real_savez(path, **arrays)
+
+    monkeypatch.setattr(np, "savez", fail_state)
+    assert turns.capture(list(range(1500))) is True
+    assert turns.wait(20.0) is True
+    assert turns.save_failures == 1
+    assert turns.blocks == {}
+    assert os.listdir(str(tmp_path / "turns" / "blocks")) == []
+
+
+def test_a_failed_block_write_removes_its_temp_file(tmp_path, monkeypatch):
+    """The block temp is outside the turn temp directory; a post-write failure must remove it."""
+    import numpy as np
+
+    from kindi.cache import Turns
+
+    eng = SimpleNamespace(ctx=4096,
+                          Kc=[np.zeros((4096, 2), np.float32)], Vc=[np.zeros((4096, 2), np.float32)],
+                          M=[np.zeros(2, np.float32)], conv=[np.zeros(2, np.float32)])
+    turns = Turns(eng, str(tmp_path / "turns"), keep=4, disk_mb=64, log=lambda *a, **k: None)
+    real_savez = np.savez
+
+    def fail_after_block(path, **arrays):
+        result = real_savez(path, **arrays)
+        if os.path.basename(path).endswith(".tmp.npz"):
+            raise OSError(28, "No space left on device")
+        return result
+
+    monkeypatch.setattr(np, "savez", fail_after_block)
+    assert turns.capture(list(range(1500))) is True
+    assert turns.wait(20.0) is True
+    assert turns.save_failures == 1
+    left = os.listdir(str(tmp_path / "turns" / "blocks"))
+    assert not [name for name in left if name.endswith(".tmp.npz")], left
+
+
 def test_a_restart_removes_a_temp_directory_left_by_a_killed_write(tmp_path):
     import numpy as np
 
@@ -269,6 +320,21 @@ def test_two_real_captures_land_on_disk(tmp_path):
     assert len(keys) == 2
     for key in keys:
         assert os.path.exists(str(tmp_path / "turns" / "turns" / key / "meta.json"))
+
+
+def test_loading_a_turn_does_not_fsync_its_recency_stamp(tmp_path, monkeypatch):
+    """A cache hit is a read path; the LRU stamp is best-effort and must not add a disk flush."""
+    turns = _small_turns(tmp_path)
+    assert turns.capture([1, 2, 3]) is True
+    assert turns.wait(20.0) is True
+    key = turns.key_of([1, 2, 3])
+
+    def no_fsync(fd):
+        raise AssertionError("load fsynced a recency stamp")
+
+    monkeypatch.setattr(os, "fsync", no_fsync)
+    assert turns.load(key)[0] == 3
+
 
 def test_a_restart_keeps_the_recency_of_a_loaded_turn(tmp_path):
     """`load` is a use: its stamp belongs on disk, or the restart's LRU eviction drops the turn it resumed.

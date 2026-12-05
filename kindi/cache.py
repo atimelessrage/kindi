@@ -18,6 +18,8 @@ Bonsai's Gated-DeltaNet layers carry a recurrent state that cannot be rewound, s
     turn is not the one a shutdown loses. K/V rows are stored in blocks shared by the turns of one conversation: a turn writes only its new rows.
 All of it is exact: resuming gives the same tokens as reading the prompt from scratch."""
 import collections
+import contextlib
+import functools
 import hashlib
 import json
 import os
@@ -37,6 +39,52 @@ try:
     cp = cupy
 except ImportError:               # the CPU engine (no VRAM checkpoint slot)
     pass
+
+
+_CACHE_THREAD_LOCK = threading.RLock()
+
+
+@contextlib.contextmanager
+def _cache_lock(root):
+    """Serialize cache read-modify-write/write operations across threads and processes.
+
+    The cache has no engine lock around its directory swaps: two `kindi serve`/`kindi chat`
+    processes sharing a state_dir could remove each other's fixed-name `.tmp`/`.old` paths. The
+    file lock is next to the cache root; the process RLock keeps two stores in one process from
+    opening two descriptors for the same lock. It is intentionally best-effort at startup: a
+    cache that cannot lock is disabled by the caller's existing save-failure path, not by the
+    serving path.
+    """
+    with _CACHE_THREAD_LOCK:
+        fd = os.open(os.fspath(root) + ".writer.lock", os.O_RDWR | os.O_CREAT, 0o600)
+        try:
+            if os.fstat(fd).st_size == 0:
+                os.write(fd, b"\0")
+            os.lseek(fd, 0, os.SEEK_SET)
+            if os.name == "nt":
+                import msvcrt
+                msvcrt.locking(fd, msvcrt.LK_LOCK, 1)
+            else:
+                import fcntl
+                fcntl.flock(fd, fcntl.LOCK_EX)
+            yield
+        finally:
+            if os.name == "nt":
+                try:
+                    os.lseek(fd, 0, os.SEEK_SET)
+                    import msvcrt
+                    msvcrt.locking(fd, msvcrt.LK_UNLCK, 1)
+                except OSError:
+                    pass
+            os.close(fd)
+
+
+def _cache_mutating(fn):
+    @functools.wraps(fn)
+    def locked(self, *args, **kwargs):
+        with _cache_lock(self.root):
+            return fn(self, *args, **kwargs)
+    return locked
 
 
 def _host(a):
@@ -244,23 +292,51 @@ def _restore_failed(eng):
         hook()
 
 
-def _dump_json(path, obj):
+def _dump_json(path, obj, durable=True):
     """Write ``obj`` as JSON through a temporary file and a rename.
 
     The startup scan treats an unreadable ``meta.json`` as a damaged entry and drops the whole
     opening, so a crash mid-write must not be able to leave a truncated one: the entry is either
     the old file or the complete new one, never half of each. Same volume, so the rename is atomic.
+
+    `durable=False` is for the recency stamp a cache hit writes back: losing that stamp on a
+    power cut is harmless, and fsyncing every cache hit made a read-only restore pay a disk
+    flush. Initial entry writes keep the default durable path.
     """
     tmp = path + ".tmp"
     try:
         with open(tmp, "w", encoding="utf-8") as handle:
             json.dump(obj, handle)
             handle.flush()
-            os.fsync(handle.fileno())
+            if durable:
+                os.fsync(handle.fileno())
         os.replace(tmp, path)
     finally:
         if os.path.exists(tmp):                       # a write that died: the old file is still the entry
             os.remove(tmp)
+
+
+def _fsync_file(path):
+    """Flush a completed cache file before its directory swap is published."""
+    # A read-only handle cannot be fsynced on Windows; the cache files are ours and writable.
+    with open(path, "r+b") as handle:
+        os.fsync(handle.fileno())
+
+
+def _fsync_dir(path):
+    """Best-effort directory fsync after a rename (POSIX; Windows has no portable equivalent)."""
+    if os.name == "nt":
+        return
+    try:
+        fd = os.open(path, os.O_RDONLY)
+    except OSError:
+        return
+    try:
+        os.fsync(fd)
+    except OSError:
+        pass
+    finally:
+        os.close(fd)
 
 
 def _recover_dir_swaps(root):
@@ -306,6 +382,7 @@ def _replace_dir(tmpd, dest):
         raise
     if moved:
         shutil.rmtree(backup, ignore_errors=True)
+    _fsync_dir(os.path.dirname(dest))
 
 
 def _free_device_pool():
@@ -488,8 +565,33 @@ class Openings(object):
         return best
 
     def save(self, tokens, Ms, Cs):
+        try:
+            with _cache_lock(self.root):
+                self._save_locked(tokens, Ms, Cs)
+        except OSError as e:
+            # A cache root that cannot be locked is a skipped save, not a request failure.
+            self.save_failures += 1
+            self.log("could not lock the opening cache: %s" % e)
+
+    def _save_locked(self, tokens, Ms, Cs):
         p, key = len(tokens), self.key_of(tokens)
         if key in self.entries or self.keep <= 0:
+            return
+        # The host copy below is the same O(context x layers) allocation `Turns.capture`
+        # guards; without this, a long opening can OOM a container during a request. The
+        # recurrent state itself is part of the copy; count it as well as the K/V prefix.
+        try:
+            per_row = sum(int(a.nbytes) for a in list(self.eng.Kc) + list(self.eng.Vc)) // max(1, int(self.eng.ctx))
+            state_bytes = sum(int(a.nbytes) for a in list(Ms) + list(Cs) if hasattr(a, "nbytes"))
+        except (AttributeError, TypeError):
+            per_row, state_bytes = 0, 0
+        from . import hostram
+        free = hostram.available()
+        need = p * per_row + state_bytes
+        if free is not None and need > free // 2:
+            self.save_failures += 1
+            self.log("could not save an opening: its state needs %.1f GB of host RAM and %.1f GB is free"
+                     % (need / 2 ** 30, free / 2 ** 30))
             return
         t0 = time.time()
         d = os.path.join(self.root, key)
@@ -505,9 +607,13 @@ class Openings(object):
             for i in range(len(self.eng.Kc)):
                 arrs["K%d" % i] = _host(self.eng.Kc[i][:p])
                 arrs["V%d" % i] = _host(self.eng.Vc[i][:p])
-            np.savez(os.path.join(tmpd, "state.npz"), **arrs)
+            state_path = os.path.join(tmpd, "state.npz")
+            np.savez(state_path, **arrs)
+            _fsync_file(state_path)
             toks = np.asarray(tokens, dtype=np.int32)
-            np.save(os.path.join(tmpd, "tokens.npy"), toks)
+            tokens_path = os.path.join(tmpd, "tokens.npy")
+            np.save(tokens_path, toks)
+            _fsync_file(tokens_path)
             now = time.time()
             meta = {"p": p, "used": now, "created": now}
             if self.fp is not None:
@@ -584,7 +690,7 @@ class Openings(object):
         self.entries[key]["used"] = time.time()
         try:
             meta["used"] = time.time()
-            _dump_json(os.path.join(d, "meta.json"), meta)
+            _dump_json(os.path.join(d, "meta.json"), meta, durable=False)
         except Exception:  # noqa: BLE001 - the stamp is best-effort; the entry is already usable
             pass
         self.log("loaded a saved opening of %d tokens (%.1fs)" % (p, time.time() - t0))
@@ -845,7 +951,7 @@ class Turns(object):
             e["used"] = used
         try:   # and on disk: without the stamp there, a restart evicts the turn it just resumed
             meta["used"] = used
-            _dump_json(os.path.join(d, "meta.json"), meta)
+            _dump_json(os.path.join(d, "meta.json"), meta, durable=False)
         except Exception:  # noqa: BLE001 - the stamp is best-effort; the entry is already usable
             pass
         self.log("loaded a saved turn of %d tokens (%.1fs)" % (p, time.time() - t0))
@@ -937,11 +1043,15 @@ class Turns(object):
             except Exception as e:  # noqa: BLE001 - a full disk must not break serving
                 self.save_failures += 1
                 self.log("could not save the turn: %s" % e)
+                # The block files were already published; without this they stay outside the
+                # entries/`_held` accounting until a later successful write happens to GC them.
+                self._gc()
             finally:
                 with self.cv:
                     self.busy = False
                     self.cv.notify_all()
 
+    @_cache_mutating
     def _write(self, job):
         t0 = time.time()
         T = job["tokens"]
@@ -949,10 +1059,19 @@ class Turns(object):
         bdir = os.path.join(self.root, "blocks")
         for k, (Ks, Vs) in job["new_blocks"].items():
             tmp = os.path.join(bdir, k + ".tmp.npz")
-            arrs = {"K%d" % i: a for i, a in enumerate(Ks)}
-            arrs.update({"V%d" % i: a for i, a in enumerate(Vs)})
-            np.savez(tmp, **arrs)
-            os.replace(tmp, os.path.join(bdir, k + ".npz"))
+            try:
+                arrs = {"K%d" % i: a for i, a in enumerate(Ks)}
+                arrs.update({"V%d" % i: a for i, a in enumerate(Vs)})
+                np.savez(tmp, **arrs)
+                _fsync_file(tmp)
+                os.replace(tmp, os.path.join(bdir, k + ".npz"))
+                _fsync_dir(bdir)
+            finally:
+                if os.path.exists(tmp):
+                    try:
+                        os.remove(tmp)
+                    except OSError:
+                        pass
             with self.cv:
                 n = _regular_size(os.path.join(bdir, k + ".npz"))
                 if n is not None:
@@ -965,13 +1084,19 @@ class Turns(object):
             Ms, Cs = job["state"]
             arrs = {"M%d" % i: m for i, m in enumerate(Ms)}
             arrs.update({"C%d" % i: c for i, c in enumerate(Cs)})
-            np.savez(os.path.join(tmpd, "state.npz"), **arrs)
+            state_path = os.path.join(tmpd, "state.npz")
+            np.savez(state_path, **arrs)
+            _fsync_file(state_path)
             if job["tail"] is not None:
                 Ks, Vs = job["tail"]
                 arrs = {"K%d" % i: a for i, a in enumerate(Ks)}
                 arrs.update({"V%d" % i: a for i, a in enumerate(Vs)})
-                np.savez(os.path.join(tmpd, "tail.npz"), **arrs)
-            np.save(os.path.join(tmpd, "tokens.npy"), T)
+                tail_path = os.path.join(tmpd, "tail.npz")
+                np.savez(tail_path, **arrs)
+                _fsync_file(tail_path)
+            tokens_path = os.path.join(tmpd, "tokens.npy")
+            np.save(tokens_path, T)
+            _fsync_file(tokens_path)
             now = time.time()
             meta = {"p": p, "used": now, "created": now, "blocks": job["blocks"]}
             if self.fp is not None:
