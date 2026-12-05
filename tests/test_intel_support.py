@@ -265,3 +265,96 @@ def test_json_report_is_sorted_and_serializable(tmp_path):
     assert '"probe": "intel-support"' in text
     assert json.loads(text)["model"]["path_kind"] == "server"
     assert os.path.isabs(report["model"]["path"])
+
+
+class _QwenG(object):
+    def __init__(self):
+        self.kv = {
+            "general.architecture": "qwen4exp", "general.name": "Qwen4-35B-A3B",
+            "qwen4exp.block_count": 41, "qwen4exp.nextn_predict_layers": 1,
+            "qwen4exp.embedding_length": 2048, "qwen4exp.expert_count": 256,
+            "qwen4exp.expert_used_count": 8, "qwen4exp.context_length": 262144,
+        }
+        from kindi import qwen4exp_quant as Q
+        self.tensors = [
+            ("blk.0.ffn_gate_exps.weight", [2048, 512, 256], Q.Q4_K, 0),
+            ("blk.0.ffn_up_exps.weight", [2048, 512, 256], Q.Q4_K, 0),
+            ("blk.0.ffn_down_exps.weight", [512, 2048, 256], Q.IQ4_XS, 0),
+            ("blk.0.attn_q.weight", [2048, 2048], Q.Q8_0, 0),
+            ("blk.40.ffn_gate_exps.weight", [2048, 512, 256], Q.Q4_K, 0),
+        ]
+
+
+class _QwenShard2(object):
+    def __init__(self):
+        from kindi import qwen4exp_quant as Q
+        self.kv = {}
+        self.tensors = [("per_layer_token_embd.weight", [2048, 262144], Q.IQ4_NL, 0)]
+
+
+def _fake_gguf(path):
+    return _QwenG() if str(path).endswith("00001-of-00002.gguf") else _QwenShard2()
+
+
+def test_qwen4_reports_the_arc_expert_reference_and_the_mtp_block(tmp_path, monkeypatch):
+    model = tmp_path / "qwen4-00001-of-00002.gguf"
+    model.write_bytes(b"Q4")
+    (tmp_path / "qwen4-00002-of-00002.gguf").write_bytes(b"Q4")
+    monkeypatch.setattr(intel_support, "_gguf", _fake_gguf)
+    report = intel_support.inspect_path(model, caps=DEVICE)
+    m = report["model"]
+    assert report["result"] == "ok"
+    assert m["family"] == "qwen4" and m["path_kind"] == "reference"
+    assert m["geometry"]["layers"] == 40 and m["geometry"]["mtp_blocks"] == 1
+    assert m["tensors"]["experts"] == 3
+    assert m["weights"]["mtp_bytes"] > 0
+    assert m["weights"]["expert_bytes"] >= m["weights"]["device_hot_bytes"] > 0
+    assert m["fits"] is None
+    assert "qwen4_arc_reference.py" in m["command"]
+    assert any("MTP block" in w for w in m["warnings"])
+    text = intel_support.render(report)
+    assert "main layers" in text and "hot set" in text
+
+
+class _QwenBad(_QwenG):
+    def __init__(self):
+        super().__init__()
+        from kindi import qwen4exp_quant as Q
+        self.tensors[0] = ("blk.0.ffn_gate_exps.weight", [2048, 512, 256], Q.Q8_0, 0)
+
+
+def test_qwen4_reports_an_unsupported_expert_type_without_a_command(tmp_path, monkeypatch):
+    model = tmp_path / "qwen4-00001-of-00002.gguf"
+    model.write_bytes(b"Q4")
+    (tmp_path / "qwen4-00002-of-00002.gguf").write_bytes(b"Q4")
+    monkeypatch.setattr(intel_support, "_gguf", lambda p: _QwenBad() if str(p).endswith("00001-of-00002.gguf") else _QwenShard2())
+    report = intel_support.inspect_path(model, caps=DEVICE)
+    m = report["model"]
+    assert report["result"] == "unsupported"
+    assert m["path_kind"] == "none" and m["command"] == ""
+    assert "no Arc expert kernel" in m["reason"]
+    assert any("no Arc kernel" in w for w in m["warnings"])
+
+
+def test_qwen4_reports_a_missing_shard_instead_of_offering_a_broken_command(tmp_path, monkeypatch):
+    model = tmp_path / "qwen4-00001-of-00002.gguf"
+    model.write_bytes(b"Q4")
+    monkeypatch.setattr(intel_support, "_gguf", _fake_gguf)
+    report = intel_support.inspect_path(model, caps=DEVICE)
+    m = report["model"]
+    assert report["result"] == "unsupported"
+    assert m["path_kind"] == "none" and m["command"] == ""
+    assert "incomplete" in m["reason"]
+    assert any("missing" in w for w in m["warnings"])
+
+
+def test_qwen4_uses_the_configured_hot_set_in_the_report_and_command(tmp_path, monkeypatch):
+    model = tmp_path / "qwen4-00001-of-00002.gguf"
+    model.write_bytes(b"Q4")
+    (tmp_path / "qwen4-00002-of-00002.gguf").write_bytes(b"Q4")
+    monkeypatch.setattr(intel_support, "_gguf", _fake_gguf)
+    monkeypatch.setenv("KINDI_QWEN4_HOT_GB", "4")
+    report = intel_support.inspect_path(model, caps=DEVICE)
+    m = report["model"]
+    assert "--hot-gb 4.0" in m["command"]
+    assert m["weights"]["device_hot_bytes"] == min(4 << 30, m["weights"]["expert_bytes"])

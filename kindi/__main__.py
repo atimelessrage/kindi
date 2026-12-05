@@ -1033,7 +1033,7 @@ def _build_parser():
                         "the driver's device order is not stable")
     s.add_argument("--loader", default=None, help="OpenCL loader name/path (default: the host loader)")
     s.add_argument("--json", action="store_true", help="print the whole report as JSON")
-    s = sub.add_parser("intel-support", help="what a Bonsai pack, Dory GGUF or Inkling GGUF can do on one Arc (metadata only)")
+    s = sub.add_parser("intel-support", help="what a Bonsai pack, Dory/Qwen4/Inkling GGUF can do on one Arc (metadata only)")
     s.add_argument("paths", nargs="+", metavar="MODEL",
                    help="a Kindi pack directory or a Dory/Inkling GGUF")
     s.add_argument("--ctx", type=int, default=argparse.SUPPRESS,

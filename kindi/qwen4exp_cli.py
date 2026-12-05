@@ -52,7 +52,7 @@ def is_qwen4exp(g):
 
 def convert(g, gguf_path, out_dir, version, pack_format, sha256=None, log=print):
     from .packcheck import fast_hash
-    from .qwen4exp_ref import shards
+    from .qwen4exp_meta import shards
     kv = g.kv
     arch = kv.get("general.architecture")
     files = shards(gguf_path)

@@ -16,7 +16,6 @@ Gated DeltaNet; ssm_a holds -exp(A_log)."""
 import math
 import mmap
 import os
-import re
 import sys
 
 import numpy as np
@@ -25,6 +24,7 @@ import torch.nn.functional as F
 
 from kindi import qwen4exp_quant as Q
 from kindi.gguf import GGUF
+from kindi.qwen4exp_meta import main_layer_count, shards
 
 H = 2560
 _ROWS_PREFETCH = os.environ.get("KINDI_ROWS_PREFETCH", "1") != "0"
@@ -76,14 +76,6 @@ def qsa_positions(qi, kraw, pos, knorm, eps, rope, budget=QSA_TOKENS, ratio=QSA_
     valid_tail = tail <= pos[:, None]
     positions = torch.cat((positions, tail.clamp_max(kraw.shape[0] - 1)), dim=1)
     return positions.to(torch.int32), torch.cat((valid, valid_tail), dim=1)
-
-
-def shards(path):
-    m = re.match(r"(.*)-(\d{5})-of-(\d{5})\.gguf$", path)
-    if not m:
-        return [path]
-    n = int(m.group(3))
-    return ["%s-%05d-of-%05d.gguf" % (m.group(1), i, n) for i in range(1, n + 1)]
 
 
 # Fused tensors of newer qwen4exp conversions (ggml-org's Qwen4-35B-A3B GGUF): one matrix holds the rows of several
@@ -227,7 +219,12 @@ class Model(object):
         # like the card engine's G.H: one model a process.
         global H
         H = self.H = g("embedding_length")
-        self.L = g("block_count")
+        # The Unsloth Qwen4-35B-A3B file carries a 41st block (blk.40) with the MTP head's
+        # tensors in it: `nextn_predict_layers` is 1 and the 40 blocks below it are the
+        # model.  The official 3-shard Q4_K_M file has 40 blocks and no nextn row, so the
+        # subtraction is 0 there.  Without this the reference would run blk.40 as a main
+        # layer and read its `nextn.*` tensors as layer weights.
+        self.L = main_layer_count(kv, a)
         self.interval = g("full_attention_interval")
         self.nh, self.nkv, self.hd = g("attention.head_count"), g("attention.head_count_kv"), g("attention.key_length")
         self.rope_dim, self.rope_base = g("rope.dimension_count"), g("rope.freq_base")

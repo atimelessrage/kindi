@@ -142,6 +142,29 @@ The file: `ggml-org/Qwen4-35B-A3B-GGUF`, the Q4_K_M GGUF in 3 shards (32.9 GB in
 shard's sha256, runs `kindi verify`, and installs the service `kindi-qwen4.service` on `127.0.0.1:8105`. The model id
 is `qwen4-35b-a3b`. Use 48 GB of RAM or more: the n-gram table (12 GB) stays in host memory.
 
+### Unsloth's 2-part IQ4_NL file
+
+`unsloth/Qwen4-35B-A3B-GGUF`'s `UD-IQ4_NL` file is two shards (30.8 GiB) and is recognized directly: `kindi convert`
+writes its pack manifest, and the reference and CPU engines read the same 40 blocks. Its one structural difference is
+that it has **41 blocks**: `blk.40` is the MTP head's block (`nextn_predict_layers=1`), so the model is the first 40
+blocks. Kindi subtracts that count from `block_count` in the reference and the CPU engine; without it, the reference
+would run `blk.40` as a main layer and the CPU engine would write past its layer array. The official 40-block file has
+no `nextn` row and is unchanged. The MTP block is not run by this path (the 0.9.5 engine's MTP is a separate feature).
+
+The file's routed experts use Q4_K, IQ4_XS and Q5_K blocks (17.0 GiB; the MTP block adds 0.5 GiB). On an Arc A770, the Qwen4 reference can run
+those expert matvecs on the card with a bounded hot set, while the dense path, attention, the shared expert and the
+10.7 GiB per-layer embedding table stay in host memory:
+
+```bash
+python tools/qwen4_arc_reference.py \
+  --model /path/Qwen4-35B-A3B-UD-IQ4_NL-00001-of-00002.gguf \
+  --device Arc --hot-gb 10 --prompt "The capital of France is" --n-new 4
+```
+
+This is a **reference path, not a serving engine**: there is no `kindi serve`, prompt cache, batched prefill or speed
+claim for Qwen4 on the Arc. `kindi intel-support FILE --device-name Arc` prints the file's shape, the expert cache
+ceiling and that command without loading a weight.
+
 `kindi verify` reads 9 prompts and 194 generated tokens teacher-forced against a reference run of llama.cpp on the same
 file. The release file gives 185 of 194 on an RTX 3090 and 186 of 194 on an RTX 3060; every miss is a near-tie.
 
@@ -158,7 +181,8 @@ Known limit: greedy output can differ from other engines after the first tokens 
 Thinking is on by default. `"chat_template_kwargs": {"enable_thinking": false}` turns it off. Tool calls use the
 model's chat template; Kindi returns them as OpenAI `tool_calls`.
 
-Not in 0.9.5: image input, the MTP head (drafting), and AMD and Intel cards.
+Not in 0.9.5: image input, the MTP head (drafting), AMD cards, and Intel cards as a serving engine. The Unsloth
+2-part file's Arc *reference* path above is not a server and makes no speed claim.
 
 ## Licenses
 

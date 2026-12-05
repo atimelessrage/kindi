@@ -176,7 +176,7 @@ direct sites.
 | `KINDI_FNCPU_CHUNK` | `1024` | `kindi/fn_cpu.py:204` |
 | `KINDI_FNCPU_EXACT_ROUTER` | `0` | `kindi/fn_cpu.py:203` |
 | `KINDI_FNCPU_MTP` | (empty) | `kindi/a3b_cpu.py:54` (+2 more) |
-| `KINDI_FNCPU_WARM_PLE` | `bg` | `kindi/fn_cpu.py:362` |
+| `KINDI_FNCPU_WARM_PLE` | `bg` | `kindi/fn_cpu.py:369` |
 | `KINDI_FN_CARDS` | `0` | `kindi/qwen4exp_gen.py:147` |
 | `KINDI_FN_CPUS` | `os.environ.get("KINDI_MOE_CPUS0")` | `kindi/qwen4exp_gen.py:149` (+1 more) |
 | `KINDI_FN_DRAFT` | `auto` | `kindi/qwen4exp_gen.py:167` (+1 more) |
@@ -358,6 +358,7 @@ direct sites.
 | `KINDI_Q8X2` | `1` | `kindi/chunk.py:345` |
 | `KINDI_QD_CHUNK` | `512` | `kindi/qwen35dense.py:141` |
 | `KINDI_QUEUE_MAX` | `os.environ.get("KINDI_QUEUE_MAX", "8")` or `8` | `kindi/server.py:140` |
+| `KINDI_QWEN4_HOT_GB` | (unset) | `kindi/intel_support.py:327` (+1 more) |
 | `KINDI_QXG_ADAPT` | `0` | `kindi/qwen4exp_gpu.py:596` |
 | `KINDI_QXG_ADAPT_DECAY` | `0.9` | `kindi/qwen4exp_cache.py:320` |
 | `KINDI_QXG_ADAPT_RING` | `32` | `kindi/qwen4exp_cache.py:425` |

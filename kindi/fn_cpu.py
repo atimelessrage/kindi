@@ -281,7 +281,8 @@ class Model(object):
 
         from . import qwen4exp_quant as Q
         from .gguf import GGUF
-        from .qwen4exp_ref import fused_parts, shards
+        from .qwen4exp_meta import main_layer_count, shards
+        from .qwen4exp_ref import fused_parts
         global VARIANT
         t0 = time.time()
         kv0 = GGUF(shards(path)[0]).kv
@@ -311,7 +312,11 @@ class Model(object):
                 for part, r0, n in parts:                  # (kindi.qwen4exp_ref.FUSED: row views of one matrix)
                     t[part] = (ty, [ne[0], n], mm, g.data_start + off + Q.nbytes(ty, r0 * ne[0]))
         a = "qwen4exp"
-        self.nl = kv[a + ".block_count"]
+        # A file may carry the MTP block after the main layers (Unsloth's Qwen4-35B-A3B
+        # has 41 blocks, the last one blk.40 with nextn_predict_layers=1).  Only the
+        # blocks below it belong to the model; registering blk.40 in this engine would
+        # write past fm_new's layer array and read the MTP tensors as a main layer.
+        self.nl = main_layer_count(kv, a)
         self.V = t["output.weight"][1][1]
         self.m = L.fm_new(self.nl, int(ctx), self.V, float(kv[a + ".attention.layer_norm_rms_epsilon"]),
                           float(kv[a + ".rope.freq_base"]))
@@ -337,6 +342,8 @@ class Model(object):
                 key = ".".join(parts[2:]).replace(".weight", "")
             else:
                 l, key = -1, name.replace(".weight", "")
+            if l >= self.nl:
+                continue                      # the MTP block, not a main layer
             if key in T_NAMES and len(ne) >= 2:
                 C, R, E = ne[0], ne[1], (ne[2] if len(ne) > 2 else 1)
                 if key == "ffn_gate_inp" and EXACT_ROUTER:

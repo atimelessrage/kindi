@@ -56,6 +56,20 @@ and 222.747 ([run](benchmarks/2026-11-29-i7-8086k-arc-a770-k8v4-kv/README.md)). 
 had dropped CUDA's `q4_block` helper while keeping `k_store_k8v4`; it is restored and pinned by a
 source test (no CUDA compiler on this host).
 
+**Qwen4-35B-A3B (2026-12-05).** Unsloth's 2-part `UD-IQ4_NL` file (30.8 GiB, 41 blocks) now has a Qwen4 expert path:
+`tools/qwen4_arc_reference.py --device Arc` runs the routed Q4_K/IQ4_XS/Q5_K gate/up/down matvecs on the A770 through
+`kindi/intel_q4k.py`, `kindi/intel_iq4xs.py` (next to the existing Q5_K/Q6_K kernels) and
+`kindi/qwen4exp_arc.py`, with a 10 GiB LRU hot set over whole experts. The dense layers, attention, the shared expert
+and the 10.7 GiB per-layer embedding table stay in the fp32/host reference. `blk.40` is the file's MTP block
+(`nextn_predict_layers=1`), so the reference and CPU engines run 40 main layers, not 41. This is a reference forward,
+not a serving engine: no OpenAI server, batched prefill, prompt cache or tok/s claim, and no full-device residency
+(the main-layer experts alone are 17.0 GiB). `kindi intel-support FILE --device-name Arc` reports the geometry and the
+command. Live on the A770, the 5-token prompt `The capital of France is` gave ` Paris.` (ids `[11751, 13]`), 40
+layers, prompt 91.243 s, one decode 2.393 s and 1,093 cached experts (1.95 GiB, 0 evictions); no token-exact gate or
+speed claim
+([run](benchmarks/2026-12-05-i7-8086k-arc-a770-qwen4/README.md)).
+
+
 The kernel inventory - every op one 27B decode step needs, what the Arc code has of it, and the
 cheapest-first build order - is kept separately in [INTEL-ARC-KERNELS.md](INTEL-ARC-KERNELS.md).
 It is a planning review: its estimates are labelled, and the measured figures it quotes come from
