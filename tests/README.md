@@ -27,7 +27,10 @@ the reason and delta in the baseline.
 Turn durability (`tests/test_turn_durability.py`) pins that two captured turns both reach the
 disk, that the queue is bounded and keeps the newest turns, and that `Kindi.close()` waits for the
 writer; `tests/test_import_layers.py` pins that no `*_gen.py` imports the HTTP server (they used to,
-through four helpers that now live in `kindi/gen_common.py`).
+through four helpers that now live in `kindi/gen_common.py`). `tests/test_prefix_gate.py` is the
+report-only stable-prefix agent gate from REQ-0006: it checks the 2K prefix, warm cached/re-read
+budget, post-restart row, identical cache-on/off replies and 1.10x p50, using requirement and
+Hypothesis property tests; the live 2B/9B report is still open.
 
 The suite uses stub engines and stand-in CuPy where needed. It covers config precedence, the chat
 template and tool-call round trips, tokenizer behavior, sampling, cache decisions, the HTTP boundary

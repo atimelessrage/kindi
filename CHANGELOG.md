@@ -19,6 +19,11 @@
 
 ## Unreleased
 
+- The stable-prefix agent gate now has a report checker: `tools/prefix_gate.py` validates a
+  four-turn cache-on/cache-off report (2K stable prefix, 256-token checkpoint quantum, restart
+  row, identical replies and a 1.10x warm p50 read), and `tests/test_prefix_gate.py` pins the
+  arithmetic. This is a checker only; the live 2B/9B report remains open and no cache behavior
+  is claimed. See [the gate contract](docs/development/PREFIX-REUSE-GATE.md).
 - `tools/dory_reference.py` gains `--trace-compare` for a host-versus-device per-layer trace and
   opt-in `--device-q6v` for Q6_K attention-V on the Arc. On the released Dory file at k=1 the p2
   prefix first separates at `l_out-0` (3.35e-07) and first amplifies at `l_out-2` (2.56e-04);

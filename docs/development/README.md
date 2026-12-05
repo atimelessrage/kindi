@@ -17,6 +17,7 @@ It complements the user-facing documentation in `docs/` and the handoff notes in
 | [`AUDIT-TRIAGE-2026-11-18.md`](AUDIT-TRIAGE-2026-11-18.md) | Status of every finding in the MiniMax-M3.1-Flash round-2 review, with the evidence or the open gate for each. |
 | [`AUDIT-TRIAGE-2026-11-25.md`](AUDIT-TRIAGE-2026-11-25.md) | The same for the round-4 review: what was fixed (path rule, toolchain flags, backend limits), what was already closed, and the open gates. |
 | [`ARC-BACKEND-DESIGN-20261126.md`](ARC-BACKEND-DESIGN-20261126.md) | Intel Arc backend proposal, reconciled 2026-11-27: canonical K1–K11 numbers, every file reference tagged tracked/scratch/proposed, Windows-first timeline. |
+| [`PREFIX-REUSE-GATE.md`](PREFIX-REUSE-GATE.md) | Stable-prefix agent-cache report format, thresholds, restart evidence and the still-open live 2B/9B run. |
 | [`../../.agents/skills/project-memory/SKILL.md`](../../.agents/skills/project-memory/SKILL.md) | The project-local workflow skill. |
 | [`../../.agents/skills/ai-inventory/SKILL.md`](../../.agents/skills/ai-inventory/SKILL.md) | Read the external knowledge base as inspiration only, and verify any idea before calling it a win. |
 
