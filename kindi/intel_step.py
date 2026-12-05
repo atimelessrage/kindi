@@ -527,6 +527,63 @@ __kernel void gdn_mix(__global const float *outn, __global const float *zv,
     m[i] = (g / (1.0f + exp(-g))) * outn[src];
 }
 
+/* The resident pair fusions.  The elementwise stage and the signed FWHT used to be
+   two launches with a round trip through a scratch buffer; each fused kernel writes
+   xn and xp directly, in the same operation order as the pair it replaces.  One
+   work-group per Hadamard block, the same block shape fold_sign uses. */
+inline void fwht_local(__local float *o, uint hb, uint t, uint nt) {
+    for (uint step = 1; step < hb; step <<= 1) {
+        uint per = step << 1;
+        for (uint m = t; m < (hb >> 1); m += nt) {
+            uint i = (m / step) * per + (m % step);
+            float a = o[i], c = o[i + step];
+            o[i] = a + c;
+            o[i + step] = a - c;
+        }
+        barrier(CLK_LOCAL_MEM_FENCE);
+    }
+}
+
+__kernel void silu_fold(__global const float *g, __global const float *u,
+                        __global const float *sg, __global float *xn,
+                        __global float *xp, uint hb, __local float *o) {
+    uint b = get_group_id(0), t = get_local_id(0), nt = get_local_size(0);
+    uint base = b * hb;
+    for (uint j = t; j < hb; j += nt) {
+        uint e = base + j;
+        float gv = g[e];
+        float m = (gv / (1.0f + exp(-gv))) * u[e];
+        xn[e] = m;
+        o[j] = sg[e] * m;
+    }
+    barrier(CLK_LOCAL_MEM_FENCE);
+    fwht_local(o, hb, t, nt);
+    float sc = 1.0f / sqrt((float)hb);
+    for (uint j = t; j < hb; j += nt) { xp[base + j] = o[j] * sc; }
+}
+
+__kernel void gdn_mix_fold(__global const float *outn, __global const float *zv,
+                           __global const float *sg, __global float *xn,
+                           __global float *xp, uint NV, uint HK, uint NK, uint hb,
+                           __local float *o) {
+    uint b = get_group_id(0), t = get_local_id(0), nt = get_local_size(0);
+    uint base = b * hb;
+    uint rep = NV / NK;
+    for (uint j = t; j < hb; j += nt) {
+        uint i = base + j;
+        uint grp = i / HK, hd = i % HK;
+        uint src = hd + HK * ((grp / rep) + NK * (grp % rep));
+        float g = zv[src];
+        float m = (g / (1.0f + exp(-g))) * outn[src];
+        xn[i] = m;
+        o[j] = sg[i] * m;
+    }
+    barrier(CLK_LOCAL_MEM_FENCE);
+    fwht_local(o, hb, t, nt);
+    float sc = 1.0f / sqrt((float)hb);
+    for (uint j = t; j < hb; j += nt) { xp[base + j] = o[j] * sc; }
+}
+
 /* K7: the GDN delta rule on the device, one work-group per v head.
 ///
 /// `l2norm_heads` normalizes the q/k rows of cs in place, exactly like kcpu.c's L2 block:
@@ -930,9 +987,10 @@ def _attn_build_options(hd):
 class _Device(object):
     """The OpenCL plumbing shared by the kernels: two programs, counted enqueues."""
 
-    def __init__(self, loader, opener, device, device_name, report, attn_options=None):
+    def __init__(self, loader, opener, device, device_name, report, attn_options=None, fused=False):
         self.report = report
         self.attn_options = attn_options      # None: half8 loads where the device compiles them
+        self.fused = fused                    # build the resident pair kernels only when used
         self.enqueues = 0
         self.buffers, self.kernels, self.programs = [], [], []
         self._released = False
@@ -987,6 +1045,8 @@ class _Device(object):
         self.rms_program = self._build(NORM_SOURCE, "rms_sum")
         self.rms = self._kernel(self.rms_program, b"rms_sum")
         self.fold = self._kernel(self.rms_program, b"fold_sign")
+        self.norm_fold = (self._kernel(self.rms_program, b"norm_fold")
+                          if self.fused else None)
         gemv_program = self._build(GEMV_SOURCE, "pack_gemv4")
         self.gemv = self._kernel(gemv_program, b"pack_gemv4")
         self.reduce = self._kernel(gemv_program, b"pack_gemv_reduce")
@@ -1005,6 +1065,10 @@ class _Device(object):
         self.argmax = self._kernel(gates_program, b"argmax_row")
         self.residual_add = self._kernel(gates_program, b"residual_add")
         self.gdn_mix = self._kernel(gates_program, b"gdn_mix")
+        self.silu_fold = (self._kernel(gates_program, b"silu_fold")
+                          if self.fused else None)
+        self.gdn_mix_fold = (self._kernel(gates_program, b"gdn_mix_fold")
+                             if self.fused else None)
 
     def _build(self, source, kernel_name, options=None):
         code = ctypes.c_int(0)
@@ -1124,6 +1188,10 @@ class ArcStep(object):
         # it requires the f16 device-attention path, because the host attention path returns
         # a vector that would have to be uploaded on every layer.  Opt-in while it is measured.
         self.use_resident = _env_on("KINDI_INTEL_RESIDENT", False)
+        # The resident loop's four elementwise/fold pairs are fused by default; FUSE=0
+        # keeps the old two-launch pair for an A/B (and is the only reason the split
+        # kernels remain in this file).
+        self.use_fused = self.use_resident and _env_on("KINDI_INTEL_FUSE", True)
         if self.use_resident and not (self.use_gates and self.use_delta):
             raise ValueError(
                 "kindi: KINDI_INTEL_RESIDENT=1 needs the device gates and delta rule; "
@@ -1174,9 +1242,10 @@ class ArcStep(object):
         # is built with KINDI_NO_HALF8 and reads K/V through the scalar tail, which is exact at every head
         # dim. HD > 256 is still refused above: the private accumulator is ATTN_HD_MAX entries.
         self.dev = _Device(loader or DEFAULT_LOADER, opener, device, device_name, self.report,
-                           attn_options=_attn_build_options(self.HD))
+                           attn_options=_attn_build_options(self.HD), fused=self.use_fused)
         self._load_pack()
         self.report["resident"] = bool(self.use_resident)
+        self.report["fused"] = bool(self.use_fused)
         inv = np.float64(self.rope_base) ** (-2.0 * np.arange(self.rh) / self.rope_dim)
         th = np.arange(self.ctx, dtype=np.float64)[:, None] * inv[None, :]
         self.cos, self.sin = np.cos(th).astype(np.float32), np.sin(th).astype(np.float32)
@@ -1515,6 +1584,38 @@ class ArcStep(object):
                 self.report, "clEnqueueFoldOnly")
         dev.enqueues += 1
 
+    def _norm_fold_fused(self, w_name, add_buf=None):
+        """The resident norm+fold pair as one launch, with the residual add included.
+
+        `norm_fold` owns one work-group: it performs the same compensated square sum
+        and tree reduction as `rms_sum`, adds the pending block output to h in place
+        (add == 2), then serializes the Hadamard blocks that `fold_sign` used to run
+        as parallel work-groups.  One launch replaces two while the arithmetic order
+        stays the same (the blocks are independent, so serializing them changes no
+        result).
+        """
+        dev = self.dev
+        lib, k = dev.lib, dev.norm_fold
+        D, HB = self.D, self.HB
+        if D % HB:
+            raise ValueError("kindi: width %d is not a multiple of the %d-wide Hadamard block"
+                             % (D, HB))
+        _set_arg(lib, k, 0, ctypes.c_void_p(int(self.h)))
+        _set_arg(lib, k, 1, ctypes.c_void_p(int(add_buf if add_buf is not None else self.h)))
+        _set_arg(lib, k, 2, ctypes.c_void_p(int(self.norm_buf[w_name])))
+        _set_arg(lib, k, 3, ctypes.c_void_p(int(self.sign_buf[D])))
+        _set_arg(lib, k, 4, ctypes.c_void_p(int(self.xn)))
+        _set_arg(lib, k, 5, ctypes.c_void_p(int(self.xp)))
+        _set_arg(lib, k, 6, ctypes.c_uint32(D))
+        _set_arg(lib, k, 7, ctypes.c_uint32(HB))
+        _set_arg(lib, k, 8, ctypes.c_uint32(2 if add_buf is not None else 0))
+        _local_arg(lib, k, 9, RMS_LANES * 4)
+        _local_arg(lib, k, 10, RMS_LANES * 4)
+        _local_arg(lib, k, 11, HB * 4)
+        _local_arg(lib, k, 12, 4)
+        _launch(lib, dev.queue, k, RMS_LANES, RMS_LANES, self.report, "clEnqueueNormFold")
+        dev.enqueues += 1
+
     def _norm_fold_resident(self, w_name, add_buf=None):
         """Resident norm+fold: accumulate the pending block output in h, then fold it.
 
@@ -1523,6 +1624,9 @@ class ArcStep(object):
         writes `xn`/`xp`.  The default path uploads h before each layer; here the
         next layer reads the accumulated h without a host read or upload.
         """
+        if self.use_fused:
+            self._norm_fold_fused(w_name, add_buf)
+            return
         dev = self.dev
         lib, rms, fold = dev.lib, dev.rms, dev.fold
         D, HB = self.D, self.HB
@@ -1548,6 +1652,47 @@ class ArcStep(object):
         _local_arg(lib, fold, 10, HB * 4)
         _launch(lib, dev.queue, fold, (D // HB) * FOLD_LANES, FOLD_LANES, self.report,
                 "clEnqueueFoldSign")
+        dev.enqueues += 1
+
+    def _silu_fold_resident(self, width):
+        """`silu(ybuf)*ybuf2` and its signed FWHT as one launch, writing xn/xp."""
+        dev = self.dev
+        lib, k = dev.lib, dev.silu_fold
+        HB = self.HB
+        if width % HB:
+            raise ValueError("kindi: width %d is not a multiple of the %d-wide Hadamard block"
+                             % (width, HB))
+        _set_arg(lib, k, 0, ctypes.c_void_p(int(self.ybuf)))
+        _set_arg(lib, k, 1, ctypes.c_void_p(int(self.ybuf2)))
+        _set_arg(lib, k, 2, ctypes.c_void_p(int(self.sign_buf[width])))
+        _set_arg(lib, k, 3, ctypes.c_void_p(int(self.xn)))
+        _set_arg(lib, k, 4, ctypes.c_void_p(int(self.xp)))
+        _set_arg(lib, k, 5, ctypes.c_uint32(HB))
+        _local_arg(lib, k, 6, HB * 4)
+        _launch(lib, dev.queue, k, (width // HB) * FOLD_LANES, FOLD_LANES,
+                self.report, "clEnqueueSiluFold")
+        dev.enqueues += 1
+
+    def _gdn_mix_fold_resident(self, zv, width):
+        """`silu(zv[perm])*outn[perm]` and its signed FWHT as one launch."""
+        dev = self.dev
+        lib, k = dev.lib, dev.gdn_mix_fold
+        HB = self.HB
+        if width % HB:
+            raise ValueError("kindi: width %d is not a multiple of the %d-wide Hadamard block"
+                             % (width, HB))
+        _set_arg(lib, k, 0, ctypes.c_void_p(int(self.outn)))
+        _set_arg(lib, k, 1, ctypes.c_void_p(int(zv)))
+        _set_arg(lib, k, 2, ctypes.c_void_p(int(self.sign_buf[width])))
+        _set_arg(lib, k, 3, ctypes.c_void_p(int(self.xn)))
+        _set_arg(lib, k, 4, ctypes.c_void_p(int(self.xp)))
+        _set_arg(lib, k, 5, ctypes.c_uint32(self.NV))
+        _set_arg(lib, k, 6, ctypes.c_uint32(self.HK))
+        _set_arg(lib, k, 7, ctypes.c_uint32(self.NK))
+        _set_arg(lib, k, 8, ctypes.c_uint32(HB))
+        _local_arg(lib, k, 9, HB * 4)
+        _launch(lib, dev.queue, k, (width // HB) * FOLD_LANES, FOLD_LANES,
+                self.report, "clEnqueueGdnMixFold")
         dev.enqueues += 1
 
     def _fold_resident(self, src, width, sign_width):
@@ -1748,16 +1893,19 @@ class ArcStep(object):
         self._norm_fold_resident(p + "attn_norm.weight", self._pending)
         self._pending = None
         bufs, _gate_rows = self._gdn_delta_launch(il, p, CC, NV, NK, HK)
-        dev, lib = self.dev, self.dev.lib
-        _set_arg(lib, dev.gdn_mix, 0, ctypes.c_void_p(int(self.outn)))
-        _set_arg(lib, dev.gdn_mix, 1, ctypes.c_void_p(int(bufs[1])))
-        _set_arg(lib, dev.gdn_mix, 2, ctypes.c_void_p(int(self.res)))
-        _set_arg(lib, dev.gdn_mix, 3, ctypes.c_uint32(NV))
-        _set_arg(lib, dev.gdn_mix, 4, ctypes.c_uint32(HK))
-        _set_arg(lib, dev.gdn_mix, 5, ctypes.c_uint32(NK))
-        _launch(lib, dev.queue, dev.gdn_mix, NV * HK, 1, self.report, "clEnqueueGdnMix")
-        dev.enqueues += 1
-        self._fold_resident(self.res, NV * HK, NV * HK)
+        if self.use_fused:
+            self._gdn_mix_fold_resident(bufs[1], NV * HK)
+        else:
+            dev, lib = self.dev, self.dev.lib
+            _set_arg(lib, dev.gdn_mix, 0, ctypes.c_void_p(int(self.outn)))
+            _set_arg(lib, dev.gdn_mix, 1, ctypes.c_void_p(int(bufs[1])))
+            _set_arg(lib, dev.gdn_mix, 2, ctypes.c_void_p(int(self.res)))
+            _set_arg(lib, dev.gdn_mix, 3, ctypes.c_uint32(NV))
+            _set_arg(lib, dev.gdn_mix, 4, ctypes.c_uint32(HK))
+            _set_arg(lib, dev.gdn_mix, 5, ctypes.c_uint32(NK))
+            _launch(lib, dev.queue, dev.gdn_mix, NV * HK, 1, self.report, "clEnqueueGdnMix")
+            dev.enqueues += 1
+            self._fold_resident(self.res, NV * HK, NV * HK)
         self._gemv_queue(p + "ssm_out.weight", self.ybuf)
         self._pending = self.ybuf
 
@@ -2138,13 +2286,16 @@ class ArcStep(object):
         for i, name in enumerate((p + "ffn_gate.weight", p + "ffn_up.weight")):
             self._gemv_queue(name, (self.ybuf, self.ybuf2)[i])
         NFF = self.NFF
-        _set_arg(lib, dev.silu_mul, 0, ctypes.c_void_p(int(self.ybuf)))
-        _set_arg(lib, dev.silu_mul, 1, ctypes.c_void_p(int(self.ybuf2)))
-        _set_arg(lib, dev.silu_mul, 2, ctypes.c_void_p(int(self.res)))
-        _set_arg(lib, dev.silu_mul, 3, ctypes.c_uint32(NFF))
-        _launch(lib, dev.queue, dev.silu_mul, NFF, 1, self.report, "clEnqueueSiluMul")
-        dev.enqueues += 1
-        self._fold_resident(self.res, NFF, NFF)
+        if self.use_fused:
+            self._silu_fold_resident(NFF)
+        else:
+            _set_arg(lib, dev.silu_mul, 0, ctypes.c_void_p(int(self.ybuf)))
+            _set_arg(lib, dev.silu_mul, 1, ctypes.c_void_p(int(self.ybuf2)))
+            _set_arg(lib, dev.silu_mul, 2, ctypes.c_void_p(int(self.res)))
+            _set_arg(lib, dev.silu_mul, 3, ctypes.c_uint32(NFF))
+            _launch(lib, dev.queue, dev.silu_mul, NFF, 1, self.report, "clEnqueueSiluMul")
+            dev.enqueues += 1
+            self._fold_resident(self.res, NFF, NFF)
         self._gemv_queue(p + "ffn_down.weight", self.ybuf)
         self._pending = self.ybuf
 

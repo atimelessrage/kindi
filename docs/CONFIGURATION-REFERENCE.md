@@ -229,10 +229,15 @@ direct sites.
 | `KINDI_INKLING_SELFCHECK` | `1` | `kindi/inkling2_gen.py:164` |
 | `KINDI_INKLING_SPEC` | `1` | `kindi/inkling2_gen.py:158` |
 | `KINDI_INKLING_SPEC_K` | `3` | `kindi/inkling2_gen.py:156` |
-| `KINDI_INTEL_ATTN` | `0` | `kindi/intel_engine.py:63` (+1 more) |
+| `KINDI_INTEL_ARGMAX` | `1` | `kindi/intel_step.py:1216` |
+| `KINDI_INTEL_ATTN` | `0` | `kindi/intel_engine.py:63` (+2 more) |
+| `KINDI_INTEL_ATTN_FUSED` | `0` | `kindi/intel_step.py:1213` |
+| `KINDI_INTEL_DELTA` | `1` | `kindi/intel_step.py:1186` |
 | `KINDI_INTEL_DEVICES` | (empty) | `kindi/intel_engine.py:40` |
 | `KINDI_INTEL_DEVICE_NAME` | (unset) | `kindi/intel_engine.py:100` |
-| `KINDI_INTEL_RESIDENT` | `0` | `kindi/__main__.py:576` (+2 more) |
+| `KINDI_INTEL_FUSE` | `1` | `kindi/intel_step.py:1194` |
+| `KINDI_INTEL_GATES` | `1` | `kindi/intel_step.py:1185` |
+| `KINDI_INTEL_RESIDENT` | `0` | `kindi/__main__.py:576` (+3 more) |
 | `KINDI_IO_REPORT` | (unset) | `kindi/autotune.py:40` (+1 more) |
 | `KINDI_K420_MAX_EXPS` | `64` | `kindi/inkling2_gpu.py:277` |
 | `KINDI_K420_SPLIT` | `0.10` | `kindi/inkling2_gpu.py:264` |

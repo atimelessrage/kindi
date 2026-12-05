@@ -120,6 +120,15 @@ mode, and no support claim moves. The 27B is at 22% of the P100's 36.0 tok/s, so
 INT4 is 2x the current 2-bit pack and DPAS does not help a batch-1 GEMV. Full comparison and the
 corrected v0.9.0 rows: [resident page](benchmarks/2026-12-05-i7-8086k-arc-a770-resident/README.md).
 
+**2026-12-05 fusion follow-up:** the resident layer now fuses its four small-kernel pairs by
+default: residual/RMS/fold (`norm_fold`), FFN silu+fold (`silu_fold`), GDN mix+fold
+(`gdn_mix_fold`), and the second norm+fold. The 27B drops from 1,527 to 1,286 launches per token
+and the paired A/B saves 4.212 ms/token (2.9%); the 2B saves 6.34% and the 4B/9B 2.86%/5.78%.
+The 27B teacher-forced gate is still token-exact (max |dlogit| 1.11e-04). This is **four launches
+removed per GDN layer**, not four launches per layer total; applying the 4.212 ms delta to the
+tracked 126.002 ms row projects ~121.8 ms, still 3.74x from the 30.72 tok/s target. Evidence
+[fusions page](benchmarks/2026-12-05-i7-8086k-arc-a770-resident-fusions/README.md).
+
 ## Goal
 
 Kindi should support the Intel Arc A770 16 GB as a first-class Kindi platform:

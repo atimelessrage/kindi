@@ -75,7 +75,7 @@ Status: **have** = works and is bit-exact today; **missing** = nothing on device
 
 | # | kernel | must do | 27B work | calls/token | status | est. |
 |---|---|---|---|---|---|---|
-| K1 | `norm_fold` | residual add, RMS(n), x w, sign x FWHT(HB) -> `xn` and folded `xp`; rows for per-head modes | 5120 / 17408 / 6144 / 256 / 128 | **193** | **have** (`kindi intel-norm`, 2 kernels) | done |
+| K1 | `norm_fold` | residual add, RMS(n), x w, sign x FWHT(HB) -> `xn` and folded `xp`; rows for per-head modes | 5120 / 17408 / 6144 / 256 / 128 | **193** | **have** (`kindi intel-norm`, 2 kernels); resident one-work-group `norm_fold` fuses the pair (2026-12-05) | done |
 | K2 | `embed_row` | decode one token's trits (128-col groups, 8 row scales) | 5120 | 1 | **closed** - host row + K1's fold | 0 |
 | K3 | ternary GEMV | 401 dependent calls on a resident pack, 1-3 matrices per launch | 6.80 GB read | 257 if 4/layer | **have, wired** (`kindi intel-step`; the kernels were fixed first - see below). 2026-11-29: the wiring takes the phase split (one work-group per 128-weight phase plus one reduce per matrix) - 27B 579.90 -> 233.70 ms/step, teacher-forced 3/3 exact, [page](benchmarks/2026-11-29-i7-8086k-arc-a770-step-phase-split/README.md) | done |
 | K4 | `ewise` | silu-mul (FFN, done 2026-11-26 as `silu_mul`), residual, sigmoid-gate-mul, group permute - one kernel, mode switch | <=17408 | ~150 | half done (silu_mul shipped; residual, sigmoid-gate-mul and group permute move with K7-K10) | 1 d remainder |
@@ -162,6 +162,14 @@ is unchanged: it needs the 4-launch/layer fusion, and the GEMV side needs the 5-
 in a byte versus the Arc pack's 4) to cut 20% of the bytes. INT4 would increase the stream (4 bits
 vs 2), and DPAS is a prefill/batch tool, not a batch-1 decode fix. Full comparison and the corrected
 v0.9.0 rows: [resident page](benchmarks/2026-12-05-i7-8086k-arc-a770-resident/README.md).
+
+**2026-12-05 launch fusion, partial:** the four resident small-kernel pairs are now one launch each
+(`norm_fold`, `silu_fold`, `gdn_mix_fold`; see [fusions page](benchmarks/2026-12-05-i7-8086k-arc-a770-resident-fusions/README.md)).
+The 27B goes from 1,527 to 1,286 enqueues/token (241 removed: 4 per GDN layer, 3 per attention
+layer plus the head norm) and a paired A/B saves 4.212 ms, about 5.3% of the 79 ms small-kernel
+budget. It is **not** the 4-launches-per-layer total: the GEMV groups and the remaining
+norm/attention chain still need fusion, and the 5-trit pack is unchanged. The 30-33 tok/s
+projection therefore stays an estimate, not a result.
 
 ## 6. Build order (cheapest first, by dependency depth and reuse)
 

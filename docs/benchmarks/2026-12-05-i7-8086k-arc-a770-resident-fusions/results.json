@@ -1,0 +1,65 @@
+{
+  "measured": "2026-12-05",
+  "host": "Intel Arc A770 16 GB, OpenCL 3.0 NEO 32.0.101.9175, Windows 11, i7-8086K, Python 3.13",
+  "command": "python tools/intel_resident_fuse_ab.py --pack <PACK> --prompt \"Once upon a time,\" --steps 64 --cycles 3 --out <JSON>",
+  "protocol": {
+    "mode": "resident only",
+    "arms": "KINDI_INTEL_FUSE=1 (fused default) vs KINDI_INTEL_FUSE=0 (split pairs)",
+    "cycles": 3,
+    "steps_per_arm": 64,
+    "state": "reset before each arm; same prompt prefix; greedy token identity asserted"
+  },
+  "packs": {
+    "2b": {
+      "fused_ms": 38.069,
+      "split_ms": 40.644,
+      "saved_ms": 2.575,
+      "saved_percent": 6.34,
+      "fused_enqueues": 486,
+      "split_enqueues": 577
+    },
+    "4b": {
+      "fused_ms": 55.251,
+      "split_ms": 56.877,
+      "saved_ms": 1.626,
+      "saved_percent": 2.86,
+      "fused_enqueues": 646,
+      "split_enqueues": 767
+    },
+    "9b": {
+      "fused_ms": 63.319,
+      "split_ms": 67.203,
+      "saved_ms": 3.884,
+      "saved_percent": 5.78,
+      "fused_enqueues": 646,
+      "split_enqueues": 767
+    },
+    "27b": {
+      "fused_ms": 141.962,
+      "split_ms": 146.174,
+      "saved_ms": 4.212,
+      "saved_percent": 2.88,
+      "fused_enqueues": 1286,
+      "split_enqueues": 1527
+    }
+  },
+  "teacher_27b": {
+    "steps": 2,
+    "match": 2,
+    "tokens": [9624, 271],
+    "max_abs_diff": [7.009506225585938e-05, 0.00011086463928222656],
+    "enqueues_per_step": 1286
+  },
+  "gap": {
+    "gemv_ms": 47.4,
+    "small_kernel_ms": 79.0,
+    "saved_ms_27b": 4.212,
+    "share_of_small_kernel_percent": 5.33,
+    "baseline_27b_ms": 126.002,
+    "estimated_after_fusion_ms": 121.79,
+    "estimated_after_fusion_tps": 8.211,
+    "target_tps": 30.72,
+    "remaining_to_target_x": 3.74
+  },
+  "notes": "The controlled split arm ran at 146.174 ms on this loaded/hot host, while the tracked resident page recorded 126.002 ms on a cooler run. The fusion delta is a paired, within-process measurement; the estimated 121.79 ms applies that delta to the tracked 126.002 ms row and is a projection, not a second absolute run. Four pair launches per GDN layer are removed (three per attention layer plus the final norm); the 4-launch-per-layer total in docs/INTEL-ARC-KERNELS.md still requires GEMV/group fusion and is not reached."
+}
