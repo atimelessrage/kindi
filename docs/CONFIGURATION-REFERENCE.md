@@ -177,16 +177,16 @@ direct sites.
 | `KINDI_FNCPU_EXACT_ROUTER` | `0` | `kindi/fn_cpu.py:203` |
 | `KINDI_FNCPU_MTP` | (empty) | `kindi/a3b_cpu.py:54` (+2 more) |
 | `KINDI_FNCPU_WARM_PLE` | `bg` | `kindi/fn_cpu.py:362` |
-| `KINDI_FN_CARDS` | `0` | `kindi/qwen4exp_gen.py:146` |
-| `KINDI_FN_CPUS` | `os.environ.get("KINDI_MOE_CPUS0")` | `kindi/qwen4exp_gen.py:148` (+1 more) |
-| `KINDI_FN_DRAFT` | `auto` | `kindi/qwen4exp_gen.py:166` (+1 more) |
-| `KINDI_FN_DRAFT_CACHE` | `0` | `kindi/qwen4exp_gen.py:202` |
-| `KINDI_FN_DRAFT_K` | `2` | `kindi/qwen4exp_gen.py:275` (+2 more) |
-| `KINDI_FN_DRAFT_SAMPLED` | `1` | `kindi/qwen4exp_gen.py:684` |
-| `KINDI_FN_EXPERT_GB` | (unset) | `kindi/qwen4exp_gen.py:151` |
+| `KINDI_FN_CARDS` | `0` | `kindi/qwen4exp_gen.py:147` |
+| `KINDI_FN_CPUS` | `os.environ.get("KINDI_MOE_CPUS0")` | `kindi/qwen4exp_gen.py:149` (+1 more) |
+| `KINDI_FN_DRAFT` | `auto` | `kindi/qwen4exp_gen.py:167` (+1 more) |
+| `KINDI_FN_DRAFT_CACHE` | `0` | `kindi/qwen4exp_gen.py:203` |
+| `KINDI_FN_DRAFT_K` | `2` | `kindi/qwen4exp_gen.py:276` (+2 more) |
+| `KINDI_FN_DRAFT_SAMPLED` | `1` | `kindi/qwen4exp_gen.py:685` |
+| `KINDI_FN_EXPERT_GB` | (unset) | `kindi/qwen4exp_gen.py:152` |
 | `KINDI_FN_FCPU` | `0` | `kindi/qx_cpu.py:316` |
-| `KINDI_FN_HEAD_IDLE` | `0` | `kindi/qwen4exp_gen.py:176` |
-| `KINDI_FN_SELFCHECK` | `1` | `kindi/qwen4exp_gen.py:498` |
+| `KINDI_FN_HEAD_IDLE` | `0` | `kindi/qwen4exp_gen.py:177` |
+| `KINDI_FN_SELFCHECK` | `1` | `kindi/qwen4exp_gen.py:499` |
 | `KINDI_FOLD_SPLIT` | `1` | `kindi/spec.py:688` |
 | `KINDI_G4_CKPT_MAX` | `16` | `kindi/gemma4_cache.py:32` |
 | `KINDI_G4_DP4A` | `"1" if cc=="hip" or int(cc)>=61 else "0"` | `kindi/gemma4.py:89` |
@@ -305,7 +305,7 @@ direct sites.
 | `KINDI_MTP_HEAD_N` | `0` | `kindi/qwen4exp_gpu.py:456` |
 | `KINDI_MTP_HYST` | `0.10` | `kindi/qwen4exp_mtp.py:146` |
 | `KINDI_MTP_LM_PROMPT` | `1` | `kindi/qwen4exp_mtp.py:180` |
-| `KINDI_MTP_MIN_HOT_GB` | `0` | `kindi/qwen4exp_gen.py:168` (+2 more) |
+| `KINDI_MTP_MIN_HOT_GB` | `0` | `kindi/qwen4exp_gen.py:169` (+2 more) |
 | `KINDI_MTP_MODE` | (unset) | `kindi/intel_mtp.py:479` |
 | `KINDI_MTP_PFIRST` | `0` | `kindi/qwen4exp_mtp.py:129` |
 | `KINDI_MTP_PMIN` | `0.5` | `kindi/qwen4exp_mtp.py:123` |
@@ -409,7 +409,7 @@ direct sites.
 | `KINDI_QXG_LMAX` | `8192` | `kindi/qwen35dense.py:169` (+7 more) |
 | `KINDI_QXG_LM_MIN_HOT_GB` | `3` | `kindi/qwen4exp_gpu.py:541` |
 | `KINDI_QXG_LM_TOK` | `8192` or `4096` | `kindi/qwen4exp_gpu.py:393` (+1 more) |
-| `KINDI_QXG_PASS` | `0` | `kindi/qwen4exp_gen.py:194` (+1 more) |
+| `KINDI_QXG_PASS` | `0` | `kindi/qwen4exp_gen.py:195` (+1 more) |
 | `KINDI_QXG_PFUSE` | `0` or `1` | `kindi/qwen4exp_gpu.py:79` (+2 more) |
 | `KINDI_QXG_PGEMM` | `tf32` or `fp16` | `kindi/qwen4exp_gpu.py:38` (+2 more) |
 | `KINDI_QXG_PIN` | `0` | `kindi/qwen4exp_cache.py:342` (+3 more) |

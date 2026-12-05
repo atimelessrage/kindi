@@ -8,6 +8,7 @@ No model pack, CUDA device or PyTorch install is needed.
 import json
 import sys
 import types
+from unittest import mock
 
 import pytest
 
@@ -52,6 +53,59 @@ def test_the_qwen4_cpu_variant_has_its_own_width():
     assert "qwen4moe" in fn_cpu.VARIANT or fn_cpu.VARIANT == "qwen4exp"
 
 
+def test_the_a3b_library_build_compiles_its_third_source(monkeypatch, tmp_path):
+    """The A3B family builds moe_cpu.c + fnmodel.c + xstore.c; the zip must use names, not SOURCES."""
+    from kindi import fn_cpu
+    calls = []
+
+    def check_call(cmd, *args, **kwargs):
+        calls.append(list(cmd))
+        if "-o" in cmd:
+            open(cmd[cmd.index("-o") + 1], "wb").close()
+
+    monkeypatch.setattr(fn_cpu, "_lib", None)
+    monkeypatch.setattr(fn_cpu, "VARIANT", "qwen35moe")
+    monkeypatch.setenv("KINDI_CPU_CACHE", str(tmp_path))
+    monkeypatch.setattr(fn_cpu.subprocess, "check_call", check_call)
+    monkeypatch.setattr(fn_cpu.ctypes, "CDLL", lambda path: mock.MagicMock())
+    fn_cpu.lib()
+    compiled = [c for c in calls if "-c" in c]
+    assert len(compiled) == 3
+    assert any(fn_cpu.os.path.basename(c[-1]).startswith("xstore_") for c in compiled)
+
+
+def test_the_qwen4_server_engine_dispatches_through_open_gpu(monkeypatch):
+    """The server engine must use qwen35moe_gpu.open_gpu so Qwen4, A3B and dense files all dispatch."""
+    import kindi.vramguard as vramguard
+    calls = {}
+
+    class FakeModel(object):
+        mtp = False
+
+    def open_gpu(path, **kwargs):
+        calls["path"] = path
+        calls.update(kwargs)
+        return FakeModel()
+
+    fake_gpu = types.SimpleNamespace(open_gpu=open_gpu)
+    monkeypatch.setitem(sys.modules, "kindi.qwen35moe_gpu", fake_gpu)
+    monkeypatch.setattr(vramguard, "check_torch", lambda *args, **kwargs: None)
+    cuda = types.SimpleNamespace(
+        mem_get_info=lambda device: (64 << 30, 64 << 30),
+        get_device_capability=lambda device: (8, 0))
+    monkeypatch.setitem(sys.modules, "torch", types.SimpleNamespace(cuda=cuda))
+    monkeypatch.setenv("KINDI_FN_DRAFT", "0")
+    monkeypatch.setenv("KINDI_FN_CPUS", "0")
+    monkeypatch.setenv("KINDI_MTP", "0")
+    monkeypatch.delenv("KINDI_QXG_LMAX", raising=False)
+    eng = qwen4exp_gen.Engine("model.gguf", 4096, log=lambda *args: None, lora="adapter")
+    assert calls["path"] == "model.gguf"
+    assert calls["lora"] == "adapter"
+    assert calls["devices"] == [0]
+    assert eng.ctx == 4096 and eng.gm.mtp is False
+
+
+
 # --- 0.9.6 tool calls and prompt reads -----------------------------------------------------
 
 def test_the_added_tag_scan_runs_after_the_pretokenizer_is_set():
@@ -60,9 +114,10 @@ def test_the_added_tag_scan_runs_after_the_pretokenizer_is_set():
           "tokenizer.ggml.token_type": [1, 1, 1, 1],
           "tokenizer.ggml.merges": ["a b"],
           "tokenizer.ggml.pre": "qwen2"}
+    from kindi.tokenizer import pretoken as qwen_pretoken
     tok = LightningTokenizer(kv, added_tags=True)
     assert tok.added == ["<tag>"]
-    assert tok.pretoken.__name__ == "pretoken"
+    assert tok.pretoken is qwen_pretoken
 
 
 def test_nanbeige_tool_values_keep_their_extra_newlines():

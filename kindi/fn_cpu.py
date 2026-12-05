@@ -41,7 +41,7 @@ def lib():
         so = os.path.join(cache, "fncpu_%s.so" % tag)
         if not os.path.exists(so):
             objs = []
-            for name, src in zip(SOURCES, srcs, strict=True):
+            for name, src in zip(names, srcs, strict=True):
                 c = os.path.join(cache, "%s_%s.c" % (name[:-2], tag))
                 with open(c, "w", encoding="utf-8", newline="") as f:
                     f.write(src)

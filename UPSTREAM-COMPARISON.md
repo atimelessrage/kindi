@@ -56,7 +56,7 @@ git rev-list --count v0.8.0..v0.8.1                 # 2 release commits
 git diff --shortstat v0.8.0 v0.8.1                   # 10 files, +40, -36
 ```
 
-This is the requested historical baseline, not the live gap: official 0.9.0 is newer and §1 is the
+This is the requested historical baseline, not the live gap: official 0.9.6 is newer and §1 is the
 current comparison. The four 0.8.1-targeted PR updates are prepared in
 [`docs/development/UPSTREAM-PR-UPDATES-20261204.md`](docs/development/UPSTREAM-PR-UPDATES-20261204.md).
 

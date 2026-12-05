@@ -134,8 +134,9 @@ DENSE_GB, HEAD_GB, RESERVE_GB = 4.17, 0.82, 1.2
 
 class Engine(object):
     """The interface the Lightning backend drives (reset, prefill, step, snapshot, restore, candidates, generate,
-    pos, ctx), over kindi.qwen4exp_gpu.Model. The prompt goes through Model.logits on a kept state; the decode
-    steps through the CUDA-graph decoder loaded from a copy of it."""
+    pos, ctx), over the qwen35moe_gpu dispatcher (open_gpu): qwen4exp (Flash-Next / Qwen4), qwen35moe (A3B) or
+    qwen35 dense. The prompt goes through Model.logits on a kept state; the decode steps through the CUDA-graph
+    decoder loaded from a copy of it."""
 
     def __init__(self, path, ctx, log=print, lora=None):
         import torch
