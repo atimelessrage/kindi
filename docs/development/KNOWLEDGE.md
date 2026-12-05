@@ -31,6 +31,18 @@ guide. Keep commands copy-pasteable and avoid local machine paths and credential
 - **The pack is 7,242 MB from a 6 GB GGUF** (codes 6.717 GB, scales 0.42 GB, f32 0.105 GB), and the
   CPU engine loads it in about 340 s here at 4.02 tok/s (the 2026-11-25 CPU page, not this header).
 
+## Ternary zero structure (2026-12-05)
+
+- **Individual zeros are not tile sparsity.** The local 2B, 4B, 9B and 2.5 27B
+  packs are 31.7-32.8% zero trits, but every 8x8 and 16x16 tile has a non-zero
+  trit; the only 1x128 groups found are 224 in the 2B's `blk.0.attn_qkv.weight`
+  (0.228% of that tensor), and the same tensor holds all 224 zero fp16 scales
+  (4B/9B/27B have none). The roadmap's 15% structured-skip gate is a measured
+  no-go, not an unmeasured premise. `tools/zero_tile_audit.py` is the read-only
+  scanner; the decision and test contract are in
+  [ZERO-TILE-AUDIT.md](ZERO-TILE-AUDIT.md). Re-measure any new pack family
+  before proposing a skip.
+
 ## Verification layers
 
 | layer | command | what it proves |

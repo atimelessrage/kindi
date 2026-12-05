@@ -1,6 +1,6 @@
 # Roadmap
 
-Status: **living document, updated 2026-12-04.** The generated capability tables are in
+Status: **living document, updated 2026-12-05.** The generated capability tables are in
 [SUPPORT-MATRIX.md](SUPPORT-MATRIX.md); this page is the single index of what was tried and
 rejected, why it was rejected, and what evidence would reopen it. The detailed documents stay as
 appendices and are linked from their rows.
@@ -932,8 +932,9 @@ not sm_61, and neither source is a gate baseline or evidence for the rows below.
 Ranked by expected value, not effort. `$KINDI_AI_INVENTORY` was unset in this session's shell and in
 both Windows scopes, so the external base was not read and no row below is attributed to it. These
 rows come from this tree's current state, the refreshed v0.6.1 comparison, the 9B default-vs-TC page,
-the grammar-cost page and the handoff tests. Each is **gate only**: no implementation was started, no
-support claim is made, and no number below is a new measurement.
+the grammar-cost page and the handoff tests. Each is **gate only**: no engine implementation was
+started and no support claim is made. The zero-tile row (#5 below) later gained a read-only
+measurement tool and a measured no-go; no other number below is a new measurement.
 
 | # | item | why it is worth doing | first gate | status |
 |---|---|---|---|---|
@@ -953,9 +954,9 @@ support claim is made, and no number below is a new measurement.
 ## Agent speed experiments (2026-11-20)
 
 Two gate-only rows from the 2026-11-20 review. Both use existing machinery (the prompt cache and
-the attached drafters); no implementation was started, no code changed and no speed claim is made.
-The adaptive fast-head row (#8 above) and the zero-tile row (#5 below) are unchanged and are not
-duplicated here.
+the attached drafters); neither row below changed code and no speed claim is made.
+The adaptive fast-head row (#8 above) and the zero-tile row (#5 below) are not duplicated here; the
+latter now carries its measured no-go.
 
 | # | item | why it is worth doing | first gate | status |
 |---|---|---|---|---|
@@ -964,12 +965,12 @@ duplicated here.
 
 ## Ternary speed proposals (2026-11-20)
 
-The ten proposals were checked against the current 5-trit lane layout (`kindi.cu` `g5_core`/`g5_tables`, `chunk.cu` `g5n_unpack`/`k_mm_g5q`), the fast head, the drafters and the CPU engine. Four items are new and bounded enough to gate; the rest are already implemented, measured no-go, or would need model retraining. Every row is **gate only**: no code changed and no speed claim.
+The ten proposals were checked against the current 5-trit lane layout (`kindi.cu` `g5_core`/`g5_tables`, `chunk.cu` `g5n_unpack`/`k_mm_g5q`), the fast head, the drafters and the CPU engine. Four items are new and bounded enough to gate; the rest are already implemented, measured no-go, or would need model retraining. Every row is **gate only**: no engine kernel changed and no speed claim; the zero-tile row (#5) added only the read-only scanner and its measured no-go.
 
 | # | item | why it is worth doing | first gate | status |
 |---|---|---|---|---|
 | 2b | 5-trit base-3 decode on sm_30/sm_35 | The 5-trit lane path is selected from sm_60; K420/K1200 still use the 2-bit `k_g4` unpack path. A 5-trit table decode would read fewer weight bytes, but table lookups may be slower on Kepler. | On a K420 and a K1200, 2B (4B only if it fits): current 2-bit path versus 5-trit table decode; require `kindi verify` 4/4, p50 decode **>=1.05x** and peak VRAM no higher; otherwise no-go. | **hardware-blocked 2026-11-27: no Kepler card on any owner rig.** The 2-bit path stays as-is; the comparison has no runnable hardware. Reopen only if a K420/K1200 arrives. |
-| 5 | Zero-tile density audit and structured skip | The claim that about two thirds of ternary weights are zero is unverified, and the kernels skip nothing today. A useful skip needs all-zero tiles, not isolated zeros, so measure before any model or kernel work. | Scan the 2B/4B/9B packs (27B if present) at 8x8, 16x16 and 1x128 tile granularity; report zero and all-zero tile fractions per tensor and overall. Only if an aligned tensor has **>=15%** all-zero tiles, prototype a metadata skip; require `kindi verify` 4/4, p50 decode **>=1.05x** and no peak-VRAM growth; otherwise record a no-go. No retraining or pruning. | **proposed; gate only.** The density number is not measured here. |
+| 5 | Zero-tile density audit and structured skip | The claim that about two thirds of ternary weights are zero is unverified, and the kernels skip nothing today. A useful skip needs all-zero tiles, not isolated zeros, so measure before any model or kernel work. | Scan the 2B/4B/9B packs (27B if present) at 8x8, 16x16 and 1x128 tile granularity; report zero and all-zero tile fractions per tensor and overall. Only if an aligned tensor has **>=15%** all-zero tiles, prototype a metadata skip; require `kindi verify` 4/4, p50 decode **>=1.05x** and no peak-VRAM growth; otherwise record a no-go. No retraining or pruning. | **measured 2026-12-05: NO-GO.** [`tools/zero_tile_audit.py`](../tools/zero_tile_audit.py) scanned the 2B/4B/9B/2.5 27B packs: individual zero trits are 31.7-32.8%, but no 8x8 or 16x16 tile is all-zero and no aligned tensor reaches the 15% bar (the 2B's best 1x128 tensor is 0.228%). No skip kernel, pack change or speed claim; [record](development/ZERO-TILE-AUDIT.md). |
 | 9 | Integer fast-head candidate path | The exact head is a large per-step cost, and the current fast head still scores fp32 centroids and rows. The existing `k_mm_g5q`/dp4a path can score int8 activations against int8 trits, so an opt-in integer shortlist is testable without a new dtype. | 2B/9B (4B if it fits), 256 greedy tokens: exact head versus the current fast head versus the int8 candidate path. Pass at **>=99.9%** top-token agreement and p50 decode **>=1.05x** the current fast head; the default stays exact, and the lossy path gets no `kindi verify` claim. A miss on either row is a no-go. | **proposed; gate only.** Builds on follow-up #8; shortlist size and head arithmetic are separate variables. |
 | 10 | AVX-512/VNNI CPU ternary path | `kcpu.c` is AVX2/FMA only. VNNI `vpdpbusd` can turn ternary x int8 into integer dots, but int8 activations are lossy and no VNNI host exists here. The W-2133 is AVX-512F without VNNI, so compiler auto-vectorization is a separate first check. | Stage 1 on a W-2133: current AVX2 versus `-mprefer-vector-width=256` and compiler AVX-512 auto-vectorization on 2B/4B/9B; require 4/4 exact and **>=1.05x**, else stop. Stage 2 on a VNNI host: opt-in ternary x int8 GEMV with `vpdpbusd`; require **>=99.9%** top-token agreement against fp32 and p50 decode **>=1.2x**; the default stays exact, with no `kindi verify` claim for the lossy path. AMX only after VNNI. A miss is a no-go. | **proposed; gate only.** Stage 1 hardware-blocked; stage 2 needs a VNNI host. **measured 2026-11-26 (C7): the archived kernels do not ship.** Intel SDE 10.13.1 (-skx) on the i7-8086K ran the snapshot's rows16_avx512 and fwht_block_avx512 verbatim against the shipped kernels: rows16 first 8 lanes 8/8 exact but lanes 8-15 0/8 on all five shapes (shift counts wrap mod 32, 16-wide scale load eats next-group scales), fwht 0/N on all five sizes (h=1,2,4,8 stages wrong plus up to 15 floats of overrun), VNNI variant an unfinished stub by inspection. Evidence [benchmarks/2026-11-26-i7-8086k-avx512-sde](benchmarks/2026-11-26-i7-8086k-avx512-sde/README.md), claim `cpu-avx512-sde-20261126`. |
 

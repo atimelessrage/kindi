@@ -1,0 +1,213 @@
+{
+  "schema": 1,
+  "measured": "2026-12-05",
+  "host": "i7-8086K, Windows, CPU only",
+  "threshold": 0.15,
+  "decision": "no-go",
+  "counted": "stored ternary trits (trit 1); dpm scale values are counted separately",
+  "gate": "trit tiles; zero scales are reported separately",
+  "per_tensor_csv": "per-tensor.csv",
+  "per_tensor_rows": 956,
+  "packs": [
+    {
+      "pack": "bonsai-2b",
+      "model": "Ternary-Bonsai-2-2B",
+      "source_sha256": "36061ad406df8a4903a6db005be350c50fabfaf717f9ef0acf4b76adcd9929fa",
+      "tensors": 151,
+      "weights": 1880096768,
+      "zero_trits": 613637416,
+      "zero_fraction": 0.326386080996,
+      "zero_scales": 224,
+      "scale_groups": 14688256,
+      "zero_scale_fraction": 1.5250279e-05,
+      "tiles": {
+        "16x16": {
+          "tile_rows": 16,
+          "tile_cols": 16,
+          "tiles": 7344128,
+          "all_zero": 0,
+          "all_zero_fraction": 0.0,
+          "coverage": 1.0,
+          "covered_weights": 1880096768,
+          "aligned_tensors": 151,
+          "unaligned_tensors": 0,
+          "candidates": []
+        },
+        "1x128": {
+          "tile_rows": 1,
+          "tile_cols": 128,
+          "tiles": 14688256,
+          "all_zero": 224,
+          "all_zero_fraction": 1.5250279e-05,
+          "coverage": 1.0,
+          "covered_weights": 1880096768,
+          "aligned_tensors": 151,
+          "unaligned_tensors": 0,
+          "candidates": []
+        },
+        "8x8": {
+          "tile_rows": 8,
+          "tile_cols": 8,
+          "tiles": 29376512,
+          "all_zero": 0,
+          "all_zero_fraction": 0.0,
+          "coverage": 1.0,
+          "covered_weights": 1880096768,
+          "aligned_tensors": 151,
+          "unaligned_tensors": 0,
+          "candidates": []
+        }
+      }
+    },
+    {
+      "pack": "bonsai-4b",
+      "model": "Ternary-Bonsai-2-4B",
+      "source_sha256": "56711263ec9a9ffeaa74a3a0e58dece8127cf9268404746c721113ca76994d60",
+      "tensors": 201,
+      "weights": 4200857600,
+      "zero_trits": 1332986098,
+      "zero_fraction": 0.317312850119,
+      "zero_scales": 0,
+      "scale_groups": 32819200,
+      "zero_scale_fraction": 0.0,
+      "tiles": {
+        "16x16": {
+          "tile_rows": 16,
+          "tile_cols": 16,
+          "tiles": 16409600,
+          "all_zero": 0,
+          "all_zero_fraction": 0.0,
+          "coverage": 1.0,
+          "covered_weights": 4200857600,
+          "aligned_tensors": 201,
+          "unaligned_tensors": 0,
+          "candidates": []
+        },
+        "1x128": {
+          "tile_rows": 1,
+          "tile_cols": 128,
+          "tiles": 32819200,
+          "all_zero": 0,
+          "all_zero_fraction": 0.0,
+          "coverage": 1.0,
+          "covered_weights": 4200857600,
+          "aligned_tensors": 201,
+          "unaligned_tensors": 0,
+          "candidates": []
+        },
+        "8x8": {
+          "tile_rows": 8,
+          "tile_cols": 8,
+          "tiles": 65638400,
+          "all_zero": 0,
+          "all_zero_fraction": 0.0,
+          "coverage": 1.0,
+          "covered_weights": 4200857600,
+          "aligned_tensors": 201,
+          "unaligned_tensors": 0,
+          "candidates": []
+        }
+      }
+    },
+    {
+      "pack": "bonsai-9b",
+      "model": "Ternary-Bonsai-2-9B",
+      "source_sha256": "3561df7ac7d26a71ffa991ac2db740b10841c3a350aa2676ccd3ff5d428b4e8b",
+      "tensors": 202,
+      "weights": 8946450432,
+      "zero_trits": 2930628287,
+      "zero_fraction": 0.327574417281,
+      "zero_scales": 0,
+      "scale_groups": 69894144,
+      "zero_scale_fraction": 0.0,
+      "tiles": {
+        "16x16": {
+          "tile_rows": 16,
+          "tile_cols": 16,
+          "tiles": 34947072,
+          "all_zero": 0,
+          "all_zero_fraction": 0.0,
+          "coverage": 1.0,
+          "covered_weights": 8946450432,
+          "aligned_tensors": 202,
+          "unaligned_tensors": 0,
+          "candidates": []
+        },
+        "1x128": {
+          "tile_rows": 1,
+          "tile_cols": 128,
+          "tiles": 69894144,
+          "all_zero": 0,
+          "all_zero_fraction": 0.0,
+          "coverage": 1.0,
+          "covered_weights": 8946450432,
+          "aligned_tensors": 202,
+          "unaligned_tensors": 0,
+          "candidates": []
+        },
+        "8x8": {
+          "tile_rows": 8,
+          "tile_cols": 8,
+          "tiles": 139788288,
+          "all_zero": 0,
+          "all_zero_fraction": 0.0,
+          "coverage": 1.0,
+          "covered_weights": 8946450432,
+          "aligned_tensors": 202,
+          "unaligned_tensors": 0,
+          "candidates": []
+        }
+      }
+    },
+    {
+      "pack": "bonsai-2.5-27b",
+      "model": "Ternary-Bonsai-2.5-27B",
+      "source_sha256": "929560ec9d37cf3cadd4b00cc87b51c570082a628dd830b4692dc0b2ed18dbbe",
+      "tensors": 402,
+      "weights": 26869760000,
+      "zero_trits": 8802265084,
+      "zero_fraction": 0.327590015095,
+      "zero_scales": 0,
+      "scale_groups": 209920000,
+      "zero_scale_fraction": 0.0,
+      "tiles": {
+        "16x16": {
+          "tile_rows": 16,
+          "tile_cols": 16,
+          "tiles": 104960000,
+          "all_zero": 0,
+          "all_zero_fraction": 0.0,
+          "coverage": 1.0,
+          "covered_weights": 26869760000,
+          "aligned_tensors": 402,
+          "unaligned_tensors": 0,
+          "candidates": []
+        },
+        "1x128": {
+          "tile_rows": 1,
+          "tile_cols": 128,
+          "tiles": 209920000,
+          "all_zero": 0,
+          "all_zero_fraction": 0.0,
+          "coverage": 1.0,
+          "covered_weights": 26869760000,
+          "aligned_tensors": 402,
+          "unaligned_tensors": 0,
+          "candidates": []
+        },
+        "8x8": {
+          "tile_rows": 8,
+          "tile_cols": 8,
+          "tiles": 419840000,
+          "all_zero": 0,
+          "all_zero_fraction": 0.0,
+          "coverage": 1.0,
+          "covered_weights": 26869760000,
+          "aligned_tensors": 402,
+          "unaligned_tensors": 0,
+          "candidates": []
+        }
+      }
+    }
+  ]
+}
