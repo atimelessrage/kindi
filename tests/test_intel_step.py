@@ -1058,18 +1058,51 @@ def test_resident_refuses_explicit_host_attention(monkeypatch, value):
 @pytest.mark.skipif(os.environ.get("KINDI_INTEL_LIVE") != "1",
                     reason="needs an Intel GPU and the 27B pack")
 def test_resident_27b_live_matches_default(monkeypatch):
-    """The 27B resident path must produce the same teacher-forced token as the host path."""
+    """The 27B resident path must match the host path for two teacher-forced steps.
+
+    `KINDI_INTEL_ARGMAX=0` keeps the logits row, so this pins the dlogit band the
+    evidence page quotes, not only the token ids.  The fused path is the default
+    resident mode; the two steps cover the second layer's pending residual add.
+    """
     pack = os.path.expanduser("~/.kindi/packs/bonsai-2.5-27b")
     if not os.path.isdir(pack):
         pytest.skip("no 27B pack")
+    monkeypatch.setenv("KINDI_INTEL_ARGMAX", "0")
     monkeypatch.delenv("KINDI_INTEL_RESIDENT", raising=False)
-    base = intel_step.run_step(pack, None, 1, device_name="Arc")
+    base = intel_step.run_step(pack, None, 2, device_name="Arc")
     monkeypatch.setenv("KINDI_INTEL_RESIDENT", "1")
-    resident = intel_step.run_step(pack, None, 1, device_name="Arc")
+    resident = intel_step.run_step(pack, None, 2, device_name="Arc")
     assert base["ok"] and resident["ok"]
     assert resident.get("fused") is True
+    assert len(resident["steps"]) == 2
     assert [s["tok"] for s in base["steps"]] == [s["tok"] for s in resident["steps"]]
     assert [s["got_tok"] for s in base["steps"]] == [s["got_tok"] for s in resident["steps"]]
+    assert all(s["max_abs_diff"] is not None and s["max_abs_diff"] < 1e-3
+               for s in resident["steps"])
+
+
+@pytest.mark.parametrize("name", ["bonsai-4b", "bonsai-9b"])
+@pytest.mark.skipif(os.environ.get("KINDI_INTEL_LIVE") != "1",
+                    reason="needs an Intel GPU and the 4B/9B packs")
+def test_resident_4b_9b_live_matches_split(monkeypatch, name):
+    """The wider packs' fused/split rows are token-identical on hardware.
+
+    The 9B path is the 4,096-wide Hadamard block, the largest local-memory shape;
+    the tracked `results.json` rows record the same 64-token check.
+    """
+    pack = os.path.expanduser("~/.kindi/packs/" + name)
+    if not os.path.isdir(pack):
+        pytest.skip("no %s pack" % name)
+    monkeypatch.setenv("KINDI_INTEL_RESIDENT", "1")
+    monkeypatch.setenv("KINDI_INTEL_FUSE", "1")
+    fused = intel_step.run_step(pack, None, 2, device_name="Arc")
+    monkeypatch.setenv("KINDI_INTEL_FUSE", "0")
+    split = intel_step.run_step(pack, None, 2, device_name="Arc")
+    assert fused["ok"] and split["ok"]
+    assert fused.get("fused") is True and split.get("fused") is False
+    assert [s["tok"] for s in fused["steps"]] == [s["tok"] for s in split["steps"]]
+    assert [s["got_tok"] for s in fused["steps"]] == [s["got_tok"] for s in split["steps"]]
+    assert fused["enqueues_per_step"] < split["enqueues_per_step"]
 
 
 @pytest.mark.parametrize(("value", "default", "want"), [

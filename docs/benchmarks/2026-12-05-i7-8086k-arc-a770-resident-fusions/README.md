@@ -79,10 +79,12 @@ made.
 - The 27B teacher-forced oracle (`KINDI_INTEL_ARGMAX=0`, two steps) is token
   exact: tokens 9624 / 271, max |dlogit| **7.01e-05** and **1.11e-04**, the
   same bands as the pre-fusion resident gate. Enqueues are 1,286/step. The
-  automated `test_resident_27b_live_matches_default` is a one-step token gate;
-  the two-step dlogit rows are the manual oracle recorded in `results.json`.
+  automated `test_resident_27b_live_matches_default` runs the same two steps
+  with `KINDI_INTEL_ARGMAX=0` and asserts `max |dlogit| < 1e-3`; the exact rows
+  are tracked in `results.json`.
 - The 4B and 9B fused runs produced the same greedy rows as their split
-  runs. The 9B exercises the 4,096-wide Hadamard block, so the one-work-group
+  runs; `test_resident_4b_9b_live_matches_split` now re-runs both on hardware.
+  The 9B exercises the 4,096-wide Hadamard block, so the one-work-group
   `norm_fold` path is covered at the largest local-memory shape. The merged
   64-token rows for all four packs, with SHA-256 digests, are tracked in
   `results.json`; the harness compares every cycle's row, not only the first.
@@ -107,9 +109,10 @@ shape, then 5-trit packing; neither is implemented here.
 ## 4. Repro and limitations
 
 ```text
-# paired resident A/B, all packs
+# paired resident A/B, one run per pack; write each raw run outside the tracked
+# summary (the tracked results.json is the curated aggregate, not one arm file)
 python tools/intel_resident_fuse_ab.py --pack <PACK> \
-  --prompt "Once upon a time," --steps 64 --cycles 3 --out results.json
+  --prompt "Once upon a time," --steps 64 --cycles 3 --out bench-logs/fusion/<pack>.json
 
 # focused checks
 python -m pytest -q tests/test_intel_step.py tests/test_intel_layer.py
