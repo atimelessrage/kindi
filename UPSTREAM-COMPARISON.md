@@ -502,7 +502,8 @@ Every row is absent from `v0.7.2` unless it says otherwise. The measurements wer
 > reads through the handle-closing `load_json`, and `kindi/api/errors.py` builds the OpenAI error body - before
 > `pr/02-hostram-cgroup-limit`, `pr/03-tokenizer-corrupt-pack`, `pr/04-json-handles`, `pr/12-api-errors` and
 > `pr/20-mtp-k1` were deleted. Their tips are kept as local `pr/<name>-merged` tags, which is why the
-> PR-footprint arithmetic below still re-derives (`refs/*/pr/*`). #76 stays: only its `tc_hp_for` default landed,
+> PR-footprint arithmetic below is recorded by the tracked snapshot from the local pre-rebase branches and
+> their `pr/*` tags. #76 stays: only its `tc_hp_for` default landed,
 > and the branch carries the unmerged #75 Turing tensor-core kernels.
 >
 > **2026-11-29: seven more branches retired locally.** The v0.8.0 merge made #75 an ancestor, so #76's branch
@@ -638,18 +639,19 @@ host, which is why the counts above come from the REST API directly. The 2026-11
 **Ahead with no pull request at all (measured at `d58dbf0`).** The PR branches are snapshots of the
 pre-0.6/0.7 proposal line, so they carry none of this fork's work since the release:
 
+The local pre-rebase PR branches and their retired `pr/*` tags were captured once in
+`docs/development/upstream-delta-pr-snapshot.json`; a clean clone does not need those refs. It records
+**800 commits since v0.7.1**, **1,079 changed files**, and the PR/no-PR split below:
+
 ```sh
-git rev-list --count v0.7.1..HEAD --not $(git for-each-ref --format='%(refname:short)' 'refs/heads/pr/*')
-# 800 commits since v0.7.1, 0 of them reachable from any pr/* branch
-git diff --name-only v0.7.1..HEAD | sort > mine.txt                       # 1079 changed files
-for b in $(git for-each-ref --format='%(refname:short)' 'refs/heads/pr/*'); do
-  git diff --name-only "v0.7.1...$b"; done | sort -u > pr.txt             # 113 files, the PRs' whole footprint
-comm -23 mine.txt pr.txt | wc -l                                          # 989 changed files
+python tools/check_claims.py
+# OK 78 gates ...; the upstream-delta snapshot re-derives 800 commits, 1,079 changed files,
+# 113 PR-footprint files and 989 changed files outside that footprint from the tracked snapshot.
 ```
 
 The gap is roughly nine-tenths documentation and tests, with the rest in `kindi/`, `tools/`, root files, the
-bridge, CI and the container files. In other words **113 of the 1,079 changed files** - about a tenth - are
-covered by any PR, and the substance of what is unproposed is the table above plus everything landed since the
+bridge, CI and the container files. In other words the PRs touch **113 files in the PR footprint (90 of the 1,079 changed files)** - under a
+tenth of the final diff - and **989 changed files outside the PR footprint**; the substance of what is unproposed is the table above plus everything landed since the
 release: the backend registry and its six adapters (REQ-0019 T4.1-T4.4, including the `llamacpp` wildcard), the
 Anthropic `/v1/messages` endpoint (REQ-0028) and the dialect-parity `kindi selftest`, the Arc A770 probes and the
 four-rows-per-work-item packed GEMV (REQ-0020 M1-M2, **1.357x** at 4096x8192), the Ternary Bonsai 2.5 27B intake

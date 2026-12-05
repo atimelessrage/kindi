@@ -12,11 +12,11 @@ The kernels give the same bits for a token whatever the batch, the threads and t
 import ctypes
 import hashlib
 import os
-import subprocess
 import sys
 
 import numpy as np
 
+from .cpu_build import build_shared
 from .gguf import GGUF
 
 HERE = os.path.dirname(os.path.abspath(__file__))
@@ -36,19 +36,9 @@ def lib():
         tag = hashlib.sha1(("qx1" + grids + hdr + "".join(srcs)).encode()).hexdigest()[:12]
         so = os.path.join(cache, "qx_cpu_%s.so" % tag)
         if not os.path.exists(so):
-            objs = []
-            for name, src in zip(SOURCES, srcs, strict=False):
-                c = os.path.join(cache, "%s_%s.c" % (name[:-2], tag))
-                with open(c, "w", encoding="utf-8", newline="") as f:
-                    f.write(src)
-                subprocess.check_call(["gcc", "-O3", "-march=native", "-pthread", "-fPIC", "-ffp-contract=off",
-                                       "-I", HERE, "-c", "-o", c + ".o", c])
-                objs.append(c + ".o")
-            subprocess.check_call(["gcc", "-shared", "-pthread", "-o", so + ".tmp"] + objs + ["-lm", "-ldl"])
-            os.replace(so + ".tmp", so)
-            for o in objs:
-                os.remove(o)
-                os.remove(o[:-2])
+            so = build_shared(cache, tag, "qx_cpu", SOURCES, srcs,
+                              ["-O3", "-march=native", "-pthread", "-fPIC", "-ffp-contract=off", "-I", HERE],
+                              ["-pthread"], ["-lm", "-ldl"])
         L = ctypes.CDLL(so)
         V, I, Fl, D, Lo = ctypes.c_void_p, ctypes.c_int, ctypes.c_float, ctypes.c_double, ctypes.c_long
         L.moe_pool_init.argtypes = [V, I, I, Fl]

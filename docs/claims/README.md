@@ -25,7 +25,7 @@ them). The checker enforces three things for every one of them:
    doc says so.
 
 A fourth rule keeps the registry from being optional: **every `docs/benchmarks/<dir>` any of the
-six docs cite must be claimed, or listed under `unclaimed` in `REGISTRY.json` with a reason.** A new
+nine docs cite must be claimed, or listed under `unclaimed` in `REGISTRY.json` with a reason.** A new
 citation with no claim and no entry fails the check, so evidence cannot appear in a doc without an
 owner.
 
@@ -59,7 +59,8 @@ Optional: `notes`, and per number `tolerance` (relative, default `0.002`).
 | `ratio` | `a` / `b` | `a`, `b` (`{file, pointer}`), `expect` |
 | `compare` | the **largest** relative gap in percent between value pairs, which must stay under `expect` | `pairs` (`[[file_a, pointer_a, file_b, pointer_b], ...]`), `expect` |
 | `text` | nothing; the `needle` must appear verbatim in the artifact (whitespace-insensitive) | `file`, `needle` |
-| `git` | a figure from a revision range: `commits` (`rev-list --count a..b`), `diffstat` (`files`/`insertions`/`deletions`), `deleted` (files removed), `treefiles` (tracked files at one revision), `paths` (changed files minus every file the refs matching `exclude_glob` propose; `field: union` counts that footprint instead) | `op`, `revs` or `rev`, optional `field`/`path`/`match`/`exclude_glob`, `expect` |
+| `git` | a figure from a revision range: `commits` (`rev-list --count a..b`), `diffstat` (`files`/`insertions`/`deletions`), `deleted` (files removed), `treefiles` (tracked files at one revision), `paths` (changed files minus every file the refs matching `exclude_globs` propose; `field: union` counts that footprint instead) | `op`, `revs` or `rev`, optional `field`/`path`/`match`/`exclude_globs` (a string or list), `expect` |
+| `snapshot` | one tracked historical git set: `commits` (every SHA still in `tag..base`), `changed`, `pr_files` or `no_pr_files` (the last two must partition `changed`) | `file`, `field`, `expect` |
 
 | `npz` | a `tools/mtp_same_rows.py` artifact: `identity` and `accept` counts ("45/45", "13/162") or the largest row-vector gap | `file`, `op`, `expect` |
 
@@ -69,7 +70,10 @@ the figure, not that the figure was recomputed. Prefer a JSON or CSV row when th
 `git` is for claims about the repository itself: a tag's diffstat, commits since a tag, tracked-file
 counts at a commit. There is no artifact to read - the tag is the evidence - so the claim names it in
 `evidence` as `ref:v0.6.1`, which the checker resolves to a commit; a moved or deleted tag fails as
-missing evidence. `tools/check_claims.py` gates `UPSTREAM-COMPARISON.md` this way.
+missing evidence. `tools/check_claims.py` gates `UPSTREAM-COMPARISON.md` this way. A `snapshot` claim is
+for a historical set whose refs were local and would otherwise disappear in a clean clone: the tracked
+snapshot lists the commits/files and the checker validates them against the fixed range; the old local
+refs only document how the snapshot was generated.
 
 ## Adding or changing a gate
 
@@ -87,7 +91,7 @@ file to `docs/development/AGENTS-HISTORY.md`-style history or delete it with the
 
 ## Coverage today
 
-67 gates, 726 numbers. Fifteen citations are listed as debt (`unclaimed` in `REGISTRY.json`, each with
+78 gates, 833 numbers. Fifteen citations are listed as debt (`unclaimed` in `REGISTRY.json`, each with
 its reason): the MTP, Bonsai 2.5 and Arc-kernel docs cite device-run pages no claim JSON owns yet, so
 those numbers stay their page's own report. The newest MTP page owns its own: its identity counts,
 accept counts and row-vector gaps are re-derived from the two tracked `.npz` artifacts (`npz` checks). Every `docs/benchmarks/<dir>` cited by the nine

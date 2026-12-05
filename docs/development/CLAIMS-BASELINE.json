@@ -1,0 +1,14 @@
+{
+ "docs": [
+  "docs/BACKENDS.md",
+  "docs/ROADMAP.md",
+  "UPSTREAM-COMPARISON.md",
+  "docs/AUTOTUNE.md",
+  "docs/FP8-BF16.md",
+  "docs/BENCHMARKS.md",
+  "docs/MTP.md",
+  "docs/BONSAI-2-SUPPORT.md",
+  "docs/INTEL-ARC-KERNELS.md"
+ ],
+ "unclaimed": 15
+}

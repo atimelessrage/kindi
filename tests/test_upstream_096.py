@@ -56,7 +56,7 @@ def test_the_qwen4_cpu_variant_has_its_own_width():
 
 def test_the_a3b_library_build_compiles_its_third_source(monkeypatch, tmp_path):
     """The A3B family builds moe_cpu.c + fnmodel.c + xstore.c; the zip must use names, not SOURCES."""
-    from kindi import fn_cpu
+    from kindi import cpu_build, fn_cpu
     calls = []
 
     sources = {}
@@ -72,12 +72,12 @@ def test_the_a3b_library_build_compiles_its_third_source(monkeypatch, tmp_path):
     monkeypatch.setattr(fn_cpu, "_lib", None)
     monkeypatch.setattr(fn_cpu, "VARIANT", "qwen35moe")
     monkeypatch.setenv("KINDI_CPU_CACHE", str(tmp_path))
-    monkeypatch.setattr(fn_cpu.subprocess, "check_call", check_call)
+    monkeypatch.setattr(cpu_build.subprocess, "check_call", check_call)
     monkeypatch.setattr(fn_cpu.ctypes, "CDLL", lambda path: mock.MagicMock())
     fn_cpu.lib()
     compiled = [c for c in calls if "-c" in c]
     assert len(compiled) == 3
-    assert any(fn_cpu.os.path.basename(c[-1]).startswith("xstore_") for c in compiled)
+    assert any(fn_cpu.os.path.basename(c[-1]).startswith("xstore") for c in compiled)
     assert any(name.startswith("fnmodel_") and "#define FM_A3B 1" in text
                for name, text in sources.items())
 

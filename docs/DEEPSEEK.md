@@ -56,6 +56,15 @@ bash tools/install_dsv41.sh --dry-run       # prints the plan, changes nothing
 The installer compares each file with the published sha256 lists in `tests/data/dsv41/`. If a download stops, run
 the installer again. It continues from the point where it stopped.
 
+## Network security
+
+`python -m kindi.dsv41_server` binds `127.0.0.1` by default. A non-loopback bind is refused unless an API key is set:
+use `--api-key` (or `KINDI_API_KEY`) for a LAN bind, or set `KINDI_ALLOW_NO_AUTH=1` deliberately for a keyless
+deployment. `/health` returns only liveness unless the caller is authorized; a keyless loopback bind keeps the local detail
+view, while a keyless LAN bind (the explicit override) gets liveness only. The queue, slot and expert inventory
+need the bearer key. Request bodies are capped at 16 MiB, prompt text at 1,000,000 characters, and JSON must be finite and
+bounded in nesting depth.
+
 The service is a systemd user service, `kindi-dsv41.service`. It gives the OpenAI API on `127.0.0.1:PORT`. At the
 first start, it compiles the CPU and CUDA kernels into `~/.cache/kindi`, and it reads the model. This takes a few
 minutes.

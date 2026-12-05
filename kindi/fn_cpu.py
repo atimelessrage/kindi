@@ -5,10 +5,11 @@ writing and later computing its own slice of every matrix (NUMA-local by first t
 import ctypes
 import hashlib
 import os
-import subprocess
 import time
 
 import numpy as np
+
+from .cpu_build import build_shared
 
 HERE = os.path.dirname(os.path.abspath(__file__))
 SOURCES = ("moe_cpu.c", "fnmodel.c")          # fnmodel.c includes fncpu.c
@@ -40,19 +41,9 @@ def lib():
         tag = hashlib.sha1(("fc1" + VARIANT + grids + inc + "".join(srcs)).encode()).hexdigest()[:12]
         so = os.path.join(cache, "fncpu_%s.so" % tag)
         if not os.path.exists(so):
-            objs = []
-            for name, src in zip(names, srcs, strict=True):
-                c = os.path.join(cache, "%s_%s.c" % (name[:-2], tag))
-                with open(c, "w", encoding="utf-8", newline="") as f:
-                    f.write(src)
-                subprocess.check_call(["gcc", "-O3", "-march=native", "-pthread", "-fPIC", "-I", HERE, "-c",
-                                       "-o", c + ".o", c])
-                objs.append(c + ".o")
-            subprocess.check_call(["gcc", "-shared", "-pthread", "-o", so + ".tmp"] + objs + ["-lm", "-ldl"])
-            os.replace(so + ".tmp", so)
-            for o in objs:
-                os.remove(o)
-                os.remove(o[:-2])
+            so = build_shared(cache, tag, "fncpu", names, srcs,
+                              ["-O3", "-march=native", "-pthread", "-fPIC", "-I", HERE],
+                              ["-pthread"], ["-lm", "-ldl"])
         L = ctypes.CDLL(so)
         V, I = ctypes.c_void_p, ctypes.c_int
         L.moe_pool_init.argtypes = [V, I, I, ctypes.c_float]

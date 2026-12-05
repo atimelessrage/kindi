@@ -21,7 +21,7 @@ Ampere, Ada and Blackwell cards and on AVX2 CPUs.
 | RAM | The file is read from host RAM. 32 GB or more is recommended; with 64 GB or more the installer page-locks the experts, which the fast prompt path needs |
 | CPU | x86-64 with AVX2. The CPU runs the experts that are not on the card: more cores give more speed |
 | Disk | about 24 GB free |
-| Software | Linux, the NVIDIA driver, Python 3.10 or newer with `venv`, gcc |
+| Software | Linux, the NVIDIA driver, Python 3.10 or newer with `venv`, gcc, PyTorch (the installer's venv provides it; a manual CPU-only setup needs `pip install torch --index-url https://download.pytorch.org/whl/cpu`) |
 
 ## Install
 
@@ -88,7 +88,8 @@ Fast mode is on by default (see [FLASHNEXT.md](FLASHNEXT.md)). `KINDI_FAST=0` gi
 ## CPU only (no graphics card)
 
 Kindi 0.9 runs the model on the CPU alone. The CPU engine reads the experts in place from the GGUF file. It drafts with
-the MTP head on the CPU. The CPU must support AVX2. Use 32 GB of RAM or more. `kindi verify` passes with 191 of 194
+the MTP head on the CPU. The CPU must support AVX2. Use 32 GB of RAM or more. The CPU decoder imports PyTorch for its
+logits, so a manual CPU-only install needs the `torch` package as well (the installer's venv already has it). `kindi verify` passes with 191 of 194
 reference tokens, the same as on a card.
 
 ## Ornith-1.5-35B-A3B

@@ -137,12 +137,21 @@ def _git(root, args):
     return out.decode("utf-8", "replace")
 
 
-def _refs(root, pattern):
-    """Local refs a claim names by pattern rather than by snapshot, so a rebase cannot hide the set."""
-    if not pattern:
+def _refs(root, patterns):
+    """Local refs a claim names by pattern rather than by snapshot, so a rebase cannot hide the set.
+
+    A list pins more than one namespace (for example the remote PR branches and the
+    retired ``pr/*`` tags) without one moving local branch joining the set.
+    """
+    if not patterns:
         return []
-    out = _git(root, ["for-each-ref", "--format=%(refname)", pattern])
-    return [line.strip() for line in out.splitlines() if line.strip()]
+    if isinstance(patterns, str):
+        patterns = [patterns]
+    out = _git(root, ["for-each-ref", "--format=%(refname)"] + list(patterns))
+    refs = [line.strip() for line in out.splitlines() if line.strip()]
+    if not refs:
+        raise ClaimError("no refs match %r; the claim's PR snapshot is missing" % (patterns,))
+    return refs
 
 
 def _paths(root, args):
@@ -150,10 +159,10 @@ def _paths(root, args):
     return set(line.strip() for line in _git(root, args).splitlines() if line.strip())
 
 
-def _proposed_paths(root, base, pattern):
+def _proposed_paths(root, base, patterns):
     """Every path any matching ref changes against its merge base with ``base``: one PR set's footprint."""
     paths = set()
-    for ref in _refs(root, pattern):
+    for ref in _refs(root, patterns):
         paths |= _paths(root, ["diff", "--name-only", "%s...%s" % (base, ref)])
     return paths
 
@@ -164,7 +173,7 @@ def _git_value(root, spec):
     if op == "commits":
         first, second = spec["revs"]
         args = ["rev-list", "--count", "%s..%s" % (first, second)]
-        excluded = _refs(root, spec.get("exclude_glob"))
+        excluded = _refs(root, spec.get("exclude_globs") or spec.get("exclude_glob"))
         if excluded:
             args += ["--not"] + excluded
         return float(_git(root, args).strip())
@@ -202,7 +211,7 @@ def _git_value(root, spec):
         field = spec.get("field", "gap")
         if field not in ("gap", "union"):
             raise ClaimError("unknown paths field %r" % field)
-        proposed = _proposed_paths(root, first, spec.get("exclude_glob"))
+        proposed = _proposed_paths(root, first, spec.get("exclude_globs") or spec.get("exclude_glob"))
         if field == "union":
             return float(len(proposed))
         changed = _paths(root, ["diff", "--name-only", first, second])
@@ -276,11 +285,59 @@ def _npz_gate(root, spec):
     return "%d/%d" % (matched, offered)
 
 
+def _snapshot_value(root, spec):
+    """Read one field of a tracked git snapshot, validating it against the fixed range.
+
+    The snapshot exists so a clean clone can re-derive the historical no-PR counts without
+    the local PR refs: every commit must still be in ``tag..base``, and the changed-file set
+    must equal the current diff, with the PR and no-PR file lists partitioning it.
+    """
+    rel = spec["file"]
+    data = _json(root, rel)
+    if not isinstance(data, dict):
+        raise ClaimError("%s must be a JSON object" % rel)
+    field = spec.get("field")
+    if field not in ("commits", "changed", "pr_files", "no_pr_files"):
+        raise ClaimError("unknown snapshot field %r" % (field,))
+    values = data.get(field)
+    if not isinstance(values, list) or not all(isinstance(value, str) and value.strip() for value in values):
+        raise ClaimError("%s.%s must be a non-empty list of strings" % (rel, field))
+    if len(values) != len(set(values)):
+        raise ClaimError("%s.%s has duplicate entries" % (rel, field))
+    if values != sorted(values):
+        raise ClaimError("%s.%s is not sorted" % (rel, field))
+    tag, base = data.get("tag"), data.get("base")
+    if not tag or not base:
+        raise ClaimError("%s needs tag and base" % rel)
+    if field == "commits":
+        known = set(_git(root, ["rev-list", "%s..%s" % (tag, base)]).splitlines())
+        missing = sorted(set(values) - known)
+        if missing:
+            raise ClaimError("%s.commits names %d commit(s) outside %s..%s (first %s)"
+                             % (rel, len(missing), tag, base, missing[0]))
+        return float(len(values))
+    changed = set(_git(root, ["diff", "--name-only", "%s..%s" % (tag, base)]).splitlines())
+    snapshot_changed = data.get("changed")
+    if not isinstance(snapshot_changed, list) or set(snapshot_changed) != changed:
+        raise ClaimError("%s.changed no longer matches %s..%s" % (rel, tag, base))
+    pr_files = data.get("pr_files")
+    no_pr_files = data.get("no_pr_files")
+    if not isinstance(pr_files, list) or not isinstance(no_pr_files, list):
+        raise ClaimError("%s needs pr_files and no_pr_files lists" % rel)
+    if set(no_pr_files) != changed - set(pr_files):
+        raise ClaimError("%s: no_pr_files is not changed minus pr_files" % rel)
+    if field == "changed":
+        return float(len(values))
+    return float(len(values))
+
+
 def run_check(root, spec):
     """Recompute one number; returns the value the artifact gives (or None for a text check)."""
     kind = spec.get("kind")
     if kind == "git":
         return _git_value(root, spec)
+    if kind == "snapshot":
+        return _snapshot_value(root, spec)
     if kind == "json":
         value = _pointer(_json(root, spec["file"]), spec["pointer"], spec["file"])
         return _number(value, "%s%s" % (spec["file"], spec["pointer"]))

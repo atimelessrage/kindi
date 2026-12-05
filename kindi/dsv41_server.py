@@ -56,8 +56,11 @@ from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
 import numpy as np
 
 from . import config, dsv41
-from .api.auth import bearer_matches
+from .api.auth import bearer_matches, bind_refusal, health_is_detailed, is_loopback
+from .jsonbody import JSONBodyError
+from .jsonbody import loads as load_json_body
 from .jsonio import load_json
+from .request_limits import MAX_TOKENIZE_CHARS, PROMPT_TOO_LARGE, prompt_chars
 
 MODEL_ID = "deepseek-v4.1-flash"
 # the per-session part an agent puts at the end of its system prompt (hermes: "Conversation started: <date>",
@@ -133,9 +136,9 @@ def read_json_body(headers, rfile, limit=MAX_BODY_BYTES):
     if len(raw) != length:
         raise ValueError("the body is shorter than its Content-Length")
     try:
-        return json.loads(raw or b"{}")
-    except (TypeError, ValueError, UnicodeDecodeError):
-        raise ValueError("the body is not JSON")
+        return load_json_body(raw or b"{}")
+    except JSONBodyError as e:
+        raise ValueError(str(e)) from None
 
 
 def write_all(wfile, connection, data):
@@ -376,6 +379,8 @@ def validate_request(req):
             raise ValueError("%s must be at most %s" % (name, hi))
     if req.get("top_p") == 0:
         raise ValueError("top_p must be greater than 0")
+    if prompt_chars(req) > MAX_TOKENIZE_CHARS:
+        raise ValueError(PROMPT_TOO_LARGE)
     return req
 
 
@@ -1368,9 +1373,10 @@ def make_handler(E):
         def do_GET(self):
             if self.path.rstrip("/") in ("/health", ""):
                 # A probe needs liveness only. Queue depths, slot state and the expert I/O table are an
-                # inventory of the host and the model, so they are served only to an authenticated
-                # caller; /health used to answer in full before _auth().
-                if not bearer_matches(self.headers.get("Authorization", ""), E.a.api_key):
+                # inventory of the host and the model, so a keyed server serves them only to an
+                # authenticated caller; a keyless server keeps them local, as server.py does.
+                if not health_is_detailed(getattr(E.a, "host", "127.0.0.1"), E.a.api_key,
+                                          self.headers.get("Authorization", "")):
                     return self._json(200, {"status": "ok", "model": MODEL_ID})
                 return self._json(200, {"status": "ok", "model": MODEL_ID, "state": E.state, "last": E.last,
                                         "ctx": E.model.ctx, "dspark": bool(getattr(E.model, "dspark", False)),
@@ -1602,7 +1608,7 @@ def make_handler(E):
 def main(argv=None):
     ap = argparse.ArgumentParser(prog="python -m kindi.dsv41_server")
     ap.add_argument("model")
-    ap.add_argument("--host", default="0.0.0.0")
+    ap.add_argument("--host", default="127.0.0.1")
     ap.add_argument("--port", type=_port, default=8101)
     ap.add_argument("--ctx", type=dsv41._positive_int, default=32768,
                     help="context length in tokens (a positive integer; default: 32768)")
@@ -1647,6 +1653,13 @@ def main(argv=None):
     ap.add_argument("--dump", default=None, help="write every request body to this directory (replay tests)")
     ap.add_argument("--api-key", default=os.environ.get("KINDI_API_KEY"))
     a = ap.parse_args(argv)
+    allow_no_auth = os.environ.get("KINDI_ALLOW_NO_AUTH") == "1"
+    refusal = bind_refusal(a.host, a.api_key, allow_no_auth)
+    if refusal:
+        raise SystemExit(refusal)
+    if not a.api_key and not is_loopback(a.host):
+        _log("warning: serving on %s without api_key because KINDI_ALLOW_NO_AUTH=1; every session and "
+             "completion route is open" % a.host)
     a.encoding = find_encoding(a)
     from kindi import turbo
     if a.turbo:

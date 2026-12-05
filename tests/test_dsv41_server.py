@@ -280,18 +280,14 @@ def test_malformed_or_non_finite_sampling_fields_are_400_before_generation():
         ({"max_tokens": -1}, "max_tokens"),
         ({"max_completion_tokens": 1.5}, "max_completion_tokens"),
         ({"max_completion_tokens": 0}, "max_completion_tokens"),
-        ({"temperature": float("nan")}, "temperature"),
-        ({"temperature": float("inf")}, "temperature"),
         ({"temperature": -0.1}, "temperature"),
         ({"temperature": "0.7"}, "temperature"),
         ({"top_p": 1.1}, "top_p"),
         ({"top_p": -0.1}, "top_p"),
         ({"top_p": 0}, "top_p"),
-        ({"top_p": float("nan")}, "top_p"),
         ({"top_k": 2.0}, "top_k"),
         ({"top_k": True}, "top_k"),
         ({"top_k": -1}, "top_k"),
-        ({"min_p": float("nan")}, "min_p"),
         ({"min_p": 1.1}, "min_p"),
         ({"min_p": -0.1}, "min_p"),
         ({"seed": 1.5}, "seed"),
@@ -313,6 +309,16 @@ def test_malformed_or_non_finite_sampling_fields_are_400_before_generation():
         h.do_POST()
         assert sent and sent[0][0] == 400, (extra, sent)
         assert field in sent[0][1], (extra, sent)
+    # A non-finite Python float cannot be valid JSON; the strict parser rejects it first.
+    # The validator still names the field for callers that construct the request directly.
+    for extra, field in (({"temperature": float("nan")}, "temperature"),
+                         ({"temperature": float("inf")}, "temperature"),
+                         ({"top_p": float("nan")}, "top_p"),
+                         ({"min_p": float("nan")}, "min_p")):
+        payload = {"messages": [{"role": "user", "content": "hello"}]}
+        payload.update(extra)
+        with pytest.raises(ValueError, match=field):
+            dsv41_server.validate_request(payload)
 
 
 @pytest.mark.parametrize(("field", "extra"), (
@@ -529,3 +535,137 @@ def test_health_is_liveness_until_the_caller_is_authenticated():
     h, sent, answered = _router(_HealthEngine, "/health", {"Authorization": "Bearer wrong-key"})
     h.do_GET()
     assert answered == [(200, {"status": "ok", "model": dsv41_server.MODEL_ID})], answered
+
+
+def test_the_json_boundary_rejects_non_finite_and_deep_bodies():
+    """DSV4.1 had Python's permissive json.loads while the main server was strict."""
+    for raw in (b'{"temperature": NaN}', b'{"temperature": Infinity}', b'{"temperature": 1e9999}'):
+        with pytest.raises(ValueError, match="non-finite"):
+            dsv41_server.read_json_body({"Content-Length": str(len(raw))}, io.BytesIO(raw))
+    deep = b"[" * 200 + b"0" + b"]" * 200
+    with pytest.raises(ValueError, match="nested too deeply"):
+        dsv41_server.read_json_body({"Content-Length": str(len(deep))}, io.BytesIO(deep))
+
+
+def test_validate_request_rejects_an_oversized_prompt():
+    from kindi.request_limits import MAX_TOKENIZE_CHARS
+    req = {"messages": [{"role": "user", "content": "x" * (MAX_TOKENIZE_CHARS + 1)}]}
+    with pytest.raises(ValueError, match="too large to tokenize"):
+        dsv41_server.validate_request(req)
+
+
+def test_the_chat_endpoint_rejects_an_oversized_prompt_before_count():
+    from kindi.request_limits import MAX_TOKENIZE_CHARS
+
+    class NoCountEngine:
+        class a:
+            api_key = ""
+
+        class model:
+            ctx = 1024
+
+        @staticmethod
+        def count(req):
+            raise AssertionError("count() ran before the prompt cap was checked")
+
+    payload = {"messages": [{"role": "user", "content": "x" * (MAX_TOKENIZE_CHARS + 1)}]}
+    body = json.dumps(payload).encode()
+    h = object.__new__(dsv41_server.make_handler(NoCountEngine))
+    h.path = "/v1/chat/completions"
+    h.headers = {"Content-Length": str(len(body))}
+    h.rfile = io.BytesIO(body)
+    h.close_connection = False
+    sent = []
+    h._err = lambda code, msg, typ="invalid_request_error", box=sent: box.append((code, msg, typ))
+    h.do_POST()
+    assert sent and sent[0][0] == 400, sent
+    assert "too large to tokenize" in sent[0][1]
+
+
+def test_the_bind_guard_is_fail_closed_but_loopback_and_explicit_override_work():
+    from kindi.api.auth import bind_refusal, is_loopback
+
+    assert is_loopback("127.0.0.1") and is_loopback("localhost") and is_loopback("::1")
+    assert not is_loopback("0.0.0.0") and not is_loopback("192.0.2.1")
+    assert bind_refusal("0.0.0.0", "") and "KINDI_ALLOW_NO_AUTH=1" in bind_refusal("0.0.0.0", "")
+    assert bind_refusal("0.0.0.0", "secret") is None
+    assert bind_refusal("127.0.0.1", "") is None
+    assert bind_refusal("0.0.0.0", "", allow_no_auth=True) is None
+
+
+def test_the_dsv41_cli_defaults_to_loopback(monkeypatch):
+    """The standalone server must not expose every keyless route on the LAN by default."""
+    seen = {}
+
+    class Stop(Exception):
+        pass
+
+    class FakeEngine:
+        def __init__(self, a):
+            seen["host"] = a.host
+            raise Stop
+
+    monkeypatch.setattr(dsv41_server, "Engine", FakeEngine)
+    monkeypatch.setattr(dsv41_server, "find_encoding", lambda a: None)
+    monkeypatch.delenv("KINDI_ALLOW_NO_AUTH", raising=False)
+    with pytest.raises(Stop):
+        dsv41_server.main(["model"])
+    assert seen["host"] == "127.0.0.1"
+
+
+def test_the_dsv41_cli_refuses_a_keyless_lan_bind(monkeypatch):
+    monkeypatch.delenv("KINDI_ALLOW_NO_AUTH", raising=False)
+    with pytest.raises(SystemExit, match="refusing to serve"):
+        dsv41_server.main(["model", "--host", "0.0.0.0"])
+
+
+class _KeylessLanHealthEngine(_HealthEngine):
+    class a:
+        api_key = ""
+        host = "0.0.0.0"
+
+
+class _KeylessLocalHealthEngine(_HealthEngine):
+    class a:
+        api_key = ""
+        host = "127.0.0.1"
+
+
+def test_keyless_health_keeps_the_inventory_local():
+    """A deliberate keyless LAN bind must not turn /health into an unauthenticated inventory."""
+    h, sent, answered = _router(_KeylessLanHealthEngine, "/health", {})
+    h.do_GET()
+    assert sent == [], sent
+    assert answered == [(200, {"status": "ok", "model": dsv41_server.MODEL_ID})], answered
+
+    h, sent, answered = _router(_KeylessLocalHealthEngine, "/health", {})
+    h.do_GET()
+    assert sent == [], sent
+    body = answered[-1][1]
+    assert body["queue"]["chat"] == 3 and body["slots"] == 1
+
+
+def _engine_reached(monkeypatch, argv):
+    seen = {}
+
+    class Stop(Exception):
+        pass
+
+    class FakeEngine:
+        def __init__(self, a):
+            seen["host"] = a.host
+            seen["key"] = a.api_key
+            raise Stop
+
+    monkeypatch.setattr(dsv41_server, "Engine", FakeEngine)
+    monkeypatch.setattr(dsv41_server, "find_encoding", lambda a: None)
+    with pytest.raises(Stop):
+        dsv41_server.main(argv)
+    return seen
+
+
+def test_a_keyed_lan_bind_and_a_keyless_loopback_bind_are_allowed(monkeypatch):
+    seen = _engine_reached(monkeypatch, ["model", "--host", "0.0.0.0", "--api-key", "test-key"])
+    assert seen == {"host": "0.0.0.0", "key": "test-key"}
+    seen = _engine_reached(monkeypatch, ["model", "--host", "127.0.0.1"])
+    assert seen == {"host": "127.0.0.1", "key": None}
