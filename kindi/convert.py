@@ -28,7 +28,8 @@ import numpy as np
 from . import __version__
 from .dtypes import BF16, FP8_E4M3, FP8_E5M2, bf16_to_f32, fp8_to_f32
 from .gguf import GGUF
-from .trit5 import BYTES_PER_PHASE as TRIT5_BYTES, phase_bytes5
+from .trit5 import BYTES_PER_PHASE as TRIT5_BYTES
+from .trit5 import phase_bytes5
 
 PTQ1_0, PQ2_0, Q2_0, F32 = 143, 142, 42, 0
 # ternary tensor type -> (weights per scale group, block bytes, name). The pack keeps one fp16 scale per 128

@@ -336,9 +336,10 @@ class Q5KMatVec(object):
         tokens = int(x.shape[0])
         # The input is fresh every call, so CL_MEM_COPY_HOST_PTR is the fast upload
         # path; the output is not host-written and is reused across calls.
-        xbuf = create_buffer(lib, self.context, CL_MEM_READ_ONLY | CL_MEM_COPY_HOST_PTR, x,
-                             self.report, "clCreateBufferX")
+        xbuf = None
         try:
+            xbuf = create_buffer(lib, self.context, CL_MEM_READ_ONLY | CL_MEM_COPY_HOST_PTR, x,
+                                 self.report, "clCreateBufferX")
             ybuf = self._scratch("y", tokens * rows * 4, CL_MEM_WRITE_ONLY, "clCreateBufferY")
             _set_arg(lib, self.kernel, 0, ctypes.c_void_p(int(self.buffers[key])))
             _set_arg(lib, self.kernel, 1, ctypes.c_void_p(int(xbuf)))
@@ -358,7 +359,8 @@ class Q5KMatVec(object):
             self.calls += 1
             return np.frombuffer(packed, dtype=np.float32).reshape(tokens, rows).copy()
         finally:
-            lib.clReleaseMemObject(xbuf)
+            if xbuf is not None:
+                lib.clReleaseMemObject(xbuf)
 
     def close(self):
         """Release this kernel family's objects; safe to call twice.

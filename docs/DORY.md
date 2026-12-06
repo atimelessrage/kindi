@@ -270,7 +270,9 @@ change against 0.501 ms/call in one pre-change run, which is recorded as an allo
 not a speed claim. The real file through `--device Arc` at loops 4 still returns first token 6993
 and top-5 `[6993, 2549, 1957, 1603, 1605]` in a 4.7 s step, and the Q5_K/Q6_K reference tests are
 22 passed. The released file's 3/4 k=1 gate is unchanged; `--device-q6v` stays opt-in and loses
-p1/p3 goldens (2/4), so Q6_K attention-V remains host-side.
+p1/p3 goldens (2/4), so Q6_K attention-V remains host-side. The input upload is released in a
+`finally` even when the output-scratch allocation fails (2026-12-06), so a failed call cannot leak
+the input buffer.
 
 **D1 text comparison (2026-11-29, later): the reference detokenises its own ids, and the 8-token continuation is degenerate.**
 `tools/dory_reference.py` gained `--text`/`--expect`, which read the file's `tokenizer.ggml.tokens`

@@ -101,6 +101,7 @@ PINNED = os.environ.get("KINDI_CKPT_PINNED", "1" if _WDDM else "0") == "1"
 # serving, but silently: a host whose checkpoints are all pageable looks exactly like a fast one until
 # the first token is timed. /metrics reads this.
 PINNED_FALLBACKS = 0
+_PINNED_LOCK = threading.Lock()
 
 
 def pinned_fallbacks():
@@ -108,16 +109,22 @@ def pinned_fallbacks():
     return PINNED_FALLBACKS
 
 
+def _note_pinned_fallback():
+    """Count a pageable fallback atomically; slot threads can copy at the same time."""
+    global PINNED_FALLBACKS
+    with _PINNED_LOCK:
+        PINNED_FALLBACKS += 1
+
+
 def _host_ckpt(a):
     """a checkpoint's host copy of a GPU array, in pinned (page-locked) memory (KINDI_CKPT_PINNED=1), else a plain
     NumPy array"""
-    global PINNED_FALLBACKS
     if not PINNED or cp is None or not isinstance(a, cp.ndarray):
         return _host(a)
     try:
         mem = cp.cuda.alloc_pinned_memory(a.nbytes)
     except Exception:  # noqa: BLE001 - no pinned memory left: a plain copy
-        PINNED_FALLBACKS += 1
+        _note_pinned_fallback()
         return _host(a)
     h = np.frombuffer(mem, dtype=a.dtype, count=a.size).reshape(a.shape)   # (h keeps mem alive)
     a.get(out=h)
@@ -142,11 +149,10 @@ def _side(card):
 
 
 def _pinned(nbytes):
-    global PINNED_FALLBACKS
     try:
         mem = cp.cuda.alloc_pinned_memory(max(int(nbytes), 1))
     except Exception:  # noqa: BLE001 - no pinned memory left
-        PINNED_FALLBACKS += 1
+        _note_pinned_fallback()
         return None
     return np.frombuffer(mem, dtype=np.uint8, count=int(nbytes))   # (keeps mem alive)
 

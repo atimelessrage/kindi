@@ -199,6 +199,9 @@ __kernel void norm_fold(__global float *h, __global const float *res,
         float accn = q + (rem + llo[0]) / nf;
         scal[0] = 1.0f / sqrt(accn + 1e-6f);
     }
+    /* One 256-lane work-group; hb is a multiple of the lane count (guarded by
+       _norm_fold_fused), so each h[e] written by add == 2 is read back by the
+       same lane in the block phase. The local barrier publishes scal[0]. */
     barrier(CLK_LOCAL_MEM_FENCE);
     float sig = scal[0];
     uint blocks = n / hb;

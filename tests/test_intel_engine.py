@@ -422,6 +422,26 @@ def test_the_server_refuses_an_injected_resident_step(tmp_path):
     step.use_resident = True
     with pytest.raises(SystemExit, match="resident step"):
         _engine(tmp_path, step)
+    assert step.closed                     # the engine owns a step once passed
+
+
+def test_an_owned_resident_step_is_closed_when_the_server_refuses_it(tmp_path, monkeypatch):
+    """A step this constructor built must not leak its OpenCL objects on refusal."""
+    (tmp_path / "kindi_pack.json").write_text(json.dumps({"model": "fake"}), encoding="utf-8")
+    made = []
+
+    class _OwnedStep(_FakeStep):
+        def __init__(self, *args, **kwargs):
+            super().__init__()
+            self.use_resident = True
+            made.append(self)
+
+    from kindi import intel_gate, intel_step
+    monkeypatch.setattr(intel_gate, "server_supported", lambda man: True)
+    monkeypatch.setattr(intel_step, "ArcStep", _OwnedStep)
+    with pytest.raises(SystemExit, match="resident step"):
+        intel_engine.ArcEngine(str(tmp_path), device=0, log=lambda *a: None)
+    assert made and made[0].closed
 
 
 def test_the_server_accepts_an_empty_resident_variable(monkeypatch):

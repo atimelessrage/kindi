@@ -1308,3 +1308,83 @@ Focused verification for this report:
 
 No hardware, GPU, pack, container or installer run was performed; the DSV4.1 and CPU changes are
 covered by unit tests and a real first-use build is still the recommended post-merge check.
+
+
+## 2026-12-06 external review round (five reports)
+
+Reports: `nemotron-3-ultra_ReviewAudit_202612061236.txt` (root, gitignored), `AI_ReviewAudit_202612061236.txt`,
+`IcemanFree_ReviewAudit_202612061255.txt`, `PrincipalArchitect_ReviewAudit_202612061310.txt` and
+`AI_ReviewAudit_202612062031.txt` (all under `T:/kindi`). They were written against `75fd1ff` / `363a8d6`;
+every finding below was re-checked against `4f606c0` plus this branch's edits, not against the report prose.
+Verdicts: **fixed** (this branch), **closed** (already handled, a deliberate contract, or a false premise), and
+**deferred** (real but needs a profile, a device, or a larger lifecycle change than a review pass).
+
+### Fixed
+
+| finding (reports) | root cause | change and pin |
+|---|---|---|
+| `Q5KMatVec.matmul` leaks the input buffer when the output scratch allocation fails (AI, Iceman, PrincipalArchitect) | `xbuf` was allocated outside the `try`; the `finally` released only the output | `xbuf = None`, the input is created inside the `try`, and `finally` releases it only when non-None; `tests/test_intel_q5k.py` injects two consecutive output-allocation failures and asserts both input releases. |
+| `ArcExperts.forward` / `_ensure` trust routed ids (AI, Iceman, PrincipalArchitect) | non-integer, negative, or out-of-range ids could evict a live expert before the bad index was noticed, or index the hot set out of range | `_validated_ids` rejects bool/non-integer/out-of-range ids as a `ValueError` before any cache mutation; `_ensure` bounds the expert before `_evict_for`; `tests/test_qwen4exp_arc.py` covers float/string/bool/negative/out-of-range and asserts a pre-existing cache sentinel survives. |
+| `ArcEngine` leaks an owned resident step when the server refuses the pack (Iceman, PrincipalArchitect) | the constructor closed the step only on later upload failures, not on the `SystemExit` refusal path | `self.step_impl = step` and `self.close()` on the refusal, matching `close()`'s existing ownership rule; `tests/test_intel_engine.py` covers an injected and a constructor-owned resident step. |
+| `PINNED_FALLBACKS` counter race (PrincipalArchitect) | two increment sites and a read/set-back were unsynchronised | one `_PINNED_LOCK` and `_note_pinned_fallback()` guard both sites; `tests/test_cache_pinned.py` runs eight threads to exactly 8000 and checks the read. |
+
+### Closed (already fixed, deliberate contract, or false premise)
+
+| finding | verdict |
+|---|---|
+| nemotron: keepalive has no maximum | **already fixed**: `KEEPALIVE_MAX_S = 3600` and `env_seconds_or_exit(..., maximum=...)`; the module-import form is tested in `tests/test_env_seconds.py`. |
+| nemotron: `KINDI_SPLIT_GROUPS` accepts zero/negative/oversized values | **closed - low / already triaged**: `int()` already refuses non-numeric input at startup; the value is only compared at `engine.py:554` to gate the column-split heuristic, so `<= 0` disables the split and a large value only widens it. It sizes no allocation or launch. The earlier QW-6/N-1/QW-5 rows closed the same item; adding a `1..1024` policy would be a behavior change, not a fix. |
+| `norm_fold` has only a local fence after its reduction (Iceman, PrincipalArchitect) | **false positive**: `norm_fold` launches one 256-lane work-group (`_launch(..., RMS_LANES, RMS_LANES)`) and `_norm_fold_fused` refuses `HB % RMS_LANES != 0`; with `HB` a multiple of 256, `base = b * HB` is a multiple of 256, so the lane that writes `h[base + j]` in the reduction is the lane that reads it in the block phase. The local barrier publishes `scal[0]`, and the later block-scratch barriers are unchanged; no global fence is required. The reports assumed block-sized work-groups. |
+| nemotron: cache completion event recorded on the null stream does not order against the copy stream | **false premise**: the event is recorded *after* the prior default-stream work and *on* the null stream precisely so the side stream's `wait_event` orders against that work; the comment in `kindi/cache.py` states this contract. No ordering change is safe or needed without moving the copy itself. |
+| nemotron: `_to_dev` restores a full prefix instead of a suffix | **deliberate**: the parked rows and the rows already in the engine belong to different sequences; a suffix delta could mix conversations. The docstring says the whole prefix is the resume unit (GTX 1080 OOM case). |
+| nemotron: `_turn_state`'s `hasattr(..., "__iter__")` completes a slot copy | **false premise**: `hasattr` looks the attribute up without calling it; `_iter_state` is the action that completes the copy. Pinned by the real-`_State` purity test added in the 2026-11-30 round. |
+| nemotron: `_kv_mode` raises `SystemExit` from a helper | **deliberate**: it is the constructor's startup-config refusal path, before a model is loaded; the docstring names that contract. A library exception type would change the CLI contract. |
+| nemotron: `KINDI_CKPT_PINNED=1` is a bad default | **closed measured choice**: `tests/test_cache_pinned.py` records the shipped A/B (1.52 -> 0.98 s on the issue-#4 case); pinned is default only on WDDM and still falls back. |
+| nemotron: `KINDI_CACHE_STREAM=1` is a bad default | **closed**: the cache stream is a CUDA-only optimization; the Intel path does not import this cache, and the CPU path keeps the default. Enabling it by default needs a device A/B, not a code flip. |
+| nemotron: `pack_gemv_persist` should retire the manual GEMV loop | **closed measured negative**: the persistent group was built and measured at 241.70 -> 330.63 ms/step (+36.8%) on the 27B; the evidence page and claim are linked in the standing performance corrections at the top of this document. |
+| nemotron: `attn_fused` should be removed when opt-in | **deliberate**: it is a correctness-preserving opt-in that loses at long context; the default remains split. Removing it would delete a tested path and its evidence. |
+| nemotron: `ContextOverflow` reports prompt tokens only | **deliberate contract**: the client already knows its prompt; the overflow is the prompt that did not fit. The prior round (S-10) records the decision. |
+| nemotron: `KERNELS` is unsorted / `DEFAULT_DIMS` is legacy / `kv_mode` is duplicated / Python 3.6 is unsupported | **closed**: `KERNELS` is a stable tuple by design; `DEFAULT_DIMS` is the legacy manifest fallback; `_kv_mode` is the one plain-engine parser; 3.6 is intentionally unsupported by the current CUDA image. None is a current-behaviour defect. |
+| nemotron: `Q2_0` requires exact scale equality | **closed**: the converter emits one scale per phase group, and the equality test is the format contract; a tolerance would accept corrupted packs. |
+| nemotron: `_dir_bytes` follows links / `_CURRENT` guard is missing | **already fixed**: `_regular_size` is used by `_dir_bytes` and both block scans (2026-11-30 N-9), and `_CURRENT` no longer exists in `kindi/cache.py`; the current code was checked at `4f606c0`. |
+| nemotron: `work_lists` builds `soffs` in bytes | **already fixed**: the comment and `_prefix(scales, np.uint64)` use element offsets; the single-tensor validation was updated in `a3e8f09`. |
+| PrincipalArchitect: admission docstring is stale | **already fixed** in the 2026-11-30 docstring pass (`kindi/cache.py` admission comment); re-read at `4f606c0`. |
+| PrincipalArchitect: `GPU_THREAD` is a per-serve executor leak | **closed as stated**: it is one process-lifetime executor shared by servers; it is not re-created per request. A shutdown/restart lifecycle is a separate design (see deferred). |
+| AI: `Q5KMatVec` leak | **fixed** above (same root cause as the Iceman/PrincipalArchitect row). |
+| AI: `_CURRENT` guard / `ArcExperts` ids | `_CURRENT` is already gone; ids are fixed above. |
+
+### Deferred
+
+| finding | reason |
+|---|---|
+| AI: full-vocabulary sampler sorts all logits | `distribution` already argpartitions at `top_k`; the remaining full-row cost is the server's logits readback, which also feeds grammars and `top_logprobs`. Needs a profile and a contract decision, not a sampler rewrite. |
+| AI: Arc logits readback is the largest remaining host cost | real, but the server needs the full row for sampling/grammar; device argmax would change the API contract. Needs a device design and a measured A/B. |
+| AI: host-attention recasts sources to NumPy each token | real; a persistent host mirror needs a token-exact A/B and a lifetime contract. The device-attention alternative is already opt-in and loses at long context. |
+| AI: blocking reads in the Arc step | real architecture cost; the step's 96.9 ms blocked-read budget is measured, and overlapping it needs a pipelined step with double-buffered state, not a local change. |
+| AI: checkpoint copies / turn capture run inline | real; moving them off the request path needs ordering and resume-contract work. Some paths already submit copies to the scheduler; the remaining inline cases stay deferred until the lifecycle is designed. |
+| AI: relay, penalty, and stop-token scans | micro-optimizations without a profile; the prior measured negatives warn against speculative loop rewrites. |
+| AI: embedding FWHT / recurrent sync / kcpu serial loops | real device/CPU costs, but each needs a new kernel or a C/AVX2 change plus a measured A/B; out of scope for this review pass. |
+| AI / PrincipalArchitect: server decomposition, broader coverage, observability, hardware CI | structural work; the new fault-injection, id-validation, ownership, and concurrency tests close the highest-value gaps found here. Hardware CI remains blocked on the A770 runner. |
+| nemotron: `convert` loops / `trits_from_slots` allocation | profiler-only changes; no hot-path evidence in this round. |
+| nemotron: MTP acceptance remains low | a roadmap/CP1 item, not a review defect; the measured 6.9%/8.6% rows and the no-speed-claim decision are already recorded. |
+| nemotron: `_host_many` falls back without a diagnostic | correctness is preserved; adding telemetry is useful but should be a counter/log design shared with the pinned-fallback counter, not a one-off print. |
+| AI / Iceman / PrincipalArchitect: `ArcExperts._ensure` evicts victims before an upload that can fail | **deferred**: eviction is required before the first device allocation, so a rollback would need a two-phase reserve or a retry cache. A failed upload leaves the hot set smaller but consistent (victims are re-read on demand); it is a performance/robustness trade-off, not a correctness defect. The code comment now states it. |
+
+### Verification for this round
+
+- `python -m pytest -q tests/test_intel_q5k.py tests/test_qwen4exp_arc.py tests/test_intel_engine.py tests/test_intel_step.py tests/test_cache_pinned.py tests/test_engine_gateway.py tests/test_convert.py tests/test_intel_pack.py tests/test_docs_links.py tests/test_config.py tests/test_config_reference.py tests/test_agents_handoff.py` -> **217 passed, 9 skipped** (the skips are the real-device Arc paths).
+- `python tools/check_python_quality.py` -> ruff 180 / mypy 53 / pyright 798 / pylint 243, all within baseline; `config_reference --check`, `check_claims` 81 gates / 936 numbers, `compileall`, and `git diff --check` are clean.
+- Docs updated for `DORY.md` (Q5_K input lifetime) and `A3B.md` (ArcExperts id validation); the proposed fence claims in `INTEL-ARC.md` / `INTEL-ARC-KERNELS.md` were removed after the lane proof.
+- No full suite, model pack, or Arc hardware run in this round; the Qwen4 real-file and device twin checks remain the recommended hardware follow-up.
+
+### Cause versus symptom
+
+The `norm_fold` item was dismissed rather than fixed: the 256-lane launch and the `HB % 256` guard put each
+`h[e]` write and its block-phase read on the same lane, so a global fence would have hidden a race that is not
+there and misled future readers. The Q5_K fix restores ownership of the input upload, rather than catching and
+ignoring the allocation failure;
+the Arc id fix validates at the public boundary before eviction, rather than defensively indexing after a bad
+eviction; the ArcEngine fix records step ownership instead of closing every step (which would close a caller's);
+the counter fix uses one lock around both writers instead of retrying a lost update. The deferred rows are performance or
+lifecycle items that need a profile or a device A/B; changing them without that evidence would repeat the
+`pack_gemv_persist` mistake (a plausible-looking launch reduction that measured 36.8% slower).

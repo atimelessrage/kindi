@@ -101,16 +101,17 @@ class ArcEngine(object):
             from .intel_step import ArcStep
 
             step = ArcStep(pack, ctx=ctx, device=dev, device_name=name)
-        # A caller-supplied step is a test seam, but it can still be a resident one;
-        # that mode has no host K/V and cannot serve a restored opening.
+        # The engine owns the step once passed (close() already closes it), including
+        # the test seam. Refuse a resident/device-attention step through that one rule.
+        self.step_impl = step
         if getattr(step, "use_resident", False) or getattr(step, "use_attn", False):
+            self.close()
             raise SystemExit(
                 "kindi: the Arc server path cannot use a resident step or a device-attention "
                 "step (no host K/V); use a default ArcStep or `kindi intel-run --resident`.")
         # Sampling, penalties and grammars need the row; K11's saved read is not
         # compatible with the server contract.
         step.use_argmax = False
-        self.step_impl = step
         self.ctx = int(step.ctx)
         self.kv = str(step.kv)
         if self.kv != "f16":

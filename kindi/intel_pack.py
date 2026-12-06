@@ -48,7 +48,8 @@ from .intel_cl import (
     pick_device,
 )
 from .intel_ternary import MAX_PARTS, PHASE, _buffer, _launch_1d, _launch_2d, default_parts, partials
-from .trit5 import BYTES_PER_PHASE as TRIT5_BYTES, FIVE_TRIT_BYTES, check_pack, partials5
+from .trit5 import BYTES_PER_PHASE as TRIT5_BYTES
+from .trit5 import FIVE_TRIT_BYTES, check_pack, partials5
 
 PROBE = "intel-pack-gemv"
 TERNARY_TYPES = {143, 142, 42}          # PTQ1_0, PQ2_0, Q2_0: every converter output is phase-grouped

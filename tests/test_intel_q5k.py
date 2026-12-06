@@ -326,6 +326,34 @@ def test_scratch_keeps_the_old_buffer_when_reallocation_fails(monkeypatch):
     assert device.lib.released == []
 
 
+def test_matmul_releases_the_input_buffer_when_the_output_allocation_fails(monkeypatch):
+    """The output scratch is allocated after the input upload; an OOM there must not leak the input."""
+    class _Lib(object):
+        def __init__(self):
+            self.released = []
+
+        def clReleaseMemObject(self, handle):
+            self.released.append(handle)
+
+    device = q5.Q5KMatVec.__new__(q5.Q5KMatVec)
+    device.lib, device.context, device.report = _Lib(), 1, {}
+    device.queue, device.kernel, device.buffers = None, None, {"one": 7}
+    device.shapes = {"one": (4, 256)}
+    device._scratch_buffers = {}
+    device.calls = 0
+
+    def create(_lib, _ctx, _flags, _arr, _report, key):
+        if key == "clCreateBufferY":
+            raise ValueError("clCreateBufferY returned CL_OUT_OF_HOST_MEMORY")
+        return 41
+
+    monkeypatch.setattr(q5, "create_buffer", create)
+    for _ in range(2):
+        with pytest.raises(ValueError, match="CL_OUT_OF_HOST_MEMORY"):
+            device.matmul("one", np.zeros((1, 256), dtype=np.float32))
+    assert device.lib.released == [41, 41]
+
+
 def test_scratch_successful_growth_releases_the_old_buffer(monkeypatch):
     class _Lib(object):
         def __init__(self):

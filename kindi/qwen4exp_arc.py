@@ -43,6 +43,21 @@ def _silu(x):
     return (x * np.where(x >= 0, 1.0 / (1.0 + e), e / (1.0 + e))).astype(np.float32, copy=False)
 
 
+def _validated_ids(ids, n_expert):
+    """Expert ids as int64, before any cache lookup or eviction. No silent truncation."""
+    raw = np.asarray(ids)
+    if raw.dtype == np.bool_ or not np.issubdtype(raw.dtype, np.integer):
+        raise ValueError("Qwen4 Arc experts: ids must be an integer array, got %s" % raw.dtype)
+    ids = raw.astype(np.int64, copy=False)
+    if ids.size:
+        low, high = int(ids.min()), int(ids.max())
+        if low < 0 or high >= int(n_expert):
+            bad = low if low < 0 else high
+            raise ValueError("Qwen4 Arc experts: expert id %d is outside 0..%d"
+                             % (bad, int(n_expert) - 1))
+    return ids
+
+
 class ArcExperts(object):
     """The routed-expert path of a Qwen4 reference model, on one Intel GPU.
 
@@ -127,6 +142,10 @@ class ArcExperts(object):
 
     def _ensure(self, layer, expert):
         """The cache entry of one expert, uploading gate/up/down together on a miss."""
+        n_expert = self._experts(layer, EXPERT_NAMES[0])
+        if not 0 <= int(expert) < n_expert:
+            raise ValueError("Qwen4 Arc experts: expert %d is outside 0..%d"
+                             % (int(expert), n_expert - 1))
         key = (int(layer), int(expert))
         entry = self.cache.get(key)
         if entry is not None:
@@ -137,7 +156,9 @@ class ArcExperts(object):
         need = sum(self._matrix(layer, name)[3] for name in EXPERT_NAMES)
         # Evict before the upload: the card must already have room when the
         # first buffer is created.  An expert larger than the whole budget
-        # clears the set (it is used once and released below).
+        # clears the set (it is used once and released below).  If the upload
+        # fails, the victims stay evicted (a later miss re-reads them) but the
+        # partial upload is released below, so the cache remains consistent.
         self._evict_for(need)
         made = []
         try:
@@ -179,7 +200,7 @@ class ArcExperts(object):
         if self._closed:
             raise RuntimeError("Qwen4 Arc experts: the device is closed")
         x = np.ascontiguousarray(x, dtype=np.float32)
-        ids = np.asarray(ids, dtype=np.int64)
+        ids = _validated_ids(ids, self._experts(layer, EXPERT_NAMES[0]))
         weights = np.asarray(weights, dtype=np.float32)
         if x.ndim != 2 or ids.ndim != 2 or ids.shape != weights.shape or x.shape[0] != ids.shape[0]:
             raise ValueError("Qwen4 Arc experts: x, ids and weights must be (T, H) and two (T, n_used)")

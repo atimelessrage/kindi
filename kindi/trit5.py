@@ -64,7 +64,7 @@ def _check_scale_order(items, total):
     """Scale offsets are even, contiguous and in code order; readers index dpm by dpm_off // 2."""
     items.sort()
     previous = 0
-    for bc_off, dpm_off, size, name in items:
+    for _bc_off, dpm_off, size, name in items:
         if dpm_off % 2:
             raise ValueError("pack: %s's dpm_off %d is not even" % (name, dpm_off))
         if dpm_off != previous:
@@ -160,9 +160,9 @@ def to_four(codes, rows, cols):
     for ph in range(phases):
         five = raw[ph, :FIVE_TRIT_BYTES].astype(np.int32)      # (24, rows)
         tail = raw[ph, FIVE_TRIT_BYTES:].astype(np.int32)      # (2, rows)
-        five = ((five[..., None] // POW5) % 3).transpose(0, 2, 1).reshape(120, rows)
-        tail = ((tail[..., None] // POW4) % 3).transpose(0, 2, 1).reshape(8, rows)
-        g = np.concatenate((five, tail), axis=0).reshape(32, 4, rows)
+        five = np.transpose((five[..., None] // POW5) % 3, axes=(0, 2, 1)).reshape(120, rows)
+        tail = np.transpose((tail[..., None] // POW4) % 3, axes=(0, 2, 1)).reshape(8, rows)
+        g = np.vstack((five, tail)).reshape(32, 4, rows)
         out[ph * 32:(ph + 1) * 32] = (g[:, 0] + 3 * g[:, 1] + 9 * g[:, 2]
                                       + 27 * g[:, 3]).astype(np.uint8)
     return out

@@ -8,6 +8,8 @@ missing is the other half of `Openings.save_failures`: nothing said how often th
 taken, so a host running entirely on pageable checkpoints looked the same in /metrics as one that was
 not. These tests pin the count (no device needed: `cache.cp` is replaced by a stub).
 """
+import threading
+
 import numpy as np
 import pytest
 
@@ -61,6 +63,21 @@ def test_a_failed_pinned_block_copy_is_counted_and_asks_for_the_plain_path(stub_
     before = cache.pinned_fallbacks()
     assert cache._pinned(1024) is None
     assert cache.pinned_fallbacks() == before + 1
+
+
+def test_the_pinned_fallback_counter_does_not_lose_concurrent_increments(monkeypatch):
+    monkeypatch.setattr(cache, "PINNED_FALLBACKS", 0)
+
+    def worker():
+        for _ in range(1000):
+            cache._note_pinned_fallback()
+
+    threads = [threading.Thread(target=worker) for _ in range(8)]
+    for thread in threads:
+        thread.start()
+    for thread in threads:
+        thread.join()
+    assert cache.pinned_fallbacks() == 8000
 
 
 def test_a_successful_pin_is_not_counted(monkeypatch):

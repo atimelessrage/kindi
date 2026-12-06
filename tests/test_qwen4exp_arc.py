@@ -195,6 +195,28 @@ def test_an_unknown_expert_and_a_bad_shape_are_refused(tmp_path, device_name):
         dev.close()
 
 
+def test_expert_ids_are_validated_before_the_hot_set_is_touched():
+    """Floats, strings, bools and out-of-range ids must not truncate or evict."""
+    dev = arc.ArcExperts.__new__(arc.ArcExperts)
+    dev._closed = False
+    dev._experts = lambda layer, name: E
+    sentinel = object()
+    dev.cache = {(9, 9): sentinel}
+    dev.bytes = 123
+    dev.evictions = 0
+    x = np.zeros((1, H), dtype=np.float32)
+    weights = np.ones((1, 1), dtype=np.float32)
+    for bad in (np.array([[1.5]]), np.array([["1"]]), np.array([[True]])):
+        with pytest.raises(ValueError, match="integer array"):
+            dev.forward(0, x, bad, weights)
+    for bad in (np.array([[-1]]), np.array([[E]])):
+        with pytest.raises(ValueError, match="outside 0"):
+            dev.forward(0, x, bad, weights)
+    with pytest.raises(ValueError, match="outside 0"):
+        dev._ensure(0, E)
+    assert dev.cache == {(9, 9): sentinel} and dev.bytes == 123 and dev.evictions == 0
+
+
 def test_close_is_idempotent(tmp_path, device_name):
     dev = _experts(_files(tmp_path, seed=13), device_name, 0)
     dev.close()

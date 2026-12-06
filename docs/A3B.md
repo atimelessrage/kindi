@@ -164,7 +164,9 @@ python tools/qwen4_arc_reference.py \
 
 This is a **reference path, not a serving engine**: there is no `kindi serve`, prompt cache, batched prefill or speed
 claim for Qwen4 on the Arc. `kindi intel-support FILE --device-name Arc` prints the file's shape, the expert cache
-ceiling and that command without loading a weight.
+ceiling and that command without loading a weight. `ArcExperts.forward` validates the routed ids as an integer
+array in `[0, experts)` before any cache mutation, and `_ensure` bounds the expert index before eviction
+(2026-12-06), so a malformed route cannot evict a live expert or index the hot set out of range.
 
 `kindi verify` reads 9 prompts and 194 generated tokens teacher-forced against a reference run of llama.cpp on the same
 file. The release file gives 185 of 194 on an RTX 3090 and 186 of 194 on an RTX 3060; every miss is a near-tie.
