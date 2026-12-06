@@ -34,6 +34,7 @@ from .cpu import Engine as CPUEngine
 from .engine import MOE_BACKENDS, VOCAB
 from .engine import Engine as GPUEngine
 from .jsonio import load_json
+from .trit5 import require_four
 
 MODES = ("cpu-first", "gpu-first")
 PlanEngine = None          # kindi.tp.TPEngine, imported on first use (it needs CuPy at import time)
@@ -571,6 +572,7 @@ class TandemEngine(object):
         self.log = log or (lambda *a: None)
         manifest = os.path.join(pack, "kindi_pack.json")
         man = load_json(manifest)
+        require_four(man, "tandem")
         # Before the GPU is inspected: an unsupported family is a manifest fact, and refusing here keeps
         # the error the user sees about their model instead of about a missing card.
         backend = man.get("backend")

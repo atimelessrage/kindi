@@ -116,7 +116,10 @@ logits row (or argmax) leaves. Measured on the A770, eight greedy tokens per pac
 per-layer reads and uploads. The 27B teacher-forced oracle is token-exact for two steps, max
 |dlogit| 1.109e-04. This is still M2: the server path stays host-attention and refuses the resident
 mode, and no support claim moves. The 27B is at 22% of the P100's 36.0 tok/s, so the 80% row
-(~28.8-30.7 tok/s) needs the 4-launch/layer fusion and a 5-trit pack, not a different arithmetic;
+(~28.8-30.7 tok/s) needs the 4-launch/layer fusion, not a different arithmetic. The 5-trit pack is
+implemented (18.75% fewer code bytes and 17.65% fewer ternary bytes on its per-phase layout; 8-token
+median-of-run-means 223.632 vs 227.754 ms/token, teacher-forced 130.418 vs 124.642 ms/step) and is not
+a speed claim: [5-trit page](benchmarks/2026-12-06-i7-8086k-arc-a770-5trit/README.md).
 INT4 is 2x the current 2-bit pack and DPAS does not help a batch-1 GEMV. Full comparison and the
 corrected v0.9.0 rows: [resident page](benchmarks/2026-12-05-i7-8086k-arc-a770-resident/README.md).
 

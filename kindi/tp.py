@@ -37,6 +37,7 @@ from . import hostram, layout
 from . import slots as _slots
 from .engine import DEFAULT_DIMS, VOCAB, Kernels
 from .jsonio import load_json
+from .trit5 import require_four
 
 rt = cp.cuda.runtime
 i32, f32t = np.int32, np.float32
@@ -1179,6 +1180,10 @@ class TPEngine(object):
         blocking_sync(log)
         t0 = time.time()
         self.log = log
+        # A manifest refusal must come before device enumeration: on a CUDA-less host
+        # rt.getDeviceCount() raises first and hides the real reason (a 5-trit pack).
+        man = self.man = load_json(os.path.join(pack, "kindi_pack.json"))
+        require_four(man, "the tensor-parallel engine")
         self.kv = kv_mode()
         if self.kv != "q8_0" and os.environ.get("KINDI_SPEC", "0") == "1":
             raise SystemExit("kindi: speculative decoding does not support KINDI_KV=%s" % self.kv)
@@ -1187,7 +1192,6 @@ class TPEngine(object):
             raise SystemExit("kindi: the plan engine runs on 1 or 2 cards (%d found)" % rt.getDeviceCount())
         if layers is not None and self.W != 1:
             raise SystemExit("kindi: a tandem GPU owner runs on one card; set KINDI_CARDS=1")
-        man = self.man = load_json(os.path.join(pack, "kindi_pack.json"))
         self.pack = pack
         self.dims = dict(DEFAULT_DIMS, **man.get("dimensions", {}))
         self.HB = int(man.get("hadamard_block", 512))

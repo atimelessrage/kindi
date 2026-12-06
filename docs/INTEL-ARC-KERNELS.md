@@ -158,8 +158,11 @@ folding each block's pending output into the next norm (`KINDI_INTEL_RESIDENT=1`
 per-layer reads/uploads and 432 of 1,959 enqueues, moving the 27B from 218.517 to **126.002 ms/token
 (7.94 tok/s)**; the 2B/4B/9B move to 34.121/48.223/59.276 ms. That still leaves roughly the measured
 **47.4 ms GEMV + 79 ms of small kernels/state/attention**, so the 30-33 tok/s projection in section 5
-is unchanged: it needs the 4-launch/layer fusion, and the GEMV side needs the 5-trit pack (5 trits
-in a byte versus the Arc pack's 4) to cut 20% of the bytes. INT4 would increase the stream (4 bits
+is unchanged: it needs the 4-launch/layer fusion. The 5-trit pack is implemented (18.75% fewer code
+bytes and 17.65% fewer ternary bytes on its per-phase layout; 27B 8-token median-of-run-means
+223.632 vs 227.754 ms/token, teacher-forced 130.418 vs 124.642 ms/step):
+[5-trit page](benchmarks/2026-12-06-i7-8086k-arc-a770-5trit/README.md). It is not a speed claim and
+does not remove the small-kernel wall. INT4 would increase the stream (4 bits
 vs 2), and DPAS is a prefill/batch tool, not a batch-1 decode fix. Full comparison and the corrected
 v0.9.0 rows: [resident page](benchmarks/2026-12-05-i7-8086k-arc-a770-resident/README.md).
 
@@ -168,7 +171,8 @@ v0.9.0 rows: [resident page](benchmarks/2026-12-05-i7-8086k-arc-a770-resident/RE
 The 27B goes from 1,527 to 1,286 enqueues/token (241 removed: 4 per GDN layer, 3 per attention
 layer plus the head norm) and a paired A/B saves 4.212 ms, about 5.3% of the 79 ms small-kernel
 budget. It is **not** the 4-launches-per-layer total: the GEMV groups and the remaining
-norm/attention chain still need fusion, and the 5-trit pack is unchanged. The 30-33 tok/s
+norm/attention chain still need fusion; the 5-trit pack is implemented but is not a speed claim
+([5-trit page](benchmarks/2026-12-06-i7-8086k-arc-a770-5trit/README.md)). The 30-33 tok/s
 projection therefore stays an estimate, not a result.
 
 ## 6. Build order (cheapest first, by dependency depth and reuse)

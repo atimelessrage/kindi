@@ -46,6 +46,7 @@ if cp is not None:
 
 from . import layout
 from .jsonio import load_json
+from .trit5 import require_four
 
 
 def _kernel(kernels, name):
@@ -173,6 +174,7 @@ class Engine(object):
         man = load_json(os.path.join(pack, "kindi_pack.json"))
         if man.get("pack_format") != 1:
             raise SystemExit("kindi: pack format %r is not supported - re-run kindi convert" % man.get("pack_format"))
+        require_four(man, "the CUDA/ROCm engine")
         self.dims = dict(DEFAULT_DIMS, **man.get("dimensions", {}))
         self.HB = int(man.get("hadamard_block", 512))          # Hadamard block of the folded inputs (2B/4B 512, 9B 4096)
         self.head_name = man.get("head", "token_embd.weight")   # the tied embedding, or a separate output.weight

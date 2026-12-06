@@ -1,0 +1,230 @@
+{
+  "backend": "opencl pack-reading gemv probe; no sycl, model run, engine or backend",
+  "device": {
+    "compute_units": 512,
+    "device_version": "OpenCL 3.0 NEO ",
+    "driver_version": "32.0.101.9175",
+    "extensions": "cl_khr_byte_addressable_store cl_khr_device_uuid cl_khr_fp16 cl_khr_global_int32_base_atomics cl_khr_global_int32_extended_atomics cl_khr_icd cl_khr_icd_unloadable cl_khr_local_int32_base_atomics cl_khr_local_int32_extended_atomics cl_intel_command_queue_families cl_intel_subgroups cl_intel_required_subgroup_size cl_intel_subgroups_short cl_intel_accelerator cl_intel_driver_diagnostics cl_khr_priority_hints cl_khr_throttle_hints cl_khr_create_command_queue cl_intel_subgroups_char cl_intel_subgroups_long cl_khr_il_program cl_intel_mem_force_host_memory cl_khr_subgroup_extended_types cl_khr_subgroup_non_uniform_vote cl_khr_subgroup_ballot cl_khr_subgroup_non_uniform_arithmetic cl_khr_subgroup_shuffle cl_khr_subgroup_shuffle_relative cl_khr_subgroup_clustered_reduce cl_khr_subgroup_rotate cl_intel_device_attribute_query cl_khr_expect_assume cl_khr_extended_bit_ops cl_khr_suggested_local_work_size cl_intel_split_work_group_barrier cl_khr_int64_base_atomics cl_khr_int64_extended_atomics cl_khr_integer_dot_product cl_intel_spirv_subgroups cl_khr_spirv_linkonce_odr cl_khr_spirv_no_integer_wrap_decoration cl_khr_spirv_queries cl_intel_unified_shared_memory cl_ext_float_atomics cl_intel_kernel_allocations_info cl_intel_spirv_media_block_io cl_khr_mipmap_image cl_khr_mipmap_image_writes cl_khr_external_memory cl_intel_planar_yuv cl_intel_packed_yuv cl_khr_image2d_from_buffer cl_khr_depth_images cl_khr_3d_image_writes cl_intel_media_block_io cl_intel_bfloat16_conversions cl_intel_create_buffer_with_properties cl_intel_subgroup_local_block_io cl_intel_subgroup_matrix_multiply_accumulate cl_intel_subgroup_split_matrix_multiply_accumulate cl_khr_gl_sharing cl_khr_gl_depth_images cl_khr_gl_event cl_khr_gl_msaa_sharing cl_intel_dx9_media_sharing cl_khr_dx9_media_sharing cl_khr_d3d10_sharing cl_khr_d3d11_sharing cl_intel_d3d11_nv12_media_sharing cl_intel_sharing_format_query cl_khr_pci_bus_info cl_intel_simultaneous_sharing ",
+    "global_mem_mib": 15932,
+    "max_clock_mhz": 2400,
+    "max_mem_alloc_mib": 4095,
+    "max_work_group_size": 1024,
+    "name": "Intel(R) Arc(TM) A770 Graphics",
+    "opencl_c_version": "OpenCL C 1.2 ",
+    "vendor": "Intel(R) Corporation"
+  },
+  "device_count": null,
+  "device_index": null,
+  "error": null,
+  "kernel": {
+    "exactness": "one real tensor is compared bit for bit at parts=1; the timed runs use the default parts",
+    "name": "pack_gemv5",
+    "reduce": "pack_gemv_reduce",
+    "split": "phase ph -> part ph % parts"
+  },
+  "loader": {
+    "available": true,
+    "error": null,
+    "name": "OpenCL.dll"
+  },
+  "pack": {
+    "bcodes_bytes": 5457920000,
+    "dir": "bonsai-2.5-27b-trit5",
+    "dpm_bytes": 419840000,
+    "f32_bytes": 104953856,
+    "model": "Ternary-Bonsai-2.5-27B",
+    "scales_device_bytes": 839680000,
+    "shapes": 8,
+    "source_file": "Ternary-Bonsai-2.5-27B-PTQ1_0.gguf",
+    "tensors": 851,
+    "ternary": 402,
+    "trit_pack": 5
+  },
+  "persistent": {
+    "chunks": [],
+    "effective_gbps": null,
+    "excluded": "attention, norms, GDN state update, output-head f32 work, tokenizer and sampling",
+    "kernel": "pack_gemv_persist",
+    "launches": 0,
+    "mean_ms": null,
+    "parts": 1,
+    "rows_per_item": 8,
+    "seconds": null,
+    "speedup": null,
+    "tokens_per_second": null,
+    "unsupported": null,
+    "validation": {
+      "cols": null,
+      "mismatches": null,
+      "rows": null,
+      "tensor": null
+    },
+    "weight_bytes": null
+  },
+  "platform": "Intel(R) OpenCL Graphics (discrete)",
+  "platforms": [
+    {
+      "gpu_devices": 1,
+      "index": 0,
+      "name": "Intel(R) OpenCL Graphics (discrete)",
+      "vendor": "Intel(R) Corporation",
+      "version": "OpenCL 3.0 "
+    },
+    {
+      "gpu_devices": 1,
+      "index": 1,
+      "name": "Intel(R) OpenCL HD Graphics",
+      "vendor": "Intel(R) Corporation",
+      "version": "OpenCL 3.0 "
+    },
+    {
+      "gpu_devices": 0,
+      "index": 2,
+      "name": "Intel(R) OpenCL",
+      "vendor": "Intel(R) Corporation",
+      "version": "OpenCL 3.1 WINDOWS"
+    }
+  ],
+  "probe": "intel-pack-gemv",
+  "projection": {
+    "effective_gbps": 104.056,
+    "excluded": "attention, norms, GDN state update, output-head f32 work, tokenizer and sampling",
+    "seconds": 0.056487,
+    "tokens_per_second": 17.703,
+    "weight_bytes": 5877760000
+  },
+  "read_only": true,
+  "repeats": 2,
+  "result": "pass",
+  "returncodes": {
+    "clBuildProgram": "0x00000000",
+    "clCreateBufferCodes_10240x5120": "0x00000000",
+    "clCreateBufferCodes_1024x5120": "0x00000000",
+    "clCreateBufferCodes_12288x5120": "0x00000000",
+    "clCreateBufferCodes_17408x5120": "0x00000000",
+    "clCreateBufferCodes_248320x5120": "0x00000000",
+    "clCreateBufferCodes_5120x17408": "0x00000000",
+    "clCreateBufferCodes_5120x6144": "0x00000000",
+    "clCreateBufferCodes_6144x5120": "0x00000000",
+    "clCreateBufferPartial_10240x5120": "0x00000000",
+    "clCreateBufferPartial_1024x5120": "0x00000000",
+    "clCreateBufferPartial_12288x5120": "0x00000000",
+    "clCreateBufferPartial_17408x5120": "0x00000000",
+    "clCreateBufferPartial_248320x5120": "0x00000000",
+    "clCreateBufferPartial_5120x17408": "0x00000000",
+    "clCreateBufferPartial_5120x6144": "0x00000000",
+    "clCreateBufferPartial_6144x5120": "0x00000000",
+    "clCreateBufferScales_10240x5120": "0x00000000",
+    "clCreateBufferScales_1024x5120": "0x00000000",
+    "clCreateBufferScales_12288x5120": "0x00000000",
+    "clCreateBufferScales_17408x5120": "0x00000000",
+    "clCreateBufferScales_248320x5120": "0x00000000",
+    "clCreateBufferScales_5120x17408": "0x00000000",
+    "clCreateBufferScales_5120x6144": "0x00000000",
+    "clCreateBufferScales_6144x5120": "0x00000000",
+    "clCreateBufferValidation": "0x00000000",
+    "clCreateBufferValidationCodes": "0x00000000",
+    "clCreateBufferValidationPartial": "0x00000000",
+    "clCreateBufferValidationScales": "0x00000000",
+    "clCreateBufferX": "0x00000000",
+    "clCreateBufferY_10240x5120": "0x00000000",
+    "clCreateBufferY_1024x5120": "0x00000000",
+    "clCreateBufferY_12288x5120": "0x00000000",
+    "clCreateBufferY_17408x5120": "0x00000000",
+    "clCreateBufferY_248320x5120": "0x00000000",
+    "clCreateBufferY_5120x17408": "0x00000000",
+    "clCreateBufferY_5120x6144": "0x00000000",
+    "clCreateBufferY_6144x5120": "0x00000000",
+    "clCreateCommandQueue": "0x00000000",
+    "clCreateContext": "0x00000000",
+    "clCreateKernel": "0x00000000",
+    "clCreateKernelReduce": "0x00000000",
+    "clCreateProgramWithSource": "0x00000000",
+    "clEnqueueKernel": "0x00000000",
+    "clEnqueueReduce": "0x00000000",
+    "clEnqueueValidation": "0x00000000",
+    "clEnqueueValidationReduce": "0x00000000",
+    "clEnqueueWarmup": "0x00000000",
+    "clEnqueueWarmupReduce": "0x00000000",
+    "clFinish": "0x00000000",
+    "clFinishValidation": "0x00000000",
+    "clFinishWarmup": "0x00000000",
+    "clGetPlatformIDs": "0x00000000",
+    "clGetPlatformIDsHandles": "0x00000000",
+    "clReadValidation": "0x00000000",
+    "clReleaseCommandQueue": "0x00000000",
+    "clReleaseContext": "0x00000000",
+    "clReleaseKernel": "0x00000000",
+    "clReleaseKernelReduce": "0x00000000",
+    "clReleaseMemObject0": "0x00000000",
+    "clReleaseProgram": "0x00000000"
+  },
+  "schema": 1,
+  "scope": "every ternary matmul of a converted pack at its own shape, from the pack's on-disk 5-trit/byte bytes; a projection of the decode memory floor, not a model run",
+  "shapes": [
+    {
+      "cols": 5120,
+      "gbps": 187.146,
+      "mean_ms": 1.4861,
+      "rows": 248320,
+      "tensors": 2
+    },
+    {
+      "cols": 17408,
+      "gbps": 121.212,
+      "mean_ms": 0.1609,
+      "rows": 5120,
+      "tensors": 64
+    },
+    {
+      "cols": 5120,
+      "gbps": 110.841,
+      "mean_ms": 0.1759,
+      "rows": 17408,
+      "tensors": 128
+    },
+    {
+      "cols": 5120,
+      "gbps": 94.523,
+      "mean_ms": 0.1456,
+      "rows": 12288,
+      "tensors": 16
+    },
+    {
+      "cols": 5120,
+      "gbps": 99.469,
+      "mean_ms": 0.1153,
+      "rows": 10240,
+      "tensors": 48
+    },
+    {
+      "cols": 5120,
+      "gbps": 74.192,
+      "mean_ms": 0.0927,
+      "rows": 6144,
+      "tensors": 48
+    },
+    {
+      "cols": 6144,
+      "gbps": 76.036,
+      "mean_ms": 0.0905,
+      "rows": 5120,
+      "tensors": 64
+    },
+    {
+      "cols": 5120,
+      "gbps": 14.133,
+      "mean_ms": 0.0811,
+      "rows": 1024,
+      "tensors": 32
+    }
+  ],
+  "support_claim": false,
+  "validation": {
+    "cols": 5120,
+    "mismatches": 0,
+    "rows": 1024,
+    "tensor": "blk.3.attn_k.weight"
+  },
+  "warnings": []
+}

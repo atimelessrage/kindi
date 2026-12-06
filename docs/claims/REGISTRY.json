@@ -70,6 +70,10 @@
     {
       "dir": "2026-11-28-i7-8086k-arc-a770-bonsai25-27b-attn-short",
       "reason": "cited by the MTP / Bonsai / Arc-kernel docs for context; no claim JSON exists for it yet, so its numbers stay that page's own report (the CPU-only pass that registered these docs could not re-derive device-run pages)"
+    },
+    {
+      "dir": "2026-12-05-i7-8086k-arc-a770-qwen4",
+      "reason": "cited by docs/ROADMAP.md for the Qwen4 2-part conversion smoke test; the page reports a first-token check, not a requoted speed figure, and no claim JSON owns it yet"
     }
   ]
 }

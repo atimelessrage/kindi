@@ -7,8 +7,9 @@ loop sequences them into a layer.  This probe is that loop.
 
 What runs where, per layer (2B geometry: 24 layers, every 4th attention, the rest GDN):
 
-- **Device:** K1's `rms_sum` + `fold_sign` (residual add, RMS, signed FWHT), `pack_gemv4` for every
-  ternary matrix (qkv+gate, ssm_out, ffn gate/up/down, q/k/v/o, head), (K5/K6) the GDN gates
+- **Device:** K1's `rms_sum` + `fold_sign` (residual add, RMS, signed FWHT), `pack_gemv4` (or
+  `pack_gemv5` for a `trit_pack: 5` pack) for every ternary matrix (qkv+gate, ssm_out, ffn
+  gate/up/down, q/k/v/o, head), (K5/K6) the GDN gates
   (`ssm_gates`: beta/alpha f32 matvecs plus sigmoid/softplus on the resident folded input) and the
   depthwise conv + silu (`conv1d_silu`, state on the device), (K7) the per-head L2 norms
   (`l2norm_heads`, in place on cs) plus the delta rule (`gdn_delta`, M state on the device),
@@ -81,6 +82,7 @@ from .intel_pack import SOURCE as GEMV_SOURCE
 from .intel_pack import _set_args as _set_gemv_args
 from .intel_pack import dpm_view
 from .intel_ternary import MAX_PARTS, PHASE, _launch_2d
+from .trit5 import check_pack, expected_codes_bytes, row5
 
 # The Arc driver (32.0.101.9175) refuses a single 6.7 GB allocation, so a 27B pack's codes are
 # grouped into device buffers of at most this many bytes, on tensor boundaries.
@@ -97,15 +99,19 @@ def _env_on(name, default=False):
     return value.strip().lower() not in ("", "0", "false", "no", "off")
 
 
-def _validate_codes(bc, nbytes=None):
+def _validate_codes(bc, nbytes=None, trit_pack=None):
     """Refuse a pack whose ternary tensors the device GEMV cannot index exactly.
 
-    `pack_gemv4`/`pack_gemv_persist` walk `cols >> 7` whole 128-weight phases, and `dpm_view`
+    `pack_gemv4`/`pack_gemv5` walk `cols >> 7` whole 128-weight phases, and `dpm_view`
     carries one scale per phase. A tensor whose `ne0` is not a multiple of 128 therefore loses its
     tail columns without a word, and one with `ne0 < 128` computes no phase at all and leaves the
     output buffer unwritten -- both produce plausible-looking but wrong logits, which is the worst
     failure mode a correctness probe can have. The converter writes 128-multiple shapes, so this
     is a boundary check on a hand-made or truncated pack, not a supported-kind filter.
+
+    When `trit_pack` is given, the code file's size must equal the size the manifest's format
+    implies. Without that check a 4-trit blob behind a 5-trit manifest still has plausible
+    offsets, so the device walks 26-byte phases through 32-byte bytes and returns wrong rows.
     """
     for name, entry in bc.items():
         rows, cols = int(entry["rows"]), int(entry["ne0"])
@@ -118,6 +124,14 @@ def _validate_codes(bc, nbytes=None):
     # `_codes_buffers` derives each tensor's byte extent from the next tensor's offset, so an
     # unordered index silently hands one tensor another's bytes and a truncated bcodes.bin ends
     # mid-slice (a short buffer that fails much later, or zero-fills). Both are checked here.
+    if trit_pack is not None:
+        if trit_pack not in (4, 5):
+            raise ValueError("pack: trit_pack=%r; expected 4 or 5" % (trit_pack,))
+        if nbytes is not None:
+            expected = expected_codes_bytes(bc, trit_pack)
+            if expected != nbytes:
+                raise ValueError("pack: bcodes.bin holds %d bytes but a %d-trit pack of these "
+                                 "tensors needs %d" % (nbytes, trit_pack, expected))
     names = sorted(bc, key=lambda n: int(bc[n]["bc_off"]))
     for i, name in enumerate(names):
         off = int(bc[name]["bc_off"])
@@ -1051,7 +1065,9 @@ class _Device(object):
         self.norm_fold = (self._kernel(self.rms_program, b"norm_fold")
                           if self.fused else None)
         gemv_program = self._build(GEMV_SOURCE, "pack_gemv4")
-        self.gemv = self._kernel(gemv_program, b"pack_gemv4")
+        self.gemv4 = self._kernel(gemv_program, b"pack_gemv4")
+        self.gemv5 = self._kernel(gemv_program, b"pack_gemv5")
+        self.gemv = self.gemv4
         self.reduce = self._kernel(gemv_program, b"pack_gemv_reduce")
         concat_program = self._build(CONCAT_SOURCE, "concat3")
         self.concat = self._kernel(concat_program, b"concat3")
@@ -1274,11 +1290,14 @@ class ArcStep(object):
             bc = json.load(f)
         with open(os.path.join(pack_dir, "kindi_pack.json"), encoding="utf-8") as f:
             self.manifest = json.load(f)
+        self.trit_pack = check_pack(self.manifest, bc, pack_dir)
         with open(os.path.join(pack_dir, "index.json"), encoding="utf-8") as f:
             idx = json.load(f)
         self.bc = bc["tensors"]
+        self.dev.gemv = self.dev.gemv5 if self.trit_pack == 5 else self.dev.gemv4
         size = os.path.getsize(os.path.join(pack_dir, "bcodes.bin"))
-        _validate_codes(self.bc, size)
+        _validate_codes(self.bc, size, self.trit_pack)
+        self.report.setdefault("pack", {})["trit_pack"] = self.trit_pack
         self.f32_index = idx["tensors"]
         # memory-mapped, not read: the 27B pack is ~7.1 GB of codes and the embedding row is the
         # only part read back per token, so residency belongs to the page cache, not to this process.
@@ -2346,7 +2365,7 @@ class ArcStep(object):
 
     def _embed(self, tok):
         """kc embed(): h = sD * FWHT_blocks(row), the sign applied after the transform."""
-        row = _row(self.bcodes, self.dpm16, self.bc["token_embd.weight"], tok).astype(np.float32)
+        row = self._embed_row(tok).astype(np.float32)
         o = row.reshape(-1, self.HB).copy()
         for i in range(o.shape[0]):
             b = o[i]
@@ -2414,10 +2433,14 @@ class ArcStep(object):
 
         return _Eng()
 
+    def _embed_row(self, tok):
+        """One token-embedding row in the pack's own code layout."""
+        decode = row5 if self.trit_pack == 5 else _row
+        return decode(self.bcodes, self.dpm16, self.bc["token_embd.weight"], int(tok))
+
     def _mtp_embed(self, tok):
         """The raw PTQ1_0 embedding row, unfolded: what blk.64's Q4_0 matrices were trained on."""
-        return _row(self.bcodes, self.dpm16,
-                    self.bc["token_embd.weight"], int(tok)).astype(np.float32)
+        return self._embed_row(tok).astype(np.float32)
 
     def mtp_draft(self, toks, pos, k=1, head=None):
         """Draft up to k tokens with the blk.64 head after the trunk's own residual.

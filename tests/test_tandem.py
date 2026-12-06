@@ -16,6 +16,24 @@ from kindi import cache, tandem
 from kindi.engine import Engine
 
 
+def test_a_five_trit_pack_is_refused_before_gpu_selection(tmp_path):
+    (tmp_path / "kindi_pack.json").write_text(json.dumps({"trit_pack": 5}), encoding="utf-8")
+    with pytest.raises(SystemExit, match="4-trit packs only"):
+        tandem.TandemEngine(str(tmp_path), log=lambda line: None)
+
+
+def test_tp_refuses_a_five_trit_pack_before_device_enumeration(tmp_path, monkeypatch):
+    """The manifest refusal must not depend on a CUDA device being present."""
+    pytest.importorskip("cupy")
+    from kindi import tp
+
+    (tmp_path / "kindi_pack.json").write_text(json.dumps({"trit_pack": 5}), encoding="utf-8")
+    monkeypatch.setattr(tp.rt, "getDeviceCount",
+                        lambda: (_ for _ in ()).throw(AssertionError("GPU enumeration")))
+    with pytest.raises(SystemExit, match="4-trit packs only"):
+        tp.TPEngine(str(tmp_path), log=lambda *line: None)
+
+
 class FakeEngine(object):
     D = 4
 

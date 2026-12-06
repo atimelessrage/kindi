@@ -1,0 +1,882 @@
+{
+  "gate": "arc-a770-5trit-20261206",
+  "title": "5-trit per-phase pack on the Arc A770: 18.75% fewer code bytes, Bonsai 27B token-exact",
+  "measured": "2026-12-06",
+  "commit": "unreleased",
+  "command": "python -m kindi convert Ternary-Bonsai-2.5-27B-PTQ1_0.gguf --out bonsai-2.5-27b-trit5 --trit-pack 5; python -m kindi intel-run --pack <PACK> --prompt \"The capital of France is\" --tokens 8 --device-name Arc --json; KINDI_INTEL_ARGMAX=0 python -m kindi intel-step --resident --pack <PACK> --steps 4 --device-name Arc --json; python -m kindi intel-pack --pack <PACK> --repeats 2 --device-name Arc --no-persist --json (three launches each)",
+  "notes": "The byte cut is code bytes 18.75%, ternary weights 17.65% and pack core 17.39% on the 24-five-trit-plus-2-four-trit per-128-weight layout. The medians of three intel-pack launches differ by 12.0% but are a projection, not a model run or a speed claim; the correctness gates are identical greedy tokens and 4/4 teacher-forced steps for both packs.",
+  "evidence": [
+    "docs/benchmarks/2026-12-06-i7-8086k-arc-a770-5trit/README.md",
+    "docs/benchmarks/2026-12-06-i7-8086k-arc-a770-5trit/run-27b-4trit.json",
+    "docs/benchmarks/2026-12-06-i7-8086k-arc-a770-5trit/run-27b-4trit-r1.json",
+    "docs/benchmarks/2026-12-06-i7-8086k-arc-a770-5trit/run-27b-4trit-r2.json",
+    "docs/benchmarks/2026-12-06-i7-8086k-arc-a770-5trit/run-27b-4trit-r3.json",
+    "docs/benchmarks/2026-12-06-i7-8086k-arc-a770-5trit/run-27b-5trit.json",
+    "docs/benchmarks/2026-12-06-i7-8086k-arc-a770-5trit/run-27b-5trit-r1.json",
+    "docs/benchmarks/2026-12-06-i7-8086k-arc-a770-5trit/run-27b-5trit-r2.json",
+    "docs/benchmarks/2026-12-06-i7-8086k-arc-a770-5trit/run-27b-5trit-r3.json",
+    "docs/benchmarks/2026-12-06-i7-8086k-arc-a770-5trit/step-27b-4trit-resident-4.json",
+    "docs/benchmarks/2026-12-06-i7-8086k-arc-a770-5trit/step-27b-5trit-resident-4.json",
+    "docs/benchmarks/2026-12-06-i7-8086k-arc-a770-5trit/step-27b-4trit-resident.json",
+    "docs/benchmarks/2026-12-06-i7-8086k-arc-a770-5trit/step-27b-5trit-resident.json",
+    "docs/benchmarks/2026-12-06-i7-8086k-arc-a770-5trit/pack-27b-4trit-r1.json",
+    "docs/benchmarks/2026-12-06-i7-8086k-arc-a770-5trit/pack-27b-4trit-r2.json",
+    "docs/benchmarks/2026-12-06-i7-8086k-arc-a770-5trit/pack-27b-4trit-r3.json",
+    "docs/benchmarks/2026-12-06-i7-8086k-arc-a770-5trit/pack-27b-5trit-r1.json",
+    "docs/benchmarks/2026-12-06-i7-8086k-arc-a770-5trit/pack-27b-5trit-r2.json",
+    "docs/benchmarks/2026-12-06-i7-8086k-arc-a770-5trit/pack-27b-5trit-r3.json"
+  ],
+  "numbers": [
+    {
+      "id": "code-bytes-4trit",
+      "display": "6,717,440,000",
+      "quoted_in": [
+        "docs/benchmarks/2026-12-06-i7-8086k-arc-a770-5trit/README.md"
+      ],
+      "check": {
+        "kind": "json",
+        "file": "docs/benchmarks/2026-12-06-i7-8086k-arc-a770-5trit/pack-27b-4trit-r1.json",
+        "pointer": "/pack/bcodes_bytes",
+        "expect": 6717440000
+      }
+    },
+    {
+      "id": "code-bytes-5trit",
+      "display": "5,457,920,000",
+      "quoted_in": [
+        "docs/benchmarks/2026-12-06-i7-8086k-arc-a770-5trit/README.md"
+      ],
+      "check": {
+        "kind": "json",
+        "file": "docs/benchmarks/2026-12-06-i7-8086k-arc-a770-5trit/pack-27b-5trit-r1.json",
+        "pointer": "/pack/bcodes_bytes",
+        "expect": 5457920000
+      }
+    },
+    {
+      "id": "scale-bytes",
+      "display": "419,840,000",
+      "quoted_in": [
+        "docs/benchmarks/2026-12-06-i7-8086k-arc-a770-5trit/README.md"
+      ],
+      "check": {
+        "kind": "json",
+        "file": "docs/benchmarks/2026-12-06-i7-8086k-arc-a770-5trit/pack-27b-5trit-r1.json",
+        "pointer": "/pack/dpm_bytes",
+        "expect": 419840000
+      }
+    },
+    {
+      "id": "f32-bytes",
+      "display": "104,953,856",
+      "quoted_in": [
+        "docs/benchmarks/2026-12-06-i7-8086k-arc-a770-5trit/README.md"
+      ],
+      "check": {
+        "kind": "json",
+        "file": "docs/benchmarks/2026-12-06-i7-8086k-arc-a770-5trit/pack-27b-5trit-r1.json",
+        "pointer": "/pack/f32_bytes",
+        "expect": 104953856
+      }
+    },
+    {
+      "id": "ternary-total-4trit",
+      "display": "7,137,280,000",
+      "quoted_in": [
+        "docs/benchmarks/2026-12-06-i7-8086k-arc-a770-5trit/README.md"
+      ],
+      "check": {
+        "kind": "sum",
+        "terms": [
+          {
+            "file": "docs/benchmarks/2026-12-06-i7-8086k-arc-a770-5trit/pack-27b-4trit-r1.json",
+            "pointer": "/pack/bcodes_bytes"
+          },
+          {
+            "file": "docs/benchmarks/2026-12-06-i7-8086k-arc-a770-5trit/pack-27b-4trit-r1.json",
+            "pointer": "/pack/dpm_bytes"
+          }
+        ],
+        "expect": 7137280000
+      }
+    },
+    {
+      "id": "ternary-total-5trit",
+      "display": "5,877,760,000",
+      "quoted_in": [
+        "docs/benchmarks/2026-12-06-i7-8086k-arc-a770-5trit/README.md"
+      ],
+      "check": {
+        "kind": "sum",
+        "terms": [
+          {
+            "file": "docs/benchmarks/2026-12-06-i7-8086k-arc-a770-5trit/pack-27b-5trit-r1.json",
+            "pointer": "/pack/bcodes_bytes"
+          },
+          {
+            "file": "docs/benchmarks/2026-12-06-i7-8086k-arc-a770-5trit/pack-27b-5trit-r1.json",
+            "pointer": "/pack/dpm_bytes"
+          }
+        ],
+        "expect": 5877760000
+      }
+    },
+    {
+      "id": "core-total-4trit",
+      "display": "7,242,233,856",
+      "quoted_in": [
+        "docs/benchmarks/2026-12-06-i7-8086k-arc-a770-5trit/README.md"
+      ],
+      "check": {
+        "kind": "sum",
+        "terms": [
+          {
+            "file": "docs/benchmarks/2026-12-06-i7-8086k-arc-a770-5trit/pack-27b-4trit-r1.json",
+            "pointer": "/pack/bcodes_bytes"
+          },
+          {
+            "file": "docs/benchmarks/2026-12-06-i7-8086k-arc-a770-5trit/pack-27b-4trit-r1.json",
+            "pointer": "/pack/dpm_bytes"
+          },
+          {
+            "file": "docs/benchmarks/2026-12-06-i7-8086k-arc-a770-5trit/pack-27b-4trit-r1.json",
+            "pointer": "/pack/f32_bytes"
+          }
+        ],
+        "expect": 7242233856
+      }
+    },
+    {
+      "id": "core-total-5trit",
+      "display": "5,982,713,856",
+      "quoted_in": [
+        "docs/benchmarks/2026-12-06-i7-8086k-arc-a770-5trit/README.md"
+      ],
+      "check": {
+        "kind": "sum",
+        "terms": [
+          {
+            "file": "docs/benchmarks/2026-12-06-i7-8086k-arc-a770-5trit/pack-27b-5trit-r1.json",
+            "pointer": "/pack/bcodes_bytes"
+          },
+          {
+            "file": "docs/benchmarks/2026-12-06-i7-8086k-arc-a770-5trit/pack-27b-5trit-r1.json",
+            "pointer": "/pack/dpm_bytes"
+          },
+          {
+            "file": "docs/benchmarks/2026-12-06-i7-8086k-arc-a770-5trit/pack-27b-5trit-r1.json",
+            "pointer": "/pack/f32_bytes"
+          }
+        ],
+        "expect": 5982713856
+      }
+    },
+    {
+      "id": "code-cut",
+      "display": "18.75%",
+      "quoted_in": [
+        "docs/benchmarks/2026-12-06-i7-8086k-arc-a770-5trit/README.md",
+        "docs/INTEL-ARC-KERNELS.md",
+        "docs/INTEL-ARC.md"
+      ],
+      "check": {
+        "kind": "ratio",
+        "a": {
+          "file": "docs/benchmarks/2026-12-06-i7-8086k-arc-a770-5trit/pack-27b-5trit-r1.json",
+          "pointer": "/pack/bcodes_bytes"
+        },
+        "b": {
+          "file": "docs/benchmarks/2026-12-06-i7-8086k-arc-a770-5trit/pack-27b-4trit-r1.json",
+          "pointer": "/pack/bcodes_bytes"
+        },
+        "expect": 0.8125
+      }
+    },
+    {
+      "id": "ternary-cut",
+      "display": "17.65%",
+      "quoted_in": [
+        "docs/benchmarks/2026-12-06-i7-8086k-arc-a770-5trit/README.md",
+        "docs/INTEL-ARC-KERNELS.md",
+        "docs/INTEL-ARC.md"
+      ],
+      "check": {
+        "kind": "ratio",
+        "a": {
+          "terms": [
+            {
+              "file": "docs/benchmarks/2026-12-06-i7-8086k-arc-a770-5trit/pack-27b-5trit-r1.json",
+              "pointer": "/pack/bcodes_bytes"
+            },
+            {
+              "file": "docs/benchmarks/2026-12-06-i7-8086k-arc-a770-5trit/pack-27b-5trit-r1.json",
+              "pointer": "/pack/dpm_bytes"
+            }
+          ]
+        },
+        "b": {
+          "terms": [
+            {
+              "file": "docs/benchmarks/2026-12-06-i7-8086k-arc-a770-5trit/pack-27b-4trit-r1.json",
+              "pointer": "/pack/bcodes_bytes"
+            },
+            {
+              "file": "docs/benchmarks/2026-12-06-i7-8086k-arc-a770-5trit/pack-27b-4trit-r1.json",
+              "pointer": "/pack/dpm_bytes"
+            }
+          ]
+        },
+        "expect": 0.823529
+      }
+    },
+    {
+      "id": "core-cut",
+      "display": "17.39%",
+      "quoted_in": [
+        "docs/benchmarks/2026-12-06-i7-8086k-arc-a770-5trit/README.md"
+      ],
+      "check": {
+        "kind": "ratio",
+        "a": {
+          "terms": [
+            {
+              "file": "docs/benchmarks/2026-12-06-i7-8086k-arc-a770-5trit/pack-27b-5trit-r1.json",
+              "pointer": "/pack/bcodes_bytes"
+            },
+            {
+              "file": "docs/benchmarks/2026-12-06-i7-8086k-arc-a770-5trit/pack-27b-5trit-r1.json",
+              "pointer": "/pack/dpm_bytes"
+            },
+            {
+              "file": "docs/benchmarks/2026-12-06-i7-8086k-arc-a770-5trit/pack-27b-5trit-r1.json",
+              "pointer": "/pack/f32_bytes"
+            }
+          ]
+        },
+        "b": {
+          "terms": [
+            {
+              "file": "docs/benchmarks/2026-12-06-i7-8086k-arc-a770-5trit/pack-27b-4trit-r1.json",
+              "pointer": "/pack/bcodes_bytes"
+            },
+            {
+              "file": "docs/benchmarks/2026-12-06-i7-8086k-arc-a770-5trit/pack-27b-4trit-r1.json",
+              "pointer": "/pack/dpm_bytes"
+            },
+            {
+              "file": "docs/benchmarks/2026-12-06-i7-8086k-arc-a770-5trit/pack-27b-4trit-r1.json",
+              "pointer": "/pack/f32_bytes"
+            }
+          ]
+        },
+        "expect": 0.826087
+      }
+    },
+    {
+      "id": "median-ms-4trit",
+      "display": "227.754",
+      "quoted_in": [
+        "docs/benchmarks/2026-12-06-i7-8086k-arc-a770-5trit/README.md",
+        "docs/INTEL-ARC-KERNELS.md",
+        "docs/INTEL-ARC.md"
+      ],
+      "check": {
+        "kind": "median",
+        "values": [
+          {
+            "file": "docs/benchmarks/2026-12-06-i7-8086k-arc-a770-5trit/run-27b-4trit.json",
+            "pointer": "/ms_per_step"
+          },
+          {
+            "file": "docs/benchmarks/2026-12-06-i7-8086k-arc-a770-5trit/run-27b-4trit-r1.json",
+            "pointer": "/ms_per_step"
+          },
+          {
+            "file": "docs/benchmarks/2026-12-06-i7-8086k-arc-a770-5trit/run-27b-4trit-r2.json",
+            "pointer": "/ms_per_step"
+          },
+          {
+            "file": "docs/benchmarks/2026-12-06-i7-8086k-arc-a770-5trit/run-27b-4trit-r3.json",
+            "pointer": "/ms_per_step"
+          }
+        ],
+        "expect": 227.754
+      }
+    },
+    {
+      "id": "median-ms-5trit",
+      "display": "223.632",
+      "quoted_in": [
+        "docs/benchmarks/2026-12-06-i7-8086k-arc-a770-5trit/README.md",
+        "docs/INTEL-ARC-KERNELS.md",
+        "docs/INTEL-ARC.md"
+      ],
+      "check": {
+        "kind": "median",
+        "values": [
+          {
+            "file": "docs/benchmarks/2026-12-06-i7-8086k-arc-a770-5trit/run-27b-5trit.json",
+            "pointer": "/ms_per_step"
+          },
+          {
+            "file": "docs/benchmarks/2026-12-06-i7-8086k-arc-a770-5trit/run-27b-5trit-r1.json",
+            "pointer": "/ms_per_step"
+          },
+          {
+            "file": "docs/benchmarks/2026-12-06-i7-8086k-arc-a770-5trit/run-27b-5trit-r2.json",
+            "pointer": "/ms_per_step"
+          },
+          {
+            "file": "docs/benchmarks/2026-12-06-i7-8086k-arc-a770-5trit/run-27b-5trit-r3.json",
+            "pointer": "/ms_per_step"
+          }
+        ],
+        "expect": 223.632
+      }
+    },
+    {
+      "id": "token-id",
+      "display": "248046",
+      "quoted_in": [
+        "docs/benchmarks/2026-12-06-i7-8086k-arc-a770-5trit/README.md"
+      ],
+      "check": {
+        "kind": "json",
+        "file": "docs/benchmarks/2026-12-06-i7-8086k-arc-a770-5trit/run-27b-4trit.json",
+        "pointer": "/tokens/2",
+        "expect": 248046
+      }
+    },
+    {
+      "id": "token-text-4trit",
+      "display": "Paris.<|im_end|>",
+      "quoted_in": [
+        "docs/benchmarks/2026-12-06-i7-8086k-arc-a770-5trit/README.md"
+      ],
+      "check": {
+        "kind": "text",
+        "file": "docs/benchmarks/2026-12-06-i7-8086k-arc-a770-5trit/run-27b-4trit.json",
+        "needle": " Paris.<|im_end|>"
+      }
+    },
+    {
+      "id": "token-text-5trit",
+      "display": "Paris.<|im_end|>",
+      "quoted_in": [
+        "docs/benchmarks/2026-12-06-i7-8086k-arc-a770-5trit/README.md"
+      ],
+      "check": {
+        "kind": "text",
+        "file": "docs/benchmarks/2026-12-06-i7-8086k-arc-a770-5trit/run-27b-5trit.json",
+        "needle": " Paris.<|im_end|>"
+      }
+    },
+    {
+      "id": "step-ms-4trit",
+      "display": "124.642",
+      "quoted_in": [
+        "docs/benchmarks/2026-12-06-i7-8086k-arc-a770-5trit/README.md",
+        "docs/INTEL-ARC-KERNELS.md",
+        "docs/INTEL-ARC.md"
+      ],
+      "check": {
+        "kind": "json",
+        "file": "docs/benchmarks/2026-12-06-i7-8086k-arc-a770-5trit/step-27b-4trit-resident-4.json",
+        "pointer": "/ms_per_step",
+        "expect": 124.642
+      }
+    },
+    {
+      "id": "step-ms-5trit",
+      "display": "130.418",
+      "quoted_in": [
+        "docs/benchmarks/2026-12-06-i7-8086k-arc-a770-5trit/README.md",
+        "docs/INTEL-ARC-KERNELS.md",
+        "docs/INTEL-ARC.md"
+      ],
+      "check": {
+        "kind": "json",
+        "file": "docs/benchmarks/2026-12-06-i7-8086k-arc-a770-5trit/step-27b-5trit-resident-4.json",
+        "pointer": "/ms_per_step",
+        "expect": 130.418
+      }
+    },
+    {
+      "id": "teacher-dlogit-4trit",
+      "display": "1.66e-04",
+      "quoted_in": [
+        "docs/benchmarks/2026-12-06-i7-8086k-arc-a770-5trit/README.md"
+      ],
+      "check": {
+        "kind": "json",
+        "file": "docs/benchmarks/2026-12-06-i7-8086k-arc-a770-5trit/step-27b-4trit-resident-4.json",
+        "pointer": "/steps/3/max_abs_diff",
+        "expect": 0.00016617774963378906
+      }
+    },
+    {
+      "id": "teacher-dlogit-5trit",
+      "display": "1.87e-04",
+      "quoted_in": [
+        "docs/benchmarks/2026-12-06-i7-8086k-arc-a770-5trit/README.md"
+      ],
+      "check": {
+        "kind": "json",
+        "file": "docs/benchmarks/2026-12-06-i7-8086k-arc-a770-5trit/step-27b-5trit-resident-4.json",
+        "pointer": "/steps/3/max_abs_diff",
+        "expect": 0.00018715858459472656
+      }
+    },
+    {
+      "id": "pack-ms-4trit",
+      "display": "63.825",
+      "quoted_in": [
+        "docs/benchmarks/2026-12-06-i7-8086k-arc-a770-5trit/README.md"
+      ],
+      "check": {
+        "kind": "median",
+        "values": [
+          {
+            "file": "docs/benchmarks/2026-12-06-i7-8086k-arc-a770-5trit/pack-27b-4trit-r1.json",
+            "pointer": "/projection/seconds"
+          },
+          {
+            "file": "docs/benchmarks/2026-12-06-i7-8086k-arc-a770-5trit/pack-27b-4trit-r2.json",
+            "pointer": "/projection/seconds"
+          },
+          {
+            "file": "docs/benchmarks/2026-12-06-i7-8086k-arc-a770-5trit/pack-27b-4trit-r3.json",
+            "pointer": "/projection/seconds"
+          }
+        ],
+        "expect": 63.825,
+        "scale": 1000.0
+      }
+    },
+    {
+      "id": "pack-ms-5trit",
+      "display": "56.173",
+      "quoted_in": [
+        "docs/benchmarks/2026-12-06-i7-8086k-arc-a770-5trit/README.md"
+      ],
+      "check": {
+        "kind": "median",
+        "values": [
+          {
+            "file": "docs/benchmarks/2026-12-06-i7-8086k-arc-a770-5trit/pack-27b-5trit-r1.json",
+            "pointer": "/projection/seconds"
+          },
+          {
+            "file": "docs/benchmarks/2026-12-06-i7-8086k-arc-a770-5trit/pack-27b-5trit-r2.json",
+            "pointer": "/projection/seconds"
+          },
+          {
+            "file": "docs/benchmarks/2026-12-06-i7-8086k-arc-a770-5trit/pack-27b-5trit-r3.json",
+            "pointer": "/projection/seconds"
+          }
+        ],
+        "expect": 56.173,
+        "scale": 1000.0
+      }
+    },
+    {
+      "id": "pack-tps-4trit",
+      "display": "15.668",
+      "quoted_in": [
+        "docs/benchmarks/2026-12-06-i7-8086k-arc-a770-5trit/README.md"
+      ],
+      "check": {
+        "kind": "median",
+        "values": [
+          {
+            "file": "docs/benchmarks/2026-12-06-i7-8086k-arc-a770-5trit/pack-27b-4trit-r1.json",
+            "pointer": "/projection/tokens_per_second"
+          },
+          {
+            "file": "docs/benchmarks/2026-12-06-i7-8086k-arc-a770-5trit/pack-27b-4trit-r2.json",
+            "pointer": "/projection/tokens_per_second"
+          },
+          {
+            "file": "docs/benchmarks/2026-12-06-i7-8086k-arc-a770-5trit/pack-27b-4trit-r3.json",
+            "pointer": "/projection/tokens_per_second"
+          }
+        ],
+        "expect": 15.668
+      }
+    },
+    {
+      "id": "pack-tps-5trit",
+      "display": "17.802",
+      "quoted_in": [
+        "docs/benchmarks/2026-12-06-i7-8086k-arc-a770-5trit/README.md"
+      ],
+      "check": {
+        "kind": "median",
+        "values": [
+          {
+            "file": "docs/benchmarks/2026-12-06-i7-8086k-arc-a770-5trit/pack-27b-5trit-r1.json",
+            "pointer": "/projection/tokens_per_second"
+          },
+          {
+            "file": "docs/benchmarks/2026-12-06-i7-8086k-arc-a770-5trit/pack-27b-5trit-r2.json",
+            "pointer": "/projection/tokens_per_second"
+          },
+          {
+            "file": "docs/benchmarks/2026-12-06-i7-8086k-arc-a770-5trit/pack-27b-5trit-r3.json",
+            "pointer": "/projection/tokens_per_second"
+          }
+        ],
+        "expect": 17.802
+      }
+    },
+    {
+      "id": "pack-gbps-4trit",
+      "display": "111.8",
+      "quoted_in": [
+        "docs/benchmarks/2026-12-06-i7-8086k-arc-a770-5trit/README.md"
+      ],
+      "check": {
+        "kind": "median",
+        "values": [
+          {
+            "file": "docs/benchmarks/2026-12-06-i7-8086k-arc-a770-5trit/pack-27b-4trit-r1.json",
+            "pointer": "/projection/effective_gbps"
+          },
+          {
+            "file": "docs/benchmarks/2026-12-06-i7-8086k-arc-a770-5trit/pack-27b-4trit-r2.json",
+            "pointer": "/projection/effective_gbps"
+          },
+          {
+            "file": "docs/benchmarks/2026-12-06-i7-8086k-arc-a770-5trit/pack-27b-4trit-r3.json",
+            "pointer": "/projection/effective_gbps"
+          }
+        ],
+        "expect": 111.825
+      }
+    },
+    {
+      "id": "pack-gbps-5trit",
+      "display": "104.6",
+      "quoted_in": [
+        "docs/benchmarks/2026-12-06-i7-8086k-arc-a770-5trit/README.md"
+      ],
+      "check": {
+        "kind": "median",
+        "values": [
+          {
+            "file": "docs/benchmarks/2026-12-06-i7-8086k-arc-a770-5trit/pack-27b-5trit-r1.json",
+            "pointer": "/projection/effective_gbps"
+          },
+          {
+            "file": "docs/benchmarks/2026-12-06-i7-8086k-arc-a770-5trit/pack-27b-5trit-r2.json",
+            "pointer": "/projection/effective_gbps"
+          },
+          {
+            "file": "docs/benchmarks/2026-12-06-i7-8086k-arc-a770-5trit/pack-27b-5trit-r3.json",
+            "pointer": "/projection/effective_gbps"
+          }
+        ],
+        "expect": 104.636
+      }
+    },
+    {
+      "id": "pack-mismatches",
+      "display": "0 mismatches",
+      "quoted_in": [
+        "docs/benchmarks/2026-12-06-i7-8086k-arc-a770-5trit/README.md"
+      ],
+      "check": {
+        "kind": "json",
+        "file": "docs/benchmarks/2026-12-06-i7-8086k-arc-a770-5trit/pack-27b-5trit-r1.json",
+        "pointer": "/validation/mismatches",
+        "expect": 0
+      }
+    },
+    {
+      "id": "run-mean-4trit-0",
+      "display": "224.353",
+      "quoted_in": [
+        "docs/benchmarks/2026-12-06-i7-8086k-arc-a770-5trit/README.md"
+      ],
+      "check": {
+        "kind": "json",
+        "file": "docs/benchmarks/2026-12-06-i7-8086k-arc-a770-5trit/run-27b-4trit.json",
+        "pointer": "/ms_per_step",
+        "expect": 224.353
+      }
+    },
+    {
+      "id": "run-mean-4trit-1",
+      "display": "227.674",
+      "quoted_in": [
+        "docs/benchmarks/2026-12-06-i7-8086k-arc-a770-5trit/README.md"
+      ],
+      "check": {
+        "kind": "json",
+        "file": "docs/benchmarks/2026-12-06-i7-8086k-arc-a770-5trit/run-27b-4trit-r1.json",
+        "pointer": "/ms_per_step",
+        "expect": 227.674
+      }
+    },
+    {
+      "id": "run-mean-4trit-2",
+      "display": "227.834",
+      "quoted_in": [
+        "docs/benchmarks/2026-12-06-i7-8086k-arc-a770-5trit/README.md"
+      ],
+      "check": {
+        "kind": "json",
+        "file": "docs/benchmarks/2026-12-06-i7-8086k-arc-a770-5trit/run-27b-4trit-r2.json",
+        "pointer": "/ms_per_step",
+        "expect": 227.834
+      }
+    },
+    {
+      "id": "run-mean-4trit-3",
+      "display": "233.112",
+      "quoted_in": [
+        "docs/benchmarks/2026-12-06-i7-8086k-arc-a770-5trit/README.md"
+      ],
+      "check": {
+        "kind": "json",
+        "file": "docs/benchmarks/2026-12-06-i7-8086k-arc-a770-5trit/run-27b-4trit-r3.json",
+        "pointer": "/ms_per_step",
+        "expect": 233.112
+      }
+    },
+    {
+      "id": "run-mean-5trit-0",
+      "display": "222.548",
+      "quoted_in": [
+        "docs/benchmarks/2026-12-06-i7-8086k-arc-a770-5trit/README.md"
+      ],
+      "check": {
+        "kind": "json",
+        "file": "docs/benchmarks/2026-12-06-i7-8086k-arc-a770-5trit/run-27b-5trit.json",
+        "pointer": "/ms_per_step",
+        "expect": 222.548
+      }
+    },
+    {
+      "id": "run-mean-5trit-1",
+      "display": "218.849",
+      "quoted_in": [
+        "docs/benchmarks/2026-12-06-i7-8086k-arc-a770-5trit/README.md"
+      ],
+      "check": {
+        "kind": "json",
+        "file": "docs/benchmarks/2026-12-06-i7-8086k-arc-a770-5trit/run-27b-5trit-r1.json",
+        "pointer": "/ms_per_step",
+        "expect": 218.849
+      }
+    },
+    {
+      "id": "run-mean-5trit-2",
+      "display": "263.274",
+      "quoted_in": [
+        "docs/benchmarks/2026-12-06-i7-8086k-arc-a770-5trit/README.md"
+      ],
+      "check": {
+        "kind": "json",
+        "file": "docs/benchmarks/2026-12-06-i7-8086k-arc-a770-5trit/run-27b-5trit-r2.json",
+        "pointer": "/ms_per_step",
+        "expect": 263.274
+      }
+    },
+    {
+      "id": "run-mean-5trit-3",
+      "display": "224.715",
+      "quoted_in": [
+        "docs/benchmarks/2026-12-06-i7-8086k-arc-a770-5trit/README.md"
+      ],
+      "check": {
+        "kind": "json",
+        "file": "docs/benchmarks/2026-12-06-i7-8086k-arc-a770-5trit/run-27b-5trit-r3.json",
+        "pointer": "/ms_per_step",
+        "expect": 224.715
+      }
+    },
+    {
+      "id": "teacher-match-4trit",
+      "display": "4/4",
+      "quoted_in": [
+        "docs/benchmarks/2026-12-06-i7-8086k-arc-a770-5trit/README.md"
+      ],
+      "check": {
+        "kind": "count",
+        "file": "docs/benchmarks/2026-12-06-i7-8086k-arc-a770-5trit/step-27b-4trit-resident-4.json",
+        "pointer": "/steps",
+        "field": "match",
+        "equals": true,
+        "expect": 4,
+        "total": 4
+      }
+    },
+    {
+      "id": "teacher-match-5trit",
+      "display": "4/4",
+      "quoted_in": [
+        "docs/benchmarks/2026-12-06-i7-8086k-arc-a770-5trit/README.md"
+      ],
+      "check": {
+        "kind": "count",
+        "file": "docs/benchmarks/2026-12-06-i7-8086k-arc-a770-5trit/step-27b-5trit-resident-4.json",
+        "pointer": "/steps",
+        "field": "match",
+        "equals": true,
+        "expect": 4,
+        "total": 4
+      }
+    },
+    {
+      "id": "run-token-4trit-r1",
+      "display": "248046",
+      "quoted_in": [
+        "docs/benchmarks/2026-12-06-i7-8086k-arc-a770-5trit/README.md"
+      ],
+      "check": {
+        "kind": "json",
+        "file": "docs/benchmarks/2026-12-06-i7-8086k-arc-a770-5trit/run-27b-4trit-r1.json",
+        "pointer": "/tokens/2",
+        "expect": 248046
+      }
+    },
+    {
+      "id": "run-text-4trit-r1",
+      "display": "Paris.<|im_end|>",
+      "quoted_in": [
+        "docs/benchmarks/2026-12-06-i7-8086k-arc-a770-5trit/README.md"
+      ],
+      "check": {
+        "kind": "text",
+        "file": "docs/benchmarks/2026-12-06-i7-8086k-arc-a770-5trit/run-27b-4trit-r1.json",
+        "needle": " Paris.<|im_end|>"
+      }
+    },
+    {
+      "id": "run-token-4trit-r2",
+      "display": "248046",
+      "quoted_in": [
+        "docs/benchmarks/2026-12-06-i7-8086k-arc-a770-5trit/README.md"
+      ],
+      "check": {
+        "kind": "json",
+        "file": "docs/benchmarks/2026-12-06-i7-8086k-arc-a770-5trit/run-27b-4trit-r2.json",
+        "pointer": "/tokens/2",
+        "expect": 248046
+      }
+    },
+    {
+      "id": "run-text-4trit-r2",
+      "display": "Paris.<|im_end|>",
+      "quoted_in": [
+        "docs/benchmarks/2026-12-06-i7-8086k-arc-a770-5trit/README.md"
+      ],
+      "check": {
+        "kind": "text",
+        "file": "docs/benchmarks/2026-12-06-i7-8086k-arc-a770-5trit/run-27b-4trit-r2.json",
+        "needle": " Paris.<|im_end|>"
+      }
+    },
+    {
+      "id": "run-token-4trit-r3",
+      "display": "248046",
+      "quoted_in": [
+        "docs/benchmarks/2026-12-06-i7-8086k-arc-a770-5trit/README.md"
+      ],
+      "check": {
+        "kind": "json",
+        "file": "docs/benchmarks/2026-12-06-i7-8086k-arc-a770-5trit/run-27b-4trit-r3.json",
+        "pointer": "/tokens/2",
+        "expect": 248046
+      }
+    },
+    {
+      "id": "run-text-4trit-r3",
+      "display": "Paris.<|im_end|>",
+      "quoted_in": [
+        "docs/benchmarks/2026-12-06-i7-8086k-arc-a770-5trit/README.md"
+      ],
+      "check": {
+        "kind": "text",
+        "file": "docs/benchmarks/2026-12-06-i7-8086k-arc-a770-5trit/run-27b-4trit-r3.json",
+        "needle": " Paris.<|im_end|>"
+      }
+    },
+    {
+      "id": "run-token-5trit-r1",
+      "display": "248046",
+      "quoted_in": [
+        "docs/benchmarks/2026-12-06-i7-8086k-arc-a770-5trit/README.md"
+      ],
+      "check": {
+        "kind": "json",
+        "file": "docs/benchmarks/2026-12-06-i7-8086k-arc-a770-5trit/run-27b-5trit-r1.json",
+        "pointer": "/tokens/2",
+        "expect": 248046
+      }
+    },
+    {
+      "id": "run-text-5trit-r1",
+      "display": "Paris.<|im_end|>",
+      "quoted_in": [
+        "docs/benchmarks/2026-12-06-i7-8086k-arc-a770-5trit/README.md"
+      ],
+      "check": {
+        "kind": "text",
+        "file": "docs/benchmarks/2026-12-06-i7-8086k-arc-a770-5trit/run-27b-5trit-r1.json",
+        "needle": " Paris.<|im_end|>"
+      }
+    },
+    {
+      "id": "run-token-5trit-r2",
+      "display": "248046",
+      "quoted_in": [
+        "docs/benchmarks/2026-12-06-i7-8086k-arc-a770-5trit/README.md"
+      ],
+      "check": {
+        "kind": "json",
+        "file": "docs/benchmarks/2026-12-06-i7-8086k-arc-a770-5trit/run-27b-5trit-r2.json",
+        "pointer": "/tokens/2",
+        "expect": 248046
+      }
+    },
+    {
+      "id": "run-text-5trit-r2",
+      "display": "Paris.<|im_end|>",
+      "quoted_in": [
+        "docs/benchmarks/2026-12-06-i7-8086k-arc-a770-5trit/README.md"
+      ],
+      "check": {
+        "kind": "text",
+        "file": "docs/benchmarks/2026-12-06-i7-8086k-arc-a770-5trit/run-27b-5trit-r2.json",
+        "needle": " Paris.<|im_end|>"
+      }
+    },
+    {
+      "id": "run-token-5trit-r3",
+      "display": "248046",
+      "quoted_in": [
+        "docs/benchmarks/2026-12-06-i7-8086k-arc-a770-5trit/README.md"
+      ],
+      "check": {
+        "kind": "json",
+        "file": "docs/benchmarks/2026-12-06-i7-8086k-arc-a770-5trit/run-27b-5trit-r3.json",
+        "pointer": "/tokens/2",
+        "expect": 248046
+      }
+    },
+    {
+      "id": "run-text-5trit-r3",
+      "display": "Paris.<|im_end|>",
+      "quoted_in": [
+        "docs/benchmarks/2026-12-06-i7-8086k-arc-a770-5trit/README.md"
+      ],
+      "check": {
+        "kind": "text",
+        "file": "docs/benchmarks/2026-12-06-i7-8086k-arc-a770-5trit/run-27b-5trit-r3.json",
+        "needle": " Paris.<|im_end|>"
+      }
+    }
+  ]
+}

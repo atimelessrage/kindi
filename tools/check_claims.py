@@ -14,6 +14,10 @@ Kinds of check (one per number, `check` field):
     {"kind": "csv",    "file": ..., "where": {"mode": "tc", "model": "2b"}, "field": "read",
                        "expect": 471.7}
     {"kind": "ratio",  "a": {"file": ..., "pointer": ...}, "b": {...}, "expect": 470}
+                       # a/b may instead be {"terms": [{file, pointer}, ...]} to ratio two sums
+    {"kind": "sum",    "terms": [{"file": ..., "pointer": ...}, ...], "expect": 6.0}
+    {"kind": "median", "values": [{"file": ..., "pointer": ...}, ...], "expect": 2.0}
+    {"kind": "count",  "file": ..., "pointer": "/steps", "field": "match", "equals": true}
     {"kind": "compare","pairs": [[file_a, pointer_a, file_b, pointer_b], ...],
                        "expect_percent": 1.0}          # max relative gap, in percent
     {"kind": "text",   "file": ..., "needle": "486-488 MiB"}   # verbatim in the artifact
@@ -331,6 +335,20 @@ def _snapshot_value(root, spec):
     return float(len(values))
 
 
+def _term_value(root, term, what):
+    return _number(_pointer(_json(root, term["file"]), term["pointer"], term["file"]), what)
+
+
+def _artifact_value(root, spec, what):
+    """One numeric operand: a JSON pointer, or a sum of pointers when the claim groups terms."""
+    if "terms" in spec:
+        terms = spec["terms"]
+        if not terms:
+            raise ClaimError("%s has no terms" % what)
+        return float(sum(_term_value(root, t, what) for t in terms))
+    return _term_value(root, spec, what)
+
+
 def run_check(root, spec):
     """Recompute one number; returns the value the artifact gives (or None for a text check)."""
     kind = spec.get("kind")
@@ -340,7 +358,7 @@ def run_check(root, spec):
         return _snapshot_value(root, spec)
     if kind == "json":
         value = _pointer(_json(root, spec["file"]), spec["pointer"], spec["file"])
-        return _number(value, "%s%s" % (spec["file"], spec["pointer"]))
+        return _number(value, "%s%s" % (spec["file"], spec["pointer"])) * spec.get("scale", 1.0)
     if kind == "csv":
         return _row_value(root, spec)
     if kind == "text":
@@ -349,13 +367,33 @@ def run_check(root, spec):
             raise ClaimError("%s does not contain %r" % (spec["file"], needle))
         return None
     if kind == "ratio":
-        a = _number(_pointer(_json(root, spec["a"]["file"]), spec["a"]["pointer"],
-                             spec["a"]["file"]), "numerator")
-        b = _number(_pointer(_json(root, spec["b"]["file"]), spec["b"]["pointer"],
-                             spec["b"]["file"]), "denominator")
+        a = _artifact_value(root, spec["a"], "numerator")
+        b = _artifact_value(root, spec["b"], "denominator")
         if b == 0:
             raise ClaimError("ratio denominator is zero")
         return a / b
+    if kind in ("sum", "median"):
+        key = "terms" if kind == "sum" else "values"
+        values = [_term_value(root, term, kind + " term") for term in spec[key]]
+        if not values:
+            raise ClaimError("%s has no %s" % (kind, key))
+        scale = spec.get("scale", 1.0)
+        if kind == "sum":
+            return float(sum(values)) * scale
+        values.sort()
+        middle = len(values) // 2
+        if len(values) % 2:
+            return values[middle] * scale
+        return (values[middle - 1] + values[middle]) / 2.0 * scale
+    if kind == "count":
+        rows = _pointer(_json(root, spec["file"]), spec["pointer"], spec["file"])
+        if not isinstance(rows, list):
+            raise ClaimError("%s%s is not a list" % (spec["file"], spec["pointer"]))
+        if "total" in spec and len(rows) != int(spec["total"]):
+            raise ClaimError("%s%s has %d rows, expected %d"
+                             % (spec["file"], spec["pointer"], len(rows), int(spec["total"])))
+        field, equals = spec["field"], spec["equals"]
+        return float(sum(1 for row in rows if isinstance(row, dict) and row.get(field) == equals))
     if kind == "npz":
         return _npz_gate(root, spec)
     if kind == "compare":

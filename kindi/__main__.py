@@ -208,7 +208,7 @@ def cmd_convert(cfg, a):
             raise SystemExit("kindi convert: " + reason)
     if os.path.exists(os.path.join(out, "kindi_pack.json")) and not a.force:
         raise SystemExit("kindi: %s already holds a pack (use --force to rebuild)" % out)
-    manifest = convert_atomic(a.gguf, out, log=log)
+    manifest = convert_atomic(a.gguf, out, log=log, trit_pack=a.trit_pack)
     if manifest.get("backend") == "kindi_gemma4":
         log("Gemma 4 model ready for Kindi native CUDA inference")
     else:
@@ -911,6 +911,9 @@ def _build_parser():
     s.add_argument("gguf", nargs="?")
     s.add_argument("--out", help="pack directory (default: the configured pack)")
     s.add_argument("--force", action="store_true")
+    s.add_argument("--trit-pack", type=int, choices=(4, 5), default=4,
+                   help="trits per code byte in the pack (default 4; 5 writes 26 bytes per 128 "
+                        "weights instead of 32)")
     s = sub.add_parser("fast-head", help="build the fast-head cluster file")
     s.add_argument("--clusters", type=int, default=1024)
     s.add_argument("--iters", type=int, default=12)

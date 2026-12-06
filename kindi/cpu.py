@@ -34,6 +34,7 @@ from typing import Any, cast
 import numpy as np
 
 from .jsonio import load_json
+from .trit5 import BYTES_PER_PHASE, check_pack, to_four
 
 VOCAB = 248320
 DEFAULT_DIMS = {"layers": 24, "width": 2048, "ffn": 6144, "heads": 8, "kv_heads": 2,
@@ -735,6 +736,11 @@ class Engine(object):
         self.isa = getattr(self.lib, "kindi_isa", "native")
         self.ctx = int(ctx)
         man = load_json(os.path.join(pack, "kindi_pack.json"))
+        bc_index = load_json(os.path.join(pack, "bcodes_index.json"))
+        try:
+            self.trit_pack = check_pack(man, bc_index, pack)
+        except ValueError as exc:
+            raise SystemExit("kindi: %s" % exc) from None
         d = self.dims = dict(DEFAULT_DIMS, **man.get("dimensions", {}))
         self.HB = int(man.get("hadamard_block", 512))
         self.head_name = man.get("head", "token_embd.weight")
@@ -771,7 +777,7 @@ class Engine(object):
         CC = 2 * NK * HK + NV * HK
         interval = d["full_attention_interval"]
         idx = load_json(os.path.join(pack, "index.json"))["tensors"]
-        bi = load_json(os.path.join(pack, "bcodes_index.json"))["tensors"]
+        bi = bc_index["tensors"]
         bc = np.memmap(os.path.join(pack, "bcodes.bin"), dtype=np.uint8, mode="r")
         dp = np.memmap(os.path.join(pack, "dpm.bin"), dtype=np.float16, mode="r")
         self.keep = []                    # every array the C side points at
@@ -801,16 +807,20 @@ class Engine(object):
             R, C = rec["rows"], rec["ne0"]
             ns, G = C // 4, C // 128
             o, q = rec["bc_off"], rec["dpm_off"] // 2
+            if self.trit_pack == 5:
+                codes4 = to_four(bc[o:o + G * BYTES_PER_PHASE * R], R, C)
+            else:
+                codes4 = bc[o:o + ns * R]
             if name == self.head_name and self.head_rows is not None:
                 r0, r1 = self.head_rows
-                b = np.ascontiguousarray(np.asarray(bc[o:o + ns * R]).reshape(ns, R)[:, r0:r1])
+                b = np.ascontiguousarray(np.asarray(codes4).reshape(ns, R)[:, r0:r1])
                 s = np.asarray(dp[q:q + G * R]).reshape(G, R // 8, 8)[:, r0 // 8:r1 // 8, :].transpose(1, 0, 2)
                 W = keep(paircodes(b, r1 - r0, C))
                 S = keep(np.ascontiguousarray(s.astype(F32)))
                 mats[name] = Mat(_p(W, PU8), _p(S), r1 - r0, C)
                 self._mat_arrays[name] = (W, S)
                 continue
-            W = keep(paircodes(bc[o:o + ns * R], R, C))
+            W = keep(paircodes(codes4, R, C))
             S = keep(np.ascontiguousarray(np.asarray(dp[q:q + G * R]).reshape(G, R // 8, 8).transpose(1, 0, 2).astype(F32)))
             mats[name] = Mat(_p(W, PU8), _p(S), R, C)
             self._mat_arrays[name] = (W, S)

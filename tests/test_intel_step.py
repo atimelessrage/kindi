@@ -92,6 +92,44 @@ def test_run_generate_reports_the_platform_error_instead_of_raising(tmp_path, mo
     assert report["ok"] is False
     assert "no device" in report["error"]
     assert "error" in intel_step.render_generate(report)
+
+
+def test_arc_step_selects_five_trit_gemv_and_embedding_layout(tmp_path):
+    """A 5-trit manifest picks `pack_gemv5`, and `_embed_row` decodes its 26-byte phases."""
+    import json
+
+    from kindi.convert import phase_bytes5
+
+    rng = np.random.RandomState(5)
+    rows, cols = 4, 128
+    trits = rng.randint(0, 3, size=(rows, cols)).astype(np.uint8)
+    codes = np.ascontiguousarray(phase_bytes5(trits).T)
+    scales = np.array([[0.5], [0.75], [1.0], [1.25]], dtype=np.float16)
+    (tmp_path / "bcodes.bin").write_bytes(codes.tobytes())
+    (tmp_path / "dpm.bin").write_bytes(scales.T.tobytes())
+    (tmp_path / "f32.bin").write_bytes(b"")
+    (tmp_path / "bcodes_index.json").write_text(json.dumps({
+        "trit_pack": 5,
+        "tensors": {"token_embd.weight": {"rows": rows, "ne0": cols, "bc_off": 0, "dpm_off": 0}},
+    }), encoding="utf-8")
+    (tmp_path / "kindi_pack.json").write_text(json.dumps({
+        "trit_pack": 5, "bcodes_bytes": int(codes.nbytes), "dpm_bytes": int(scales.nbytes),
+        "head": "token_embd.weight",
+    }), encoding="utf-8")
+    (tmp_path / "index.json").write_text(json.dumps({"tensors": {}}), encoding="utf-8")
+
+    class _Dev(object):
+        gemv4 = object()
+        gemv5 = object()
+
+    dev = _Dev()
+    step = intel_step.ArcStep.__new__(intel_step.ArcStep)
+    step.pack_dir, step.report, step.dev = str(tmp_path), {}, dev
+    step._load_pack()
+    assert step.trit_pack == 5
+    assert dev.gemv is _Dev.gemv5
+    want = (trits[2].astype(np.float32) - 1) * np.float32(scales[2, 0])
+    np.testing.assert_array_equal(step._embed_row(2), want)
 def test_gates_transcription_matches_vectorized_host_math():
     """The K5/K6 device kernels transcribe the host numpy lines op-for-op.
 
@@ -867,6 +905,19 @@ def test_every_gemv_takes_the_phase_split(monkeypatch):
     assert launched == [("2d", "clEnqueueGemv", (1024 + 3) // 4, 1)]
     assert seen["reduce"] == []
     assert dev.enqueues == 3
+
+
+def test_a_pack_code_file_must_match_its_declared_trit_width():
+    """A 4-trit blob behind a 5-trit manifest has plausible offsets but wrong phase strides."""
+    bc = {"a.weight": {"rows": 8, "ne0": 128, "bc_off": 0}}
+    intel_step._validate_codes(bc, 8 * 26, 5)
+    intel_step._validate_codes(bc, 8 * 32, 4)
+    with pytest.raises(ValueError, match="needs 208"):
+        intel_step._validate_codes(bc, 8 * 32, 5)
+    with pytest.raises(ValueError, match="expected 4 or 5"):
+        intel_step._validate_codes(bc, 8 * 26, 6)
+
+
 def test_a_pack_whose_columns_are_not_whole_phases_is_refused():
     """The GEMV walks `cols >> 7` phases, so a tail column or a sub-phase width would be dropped
 

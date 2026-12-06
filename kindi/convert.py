@@ -3,9 +3,11 @@ information, new layout).
 
 Ternary tensors (GGUF type 143 = PTQ1_0: per 128 weights, qs[24] | qh[2] | fp16 scale d; 5 trits per byte;
 142 = PQ2_0: per 128 weights, fp16 scale d then 32 bytes of 2-bit slots; 42 = Q2_0: the same 2-bit slots in
-64-weight blocks) are re-coded 4 trits per byte (byte = t0 + 3 t1 + 9 t2 + 27 t3, t in {0,1,2}, weight = (t-1) * d) and laid out
-slot-major ([slot][row]); the scales are transposed to [phase][row]. The engine repacks this at load time into its
-own layout (layout.py). The Hadamard rotation Prism ML folded into the weights stays folded: the engine applies the
+64-weight blocks) are re-coded 4 trits per byte by default (byte = t0 + 3 t1 + 9 t2 + 27 t3, t in {0,1,2},
+weight = (t-1) * d); `trit_pack=5` writes 24 five-trit bytes plus two four-trit bytes per 128 weights instead
+(26 code bytes rather than 32). Both are laid out slot-major ([slot][row]); the scales are transposed to
+[phase][row]. The 4-trit layout is repacked by the CUDA/ROCm engine at load time (layout.py); the 5-trit
+layout is decoded directly by `pack_gemv5` on the Arc and re-encoded only by the CPU oracle. The Hadamard rotation Prism ML folded into the weights stays folded: the engine applies the
 matching transform to the activations, using the sign vectors stored in the GGUF (prism.hadamard.*).
 Float32 tensors are copied verbatim; BF16, FP8 E4M3 and FP8 E5M2 tensors are widened exactly to float32.
 Vocabulary and BPE merges come from the GGUF tokenizer metadata.
@@ -26,6 +28,7 @@ import numpy as np
 from . import __version__
 from .dtypes import BF16, FP8_E4M3, FP8_E5M2, bf16_to_f32, fp8_to_f32
 from .gguf import GGUF
+from .trit5 import BYTES_PER_PHASE as TRIT5_BYTES, phase_bytes5
 
 PTQ1_0, PQ2_0, Q2_0, F32 = 143, 142, 42, 0
 # ternary tensor type -> (weights per scale group, block bytes, name). The pack keeps one fp16 scale per 128
@@ -130,12 +133,28 @@ def phase_bytes(tr):
     return (g[:, :, 0] + 3 * g[:, :, 1] + 9 * g[:, :, 2] + 27 * g[:, :, 3]).astype(np.uint8)
 
 
+def phase_bytes_for(tr, trit_pack):
+    """The pack's code bytes: 4-trit by default, or the 5-trit layout when asked for."""
+    if trit_pack == 4:
+        return phase_bytes(tr)
+    if trit_pack == 5:
+        return phase_bytes5(tr)
+    raise ValueError("trit_pack must be 4 or 5, got %r" % (trit_pack,))
+
+
 def selftest():
     rng = np.random.RandomState(7)
     tr = rng.randint(0, 3, size=(4096, 128)).astype(np.uint8)
     b = phase_bytes(tr).astype(np.int32)
     back = np.stack([b % 3, (b // 3) % 3, (b // 9) % 3, (b // 27) % 3], axis=2).reshape(-1, 128)
     assert np.array_equal(back, tr), "trit/byte round trip failed"
+    b5 = phase_bytes5(tr)
+    assert b5.shape == (4096, 26), "5-trit pack must use 26 bytes per 128 weights"
+    five, tail = b5[:, :24].astype(np.int32), b5[:, 24:26].astype(np.int32)
+    back5 = np.concatenate((
+        np.stack([(five // p) % 3 for p in (1, 3, 9, 27, 81)], axis=2).reshape(-1, 120),
+        np.stack([(tail // p) % 3 for p in (1, 3, 9, 27)], axis=2).reshape(-1, 8)), axis=1)
+    assert np.array_equal(back5, tr), "5-trit trit/byte round trip failed"
 
 
 def sha256(path, bufsize=1 << 22):
@@ -169,11 +188,16 @@ def file_refusal(gguf_path):
     return _refusal_for(GGUF(gguf_path))
 
 
-def convert(gguf_path, out_dir, log=print):
+def convert(gguf_path, out_dir, log=print, trit_pack=4):
     t0 = time.time()
+    if trit_pack not in (4, 5):
+        raise SystemExit("kindi convert: --trit-pack must be 4 or 5, got %r" % (trit_pack,))
     selftest()
     g = GGUF(gguf_path)
     arch = g.kv.get("general.architecture")
+    if trit_pack == 5 and arch != "qwen35":
+        raise SystemExit("kindi convert: --trit-pack 5 is implemented for the qwen35 Bonsai "
+                         "path only, not %r" % (arch,))
     reason = _refusal_for(g)
     if reason:
         raise SystemExit("kindi convert: " + reason)
@@ -255,9 +279,10 @@ def convert(gguf_path, out_dir, log=print):
         for m in g.kv["tokenizer.ggml.merges"]:
             f.write(m + "\n")
 
-    index = {"tensors": {}, "base": g.data_start,
+    index = {"tensors": {}, "base": g.data_start, "trit_pack": trit_pack,
              "hadamard": {"tied_output": bool(hd.get("tied_output")), "sign_widths": [int(x) for x in hd["sign_widths"]]}}
-    bindex = {"tensors": {}}
+    bindex = {"tensors": {}, "trit_pack": trit_pack}
+    code_bytes_per_phase = TRIT5_BYTES if trit_pack == 5 else 32
     # the ExitStack closes the four multi-GB files even when a bad tensor raises mid-conversion
     stack = contextlib.ExitStack()
     fb = stack.enter_context(open(os.path.join(out_dir, "bcodes.bin"), "wb"))
@@ -286,7 +311,7 @@ def convert(gguf_path, out_dir, log=print):
             if ne0 % group:
                 raise SystemExit("kindi convert: %s tensor %s has %d columns, not a multiple of %d"
                                  % (label, name, ne0, group))
-            out = np.empty((rows, ne0 // 4), dtype=np.uint8)
+            out = np.empty((rows, (ne0 // 128) * code_bytes_per_phase), dtype=np.uint8)
             dm = np.empty((rows, spr), dtype=np.uint16)
             RC = 16384
             for c0 in range(0, rows, RC):
@@ -300,13 +325,14 @@ def convert(gguf_path, out_dir, log=print):
                     d = np.frombuffer(raw[:, 0:2].tobytes(), dtype=np.uint16).reshape(c1 - c0, bpr)
                     if ty == Q2_0:
                         tr, d = q2_groups(tr, d, c1 - c0, spr)
-                out[c0:c1] = phase_bytes(tr.reshape(c1 - c0, ne0))
+                out[c0:c1] = phase_bytes_for(tr.reshape(c1 - c0, ne0), trit_pack)
                 dm[c0:c1] = d
             fb.write(np.ascontiguousarray(out.T).tobytes())          # [slot][row]
             fd.write(np.ascontiguousarray(dm.T).tobytes())           # [phase][row]
             rec.update({"bc_off": bc_off, "dpm_off": dpm_off})
             bindex["tensors"][name] = {"bc_off": bc_off, "dpm_off": dpm_off, "rows": rows, "ne0": ne0}
-            bc_off += rows * (ne0 // 4)          # the pack packs 4 trits per byte, whatever the source group size
+            # 32 code bytes per 128 weights for 4-trit, 26 for 5-trit, whatever the source group size
+            bc_off += rows * (ne0 // 128) * code_bytes_per_phase
             dpm_off += rows * spr * 2           # and keeps one fp16 scale per 128 weights
         else:
             n = rows * ne0
@@ -331,7 +357,8 @@ def convert(gguf_path, out_dir, log=print):
         json.dump(bindex, f)
     log("hashing the source file ...")
     fmt = sorted({TERNARY[t][2] for t in types if t in TERNARY})
-    manifest = {"kindi_version": __version__, "pack_format": PACK_FORMAT, "model": g.kv.get("general.name"),
+    manifest = {"kindi_version": __version__, "pack_format": PACK_FORMAT, "trit_pack": trit_pack,
+                "model": g.kv.get("general.name"),
                 "source_format": fmt[0] if len(fmt) == 1 else ("mixed " + "+".join(fmt) if fmt else "f32"),
                 "source_file": os.path.basename(gguf_path), "source_sha256": sha256(gguf_path),
                 "tensors": n_t, "bcodes_bytes": bc_off, "dpm_bytes": dpm_off, "f32_bytes": f32_off,
@@ -439,7 +466,7 @@ def _recover_pack(out):
         _remove_path(tmp)
 
 
-def convert_atomic(gguf_path, out_dir, log=print):
+def convert_atomic(gguf_path, out_dir, log=print, trit_pack=4):
     """Build into a sibling temporary directory, then swap it in as one unit.
 
     A failed conversion used to leave newly written files beside the old manifest, so the directory
@@ -456,7 +483,12 @@ def convert_atomic(gguf_path, out_dir, log=print):
         marker = out + ".kindi-swap"
         moved_old = False
         try:
-            manifest = convert(gguf_path, tmp, log=log)
+            # keep the historical three-argument call for the default pack, so existing
+            # monkeypatched converters and embedders keep working unchanged
+            if trit_pack == 4:
+                manifest = convert(gguf_path, tmp, log=log)
+            else:
+                manifest = convert(gguf_path, tmp, log=log, trit_pack=trit_pack)
             if os.path.lexists(out):
                 with open(marker, "w", encoding="ascii") as f:
                     f.write("swap\n")      # the content is never read; a path here breaks non-ASCII roots

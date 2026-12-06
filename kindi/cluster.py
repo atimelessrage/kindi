@@ -10,6 +10,7 @@ import time
 import numpy as np
 
 from .jsonio import load_json
+from .trit5 import require_four
 
 DEQ_SRC = r'''
 extern "C" __global__ void deq(const unsigned char* __restrict__ b, const unsigned short* __restrict__ s,
@@ -30,9 +31,11 @@ DEQ_THREADS = 256                                  # threads per block of the de
 
 
 def build(pack, K=1024, iters=12, log=print):
+    manifest = load_json(os.path.join(pack, "kindi_pack.json"))
+    require_four(manifest, "fast-head")
+    head = manifest.get("head", "token_embd.weight")
     import cupy as cp
     import cupyx
-    head = load_json(os.path.join(pack, "kindi_pack.json")).get("head", "token_embd.weight")
     rec = load_json(os.path.join(pack, "bcodes_index.json"))["tensors"][head]
     R, C = rec["rows"], rec["ne0"]
     ns, P = C // 4, C // 128

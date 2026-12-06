@@ -6,20 +6,23 @@ import os
 import numpy as np
 import pytest
 
-from kindi import intel_pack
-from kindi.convert import phase_bytes
+from kindi import intel_pack, trit5
+from kindi.convert import phase_bytes, phase_bytes5
 
 
-def _pack(tmp_path, shapes=((8, 256), (16, 128)), f32=True):
+def _pack(tmp_path, shapes=((8, 256), (16, 128)), f32=True, trit_pack=4):
     """Write the smallest pack the probe needs: index.json, kindi_pack.json, bcodes.bin, dpm.bin."""
     tensors, bcodes, dpm = {}, [], []
     bc_off = dpm_off = 0
     for n, (rows, cols) in enumerate(shapes):
         trits = ((np.arange(rows)[:, None] * 131 + np.arange(cols)[None, :] * 17) % 3).astype(np.uint8)
-        codes = phase_bytes(trits)
+        codes = phase_bytes5(trits) if trit_pack == 5 else phase_bytes(trits)
         packed = np.ascontiguousarray(codes.T)
         phases = cols // 128
-        scales = np.ones((rows, phases), dtype=np.float16)
+        # Distinct per (row, phase): a ones array cannot catch a wrong dpm offset or a
+        # transposed scale lookup.
+        scales = (0.5 + 0.25 * ((np.arange(rows)[:, None] + 2 * np.arange(phases)[None, :]) % 7)
+                  ).astype(np.float16)
         tensors["blk.0.mat%d.weight" % n] = {
             "dims": [rows, cols], "type": 143, "folded": False, "rows": rows, "ne0": cols,
             "bc_off": bc_off, "dpm_off": dpm_off}
@@ -34,12 +37,157 @@ def _pack(tmp_path, shapes=((8, 256), (16, 128)), f32=True):
     with open(tmp_path / "index.json", "w") as f:
         json.dump({"tensors": tensors, "base": 0}, f)
     with open(tmp_path / "kindi_pack.json", "w") as f:
-        json.dump({"model": "Ternary-Bonsai-2.5-27B", "source_file": "x.gguf"}, f)
+        json.dump({"model": "Ternary-Bonsai-2.5-27B", "source_file": "x.gguf",
+                   "trit_pack": trit_pack,
+                   "bcodes_bytes": sum(len(blob) for blob in bcodes),
+                   "dpm_bytes": sum(len(blob) for blob in dpm)}, f)
+    with open(tmp_path / "bcodes_index.json", "w") as f:
+        json.dump({"trit_pack": trit_pack,
+                   "tensors": {name: {key: rec[key] for key in ("rows", "ne0", "bc_off", "dpm_off")}
+                               for name, rec in tensors.items() if rec.get("type") == 143}}, f)
     with open(tmp_path / "bcodes.bin", "wb") as f:
         f.write(b"".join(bcodes))
     with open(tmp_path / "dpm.bin", "wb") as f:
         f.write(b"".join(dpm))
     return tmp_path
+
+
+def test_five_trit_kernel_uses_the_shared_phase_constants():
+    assert "__TRIT5_" not in intel_pack.SOURCE
+    assert "ph * %du" % trit5.BYTES_PER_PHASE in intel_pack.SOURCE
+    assert "s < %du" % trit5.FIVE_TRIT_BYTES in intel_pack.SOURCE
+
+
+def test_five_trit_pack_reads_26_bytes_per_phase(tmp_path):
+    pack = _pack(tmp_path, shapes=((8, 256), (16, 128)), trit_pack=5)
+    tensors, manifest, _index = intel_pack.pack_tensors(pack)
+    assert manifest["trit_pack"] == 5
+    assert tensors[0]["codes_bytes"] == 8 * 2 * trit5.BYTES_PER_PHASE
+    assert tensors[0]["codes_bytes"] == 8 * 2 * 26
+    assert tensors[0]["scale_bytes"] == 8 * 2 * 2
+    assert tensors[1]["codes_bytes"] == 16 * 26
+
+
+def test_a_mixed_trit_pack_is_refused(tmp_path):
+    pack = _pack(tmp_path, trit_pack=5)
+    with open(pack / "bcodes_index.json", "w") as f:
+        json.dump({"trit_pack": 4, "tensors": {}}, f)
+    with pytest.raises(ValueError, match="bcodes_index.json says"):
+        intel_pack.pack_tensors(pack)
+
+
+def test_a_truncated_code_file_is_refused(tmp_path):
+    pack = _pack(tmp_path, trit_pack=5)
+    with open(pack / "kindi_pack.json") as f:
+        man = json.load(f)
+    man["bcodes_bytes"] = 1
+    with open(pack / "kindi_pack.json", "w") as f:
+        json.dump(man, f)
+    with pytest.raises(ValueError, match="bcodes.bin is"):
+        intel_pack.pack_tensors(pack)
+
+
+def test_an_unknown_trit_pack_is_refused(tmp_path):
+    pack = _pack(tmp_path)
+    with open(pack / "kindi_pack.json", "w") as f:
+        json.dump({"model": "x", "trit_pack": 6}, f)
+    with pytest.raises(ValueError, match="expected 4 or 5"):
+        intel_pack.pack_tensors(pack)
+
+
+def test_the_manifest_code_count_must_match_the_index_geometry():
+    index = {"trit_pack": 5,
+             "tensors": {"a": {"rows": 8, "ne0": 256, "bc_off": 0, "dpm_off": 0}}}
+    assert trit5.expected_codes_bytes(index["tensors"], 5) == 8 * 2 * 26
+    assert trit5.expected_codes_bytes(index["tensors"], 4) == 8 * 2 * 32
+    assert trit5.check_pack({"trit_pack": 5, "bcodes_bytes": 8 * 2 * 26,
+                             "dpm_bytes": 8 * 2 * 2}, index) == 5
+    with pytest.raises(ValueError, match="tensors need"):
+        trit5.check_pack({"trit_pack": 5, "bcodes_bytes": 1, "dpm_bytes": 32}, index)
+
+
+def test_overlapping_truncated_or_unaligned_extents_are_refused():
+    two = {"trit_pack": 5, "tensors": {
+        "a": {"rows": 8, "ne0": 256, "bc_off": 0, "dpm_off": 0},
+        "b": {"rows": 8, "ne0": 256, "bc_off": 8 * 2 * 26, "dpm_off": 0}}}
+    with pytest.raises(ValueError, match="scale offsets must be"):
+        trit5.check_pack({"trit_pack": 5, "bcodes_bytes": 8 * 2 * 26 * 2,
+                          "dpm_bytes": 8 * 2 * 2}, two)
+    swapped = {"trit_pack": 5, "tensors": {
+        "a": {"rows": 8, "ne0": 256, "bc_off": 0, "dpm_off": 32},
+        "b": {"rows": 8, "ne0": 256, "bc_off": 8 * 2 * 26, "dpm_off": 0}}}
+    with pytest.raises(ValueError, match="scale offsets must be"):
+        trit5.check_pack({"trit_pack": 5, "bcodes_bytes": 8 * 2 * 26 * 2,
+                          "dpm_bytes": 8 * 2 * 2}, swapped)
+    odd = {"trit_pack": 5,
+           "tensors": {"a": {"rows": 8, "ne0": 256, "bc_off": 0, "dpm_off": 1}}}
+    with pytest.raises(ValueError, match="not even"):
+        trit5.check_pack({"trit_pack": 5, "bcodes_bytes": 8 * 2 * 26, "dpm_bytes": 34}, odd)
+    one = {"trit_pack": 5,
+           "tensors": {"a": {"rows": 8, "ne0": 256, "bc_off": 0, "dpm_off": 0}}}
+    with pytest.raises(ValueError, match="needs 32 scale bytes"):
+        trit5.check_pack({"trit_pack": 5, "bcodes_bytes": 8 * 2 * 26, "dpm_bytes": 2}, one)
+    with pytest.raises(ValueError, match="whole 128-weight phases"):
+        trit5.check_pack({"trit_pack": 5}, {"trit_pack": 5, "tensors": {
+            "a": {"rows": 8, "ne0": 100, "bc_off": 0, "dpm_off": 0}}})
+
+
+def test_a_pack_without_a_code_index_is_validated_from_the_file_index(tmp_path):
+    pack = _pack(tmp_path, trit_pack=5)
+    os.remove(pack / "bcodes_index.json")
+    assert len(intel_pack.pack_tensors(pack)[0]) == 2
+    with open(pack / "index.json") as f:
+        index = json.load(f)
+    names = [n for n, rec in index["tensors"].items() if rec.get("type") == 143]
+    index["tensors"][names[1]]["bc_off"] = index["tensors"][names[0]]["bc_off"]
+    with open(pack / "index.json", "w") as f:
+        json.dump(index, f)
+    with pytest.raises(ValueError, match="code bytes start at"):
+        intel_pack.pack_tensors(pack)
+
+
+def test_intel_pack_checks_the_index_it_reads(tmp_path):
+    pack = _pack(tmp_path, trit_pack=5)
+    with open(pack / "index.json") as f:
+        index = json.load(f)
+    name = next(n for n, rec in index["tensors"].items() if rec.get("type") == 143)
+    index["tensors"][name]["rows"] += 1
+    with open(pack / "index.json", "w") as f:
+        json.dump(index, f)
+    with pytest.raises(ValueError, match="disagree on"):
+        intel_pack.pack_tensors(pack)
+
+
+def test_every_four_trit_only_engine_refuses_a_five_trit_pack():
+    for engine in ("the CUDA/ROCm engine", "the tensor-parallel engine", "tandem", "fast-head"):
+        with pytest.raises(SystemExit, match="4-trit packs only"):
+            trit5.require_four({"trit_pack": 5}, engine)
+    assert trit5.require_four({"trit_pack": 4}, "any engine") == 4
+    assert trit5.require_four({}, "any engine") == 4
+
+
+def test_five_trit_re_encodes_to_the_four_trit_cpu_layout():
+    rng = np.random.RandomState(11)
+    trits = rng.randint(0, 3, size=(5, 384)).astype(np.uint8)
+    codes5 = phase_bytes5(trits)
+    got = trit5.to_four(np.ascontiguousarray(codes5.T), 5, 384)
+    assert np.array_equal(got, np.ascontiguousarray(phase_bytes(trits).T))
+
+
+def test_five_trit_partials_match_dequantised_rows(tmp_path):
+    pack = _pack(tmp_path, shapes=((4, 256),), f32=False, trit_pack=5)
+    tensors, _manifest, _index = intel_pack.pack_tensors(pack)
+    tensor = tensors[0]
+    codes = np.fromfile(pack / "bcodes.bin", dtype=np.uint8)
+    dpm = np.fromfile(pack / "dpm.bin", dtype=np.float16)
+    x = (np.arange(256, dtype=np.float32) / 37.0).astype(np.float32)
+    got = trit5.partials5(codes, dpm, x, 4, 256, 2)
+    want = np.zeros((2, 4), dtype=np.float32)
+    for row in range(4):
+        row_values = trit5.row5(codes, dpm, tensor, row)
+        want[:, row] = [np.dot(row_values[ph * 128:(ph + 1) * 128], x[ph * 128:(ph + 1) * 128])
+                        for ph in range(2)]
+    np.testing.assert_allclose(got, want, rtol=1e-5, atol=1e-5)
 
 
 def test_pack_tensors_keeps_only_ternary_ones(tmp_path):
@@ -130,7 +278,8 @@ def test_metadata_without_the_byte_files_is_a_fail_report(tmp_path):
     os.remove(pack / "bcodes.bin")
     report = intel_pack.run_pack(str(pack))
     assert report["result"] == "fail"
-    assert "cannot read the pack's byte files" in report["error"]
+    # check_pack sees the manifest's byte counts first, so the missing file is named there
+    assert "cannot read the pack" in report["error"]
 
 
 def test_unavailable_opencl_loader_fails_the_report(tmp_path):

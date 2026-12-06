@@ -57,6 +57,7 @@ from .intel_cl import (
     pick_device,
 )
 from .intel_ternary import _buffer
+from .trit5 import BYTES_PER_PHASE, check_pack, row5
 
 PROBE = "intel-norm-fold"
 DEFAULT_REPEATS = 9
@@ -402,14 +403,21 @@ def run_norm(pack_dir, repeats=DEFAULT_REPEATS, loader=None, opener=None, device
     try:
         index = json.load(open(os.path.join(pack_dir, "index.json"), encoding="utf-8"))
         manifest = json.load(open(os.path.join(pack_dir, "kindi_pack.json"), encoding="utf-8"))
+        bc_index = json.load(open(os.path.join(pack_dir, "bcodes_index.json"), encoding="utf-8"))
     except (OSError, ValueError) as exc:
         return _fail(report, "cannot read the pack's metadata: %s" % exc)
     hb = int(manifest.get("hadamard_block") or 512)
+    try:
+        trit_pack = check_pack(manifest, bc_index, pack_dir)
+    except ValueError as exc:
+        return _fail(report, "the pack is inconsistent: %s" % exc)
+    decode_row = row5 if trit_pack == 5 else _row
     sign = _signs(pack_dir, index)
     if not sign:
         return _fail(report, "the pack ships no sign table (signs_<width>.f32)")
     dims = manifest.get("dimensions") or {}
     report["pack"].update({"model": manifest.get("model"), "hadamard_block": hb,
+                           "trit_pack": trit_pack,
                            "sign_widths": sorted(sign), "layers": dims.get("layers"),
                            "width": dims.get("width"), "ffn": dims.get("ffn")})
     if not isinstance(device, int) or device < 0:
@@ -587,7 +595,8 @@ def run_norm(pack_dir, repeats=DEFAULT_REPEATS, loader=None, opener=None, device
             "note": "two kernels per call, timed with the arguments already bound; it excludes the "
                     "layer's own launches and the 27B's 5120/17408 weights are synthetic here",
         }
-        _embed(lib, context, queue, rms, fold, pack_dir, index, sign, hb, report, buffers)
+        _embed(lib, context, queue, rms, fold, pack_dir, index, sign, hb, report, buffers,
+               decode_row, trit_pack)
     finally:
         for buf in buffers:
             for handle in buf.values():
@@ -626,7 +635,8 @@ def _sigma_trials(lib, context, queue, rms, fold, n, hb, sg, w, trials, report):
                                                   "worst_relative": worst}
 
 
-def _embed(lib, context, queue, rms, fold, pack_dir, index, sign, hb, report, buffers):
+def _embed(lib, context, queue, rms, fold, pack_dir, index, sign, hb, report, buffers,
+           decode_row=_row, trit_pack=4):
     """K2: decode a real `token_embd` row on the host, fold it on the card, time both halves."""
     entry = index["tensors"].get("token_embd.weight")
     if not entry or "bc_off" not in entry:
@@ -641,12 +651,12 @@ def _embed(lib, context, queue, rms, fold, pack_dir, index, sign, hb, report, bu
     dpm16 = np.memmap(os.path.join(pack_dir, "dpm.bin"), dtype=np.float16, mode="r")
     rows = [0, 1, 12345, int(entry["rows"]) - 1]
     start = time.perf_counter()
-    decoded = [_row(bcodes, dpm16, entry, r) for r in rows]
+    decoded = [decode_row(bcodes, dpm16, entry, r) for r in rows]
     decode_us = (time.perf_counter() - start) / len(rows) * 1e6
     times = 50
     start = time.perf_counter()
     for _ in range(times):
-        _row(bcodes, dpm16, entry, 7)
+        decode_row(bcodes, dpm16, entry, 7)
     single_us = (time.perf_counter() - start) / times * 1e6
     folded = bool(entry.get("folded"))
     row = decoded[0]
@@ -669,7 +679,7 @@ def _embed(lib, context, queue, rms, fold, pack_dir, index, sign, hb, report, bu
         "tensor": "token_embd.weight", "cols": cols, "rows": int(entry["rows"]),
         "folded": folded, "host_decode_us_per_row": round(single_us, 2),
         "host_decode_batch_us": round(decode_us, 2),
-        "host_decode_bytes": ((cols >> 7) << 5) + (cols >> 7) * 2,
+        "host_decode_bytes": (cols >> 7) * ((BYTES_PER_PHASE if trit_pack == 5 else 32) + 2),
         "fold_us": round((time.perf_counter() - start) / 20 * 1e6, 2),
         "enqueues": 1, "exact": _diff(got, want),
         "note": "the decoder is intel-pack's validated byte layout; the fold is checked against "

@@ -177,6 +177,12 @@ def test_ratio_and_compare_kinds(tmp_path):
                   "b": {"file": "docs/benchmarks/run-a/pair.json", "pointer": "/small"},
                   "expect": 471700}
     assert check_claims.run_check(root, spec_ratio) == pytest.approx(471700.0, rel=0.01)
+    spec_terms = {"kind": "ratio",
+                  "a": {"terms": [{"file": "docs/benchmarks/run-a/pair.json", "pointer": "/a"},
+                                  {"file": "docs/benchmarks/run-a/pair.json", "pointer": "/b"}]},
+                  "b": {"file": "docs/benchmarks/run-a/pair.json", "pointer": "/small"},
+                  "expect": 219900}
+    assert check_claims.run_check(root, spec_terms) == pytest.approx(219900.0, rel=0.01)
     spec_pair = {"kind": "compare", "expect_percent": 2.0,
                  "pairs": [["docs/benchmarks/run-a/pair.json", "/a",
                             "docs/benchmarks/run-a/pair.json", "/b"]]}
@@ -189,6 +195,32 @@ def test_ratio_and_compare_kinds(tmp_path):
     _write(root, "docs/claims/run-a.json", json.dumps(claim, indent=1))
     problems = _problems(root)
     assert any("over the quoted" in p for p in problems), problems
+
+
+def test_sum_and_median_kinds_rederive_from_their_terms(tmp_path):
+    """A median-of-runs figure is claimed from the runs, not from a hand-written summary."""
+    root = _fixture(tmp_path)
+    _write(root, "docs/benchmarks/run-a/runs.json", json.dumps({"a": 1.0, "b": 3.0, "c": 2.0}))
+    terms = [{"file": "docs/benchmarks/run-a/runs.json", "pointer": "/a"},
+             {"file": "docs/benchmarks/run-a/runs.json", "pointer": "/b"},
+             {"file": "docs/benchmarks/run-a/runs.json", "pointer": "/c"}]
+    assert check_claims.run_check(root, {"kind": "sum", "terms": terms, "expect": 6.0}) == 6.0
+    assert check_claims.run_check(root, {"kind": "median", "values": terms, "expect": 2.0}) == 2.0
+    assert check_claims.run_check(root, {"kind": "median", "values": terms[:2],
+                                        "expect": 2.0}) == 2.0
+    _write(root, "docs/benchmarks/run-a/steps.json",
+           json.dumps([{"match": True}, {"match": False}, {"match": True}]))
+    assert check_claims.run_check(root, {"kind": "count",
+                                         "file": "docs/benchmarks/run-a/steps.json",
+                                         "pointer": "", "field": "match", "equals": True,
+                                         "total": 3, "expect": 2}) == 2
+    with pytest.raises(check_claims.ClaimError):
+        check_claims.run_check(root, {"kind": "count",
+                                      "file": "docs/benchmarks/run-a/steps.json",
+                                      "pointer": "", "field": "match", "equals": True,
+                                      "total": 4, "expect": 2})
+    with pytest.raises(check_claims.ClaimError):
+        check_claims.run_check(root, {"kind": "median", "values": [], "expect": 0})
 
 
 def test_text_kind_needs_the_needle_in_the_artifact(tmp_path):
