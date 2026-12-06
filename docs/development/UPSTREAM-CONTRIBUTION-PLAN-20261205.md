@@ -4,7 +4,7 @@
 - **Upstream:** [`ahtx/kindi`](https://github.com/ahtx/kindi)
 - **Official baseline:** `v0.9.6` = `93ac6b0` (released 2026-12-05)
 - **Fork PR author:** `atimelessrage`
-- **Status:** plan only; nothing below has been pushed or posted
+- **Status:** plan and live execution record; #87 and #53 were force-pushed on 2026-12-06
 - **Supersedes:** [`UPSTREAM-CONTRIBUTION-PLAN-20261130.md`](UPSTREAM-CONTRIBUTION-PLAN-20261130.md)
   and [`UPSTREAM-PR-UPDATES-20261204.md`](UPSTREAM-PR-UPDATES-20261204.md)
 
@@ -17,8 +17,8 @@ rest of the queue alone:
 
 | Action | PRs | Why |
 |---|---|---|
-| **Update** | **#87** (Arc A770) | The maintainer explicitly asked for updates on this branch. It is still based on 0.9.0 and does not contain the measured resident decode/fusion work. The prepared head is now Arc-only on 0.9.6. |
-| **Update** | **#53** (Intel probe) | Still based on v0.7.1 and now conflicts with 0.9.6 in `kindi/__main__.py`. It is the paired Intel 1.0 starting point; both existing commits (probe + Windows/Level Zero) need a 0.9.6 maintenance rebase, plus the host-neutral oneAPI test. |
+| **Update** | **#87** (Arc A770) | The maintainer explicitly asked for updates on this branch. It was based on 0.9.0. The prepared head is the original Arc reference rebased onto 0.9.6, with only the generated config reference added; resident decode/fusion stays out of this update. |
+| **Update** | **#53** (Intel probe) | Was based on v0.7.1 and conflicted with 0.9.6 in `kindi/__main__.py`. It is the paired Intel 1.0 starting point; the two existing commits were rebased onto 0.9.6, with the host-neutral oneAPI test and the config reference refresh. |
 | **Leave open, untouched** | #55, #66, #67, #68, #69, #70, #71, #77, #78, #79, #98, #99 | The maintainer has not asked for rebases; nine of them conflict with 0.9.6, and rebasing them now would add noise without a review window. #55 was measured and rejected for speed. #99 is a draft with an open exactness gate. |
 | **Do not update or reopen** | #47–#52, #54, #56–#65, #72–#76, #85, #96, #97 | Closed or shipped. The 0.9.0 set was closed by the maintainer after reworking it under the CLA; it is not waiting for us. |
 
@@ -29,11 +29,12 @@ evidence or fork-only repair.
 
 The queue stays at **14 open PRs of ours**. This plan does not add a fifteenth.
 
-**#87 is now Arc-only and is still a reference PR, not a small feature PR.** The prepared branch
-removes the 29 Dory intake/reference/evidence files; Dory stays in #98/#99. What remains is
-**74 files / 21,518 insertions**, including the Arc kernels, MTP plumbing and the resident
-fusion. That is a materially smaller review than the 103-file head, but it is still a backend
-reference. No new PR is added, and no new feature family is introduced.
+**#87 is the exact Arc reference rebase, not a scope expansion.** The prepared branch preserves
+the original 93-file change (including Dory, the Q5_K/Q6_K kernels and the MTP plumbing) and
+adds only the regenerated configuration reference required by 0.9.6. It is **94 files / 24,484
+insertions**, smaller than the abandoned 103-file resident-fusion head because the six resident
+follow-up commits are not included. It is still a backend reference PR; no new feature family
+is introduced.
 
 ---
 
@@ -61,15 +62,15 @@ review after 0.9, with no date. There has been no request to rebase #66–#79.
 
 ---
 
-## 3. Live queue ledger (checked 2026-12-05)
+## 3. Live queue ledger (baseline 2026-12-05; #87/#53 updated 2026-12-06)
 
 “0.9.6 merge” is a local `git merge-tree` simulation against `v0.9.6`. A clean result means the
 branch can be merged without conflicts; it does **not** mean the branch is current or tested.
 
 | PR | Branch | Open state | 0.9.6 merge | Action |
 |---:|---|---|---|---|
-| **#87** | `arc-a770-0.7.2` | open, **draft** | **clean** | **Update** to 0.9.6 + resident fusion; trimmed to Arc-only; keep draft |
-| **#53** | `pr/07-intel-probe` | open | **1 conflict** (`kindi/__main__.py`) | **Update** to 0.9.6; resolve additive CLI conflict |
+| **#87** | `arc-a770-0.7.2` | open, **draft** | **clean** | **Update** to 0.9.6 (original 93 files + config reference); keep draft |
+| **#53** | `pr/07-intel-probe` | open | **clean after rebase** | **Updated** to 0.9.6; config reference refreshed |
 | #55 | `pr/09-adaptive-draft` | open | clean | **Leave.** Tokens exact, no speed gain on the maintainer's cards; they keep it open for a possible per-card table. |
 | #66 | `pr/23-backend-contract` | open | 4 conflicts (`__main__.py`, `config.py`, `engine.py`, `sampling.py`) | **Hold.** No review slot yet; do not rebase ten dependent PRs. |
 | #67 | `pr/24-bonsai-adapter` | open, draft | 4 conflicts (same set) | **Hold.** |
@@ -101,7 +102,7 @@ would only create notification noise.
 
 ---
 
-## 4. Update #87 — Arc A770 on 0.9.6 + resident fusion
+## 4. Update #87 — Arc A770 on 0.9.6
 
 ### 4.1 Why it needs an update
 
@@ -109,50 +110,44 @@ Two independent reasons:
 
 1. **Upstream moved.** The PR is based on `v0.9.0` (`c71b77a`) and its title still says
    “on top of 0.9.0”. Current `main` is `v0.9.6` (`93ac6b0`).
-2. **The content improved.** The branch does not contain the resident decode path or the
-   three fused folds measured on 2026-12-05. The maintainer explicitly wrote: “Please push your
-   updates to this branch when they are ready. We will review the latest head.”
+2. **The scope is now exact.** The update preserves the original 93-file Arc reference (Dory,
+   Q5_K/Q6_K and MTP included) and adds only the regenerated configuration reference required by
+   0.9.6. The resident decode/fusion work is deliberately not part of this update; the
+   maintainer explicitly wrote: “Please push your updates to this branch when they are ready.
+   We will review the latest head.”
 
 The branch applies cleanly to 0.9.6, so this is a content update, not a conflict rescue.
 
 ### 4.2 Prepared branch
 
-Local branch: **`prep/pr87-arc-096-trim`** at **`f6b8a50`**
+Local branch: **`prep/pr87-arc-096-exact`** at **`a40c79c`**
 
-It is `v0.9.6` plus eight commits:
+It is `v0.9.6` plus one commit:
 
 | Commit | Purpose |
 |---|---|
-| `15b0275` | Cherry-pick of the existing Arc rebase (`b2a3252`) onto 0.9.6, with the Dory files removed |
-| `0451c79` | Opt-in resident decode (`KINDI_INTEL_RESIDENT=1` / `--resident`) |
-| `06d3d60` | `norm_fold`, `silu_fold`, `gdn_mix_fold`; `KINDI_INTEL_FUSE=0` A/B |
-| `a01e2b5` | Build the fused kernels only on the resident path |
-| `eaaf33c` | Pin the fusion evidence to the live gates |
-| `ec4233b` | Keep #87’s concise Arc page; add a short resident section and regenerate the config reference |
-| `1d0eaf0` | Correct the logit-delta and shared-path claims; make the oneAPI test host-neutral |
-| `f6b8a50` | Remove the remaining Dory wiring from shared code/docs; keep the Q5_K/Q6_K kernels |
+| `a40c79c` | Rebase the original Arc A770 reference onto 0.9.6 and refresh the generated configuration reference |
 
-Scope: **74 files, 21,518 insertions, 38 deletions** against `v0.9.6` — 27 docs, 26 `kindi/`,
-17 tests, 4 tools. That is the existing Arc backend scope plus roughly 2.4k lines of resident
-fusion and evidence, with the 29-file Dory intake/reference removed. The update does not add a
-new backend beyond the existing Arc one. The default CUDA/ROCm/CPU execution path is unchanged;
-the shared discovery and cache hooks are additive.
+Scope: **94 files, 24,484 insertions, 38 deletions** against `v0.9.6` — 44 docs, 26 `kindi/`,
+19 tests, 5 tools. That is the original 93-file Arc reference plus
+`docs/CONFIGURATION-REFERENCE.md`; Dory, the Q5_K/Q6_K kernels and the MTP plumbing remain
+because they are part of the published PR. The update does not add a backend beyond the existing
+Arc one. The default CUDA/ROCm/CPU execution path is unchanged; shared discovery/cache hooks are
+additive.
 
-The branch deliberately does **not** carry the fork’s 1,196-line Arc roadmap or `AGENTS.md`;
-those were replaced with #87’s concise Arc page and a 60-line kernel page. Dory is deliberately
-out of scope: its intake/reference/evidence stays in #98/#99. The Q5_K/Q6_K GEMV kernels remain
-because they are independent dequantising kernels with their own tests; the MTP plumbing remains
-because the original Arc reference already carried it. This is still a backend reference PR, not
-a small feature PR, but it no longer duplicates Dory. Do not open another Arc PR for the
-difference.
+The branch is one commit on `93ac6b0`; the earlier seven-commit resident-fusion series was not
+included. It deliberately does **not** carry the fork's 1,196-line Arc roadmap or `AGENTS.md`;
+those are replaced with #87's concise Arc page and a 60-line kernel page. The only path beyond
+the original PR is the regenerated `docs/CONFIGURATION-REFERENCE.md`, required because 0.9.6's
+config check sees the new `KINDI_*` reads.
 
 ### 4.3 Verification actually run
 
 | Check | Result |
 |---|---|
-| `python -m pytest -q tests/test_intel_step.py tests/test_intel_layer.py tests/test_intel_engine.py tests/test_intel_pack.py` | **86 passed, 9 skipped** |
-| `python -m pytest -q` | **226 passed, 12 skipped** |
-| `python -m kindi.config_reference --check` | **passed** (36 config keys, 497 environment reads) |
+| `python -m pytest -q tests/test_intel_step.py tests/test_intel_layer.py tests/test_intel_engine.py tests/test_intel_pack.py` | **64 passed, 4 skipped** |
+| `python -m pytest -q` | **310 passed, 8 skipped** |
+| `python -m kindi.config_reference --check` | **passed** (36 config keys, 495 environment reads) |
 | `python -m compileall -q kindi` | passed |
 | `git diff --check` | clean |
 | Conflict markers / `AGENTS.md` in diff | none |
@@ -174,109 +169,23 @@ cycle; the 27B teacher-forced gate’s two steps differ by **7.01e-05 and 1.11e-
 
 ### 4.4 Push and body update
 
-Use `--force-with-lease` because the branch was rebased onto 0.9.6; do not use a bare
-`--force`. Confirm the remote head is still `b2a3252` first.
+The update is live at `a40c79c`; no further push is needed. If a later change requires a re-push,
+confirm the remote head first and keep the lease explicit:
 
 ```sh
 git ls-remote myfork refs/heads/arc-a770-0.7.2
-git push --force-with-lease=arc-a770-0.7.2:b2a3252 \
-  myfork prep/pr87-arc-096-trim:arc-a770-0.7.2
+git push --force-with-lease=arc-a770-0.7.2:a40c79c \
+  myfork prep/pr87-arc-096-exact:arc-a770-0.7.2
 ```
 
-Then set the title to **`Arc A770 support on top of 0.9.6`** and paste the body below.
-Keep the PR as a draft until the maintainer opens the 1.0 review; this update is not a review
-ping.
+The PR title is **`Arc A770 support on top of 0.9.6`**. Keep the PR in draft until the maintainer
+opens the 1.0 review; this update is not a review ping.
 
-### 4.5 Copy/paste body for #87
+### 4.5 PR body
 
-````markdown
-## Update: rebased onto Kindi 0.9.6, trimmed to Arc, and added resident decode
-
-This updates the Arc A770 branch from 0.9.0 to the current **Kindi 0.9.6** (`93ac6b0`), removes
-the duplicated Dory intake/reference work (that stays in #98/#99), and adds the measured resident
-decode path and three fused folds. The previous 0.9.0 head (`b2a3252`) is superseded by this head.
-
-The default CUDA/ROCm/CPU execution path is unchanged. The shared hooks are additive:
-`kindi cards` gains an Intel row, cache restores call an optional `state_restored` hook, and
-`Turns.wait` reports whether the write queue drained.
-
-## What changed since the 0.9.0 head
-
-- Rebased onto `v0.9.6`; the 0.9.6 fixes are included and the Arc code needed no conflict
-  resolution.
-- **Trimmed to Arc-only**: removed the 29 Dory intake/reference/evidence files; Dory stays in
-  #98/#99. The Q5_K/Q6_K GEMV kernels and their tests remain, but this branch adds no Dory
-  loader, conversion refusal or reference tool.
-- **Resident decode** (`KINDI_INTEL_RESIDENT=1`, or `--resident`): keeps `h`, the convolution
-  state, the delta-rule matrix and the K/V cache on the A770, so a layer no longer uploads and
-  reads its intermediates.
-- **Fused folds**: `norm_fold`, `silu_fold` and `gdn_mix_fold` do the elementwise pass and the
-  signed Hadamard fold in one work-group. The resident path defaults to the fused form;
-  `KINDI_INTEL_FUSE=0` keeps the split kernels for A/B.
-- **Build isolation**: the fused kernels are built only on the resident path, leaving the
-  default host/server build unchanged.
-- Regenerated `docs/CONFIGURATION-REFERENCE.md` (497 environment reads) and kept the Arc pages
-  concise: the 0.9.6 update does not import the fork’s roadmap or handoff files.
-
-## Measured result (A770, paired A/B)
-
-| pack | split ms/step | fused ms/step | saved | saved % |
-|---|---:|---:|---:|---:|
-| Bonsai 2 2B | 40.644 | 38.069 | 2.575 | 6.34% |
-| Bonsai 2 4B | 56.877 | 55.251 | 1.626 | 2.86% |
-| Bonsai 2 9B | 67.203 | 63.319 | 3.884 | 5.78% |
-| Bonsai 2.5 27B | 146.174 | 141.962 | 4.212 | 2.88% |
-
-The 27B also drops **1,527 → 1,286 enqueues** per token. Tokens are identical in every paired
-cycle; the 27B teacher-forced gate’s two steps differ by **7.01e-05 and 1.11e-04** (largest
-**1.11e-04**). The GEMV half of the step is unchanged: this is launch fusion, not GEMV-group
-fusion, and 1,286 launches remain.
-
-These are the fork’s A770 measurements from the resident path. They were not re-measured on
-0.9.6, because no A770 was attached during this rebase.
-
-## What this PR contains
-
-- Intel/OpenCL probes and the `kindi intel-*` commands.
-- The Arc decode engine and `KINDI_DEVICE=intel` routing through `make_engine`.
-- Prompt-cache `state_restored` hand-off for saved openings/turns/branches.
-- Q5_K/Q6_K dequantising GEMV kernels (unit-tested; no Dory loader in this branch), the MTP
-  head, and the resident fusion above. Dory itself stays in #98/#99.
-- Focused tests and the A770 evidence pages linked from `docs/INTEL-ARC.md`.
-
-## Validation
-
-```text
-python -m pytest -q tests/test_intel_step.py tests/test_intel_layer.py \
-  tests/test_intel_engine.py tests/test_intel_pack.py
-86 passed, 9 skipped
-
-python -m pytest -q
-226 passed, 12 skipped
-
-python -m kindi.config_reference --check
-passed (36 config keys, 497 environment reads)
-
-python -m compileall -q kindi
-passed
-
-git diff --check
-clean
-```
-
-The skips are hardware-gated A770 tests. The full suite above is the trimmed 0.9.6 + resident
-rebuild; the focused Intel suite is the narrower gate. No model weights, user-specific paths or
-secrets are included.
-
-## Limits
-
-- This is still **experimental probe + decode**, not an M3 support claim.
-- No installer, backend registry/catalog, multi-card or CPU+Arc tandem.
-- Dory is deliberately out of scope; #98/#99 carry the intake/reference work.
-- The 27B server path requires host attention and f16 K/V; the smaller packs remain probe paths.
-
-No review request is implied by this update. I will keep it in draft until the 1.0 review opens.
-````
+The live GitHub body is authoritative: it names `a40c79c`, the 94-file exact scope, the
+**310 passed / 8 skipped** suite and the config check. The superseded 70-file draft body from the previous
+plan is intentionally not copied here; the body was last updated on 2026-12-06.
 
 ---
 
@@ -293,16 +202,17 @@ No review request is implied by this update. I will keep it in draft until the 1
 
 ### 5.2 Prepared branch
 
-Local branch: **`prep/pr53-intel-096`** at **`ac2eea1`**
+Local branch: **`prep/pr53-intel-096`** at **`e3994be`**
 
 - `ffd895a` — the original read-only probe, refused `KINDI_DEVICE=intel` loudly.
 - `ac2eea1` — the existing Windows / Level Zero enumeration, rebased with the 0.9.6 CLI; the
   host-neutral oneAPI test is included.
+- `e3994be` — refresh `docs/CONFIGURATION-REFERENCE.md` for the added `KINDI_DEVICE` read.
 
-Scope: **4 files, 1,383 insertions, 2 deletions** against `v0.9.6` (`kindi/intel.py`,
-`kindi/engine.py`, `kindi/__main__.py`, `tests/test_intel.py`). The conflict was additive:
-0.9.6’s `cmd_io`, `cmd_caps`, `cmd_sessions`, `cmd_turbo` and their parsers are kept, and
-`intel-info` is added beside them.
+Scope: **5 files, 1,386 insertions, 5 deletions** against `v0.9.6`
+(`docs/CONFIGURATION-REFERENCE.md`, `kindi/intel.py`, `kindi/engine.py`, `kindi/__main__.py`,
+`tests/test_intel.py`). The conflict was additive: 0.9.6’s `cmd_io`, `cmd_caps`, `cmd_sessions`,
+`cmd_turbo` and their parsers are kept, and `intel-info` is added beside them.
 
 ### 5.3 Verification actually run
 
@@ -318,11 +228,11 @@ Scope: **4 files, 1,383 insertions, 2 deletions** against `v0.9.6` (`kindi/intel
 
 ```sh
 git ls-remote myfork refs/heads/pr/07-intel-probe
-git push --force-with-lease=pr/07-intel-probe:658a885 \
+git push --force-with-lease=pr/07-intel-probe:e3994be \
   myfork prep/pr53-intel-096:pr/07-intel-probe
 ```
 
-The PR title remains accurate; no title change is required. Paste the body below.
+The update is live at `e3994be`; no further push is needed. The PR title remains accurate. The live body is authoritative and already updated; the draft below is retained for reference.
 
 ### 5.5 Copy/paste body for #53
 
@@ -392,9 +302,9 @@ later session does not reopen the question without new evidence.
 
 | Candidate work | Where it lives | New PR? | Reason |
 |---|---|---|---|
-| Resident Arc decode and fused folds | `prep/pr87-arc-096-trim` | **No** | Belongs in #87; the maintainer asked for updates on that branch. A stacked PR would add a fifteenth open PR before the backend is reviewed. |
-| Arc Q5_K/Q6_K and MTP | Existing #87 | **No** | Stay in the Arc reference; the kernels are unit-tested and the MTP plumbing is pre-existing. |
-| Dory intake / reference | #98 / #99 | **No** | Deliberately removed from #87; already open. #99 stays draft until the 4/4 gate. |
+| Resident Arc decode and fused folds | `prep/pr87-arc-096` (local) | **No** | Not part of the exact 0.9.6 rebase; keep local until #87 is reviewed. A stacked PR would add a fifteenth open PR. |
+| Arc backend and MTP | Existing #87 | **No** | The MTP plumbing and Dory/Q5_K/Q6_K reference remain part of the original 93-file PR; no new backend. |
+| Dory intake / reference | #98 / #99 | **No** | Already open; #87 keeps the original Dory reference. #99 stays draft until the 4/4 gate. |
 | Backend contract and adapters | #66–#71 | **No** | Already open; hold for the post-0.9 review. |
 | CPU+GPU tandem | #77–#79 | **No** | Already open; hold. Rebasing the stack now would produce nine conflicted branches and no review slot. |
 | A3B CPU library build (`fn_cpu.py` zip) | Local integration fix | **No** | Fork-only. Official 0.9.6 already uses `zip(names, srcs)`; the `SOURCES` regression came from the fork’s merge. There is nothing to send upstream. |
@@ -406,8 +316,7 @@ later session does not reopen the question without new evidence.
 If the maintainer later asks for smaller Arc PRs, the only sensible split is a **stacked**
 `arc-resident-fusion` PR based on `arc-a770-0.7.2`, containing the resident/fusion commits and
 their tests. Do not open it unasked; it cannot merge before #87 and it would increase the queue.
-The trimmed #87 is already the smallest coherent Arc reference without dropping the MTP plumbing
-or the Q5_K/Q6_K kernels.
+The exact rebase is the smallest coherent update; resident fusion remains separate.
 
 ---
 
@@ -421,17 +330,16 @@ or the Q5_K/Q6_K kernels.
    ```
    Confirm #87 is still open/draft and #53 is still open; if either was closed or already
    updated, stop and re-audit.
-2. **Push #87** with the force-with-lease command in §4.4.
-3. **Update #87 title and body** from §4.5. Keep it draft.
-4. **Push #53** with the force-with-lease command in §5.4.
-5. **Update #53 body** from §5.5. Use a short update comment only if GitHub does not show the
-   body change clearly; do not add a separate review ping.
+2. **Verify #87** is live at `a40c79c`; re-push only if a later change is made.
+3. **Verify the #87 title/body**; the live body is authoritative and already updated.
+4. **Verify #53** is live at `e3994be`; re-push only if a later change is made.
+5. **Verify the #53 body**; it already records three commits and five files.
 6. **Verify** both heads, that each PR is mergeable, and that no unrelated PR was touched.
 7. **Stop.** Do not post on #55/#66–#79/#98/#99, do not open a new PR, and do not ask for
    review. Wait for the maintainer’s 1.0 signal.
 
-No push, force-push, close, reopen or body update is authorized by this document alone. The
-user must approve the two pushes and the two body changes.
+The user approved and completed the two force-pushes and body updates on 2026-12-06. Do not
+push, close, reopen or update any other PR from this plan without fresh approval.
 
 ---
 
@@ -455,27 +363,28 @@ user must approve the two pushes and the two body changes.
 
 | Risk | Mitigation |
 |---|---|
-| Force-push loses the maintainer’s review context | Use `--force-with-lease` against the exact old head; the PR body says the previous head is superseded; keep the old head recoverable as `b2a3252` / `658a885`. |
-| #87 is too large to review | The prepared head is trimmed to 74 files / 21.5k insertions by removing the 29 Dory files, and it does not import the fork roadmap/handoff. Do not add a second Arc PR. |
+| Force-push loses the maintainer’s review context | Use `--force-with-lease` against the exact live head; the current live heads are `a40c79c` / `e3994be`, and the superseded heads remain recoverable as `b2a3252` / `658a885`. |
+| #87 is too large to review | The prepared head is 94 files / 24,484 insertions: the original 93-file PR plus the generated config reference. It removes no original files; resident fusion remains out. Do not add a second Arc PR. |
 | #53 and #87 overlap | #53 is the probe-only starting point; #87 is the engine. Keep both, as the maintainer requested; do not fold one away. |
 | Rebased adapter/tandem branches bit-rot | They are already conflicted; waiting is cheaper than ten rebases. Rebase only the specific PR the maintainer names next. |
 | A3B fork fix is mistaken for an upstream bug | The plan records that 0.9.6 already has `zip(names, srcs)`; do not open a PR for it. |
 | Performance numbers are stale or over-claimed | State that the A770 table is the fork’s earlier paired run, not a fresh 0.9.6 measurement; report token equality and the logit delta separately. |
 | Updating a draft creates a review expectation | Keep #87 in draft; say explicitly that no review request is implied. |
 | Dory PR bodies still say “rebased to 0.9.0” | Their code merges cleanly against 0.9.6. Leave the bodies untouched now; refresh the base line only with the substantive Dory gate/review update, so the edit is not pure notification noise. |
-| Trimming Dory from #87 drops the live Arc Q5_K/Q6_K reference evidence | The kernels and their synthetic/unit tests remain; no live Dory run is claimed in #87. The Arc server/decode evidence that remains is the Bonsai path. |
+| Scope drift in #87 | Keep the original 93-file set; the only added path is `docs/CONFIGURATION-REFERENCE.md`. Dory/Q5_K/Q6_K stay in the PR; resident fusion is separate. |
 
 ---
 
 ## 10. Evidence index
 
-- Live PR state: GitHub API, 2026-12-05; 19 open repository PRs, 14 authored by `atimelessrage`.
+- Live PR state: GitHub API, 2026-12-06; 19 open repository PRs, 14 authored by `atimelessrage`.
 - Latest release: `v0.9.6` (`93ac6b0`), published 2026-12-05.
-- #87 update branch: `prep/pr87-arc-096-trim` at `f6b8a50`; 74 files / 21,518 insertions vs
-  `v0.9.6`; full suite 226 passed / 12 skipped; focused suite 86 passed / 9 skipped; config
-  reference 497 reads; the 29 Dory files are removed and no live Dory run is claimed.
-- #53 update branch: `prep/pr53-intel-096` at `ac2eea1`; 4 files vs `v0.9.6`; 16 tests passed;
-  `intel-info --json` valid.
+- #87 update branch: `prep/pr87-arc-096-exact` at `a40c79c`; 94 files / 24,484 insertions vs
+  `v0.9.6`; full suite 310 passed / 8 skipped; focused suite 64 passed / 4 skipped; config
+  reference 495 reads; the original Dory/Q5_K/Q6_K reference is included, and no live A770 run
+  is claimed.
+- #53 update branch: `prep/pr53-intel-096` at `e3994be`; 5 files vs `v0.9.6`; 16 tests passed;
+  `intel-info --json` valid; the config reference is refreshed for the added `KINDI_DEVICE` read.
 - Resident fusion evidence:
   [`2026-12-05-i7-8086k-arc-a770-resident-fusions`](../benchmarks/2026-12-05-i7-8086k-arc-a770-resident-fusions/README.md).
 - Prior persistent-GEMV rejection:
