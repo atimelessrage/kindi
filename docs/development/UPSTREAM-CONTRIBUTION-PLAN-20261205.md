@@ -22,10 +22,10 @@ rest of the queue alone:
 | **Leave open, untouched** | #55, #66, #67, #68, #69, #70, #71, #77, #78, #79, #98, #99 | The maintainer has not asked for rebases; nine of them conflict with 0.9.6, and rebasing them now would add noise without a review window. #55 was measured and rejected for speed. #99 is a draft with an open exactness gate. |
 | **Do not update or reopen** | #47–#52, #54, #56–#65, #72–#76, #85, #96, #97 | Closed or shipped. The 0.9.0 set was closed by the maintainer after reworking it under the CLA; it is not waiting for us. |
 
-**No new PR is needed against 0.9.6.** The only unsubmitted work that belongs upstream is the
-resident Arc decode/fusion, and that belongs in **#87**, not a second Arc PR. Dory already has
-**#98/#99**. The backend adapters and tandem already have **#66–#79**. The rest is internal
-evidence or fork-only repair.
+**No new PR is needed against 0.9.6.** The exact #87 rebase is the reviewable Arc update;
+resident Arc decode/fusion remains local and separate until that review happens, not a second
+Arc PR. Dory already has **#98/#99**. The backend adapters and tandem already have **#66–#79**.
+The rest is internal evidence or fork-only repair.
 
 The queue stays at **14 open PRs of ours**. This plan does not add a fifteenth.
 
@@ -108,8 +108,8 @@ would only create notification noise.
 
 Two independent reasons:
 
-1. **Upstream moved.** The PR is based on `v0.9.0` (`c71b77a`) and its title still says
-   “on top of 0.9.0”. Current `main` is `v0.9.6` (`93ac6b0`).
+1. **Upstream moved.** The PR was based on `v0.9.0` (`c71b77a`) and its title said
+   “on top of 0.9.0”. It has since been rebased and retitled for `v0.9.6` (`93ac6b0`).
 2. **The scope is now exact.** The update preserves the original 93-file Arc reference (Dory,
    Q5_K/Q6_K and MTP included) and adds only the regenerated configuration reference required by
    0.9.6. The resident decode/fusion work is deliberately not part of this update; the
@@ -193,12 +193,12 @@ plan is intentionally not copied here; the body was last updated on 2026-12-06.
 
 ### 5.1 Why it needs an update
 
-- The live PR has **two commits based on v0.7.1** (`18439e6` + `658a885`); current `main` is
-  v0.9.6. The Windows / Level Zero extension is already in the PR; it is not missing.
-- It conflicts with 0.9.6 in `kindi/__main__.py` (the CLI gained `io`, `sessions`, `caps` and
-  `turbo` after this branch).
-- This is therefore a maintenance rebase of the existing two commits, not a feature update; the
-  only code/test change is the host-neutral oneAPI assertion.
+- The PR originally had **two commits based on v0.7.1** (`18439e6` + `658a885`); it now has
+  three commits on `v0.9.6`. The Windows / Level Zero extension was already in the PR.
+- It had conflicted with 0.9.6 in `kindi/__main__.py` (the CLI gained `io`, `sessions`, `caps`
+  and `turbo` after the original branch); the rebase resolved that additively.
+- This was a maintenance rebase, not a feature update; the only code/test change is the
+  host-neutral oneAPI assertion, plus the regenerated config reference.
 
 ### 5.2 Prepared branch
 
@@ -234,7 +234,9 @@ git push --force-with-lease=pr/07-intel-probe:e3994be \
 
 The update is live at `e3994be`; no further push is needed. The PR title remains accurate. The live body is authoritative and already updated; the draft below is retained for reference.
 
-### 5.5 Copy/paste body for #53
+### 5.5 Historical draft body for #53 (superseded)
+
+The live GitHub body is authoritative; this draft is retained only to show what was proposed.
 
 ````markdown
 ## Update: rebased onto Kindi 0.9.6
