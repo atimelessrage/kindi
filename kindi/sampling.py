@@ -51,11 +51,32 @@ class Sampler(object):
         yl, nl, ymap = e.ylog, int(e.ylog_n), e.ylog_map
         kk = int(top_k or 0)
         if not self.gpu:
+            if ymap is None and 0 < kk < nl:
+                cand, z = self._host_topk(kk)
+                return self._pick(cand, z, temperature, top_p, 0, rng, min_p)
             return self._pick(np.asarray(ymap[:nl]).astype(np.int64) if ymap is not None else np.arange(nl),
                               np.asarray(yl[:nl]).astype(np.float64), temperature, top_p, kk, rng, min_p)
         assert cp is not None
         with cp.cuda.Device(self.dev):                   # K3: whatever card a chunked read or a restore left current
             return self._gpu_pick(temperature, top_p, kk, rng, min_p)
+
+    def _host_topk(self, kk):
+        """The host top-k candidates without a full-vocabulary f64/arange copy.
+
+        The plain host path used to build ``arange(nl)``, cast the whole logits row to
+        float64 and let ``distribution`` select the top k.  The shipped profile has
+        ``top_k=20``, so the full copies were pure overhead.  Keep the same
+        ``argpartition(-z)`` selection and sort in ``distribution``; only the selected
+        rows leave the engine.  The finite check stays over the whole row so a NaN in
+        an unselected tail is still a loud engine fault.
+        """
+        e = self.eng
+        nl = int(e.ylog_n)
+        raw = np.asarray(e.ylog[:nl])
+        if not np.all(np.isfinite(raw)):
+            raise EngineFault("sampling distribution: logits contain NaN or Inf")
+        sel = np.argpartition(-raw, kk - 1)[:kk]
+        return sel.astype(np.int64, copy=False), raw[sel].astype(np.float64)
 
     def _gpu_pick(self, temperature, top_p, kk, rng, min_p):
         assert cp is not None

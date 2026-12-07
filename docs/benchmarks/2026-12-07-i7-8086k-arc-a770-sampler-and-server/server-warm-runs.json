@@ -1,0 +1,26 @@
+[
+  {
+    "run": 1,
+    "text": "1, 2, 3, 4, 5, 6, 7, 8, ",
+    "completion_tokens": 24,
+    "ttft_s": 1.5932640999963041,
+    "decode_tokens_per_s": 5.592433874644445,
+    "total_tokens_per_s": 4.206125675256773
+  },
+  {
+    "run": 2,
+    "text": "1, 2, 3, 4, 5, 6, 7, 8, ",
+    "completion_tokens": 24,
+    "ttft_s": 1.543562299993937,
+    "decode_tokens_per_s": 5.5648254256133125,
+    "total_tokens_per_s": 4.227833806461256
+  },
+  {
+    "run": 3,
+    "text": "1, 2, 3, 4, 5, 6, 7, 8, ",
+    "completion_tokens": 24,
+    "ttft_s": 1.543310900000506,
+    "decode_tokens_per_s": 5.605335948373626,
+    "total_tokens_per_s": 4.2503874936576524
+  }
+]

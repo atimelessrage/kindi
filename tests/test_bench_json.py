@@ -180,10 +180,12 @@ def test_bench_reports_the_prefill_decode_split_of_one_request(tmp_path, monkeyp
     assert sorted(got["split"]) == ["4096", "512"]
     row = got["split"]["4096"]
     assert row["prompt_tokens"] == 4096 and row["generated_tokens"] == 32
-    assert row["prefill_ms"] > 0 and row["decode_ms"] > 0
+    assert row["prefill_s"] > 0 and row["decode_s"] > 0 and row["ttft_s"] > 0
     assert row["prefill_share"] + row["decode_share"] == pytest.approx(100.0, abs=0.2)
-    assert row["prefill_tok_s"] == pytest.approx(4096 / (row["prefill_ms"] / 1000.0), rel=0.01)
-    assert row["decode_tok_s"] == pytest.approx(32 / (row["decode_ms"] / 1000.0), rel=0.01)
+    assert row["prefill_tok_s"] == pytest.approx(4096 / row["prefill_s"], rel=0.01)
+    assert row["decode_tok_s"] == pytest.approx(32 / row["decode_s"], rel=0.01)
+    assert row["ttft_s"] >= row["prefill_s"]
+    assert "ms" not in row
     assert "request split: 4096 prompt + 32 generated" in "\n".join(logged)
 
 

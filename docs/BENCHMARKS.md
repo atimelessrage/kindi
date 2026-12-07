@@ -1,5 +1,18 @@
 # Benchmarks
 
+## Reporting contract
+
+Every new performance rating on these pages is in **tokens per second** for decode (and, where stated,
+prompt reading), with **time to first token in seconds**. Do not report a rating as milliseconds per
+step or milliseconds per token. Raw harness output may still contain a duration field, but the result
+table and any cited rating are converted to tokens/s and seconds TTFT. Historical pages keep the units
+they recorded; when their numbers are quoted now, restate them in tokens/s and label the TTFT as
+unrecorded if the page did not measure it.
+
+On an Intel Arc A770 running a MoE model, **less than 30 tokens/s is not usable** and **150 tokens/s is
+the target**. A result below 30 is labelled "not usable" rather than presented as a win. A sampler or
+component rate is not a model rating: say what it measures and keep the end-to-end model rate separate.
+
 Each table compares Kindi and llama.cpp on the same card, with the same model file and the same context. "Read" is
 the prompt reading speed: an N-token prompt divided by its read time. "Write" is the generation speed at that depth.
 All figures are tokens per second, from one stream, greedy, with Kindi's exact head. When only one engine runs at a
@@ -17,6 +30,10 @@ at 512 prompt tokens, 64% at 4,096 and 82% at 8,192
 ([results](benchmarks/2026-11-17-i7-8086k-rtx4060ti-bench-split/RESULTS.md)); the read and write
 columns below are separate rates and do not by themselves say which phase a request spends its
 clock in.
+
+The split row reports `prefill_s`, `decode_s`, `ttft_s`, `prefill_tok_s` and `decode_tok_s`; it no
+longer carries the old `prefill_ms`/`decode_ms` fields. A reader of older benchmark JSON should use
+the seconds fields where present, or convert its historical durations when restating the result.
 
 ## Kindi 0.6.0 (in development): Nemotron 3.5 Lightning 30B-A3B (ternary, Q2_0)
 ## Kindi 0.7.0: Qwen3.8-Flash-Next

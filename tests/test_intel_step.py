@@ -1014,6 +1014,21 @@ def test_the_render_says_the_logit_comparison_was_skipped():
     assert "skipped (argmax: no logits row)" in text
     assert "nan" not in text                      # a real NaN still prints as nan, a skip does not
     assert "max|dlogit| 0.000263" in text          # the step that did compare keeps its number
+    assert "tokens/s" in text
+    assert "ms/step" not in text
+
+
+def test_render_generate_reports_tokens_per_second_and_ttft():
+    """The canonical Arc generation summary uses the reporting units, not ms/step."""
+    report = {"pack": {"dir": "pack"}, "ok": True, "tokens": [11, 12], "ntokens": 8,
+              "prefix": [1, 2],
+              "decode_tok_s": 16.25, "ttft_s": 0.359, "enqueues_per_step": 645.0,
+              "enqueues": 645, "device": None, "text": ""}
+    text = intel_step.render_generate(report)
+    assert "16.25 tokens/s" in text
+    assert "TTFT 0.359 s" in text
+    assert "ms/step" not in text
+
 
 def test_resident_fusions_are_one_launch_each(monkeypatch):
     """The three resident pair fusions replace six small launches with three.

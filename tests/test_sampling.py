@@ -213,6 +213,32 @@ def test_constrained_pick_matches_the_generic_path():
     old = Sampler._pick(cand[band], z[band], 0.7, 1.0, 0, rng_old, 0.0)
     assert fast == old
     assert rng_fast.idx == rng_old.idx
+
+
+def test_host_topk_path_matches_the_full_vocabulary_pick():
+    """The CPU candidate-first path returns the same draw as the old full-row path at the
+    shipped top_k=20 shape, including the offered distribution."""
+    eng = _CpuEngine(5003)
+    s = Sampler(eng)
+    rng_fast, rng_old = RecordingRng(), RecordingRng()
+    fast = s(0, 0.7, 0.8, 20, rng_fast)
+    old = Sampler._pick(
+        np.arange(eng.ylog_n, dtype=np.int64), np.asarray(eng.ylog, dtype=np.float64),
+        0.7, 0.8, 20, rng_old,
+    )
+    assert fast == old
+    assert rng_fast.idx == rng_old.idx
+    assert rng_fast.p == pytest.approx(rng_old.p)
+
+
+def test_host_topk_still_refuses_a_nonfinite_tail():
+    """The fast path checks the whole row, not only the candidates it returns."""
+    eng = _CpuEngine(128)
+    eng.ylog[-1] = np.nan
+    with pytest.raises(sampling.EngineFault):
+        Sampler(eng)(0, 0.7, 0.8, 20, RecordingRng())
+
+
 class _ScriptedRng(object):
     """``random_sample`` replays scripted draws; ``choice`` takes the most likely candidate and
     records the distribution it was offered."""

@@ -1315,6 +1315,22 @@ def test_metrics_endpoint_reports_the_model_and_queue(app_client):
     assert "kindi_rate_limit_per_min 0" in body
     assert "kindi_rate_limited_total 0" in body
     assert "kindi_cache_errors_total 0" in body
+    assert "kindi_last_generation_ttft_seconds 0.000" in body
+
+
+def test_last_generation_reports_ttft_in_seconds():
+    """The health-side summary keeps TTFT as a duration, not a per-step rate."""
+    server.LAST.clear()
+    try:
+        server._note_last({
+            "usage": {"prompt_tokens": 4, "completion_tokens": 2},
+            "timing": {"prompt_s": 1.0, "ttft_s": 1.25, "gen_s": 2.0, "gen_tok_s": 0.5},
+        }, 10.0, 11.25)
+        assert server.LAST["ttft_s"] == 1.25
+        assert server.LAST["prompt_s"] == 1.0
+        assert server.LAST["write_tps"] == 0.5
+    finally:
+        server.LAST.clear()
 
 
 def test_metrics_reports_the_tandem_probe_when_it_is_on(app_client):

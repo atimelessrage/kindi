@@ -1,0 +1,24 @@
+{
+  "shape": {
+    "logits": 248320,
+    "dtype": "float32",
+    "temperature": 0.7,
+    "top_p": 0.8,
+    "top_k": 20
+  },
+  "host": "i7-8086K, Windows",
+  "repeats": 200,
+  "runs": [
+    {
+      "pre_change_tokens_per_s": 365,
+      "post_change_tokens_per_s": 520,
+      "speedup": 1.42
+    },
+    {
+      "pre_change_tokens_per_s": 371,
+      "post_change_tokens_per_s": 579,
+      "speedup": 1.56
+    }
+  ],
+  "note": "Sampler component rate, not an end-to-end model rating. Run with sampler_bench.py from the repository root; both runs use the same fixed logits row and the plain host path."
+}

@@ -3207,7 +3207,8 @@ def run_step(pack_dir, prefix_ids, nsteps, loader=None, opener=None, device=0, d
         if hasattr(eng, "close"):  # main-line Engine releases its workers; this branch predates close()
             eng.close()
         report["ok"] = all(s["match"] for s in report["steps"])
-        report["ms_per_step"] = round(sum(s["ms"] for s in report["steps"]) / len(report["steps"]), 3)
+        total_s = sum(s["ms"] for s in report["steps"]) / 1000.0
+        report["decode_tok_s"] = round(len(report["steps"]) / total_s, 2) if total_s > 0 else None
         report["enqueues_per_step"] = round(sum(s["enqueues"] for s in report["steps"]) / len(report["steps"]), 1)
     except Exception as exc:                       # noqa: BLE001 - report the failure with the trace
         report["error"] = repr(exc)
@@ -3251,6 +3252,7 @@ def run_generate(pack_dir, prompt_ids, ntokens, loader=None, opener=None, device
         report["device"] = runner.report["device"]
         dev = runner.dev
         stop = _stop_ids(tok) if tok is not None else set()
+        started = time.perf_counter()
         pos = 0
         for t in prompt_ids[:-1]:
             runner.step(int(t), pos, head=False)
@@ -3263,6 +3265,8 @@ def run_generate(pack_dir, prompt_ids, ntokens, loader=None, opener=None, device
             dt = (time.perf_counter() - t0) * 1e3
             report["steps"].append({"pos": pos, "tok": cur, "got_tok": got,
                                     "ms": round(dt, 3), "enqueues": dev.enqueues})
+            if len(report["steps"]) == 1:
+                report["ttft_s"] = round(time.perf_counter() - started, 3)
             report["tokens"].append(got)
             dev.enqueues = 0
             pos += 1
@@ -3274,7 +3278,8 @@ def run_generate(pack_dir, prompt_ids, ntokens, loader=None, opener=None, device
         report["ok"] = bool(report["tokens"])
         if report["steps"]:
             n = len(report["steps"])
-            report["ms_per_step"] = round(sum(x["ms"] for x in report["steps"]) / n, 3)
+            total_s = sum(x["ms"] for x in report["steps"]) / 1000.0
+            report["decode_tok_s"] = round(n / total_s, 2) if total_s > 0 else None
             report["enqueues_per_step"] = round(sum(x["enqueues"] for x in report["steps"]) / n, 1)
     except Exception as exc:                       # noqa: BLE001 - report the failure with the trace
         report["error"] = repr(exc)
@@ -3302,8 +3307,13 @@ def render_generate(report):
         lines.append("  error: %s" % report["error"])
         return "\n".join(lines)
     lines.append("  prompt tokens: %d -> %s" % (len(report["prefix"]), report["prefix"][:12]))
-    lines.append("  %d tokens at %.2f ms/step, %.1f enqueues/step" % (
-        len(report["tokens"]), report["ms_per_step"], report["enqueues_per_step"]))
+    rate = report.get("decode_tok_s")
+    if rate is None and report.get("ms_per_step"):
+        rate = round(1000.0 / report["ms_per_step"], 2)
+    ttft = report.get("ttft_s")
+    lines.append("  %d tokens at %.2f tokens/s, %.1f enqueues/step%s" % (
+        len(report["tokens"]), rate or 0.0, report["enqueues_per_step"],
+        "" if ttft is None else "; TTFT %.3f s" % ttft))
     lines.append("  output tokens: %s" % report["tokens"])
     text = report.get("text") or ""
     lines.append("  text: %s" % ascii(text))
@@ -3330,13 +3340,17 @@ def render(report):
             # its normal mode. Printing "nan" here read like a NaN in the logits, so the line says
             # what actually happened; the JSON keeps null, where a number is expected only when
             # the comparison ran.
-            lines.append(head + "  max|dlogit| skipped (argmax: no logits row)  %.2f ms, %d enqueues"
-                         % (s["ms"], s["enqueues"]))
+            lines.append(head + "  max|dlogit| skipped (argmax: no logits row)  %.2f tokens/s, %d enqueues"
+                         % (1000.0 / s["ms"] if s["ms"] else 0.0, s["enqueues"]))
         else:
-            lines.append(head + "  max|dlogit| %.4g (%.3g rel)  %.2f ms, %d enqueues"
-                         % (s["max_abs_diff"], s["max_rel_diff"], s["ms"], s["enqueues"]))
-    lines.append("  verdict: %s; %.2f ms/step, %.1f enqueues/step" % (
-        "token-exact" if report["ok"] else "DIVERGED", report["ms_per_step"],
+            lines.append(head + "  max|dlogit| %.4g (%.3g rel)  %.2f tokens/s, %d enqueues"
+                         % (s["max_abs_diff"], s["max_rel_diff"],
+                            1000.0 / s["ms"] if s["ms"] else 0.0, s["enqueues"]))
+    rate = report.get("decode_tok_s")
+    if rate is None and report.get("ms_per_step"):
+        rate = round(1000.0 / report["ms_per_step"], 2)
+    lines.append("  verdict: %s; %.2f tokens/s, %.1f enqueues/step" % (
+        "token-exact" if report["ok"] else "DIVERGED", rate or 0.0,
         report["enqueues_per_step"]))
     return "\n".join(lines)
 

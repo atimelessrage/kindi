@@ -76,7 +76,8 @@ def request_split(eng, sync, prompt, generated, warmup=True):
 
     The prefill goes through `feed_batch` when the engine has one - the chunked path the server
     uses - so this is the request a user waits for, not two per-token rates multiplied together.
-    Returns (prefill_ms, decode_ms); both blocks are synced before the clock is read.
+    Returns (prefill_s, decode_s, ttft_s), all in seconds; both blocks are synced before the clock
+    is read. TTFT is from the request start through the first generated token.
     """
     ids = [1 + (i % 977) for i in range(prompt)]
 
@@ -95,16 +96,22 @@ def request_split(eng, sync, prompt, generated, warmup=True):
     eng.reset()
     sync()
     t0 = time.perf_counter()
+    request_start = t0
     feed_all(ids)
     sync()
-    prefill_ms = (time.perf_counter() - t0) * 1000.0
-    sync()
+    prefill_s = time.perf_counter() - t0
     t0 = time.perf_counter()
-    for i in range(generated):
-        eng.step(ids[-1], prompt + i)
+    if generated:
+        eng.step(ids[-1], prompt)
+        sync()
+        ttft_s = time.perf_counter() - request_start
+        for i in range(1, generated):
+            eng.step(ids[-1], prompt + i)
+    else:
+        ttft_s = prefill_s
     sync()
-    decode_ms = (time.perf_counter() - t0) * 1000.0
-    return prefill_ms, decode_ms
+    decode_s = time.perf_counter() - t0
+    return prefill_s, decode_s, ttft_s
 
 
 def bench_json(result, path):
@@ -285,23 +292,22 @@ def _run(cfg, log=print):
             log("request split at %d prompt tokens skipped: %d + %d does not fit the %d-token context"
                 % (prompt, prompt, generated, eng.ctx))
             continue
-        prefill_ms, decode_ms = request_split(eng, sync, prompt, generated)
-        # every reported figure is derived from the rounded milliseconds, so the file is consistent
-        # with itself: a rate recomputed from the printed ms must be the rate printed next to it
-        prefill_ms, decode_ms = round(prefill_ms, 2), round(decode_ms, 2)
-        total = prefill_ms + decode_ms
+        prefill_s, decode_s, ttft_s = request_split(eng, sync, prompt, generated)
+        # Ratings are tokens/s and seconds TTFT; the split does not report ms/step. Keep the
+        # seconds unrounded so a fast fake/short run cannot round a real duration to zero.
+        total = prefill_s + decode_s
         row = {"prompt_tokens": prompt, "generated_tokens": generated,
-               "prefill_ms": prefill_ms, "decode_ms": decode_ms,
-               "prefill_share": round(prefill_ms / total * 100.0, 1),
-               "decode_share": round(decode_ms / total * 100.0, 1),
-               "prefill_tok_s": round(prompt / (prefill_ms / 1000.0), 1) if prefill_ms > 0 else None,
-               "decode_tok_s": round(generated / (decode_ms / 1000.0), 1) if decode_ms > 0 else None}
+               "prefill_s": prefill_s, "decode_s": decode_s, "ttft_s": ttft_s,
+               "prefill_share": round(prefill_s / total * 100.0, 1) if total else 0.0,
+               "decode_share": round(decode_s / total * 100.0, 1) if total else 0.0,
+               "prefill_tok_s": round(prompt / prefill_s, 1) if prefill_s > 0 else None,
+               "decode_tok_s": round(generated / decode_s, 1) if decode_s > 0 else None}
         splits[str(prompt)] = row
         log("request split: %d prompt + %d generated = %.2f s; prefill %.2f s (%4.1f%%) at %.1f "
-            "tokens/s, decode %.2f s (%4.1f%%) at %.1f tokens/s"
-            % (prompt, generated, total / 1000.0, prefill_ms / 1000.0, row["prefill_share"],
-               row["prefill_tok_s"] or 0.0, decode_ms / 1000.0, row["decode_share"],
-               row["decode_tok_s"] or 0.0))
+            "tokens/s, decode %.2f s (%4.1f%%) at %.1f tokens/s, TTFT %.2f s"
+            % (prompt, generated, total, prefill_s, row["prefill_share"],
+               row["prefill_tok_s"] or 0.0, decode_s, row["decode_share"],
+               row["decode_tok_s"] or 0.0, ttft_s))
     if splits:
         result["split"] = splits
     timing = eng.timing_summary() if hasattr(eng, "timing_summary") else None

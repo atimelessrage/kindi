@@ -1,0 +1,41 @@
+{
+  "pack": {
+    "dir": "C:/Users/ICH/.kindi/packs/bonsai-2.5-27b",
+    "trit_pack": 4
+  },
+  "tokens": [
+    11751,
+    13,
+    248046
+  ],
+  "prefix": [
+    760,
+    6511,
+    314,
+    9338,
+    369
+  ],
+  "ntokens": 8,
+  "ttft_s": 0.359,
+  "decode_tok_s": 16.25,
+  "enqueues_per_step": 645.0,
+  "resident": true,
+  "kv": {
+    "bytes": 134217728,
+    "cells": 33554432,
+    "device_bytes": 134217728,
+    "mode": "f16"
+  },
+  "fp16": true,
+  "attn_half8": true,
+  "ok": true,
+  "text": " Paris.<|im_end|>",
+  "device": {
+    "name": "Intel(R) Arc(TM) A770 Graphics",
+    "compute_units": 512,
+    "global_mem_mib": 15932,
+    "driver_version": "32.0.101.9175"
+  },
+  "steps": 3,
+  "source": "python -m kindi intel-run --resident --json"
+}

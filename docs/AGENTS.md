@@ -39,12 +39,14 @@ Besides `/v1`, Kindi serves what an agent host needs to observe and to connect a
   `kindi_opening_save_failures_total` and `kindi_turn_save_failures_total` (cache writes skipped on a
   full disk; a rising value means the next restart resumes less than this one did),
   `kindi_ckpt_pinned_fallback_total` (checkpoint copies that had to be pageable, so the pinned-memory
-  fast path is not in use). The two
+  fast path is not in use), `kindi_last_generation_tokens_per_second` and
+  `kindi_last_generation_ttft_seconds` (decode rate and time to first token of the last finished
+  request). The two
   spec token counters are global; pair their ratio with the effective-mode gauge. It is protected by
   the API key when one is set.
 - `log_json = 1` (`KINDI_LOG_JSON=1`) writes one JSON line per inference request on stdout: `request_id`
   (also returned as `X-Request-ID`), `status`, `duration_ms`, `queue_wait_ms`, `stream`, and on success
-  `prompt_tokens`, `cached_tokens`, `completion_tokens`, `gen_tok_s` and `finish`. Rejected, cancelled and
+  `prompt_tokens`, `cached_tokens`, `completion_tokens`, `gen_tok_s`, `ttft_s` and `finish`. Rejected, cancelled and
   failed requests are logged too; `/health`, `/metrics` and `/v1/models` are not. Headers and the API key
   are never logged.
 - `GET /api/tags`, `POST /api/chat`, `POST /api/generate` - Ollama's API, so Ollama clients and chat UIs work

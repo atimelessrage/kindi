@@ -684,7 +684,7 @@ class Kindi(GrammarPrewarm):
         self.lock = threading.RLock()        # reentrant: a background request runs waiting chat requests inside its own turn
         self.stats = {"requests": 0, "prompt_tokens": 0, "cached_tokens": 0, "completion_tokens": 0,
                       "spec_passes": 0, "spec_drafted": 0, "spec_accepted": 0,
-                      "errors": 0, "gen_seconds": 0.0, "last_tok_s": 0.0}
+                      "errors": 0, "gen_seconds": 0.0, "last_tok_s": 0.0, "last_ttft_s": 0.0}
         self.t0 = time.time()
         self._grammar_texts = None
         self._grammar_texts_lock = threading.Lock()
@@ -870,7 +870,7 @@ class Kindi(GrammarPrewarm):
             prompt_done=time.time()
             self.busy["phase"]="generating"
             decoder=codecs.getincrementaldecoder("utf-8")(errors="replace")
-            content=[]; generated=[]; finish="length"; text=""
+            content=[]; generated=[]; finish="length"; text=""; ttft=None
             # inside a tool call, only tokens that keep the call syntax valid are sampled (as llama.cpp's grammar does)
             grammar=gemma4_tools.CallGrammar([(t.get("function") or t).get("name") for t in tools]) if tools else None
             call_open=self.tok.ids.get(gemma4_tools.CALL_OPEN)
@@ -894,6 +894,8 @@ class Kindi(GrammarPrewarm):
                         scores=self.cp.asnumpy(logits)
                         candidates=np.arange(scores.size,dtype=np.int64)
                     token=Sampler._pick(candidates,scores,temperature,top_p,top_k,rng)
+                if ttft is None:
+                    ttft=time.time()-started
                 if token in self.tok.stop_ids:
                     finish="stop"; break
                 if want_lp:
@@ -948,6 +950,8 @@ class Kindi(GrammarPrewarm):
         elapsed=max(0.001,time.time()-prompt_done)
         self.stats["gen_seconds"]+=elapsed
         self.stats["last_tok_s"]=round(len(generated)/elapsed,2)
+        ttft=prompt_done-started if ttft is None else ttft
+        self.stats["last_ttft_s"]=round(ttft,3)
         self.stats["prompt_tokens"]+=len(ids)
         self.stats["cached_tokens"]+=self.busy.get("cached",0)
         self.stats["completion_tokens"]+=len(generated)
@@ -963,8 +967,9 @@ class Kindi(GrammarPrewarm):
         yield "done",{"content":reply,"tool_calls":calls,"reasoning":reasoning,"finish":finish,"logprobs":lp_out,
           "usage":{"prompt_tokens":len(ids),"completion_tokens":len(generated),"total_tokens":len(ids)+len(generated),
                    "prompt_tokens_details":{"cached_tokens":self.busy.get("cached",0)}},
-          "timing":{"prompt_s":round(prompt_done-started,2),"prompt_new_tokens":len(ids),
-                    "gen_s":round(elapsed,2),"gen_tok_s":round(len(generated)/elapsed,2)}}
+          "timing":{"prompt_s":round(prompt_done-started,2),"ttft_s":round(ttft,3),
+                    "prompt_new_tokens":len(ids),"gen_s":round(elapsed,2),
+                    "gen_tok_s":round(len(generated)/elapsed,2)}}
 
     def check_adapter(self, req):
         """a request's LoRA adapter (Flash-Next / A3B backend): ValueError (HTTP 400) for an unknown one"""
@@ -1240,6 +1245,9 @@ class Kindi(GrammarPrewarm):
             if grammar.done(gstate):
                 allowed = np.concatenate([allowed, np.array(EOS, dtype=np.int64)])
         tok = self.sample(nxt, temperature, top_p, top_k, rng, min_p, recent(), presence(), allowed=allowed)
+        # Time to first token: prompt matching + prompt read + the first draw. It is a duration,
+        # not a rate; benchmark ratings pair it with decode tokens per second.
+        ttft = time.time() - t0
         try:
             while True:
                 if cancel is not None and cancel.is_set():
@@ -1338,6 +1346,7 @@ class Kindi(GrammarPrewarm):
         self.log("done: %d tokens in %.1fs (%s)" % (len(gen), t2 - t1, finish))
         self.stats["gen_seconds"] += t2 - t1
         self.stats["last_tok_s"] = round(len(gen) / (t2 - t1), 2) if t2 > t1 else 0.0
+        self.stats["last_ttft_s"] = round(ttft, 3)
         for k, v in (("requests", 1), ("prompt_tokens", len(T)), ("cached_tokens", cached),
                      ("completion_tokens", len(gen))):
             self.stats[k] += v
@@ -1357,7 +1366,8 @@ class Kindi(GrammarPrewarm):
         yield "done", {"content": content, "tool_calls": calls, "reasoning": reasoning, "finish": finish,
                        "usage": {"prompt_tokens": len(T), "completion_tokens": len(gen),
                                  "total_tokens": len(T) + len(gen), "prompt_tokens_details": {"cached_tokens": cached}},
-                       "timing": {"prompt_s": round(t1 - t0, 2), "prompt_new_tokens": len(T) - cached,
+                       "timing": {"prompt_s": round(t1 - t0, 2), "ttft_s": round(ttft, 3),
+                                  "prompt_new_tokens": len(T) - cached,
                                   "gen_s": round(t2 - t1, 2),
                                   "gen_tok_s": round(len(gen) / (t2 - t1), 2) if t2 > t1 else 0.0}}
 
@@ -1472,9 +1482,11 @@ def _note_last(info, t0, t_first):
         tf = t_first or now
         ps, gs = max(0.0, tf - t0), max(0.0, now - tf)
         wt = (n - 1) / gs if n > 1 and gs > 0 else 0.0
+    ttft = float(tm.get("ttft_s") or (max(0.0, (t_first or now) - t0)))
     LAST.clear()
     LAST.update(prompt_tokens=int(u.get("prompt_tokens") or 0), prompt_new=new, tokens=n,
-                prompt_s=round(ps, 3), write_s=round(gs, 3), prompt_tps=round(new / ps, 1) if ps > 0 and new > 0 else 0.0,
+                prompt_s=round(ps, 3), ttft_s=round(ttft, 3), write_s=round(gs, 3),
+                prompt_tps=round(new / ps, 1) if ps > 0 and new > 0 else 0.0,
                 write_tps=round(wt, 2), finished=round(now, 1))
 
 def run_generate(K, req, cancel, prio):
@@ -1756,7 +1768,8 @@ def create_app(cfg, log=print):
             line.update(prompt_tokens=usage.get("prompt_tokens"),
                         completion_tokens=usage.get("completion_tokens"),
                         cached_tokens=(usage.get("prompt_tokens_details") or {}).get("cached_tokens"),
-                        gen_tok_s=timing.get("gen_tok_s"), finish=info.get("finish"))
+                        gen_tok_s=timing.get("gen_tok_s"), ttft_s=timing.get("ttft_s"),
+                        finish=info.get("finish"))
         log(json.dumps(line, ensure_ascii=False))
 
     def _logged(gen, meta, stream):
@@ -2300,6 +2313,8 @@ def create_app(cfg, log=print):
                "kindi_generation_seconds_total %.3f" % g("gen_seconds"))
         metric("kindi_last_generation_tokens_per_second", "gauge", "tokens/s of the last generation",
                "kindi_last_generation_tokens_per_second %.2f" % g("last_tok_s"))
+        metric("kindi_last_generation_ttft_seconds", "gauge", "seconds to the first token of the last generation",
+               "kindi_last_generation_ttft_seconds %.3f" % g("last_ttft_s"))
         return Response("\n".join(lines) + "\n", media_type="text/plain; version=0.0.4")
 
     @app.get("/api/tags")
