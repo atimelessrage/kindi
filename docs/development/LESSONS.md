@@ -233,3 +233,20 @@ refusal rows. The first run was red only because the shared test stub did not ex
 
 **Practice:** Keep one test tier that goes through the official client for every advertised wire dialect.
 An app-level JSON assertion is necessary but not sufficient for an SDK compatibility claim.
+
+## L-0015: A copied PR body is not the PR
+
+**Observation:** The 0.9.6 plan's live-state row still said #87's body named `a40c79c`
+and one commit after the live head had moved to `8726dd5` with two commits. The plan also
+kept a full second copy of the intended body, so the row and the copy could drift
+independently. A later audit found the mismatch by comparing the plan with the live
+GitHub API.
+
+**Evidence:** `GET /repos/ahtx/kindi/pulls/87` on 2026-12-07; the stale row was removed
+and the duplicate body replaced by a link in `ecd0fb1`, after the queue record in
+`cb34457`.
+
+**Practice:** Treat the live PR body as the source of truth. Store the head SHA and a link
+to the PR, not a second full body copy. Re-fetch the head and body marker before a PATCH,
+and re-fetch after it. A merge-clean PR can stay on its older base when it needs no newer
+behavior, but say that explicitly in the body and overview.

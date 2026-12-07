@@ -26,8 +26,10 @@ guide. Keep commands copy-pasteable and avoid local machine paths and credential
   401 small matrices, and one persistent launch at `parts=1` is 1.76x. `docs/INTEL-ARC.md` has the
   table; zero-filled weights are up to 2.4x faster than random ones (memory compression), so never
   measure bandwidth on zeros.
-- **`kindi verify` has no reference for 2.5** (it exits 2 rather than compare against Bonsai 2's
-  tokens); the 2.5 CPU evidence is load and generate, not token-exactness against a reference.
+- **Bonsai 2.5 has a verify reference:** `kindi verify` resolves to
+  `kindi/reference-2.5-27b.json` and passes **4/4 prompts** on the CPU engine
+  (40/40 tokens each). The A770 server check is token-exact for its teacher-forced
+  tokens. The `-mtp` head is recorded in `kindi_pack.json`, not wired for drafting.
 - **The pack is 7,242 MB from a 6 GB GGUF** (codes 6.717 GB, scales 0.42 GB, f32 0.105 GB), and the
   CPU engine loads it in about 340 s here at 4.02 tok/s (the 2026-11-25 CPU page, not this header).
 
@@ -206,6 +208,32 @@ was verified against is the gitignored host-tools sheet under `bench-logs/`.
   both shapes with `max_tokens=8` and interleaves the runs; the unconstrained arm doubles as the
   host-noise control.
 
+## Upstream PRs against 0.9.6 (2026-12-07)
+
+- **Live queue (as of 2026-12-07):** 14 open PRs by `atimelessrage` against
+  `ahtx/kindi`. #87 (`8726dd5`) and #53 (`e3994be`) contain `v0.9.6` (`93ac6b0`).
+  #98 (`cc51409`) and #99 (`b6db493`) were prepared on 0.9.0 but merge cleanly with
+  0.9.6; #99's exactness gate remains 3/4. #55 is held; #66-#71 and #77-#79 are one
+  nine-PR stack with 3 and 5/5/7 local conflicts. The canonical ledger is
+  [`UPSTREAM-CONTRIBUTION-PLAN.md`](../../UPSTREAM-CONTRIBUTION-PLAN.md); the
+  copy-ready maintainer summary is
+  [`UPSTREAM-PR-OVERVIEW-20261207.md`](UPSTREAM-PR-OVERVIEW-20261207.md).
+- **#87 backend-choice evidence:** the earlier synthetic packed-ternary GEMV A/B at
+  4096x8192 measured `rows4` 0.0690 ms vs scalar 0.0936 ms (1.357x), 129.88 GB/s
+  effective and 972.80 GFLOP/s, bit-exact. This is a kernel A/B, not steady-state
+  bandwidth; no int8 matrix-throughput result exists and no fresh A770 run was made on
+  the updated head. The maintainer's first review question is exactly GEMV bandwidth
+  plus int8 matrix throughput.
+- **Do not add speedups to #87:** resident decode/fusion and the 5-trit
+  pack/speedup are follow-ups behind the Arc engine review, not part of #87; no new
+  PR was opened for them. The 5-trit evidence is in
+  `docs/benchmarks/2026-12-07-i7-8086k-arc-a770-5trit-speedup/`.
+- **GitHub body-only updates:** on the 2026-12-07 host `gh` was absent; the GitHub
+  REST API worked. A stored repo-scoped credential can `PATCH /repos/ahtx/kindi/pulls/N`;
+  load it inside a helper with `git credential fill`, never print or commit it, and
+  check the live head plus the old body marker before patching. The earlier assumption
+  that the stored credential was read-only was wrong.
+
 ## Git archaeology
 
 ```sh
@@ -226,6 +254,10 @@ a new decision or mark the old one superseded.
 - Installation and release: `docs/INSTALL.md`, `docs/RELEASE-CHECKLIST.md`.
 - Support claims: `docs/SUPPORT-MATRIX.md` and the per-card pages.
 - Internal process: this directory.
+- The fork README is the official 0.9.6 body plus a top fork-delta table. The checked-in
+  CUDA Dockerfile is the legacy Python 3.6/CUDA 10.2 image and cannot run this tree; do
+  not restore upstream Docker run/build examples until its base is upgraded. The ROCm
+  Dockerfiles remain the AMD build path.
 
 A user-visible behavior change is incomplete until the external page and examples are
 updated. Run the docs-link test after moving or renaming a page.
