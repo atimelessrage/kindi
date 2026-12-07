@@ -19,6 +19,7 @@ supported.
 | Cache and prefix reuse | `kindi/cache.py`, `kindi/chunk.py` | Recurrent-state checkpoints, parked conversations and saved openings. |
 | HTTP boundary | `kindi/server.py` | OpenAI/Ollama-compatible endpoints, validation, API key, bounded queue, metrics. |
 | HTTP auth | `kindi/api/auth.py` | One constant-time bearer check shared by the OpenAI and DeepSeek servers (DEC-0010). |
+| Chat session store | `kindi/sessions.py` | One JSON file per session under `state_dir/sessions`; triage, tags, import/export, retention pruning and optional count/byte budgets. |
 | Looped-model gate | `kindi/looped.py` | Recognizes `sensenova_loop` and `inkling2`, maps their logical layers to the stored blocks, and refuses them with REQ-0031 (no loader yet). |
 | Installer | `install.sh` | Hardware classification, safe host edits, model download, service setup. |
 | Generated references | `kindi/config_reference.py`, `kindi/support_matrix.py`, `docs/benchmarks/build_cross_mode.py` | Render docs from code or measured tables and fail on drift. |
@@ -57,6 +58,12 @@ Configuration precedence is built-in default < config file < environment < CLI f
   core, not every logical CPU.
 - **The server boundary fails closed.** Body limits, request validation, API key checks
   and queue caps are part of the API contract.
+- **Session storage is bounded only when configured.** `session_max` and
+  `session_disk_mb` default to `0` (unlimited). A positive cap is enforced at the
+  store's one locked write boundary: growth is refused (`413` for one record larger
+  than the whole byte budget, `507` for a full store), shrinking updates still pass,
+  and no record is deleted implicitly. `kindi sessions prune` is the explicit
+  retention action.
 - **Generated documents are code.** A source change that alters a generated row requires
   regenerating the file; `--check` must pass before handoff.
 - **No credentials or local home paths in tracked files.** `tests/test_no_secrets.py`
@@ -78,6 +85,7 @@ Configuration precedence is built-in default < config file < environment < CLI f
 | [REQ-0010](requirements/REQ-0010.md) | `docs/`, generated references, link tests |
 | [REQ-0011](requirements/REQ-0011.md) | tracked-file secret scan and server auth |
 | [REQ-0012](requirements/REQ-0012.md) | `KINDI_KV=k8v4` opt-in path |
+| [REQ-0016](requirements/REQ-0016.md) | `kindi/sessions.py`, `kindi/__main__.py`, `kindi/server.py` |
 
 ## Changing the architecture
 

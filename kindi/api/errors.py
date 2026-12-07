@@ -7,7 +7,8 @@ Every error the server returns has the shape agent frameworks already parse::
 
 ``type`` keeps the values existing clients see (``invalid_request_error``,
 ``authentication_error``, ``request_too_large``, ``rate_limit_exceeded``,
-``server_busy``, ``server_error``, ``cancelled``). ``code`` defaults to the type
+``server_busy``, ``server_error``, ``cancelled``, and ``insufficient_storage`` for a
+configured session-store budget). ``code`` defaults to the type
 for backwards compatibility; the one exception the API promises is
 ``context_length_exceeded``, which stays a 400 with that code so client
 libraries recognise a context-window error. ``param`` names the request field at

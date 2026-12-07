@@ -47,6 +47,8 @@ DEFAULTS = {
     "turn_keep": "4",                   # saved turns: conversations kept on disk (the newest turn of each)
     "turn_disk_mb": "4096",             # saved turns: disk space they may use
     "turn_min": "64",                   # saved turns: shortest conversation worth saving (tokens)
+    "session_max": "0",                 # chat sessions kept on disk (0: unlimited)
+    "session_disk_mb": "0",             # chat sessions' total disk budget in MiB (0: unlimited)
     "repeat_stop": "0",                 # 1: stop a reply caught in a repeating loop (close it while thinking)
     "lookup": "5",                      # Nanbeige: prompt-lookup drafting, up to this many tokens per check (0: off)
     "mtp_head": "",                     # Nanbeige: an MTP head file, a second draft source (empty: none)
@@ -67,6 +69,7 @@ DEFAULTS = {
 INT_KEYS = {"repeat_stop", "lookup", "port", "ctx", "slots", "fast_clusters", "tandem_vram_mb", "tandem_reserve_mb",
             "checkpoint_every", "checkpoint_budget_mb", "prefix_max", "prefix_min", "park_max",
             "turn_save", "turn_keep", "turn_disk_mb", "turn_min",
+            "session_max", "session_disk_mb",
             "max_tokens", "top_k", "repeat_last_n", "max_body_mb", "queue_max", "rate_limit_per_min", "log_json"}
 FLOAT_KEYS = {"temperature", "top_p", "min_p", "repeat_penalty", "presence_penalty"}
 PATH_KEYS = {"pack", "state_dir"}
@@ -141,6 +144,8 @@ def _validate(cfg):
         ("prefix_min", 0, None),
         ("park_max", 0, None),
         ("checkpoint_budget_mb", 0, None),
+        ("session_max", 0, None),
+        ("session_disk_mb", 0, None),
         ("max_tokens", 1, None),
         ("top_k", 0, None),
         ("repeat_last_n", -1, None),

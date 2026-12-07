@@ -711,6 +711,12 @@ what used to race and lose updates). **Resume in the chat loop landed
 2026-11-15:** `kindi chat --resume SESSION_ID` seeds the REPL with the
 stored turns and appends new turns back to the same record on exit
 (`SessionStore.append_messages`, pinned by `tests/test_sessions.py`).
+**2026-12-06: storage is bounded on request:** `session_max` and
+`session_disk_mb` (both `0` = unlimited) cap the session count and bytes at
+the store's single write boundary, so creates, appends and imports that would
+grow past a configured budget are refused with 507/413 instead of filling the
+disk; no record is deleted automatically and shrinking updates still work at
+the cap (`tests/test_session_quota.py`).
 
 ## External suggestions review (2026-11-14)
 

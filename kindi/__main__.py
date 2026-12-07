@@ -39,10 +39,16 @@ def log(msg):
     sys.stdout.flush()
 
 
+def _session_store(cfg):
+    """The configured session store: the server and the CLI share the same count/byte budgets."""
+    from .sessions import SessionStore
+    return SessionStore.from_config(cfg, cfg["state_dir"])
+
+
 def cmd_sessions(cfg, a):
     """kindi sessions list|show|export|triage|tag|status|import (host-only; reads state_dir/sessions)."""
-    from .sessions import STATUSES, SessionStore
-    st = SessionStore(os.path.join(cfg["state_dir"], "sessions"))
+    from .sessions import STATUSES, SessionQuotaExceeded
+    st = _session_store(cfg)
 
     def _flags(r):
         out = ""
@@ -65,7 +71,10 @@ def cmd_sessions(cfg, a):
         if not a.id:
             raise SystemExit("kindi sessions show: give a session id")
         rec = st.get(a.id[0])
-        st.mark_read(a.id[0])
+        try:
+            st.mark_read(a.id[0])
+        except SessionQuotaExceeded:
+            pass      # showing a transcript must still work when the write budget is full
         sys.stdout.write(st.export_markdown(rec))
         return 0
     if a.action == "triage":
@@ -109,7 +118,10 @@ def cmd_sessions(cfg, a):
         if not a.id:
             raise SystemExit("kindi sessions import: give a markdown file (or - for stdin)")
         text = sys.stdin.read() if a.id[0] == "-" else open(a.id[0], encoding="utf-8").read()
-        rec = st.import_markdown(text)
+        try:
+            rec = st.import_markdown(text)
+        except SessionQuotaExceeded as e:
+            raise SystemExit("kindi: %s" % e) from None
         log("imported %s (%d msgs)" % (rec["id"], len(rec["messages"])))
         return 0
     if a.action == "prune":
@@ -145,22 +157,23 @@ def cmd_sessions(cfg, a):
 
 def _record_chat(cfg, msgs):
     """Save a chat transcript as a session (host-only; no GPU touched)."""
-    from .sessions import SessionStore
+    from .sessions import SessionQuotaExceeded
     convo = [m for m in msgs if m.get("role") in ("user", "assistant") and str(m.get("content") or "").strip()]
     if not convo:
         return None
     title = next((str(m["content"]).strip().splitlines()[0][:60] for m in convo if m["role"] == "user"), "chat")
-    st = SessionStore(os.path.join(cfg["state_dir"], "sessions"))
-    rec = st.create(title=title, messages=[(m["role"], m["content"]) for m in convo])
+    try:
+        rec = _session_store(cfg).create(title=title, messages=[(m["role"], m["content"]) for m in convo])
+    except SessionQuotaExceeded as e:
+        raise SystemExit("kindi: %s" % e) from None
     return rec["id"]
 
 
 def _resume_chat(cfg, sid):
     """Load a stored session's turns as the chat seed; unknown or malformed ids refuse loudly."""
-    from .sessions import SessionStore
     if not sid or not re.fullmatch(r"[0-9a-f]{12}", str(sid)):
         raise SystemExit("kindi chat --resume: the session id must be 12 hex characters (got %r)" % sid)
-    st = SessionStore(os.path.join(cfg["state_dir"], "sessions"))
+    st = _session_store(cfg)
     try:
         rec = st.get(sid)
     except KeyError:
@@ -172,12 +185,14 @@ def _resume_chat(cfg, sid):
 
 def _append_chat(cfg, sid, msgs):
     """Append the new turns of a resumed chat back to its stored session."""
-    from .sessions import SessionStore
+    from .sessions import SessionQuotaExceeded
     convo = [m for m in msgs if m.get("role") in ("user", "assistant") and str(m.get("content") or "").strip()]
     if not convo:
         return None
-    st = SessionStore(os.path.join(cfg["state_dir"], "sessions"))
-    rec = st.append_messages(sid, [(m["role"], m["content"]) for m in convo])
+    try:
+        rec = _session_store(cfg).append_messages(sid, [(m["role"], m["content"]) for m in convo])
+    except SessionQuotaExceeded as e:
+        raise SystemExit("kindi: %s" % e) from None
     return rec["id"]
 
 
@@ -1323,7 +1338,12 @@ def main(argv=None):
         # upstream 0.8.0 sets the variable before the config load, which maps it to cfg["turbo"]; without
         # this line the flag parses and does nothing (found by the cli-level equivalence test, 2026-11-28)
         os.environ["KINDI_TURBO"] = "1"
-    return _dispatch(_apply_overrides(a), a)
+    from .sessions import SessionQuotaExceeded
+    try:
+        return _dispatch(_apply_overrides(a), a)
+    except SessionQuotaExceeded as e:
+        # Every session-writing command, not only chat/import, gets the same one-line exit.
+        raise SystemExit("kindi: %s" % e) from None
 
 
 if __name__ == "__main__":

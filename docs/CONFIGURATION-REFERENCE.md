@@ -68,6 +68,8 @@ Each key can also be set from the environment as `KINDI_<KEY>` (for example `KIN
 | `turn_keep` | int | `4` | saved turns: conversations kept on disk (the newest turn of each) |
 | `turn_disk_mb` | int | `4096` | saved turns: disk space they may use |
 | `turn_min` | int | `64` | saved turns: shortest conversation worth saving (tokens) |
+| `session_max` | int | `0` | chat sessions kept on disk (0: unlimited) |
+| `session_disk_mb` | int | `0` | chat sessions' total disk budget in MiB (0: unlimited) |
 | `repeat_stop` | int | `0` | 1: stop a reply caught in a repeating loop (close it while thinking) |
 | `lookup` | int | `5` | Nanbeige: prompt-lookup drafting, up to this many tokens per check (0: off) |
 | `mtp_head` | string | (empty) | Nanbeige: an MTP head file, a second draft source (empty: none) |
@@ -128,10 +130,10 @@ direct sites.
 | `KINDI_CKPT_PINNED` | `"1" if _WDDM else "0"` | `kindi/cache.py:99` |
 | `KINDI_CKPT_STREAM` | (empty) | `kindi/cache.py:138` |
 | `KINDI_CKPT_VRAM` | `0` | `kindi/spec.py:609` |
-| `KINDI_CONFIG` | (unset) | `kindi/config.py:181` (+1 more) |
+| `KINDI_CONFIG` | (unset) | `kindi/config.py:186` (+1 more) |
 | `KINDI_CONTAINER_PATH` | (unset) | `kindi/container.py:324` (+1 more) |
 | `KINDI_CPU_CACHE` | (unset) | `kindi/cpu.py:288` (+8 more) |
-| `KINDI_CPU_ISA` | (empty) or `auto` | `kindi/__main__.py:781` (+1 more) |
+| `KINDI_CPU_ISA` | (empty) or `auto` | `kindi/__main__.py:796` (+1 more) |
 | `KINDI_CPU_QUOTA` | `1` | `kindi/cores.py:218` |
 | `KINDI_CUDA_ARCH` | `sm_86` | `kindi/dsv41.py:50` |
 | `KINDI_D1` | `1` or `0` | `kindi/spec.py:767` (+1 more) |
@@ -237,7 +239,7 @@ direct sites.
 | `KINDI_INTEL_DEVICE_NAME` | (unset) | `kindi/intel_engine.py:100` |
 | `KINDI_INTEL_FUSE` | `1` | `kindi/intel_step.py:1225` |
 | `KINDI_INTEL_GATES` | `1` | `kindi/intel_step.py:1216` |
-| `KINDI_INTEL_RESIDENT` | `0` | `kindi/__main__.py:599` (+3 more) |
+| `KINDI_INTEL_RESIDENT` | `0` | `kindi/__main__.py:614` (+3 more) |
 | `KINDI_IO_REPORT` | (unset) | `kindi/autotune.py:40` (+1 more) |
 | `KINDI_K420_MAX_EXPS` | `64` | `kindi/inkling2_gpu.py:277` |
 | `KINDI_K420_SPLIT` | `0.10` | `kindi/inkling2_gpu.py:264` |
@@ -452,12 +454,12 @@ direct sites.
 | `KINDI_RESPONSE_FORMAT` | (empty) | `kindi/oai.py:42` |
 | `KINDI_ROWS_PREFETCH` | `1` | `kindi/qwen4exp_ref.py:30` |
 | `KINDI_SAMPLER_ORDER` | `llama` | `kindi/sampling.py:20` |
-| `KINDI_SLOTS` | `1` | `kindi/__main__.py:347` (+2 more) |
+| `KINDI_SLOTS` | `1` | `kindi/__main__.py:362` (+2 more) |
 | `KINDI_SLOTS_DEBUG` | (unset) | `kindi/slots.py:175` |
 | `KINDI_SLOTS_ROWS` | `1` | `kindi/spec.py:673` |
 | `KINDI_SLOTS_WAIT_MS` | `2` | `kindi/slots.py:170` |
 | `KINDI_SM2` | (empty) | `kindi/spec.py:787` |
-| `KINDI_SPEC` | `0` | `kindi/__main__.py:236` (+17 more) |
+| `KINDI_SPEC` | `0` | `kindi/__main__.py:251` (+17 more) |
 | `KINDI_SPEC_B0_K2_MAX` | `1024` | `kindi/spec.py:76` |
 | `KINDI_SPEC_B2_MAX` | `0` | `kindi/spec.py:77` |
 | `KINDI_SPEC_CTX` | (unset) | `kindi/spec.py:2103` |
@@ -480,8 +482,8 @@ direct sites.
 | `KINDI_TANDEM_GPU` | `auto` | `kindi/plan.py:255` (+2 more) |
 | `KINDI_TANDEM_HEAD_SPLIT` | (empty) | `kindi/tandem.py:679` |
 | `KINDI_TANDEM_RATIO` | (unset) | `kindi/tandem.py:356` |
-| `KINDI_TANDEM_RESERVE_MB` | `512` | `kindi/__main__.py:197` (+3 more) |
-| `KINDI_TANDEM_VRAM_MB` | `0` | `kindi/__main__.py:196` (+1 more) |
+| `KINDI_TANDEM_RESERVE_MB` | `512` | `kindi/__main__.py:212` (+3 more) |
+| `KINDI_TANDEM_VRAM_MB` | `0` | `kindi/__main__.py:211` (+1 more) |
 | `KINDI_TC` | `0` | `kindi/engine.py:1017` (+5 more) |
 | `KINDI_TC_B2` | (empty) | `kindi/tc.py:63` |
 | `KINDI_TC_DP4A` | `0` | `kindi/tc.py:86` |
@@ -501,7 +503,7 @@ direct sites.
 | `KINDI_THREADS` | (unset) | `kindi/inkling2.py:388` |
 | `KINDI_TP` | (empty) | `kindi/engine.py:1219` (+2 more) |
 | `KINDI_TP_SPLIT` | `equal` or `auto` | `kindi/tp.py:1063` (+1 more) |
-| `KINDI_TURBO` | (unset) | `kindi/__main__.py:341` (+3 more) |
+| `KINDI_TURBO` | (unset) | `kindi/__main__.py:356` (+3 more) |
 | `KINDI_VERIFY_CACHE` | `~/.kindi/verified.json` | `kindi/fingerprint.py:632` |
 | `KINDI_VERIFY_ON_START` | (unset) | `kindi/container.py:362` |
 | `KINDI_XC_CAL` | `1` | `kindi/dsv41.py:699` |

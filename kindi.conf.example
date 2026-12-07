@@ -71,6 +71,12 @@ turn_keep = 4
 turn_disk_mb = 4096
 turn_min = 64
 
+# --- chat sessions (state_dir/sessions; 0 = unlimited)
+# maximum number of stored sessions, and their total disk budget in MiB. A create/append/import that would
+# exceed either is refused (HTTP 413 for one oversized record, 507 when the store is full); nothing is deleted
+session_max = 0
+session_disk_mb = 0
+
 # --- generation defaults (a request's own values win)
 max_tokens = 1024
 temperature = 0.7

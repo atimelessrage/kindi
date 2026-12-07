@@ -14,6 +14,7 @@ import hashlib
 import json
 import os
 import re
+import stat
 import threading
 import uuid
 
@@ -131,17 +132,63 @@ def _fsync_dir(path):
         os.close(fd)
 
 
+class SessionQuotaExceeded(ValueError):
+    """A session write would exceed the store's configured count or byte budget.
+
+    `status` is the HTTP mapping the server uses: 413 for a single record larger than
+    the whole budget, 507 when the store itself is full. The CLI turns both into a
+    one-line `SystemExit`. `0` budgets never raise.
+    """
+
+    def __init__(self, message, status=507, error_type="insufficient_storage"):
+        ValueError.__init__(self, message)
+        self.status = int(status)
+        self.error_type = error_type
+
+
+def _encoded(rec):
+    """The exact JSON text `_save` writes; quota checks must measure this, not an estimate."""
+    return json.dumps(rec, indent=2, sort_keys=True) + "\n"
+
+
+def _encoded_size(text):
+    """Bytes `_write_text` will put on disk, including Windows text-mode newlines."""
+    return len(text.encode("utf-8")) + (text.count("\n") if os.linesep == "\r\n" else 0)
+
+
+def _regular_size(path):
+    """st_size of a regular file, or None: a symlink, directory or missing entry is not a session."""
+    try:
+        st = os.lstat(path)
+    except OSError:
+        return None
+    return st.st_size if stat.S_ISREG(st.st_mode) else None
+
+
 class SessionStore(object):
     """One JSON file per session in a directory; no GPU, no pack needed."""
 
-    def __init__(self, root):
+    def __init__(self, root, max_sessions=0, max_bytes=0):
+        for label, value in (("max_sessions", max_sessions), ("max_bytes", max_bytes)):
+            if isinstance(value, bool) or not isinstance(value, int) or value < 0:
+                raise ValueError("%s must be a non-negative integer (got %r)" % (label, value))
         self.root = os.path.abspath(root)
+        self.max_sessions = max_sessions
+        self.max_bytes = max_bytes
         os.makedirs(self.root, mode=0o700, exist_ok=True)
         if os.name != "nt":
             try:
                 os.chmod(self.root, 0o700)
             except OSError:
                 pass
+
+    @classmethod
+    def from_config(cls, cfg, state_dir=None):
+        """Build the store both the CLI and server use, with one MiB conversion."""
+        root = state_dir if state_dir is not None else cfg.get("state_dir") or os.path.join(os.getcwd(), ".kindi")
+        return cls(os.path.join(root, "sessions"),
+                   max_sessions=int(cfg.get("session_max", 0) or 0),
+                   max_bytes=int(cfg.get("session_disk_mb", 0) or 0) * 2 ** 20)
 
     def path(self, sid):
         # The store is a public API (the CLI calls it directly), so the id invariant lives here and not
@@ -476,8 +523,59 @@ class SessionStore(object):
                 pass
             raise
 
+    def _stored_bytes(self, exclude=None):
+        """Bytes held by session files, measured on disk; `exclude` is the record being replaced.
+
+        Crash-left `*.tmp` files count too: they occupy the same budget until removed.
+        """
+        skip = os.path.normcase(os.path.abspath(exclude)) if exclude is not None else None
+        total = 0
+        for name in os.listdir(self.root):
+            if not name.endswith((".json", ".tmp")):
+                continue
+            path = os.path.join(self.root, name)
+            if skip is not None and os.path.normcase(os.path.abspath(path)) == skip:
+                continue
+            size = _regular_size(path)
+            if size is not None:
+                total += size
+        return total
+
+    def _check_quota(self, rec, text):
+        """Refuse a write that would break a configured budget, before any file is created.
+
+        The checks run under the store's cross-process mutation lock (every public writer is
+        decorated with `_mutating`), so two processes cannot both see room for the last record.
+        A shrinking update is always allowed: it cannot grow the store. `max_sessions` counts
+        valid records through `list()`; `max_bytes` counts every regular `*.json` or crash-left
+        `*.tmp` file on disk, including one that later turns out to be malformed, because it still
+        consumes space.
+        """
+        if not self.max_sessions and not self.max_bytes:
+            return
+        path = self.path(rec["id"])
+        old = _regular_size(path)
+        new = _encoded_size(text)
+        if self.max_bytes and not (old is not None and new <= old):
+            if new > self.max_bytes:
+                raise SessionQuotaExceeded(
+                    "session needs %d bytes; session_disk_mb allows %d bytes"
+                    % (new, self.max_bytes), status=413, error_type="request_too_large")
+            if old is None or new > old:
+                used = self._stored_bytes(exclude=path)
+                if used + new > self.max_bytes:
+                    raise SessionQuotaExceeded(
+                        "session store is full: %d of %d bytes used" % (used, self.max_bytes))
+        if old is None and self.max_sessions:
+            count = len(self.list())
+            if count >= self.max_sessions:
+                raise SessionQuotaExceeded(
+                    "session store is full: %d of %d sessions" % (count, self.max_sessions))
+
     def _save(self, rec):
-        self._write_text(self.path(rec["id"]), json.dumps(rec, indent=2, sort_keys=True) + "\n")
+        text = _encoded(rec)
+        self._check_quota(rec, text)
+        self._write_text(self.path(rec["id"]), text)
 
     def _coerce(self, rec_or_id):
         if isinstance(rec_or_id, dict):

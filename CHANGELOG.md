@@ -2,6 +2,14 @@
 
 ## 0.9.6-fork (2026-12-05)
 
+- **2026-12-06: chat-session storage can be bounded.** `session_max` and
+  `session_disk_mb` (both `0` = unlimited, so existing installations are unchanged)
+  cap the count and total bytes of the JSON session store. A create, append or import
+  that would grow past a positive cap is refused before any file is written: HTTP
+  `507 insufficient_storage` when the store is full, or `413 request_too_large` when
+  one record alone exceeds the byte budget. Updates that shrink a record still pass,
+  GET reads and exports still work, and nothing is deleted automatically; `kindi sessions
+  prune` remains the explicit retention action.
 - Official Kindi 0.9.6 (tag `v0.9.6`, commit `93ac6b0`) is merged into the fork. It brings the 0.9.5
   Qwen4-35B-A3B text engine (Q4_K_M, `install.sh --model qwen4`) and Qwen tokenizer fix, and the
   0.9.6 fixes for newline-preserving tool-call arguments, tool calls truncated with complete

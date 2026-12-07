@@ -2827,7 +2827,7 @@ def create_app(cfg, log=print):
     # Chat sessions (REQ-0016): the host-only store `kindi chat` records and the `kindi sessions` CLI reads.
     # These routes never touch the engine, the GPU or the prompt cache.
     from .sessions import STATUSES as SESSION_STATUSES
-    from .sessions import SessionStore
+    from .sessions import SessionQuotaExceeded, SessionStore
     from .sessions import slug as session_slug
 
     # Each request gets its own store, so the lock must live in the app: two concurrent
@@ -2841,11 +2841,13 @@ def create_app(cfg, log=print):
 
     async def _session_call(fn):
         """Keep file locks/fsyncs off the event loop for the async session routes."""
-        return await run_in_threadpool(_session_locked, fn)
+        try:
+            return await run_in_threadpool(_session_locked, fn)
+        except SessionQuotaExceeded as e:
+            return _err(e.status, str(e), e.error_type)
 
     def _session_store():
-        root = cfg.get("state_dir") or os.path.join(os.getcwd(), ".kindi")
-        return SessionStore(os.path.join(root, "sessions"))
+        return SessionStore.from_config(cfg)
 
     def _session_summary(rec):
         return {"id": rec.get("id"), "title": rec.get("title"), "status": rec.get("status"),

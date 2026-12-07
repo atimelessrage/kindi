@@ -78,6 +78,16 @@ Notes:
 | `turn_disk_mb` | `4096` | saved turns: the disk space that they can use. The K/V rows are in blocks of 1,024 tokens that the turns of one conversation share, so a new turn writes only its new rows and its recurrent state |
 | `turn_min` | `64` | saved turns: the shortest conversation that Kindi saves (tokens) |
 
+### Chat sessions
+
+| key | default | |
+|---|---|---|
+| `session_max` | `0` | maximum number of chat sessions kept in `state_dir/sessions`; `0` = unlimited. A create that would exceed it gets HTTP `507` with an `insufficient_storage` envelope, and nothing is written |
+| `session_disk_mb` | `0` | total disk budget for the session JSON files, in MiB; `0` = unlimited. A record that alone exceeds the budget gets HTTP `413`; a write that would put the store over its budget gets `507`. An update that shrinks an existing record is still allowed at the cap. Nothing is deleted automatically |
+
+The two budgets live at the store's single write boundary, so they cover `POST /sessions`, `kindi sessions import`, and `kindi chat` recordings/appends alike. `kindi sessions prune` remains the explicit retention action; a full store refuses new writes instead of silently deleting protected or recent sessions.
+The byte count includes crash-left `*.tmp` files in the store directory; normal failed writes remove their temp, but a killed process can leave one until an operator removes it.
+
 ### API for agent harnesses
 
 | endpoint | |
@@ -86,7 +96,7 @@ Notes:
 | `POST /v1/tokenize` (also `/tokenize`) | `{"content": text}` counts plain text. `{"messages": [...], "tools": [...]}` counts the whole chat prompt, as the chat endpoint builds it. The answer is `count`, `tokens`, `max_model_len` and `fits` |
 | `POST /v1/detokenize` (also `/detokenize`) | `{"tokens": [...]}` gives the text (`prompt` and `content`) |
 | `GET /sessions?status=&tag=` | summaries of the host-only chat sessions in `state_dir/sessions`, newest first |
-| `POST /sessions` | create a session from `{"title", "messages": [{"role", "content"}], "tags", "status", "protected"}`; returns the full record (`201`) |
+| `POST /sessions` | create a session from `{"title", "messages": [{"role", "content"}], "tags", "status", "protected"}`; returns the full record (`201`). A configured `session_max`/`session_disk_mb` budget refuses with `507` (full store) or `413` (one record larger than the budget) |
 | `GET /sessions/<id>` | the full session record, messages included; `GET /sessions/<id>/export` is raw markdown |
 | `POST /sessions/<id>/status`, `/tags`, `/read` | triage status, add a tag, or clear unread; all return the updated summary |
 | `POST /v1/chat/completions` with `"dry_run": true` | the exact `usage.prompt_tokens` and `fits`, without generation |

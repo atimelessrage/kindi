@@ -17,7 +17,7 @@ Every error response has the OpenAI shape:
 
 - `type` keeps the values existing clients see: `invalid_request_error`,
   `authentication_error`, `request_too_large`, `rate_limit_exceeded`,
-  `server_busy`, `server_error`, `cancelled`, `not_found`,
+  `server_busy`, `server_error`, `cancelled`, `not_found`, `insufficient_storage`,
   `method_not_allowed`.
 - `code` defaults to the type, except one promise: a prompt that does not fit
   is a 400 with `code: "context_length_exceeded"` and `param: "messages"`, so
@@ -233,9 +233,11 @@ the prompt cache, but they are HTTP routes and follow the server's bind and
 API-key policy). All of them require the API key when one is set (401
 otherwise) and use the same error envelope; session ids are the store's
 12-hex ids, and any other id (including path-shaped input) is a 400, never a
-file read. Writes are serialized across processes, but the store has no
-server-enforced session-count or byte quota; use `kindi sessions prune` for
-retention.
+file read. Writes are serialized across processes. Count and byte budgets are
+off by default (`session_max` and `session_disk_mb` are `0`); when one is set,
+a full store returns `507 insufficient_storage`, and one record larger than the
+whole byte budget returns `413 request_too_large`. Nothing is deleted
+automatically, so use `kindi sessions prune` for retention.
 
 | route | returns |
 |---|---|
@@ -250,6 +252,10 @@ retention.
 Concurrent mutations are serialized: each request gets its own store
 instance, so the routes share one lock around the read-modify-write, and a
 simultaneous tag post and status post cannot overwrite each other.
+`POST /sessions/<id>/read` is a write: when a byte budget is full, clearing
+`unread` can return `507` (or `413` if the record is already larger than a
+lowered budget). `GET /sessions/<id>` and its export still read the transcript;
+`kindi sessions show` also exports when clearing `unread` would grow the store.
 
 ## Streaming and queueing
 
