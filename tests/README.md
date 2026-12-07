@@ -63,9 +63,11 @@ self-hosted GPU lane is described in [docs/CI.md](../docs/CI.md); it is not run 
 
 ### Property harness (2026-11-29)
 
-`tests/test_property_*.py` check the public contracts with Hypothesis 6, and
-`tests/property_models.py` holds the reference models - it imports nothing from `kindi`, so a
-failure is a disagreement between two independent implementations:
+`tests/test_property_*.py` check the public contracts with Hypothesis 6.
+`tests/property_models.py` holds the shared reference models for the grammar, schema, lookup
+and sampler suites; it imports nothing from `kindi`. The session model lives in
+`tests/test_property_sessions.py` and imports only the public `STATUSES` tuple and
+`SessionStore`.
 
 - `test_property_json_schema.py` (REQ-0018): an accepted document parses and validates
   against an independent validator (also after inserted/deleted/replaced characters); every
@@ -85,6 +87,12 @@ failure is a disagreement between two independent implementations:
   candidates with a top-k bound and nested top-p/min-p supports; greedy is the offered
   argmax; a pick never leaves the mask; NaN is an `EngineFault`; `spec_accept` is checked
   structurally and its exactness law as a fixed-seed frequency check.
+- `test_property_sessions.py` (REQ-0016): a model-based state machine drives
+  `SessionStore` through create, append, status, tag, read/protect and restart commands
+  and compares every public projection and `stats()` count with an independent model;
+  a separate property checks that markdown export/import preserves titles, tags, status,
+  roles, order and message text for arbitrary LF-only bodies. Table checks cover prune
+  scope/dry-run/protection, idempotent edits, tricky titles, and refusals.
 
 Every suite sets `derandomize=True` and `database=None`: a commit reproduces its own
 examples and a failing case still shrinks to a minimum and prints its reproduction blob.

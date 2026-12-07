@@ -9,9 +9,9 @@ shipped defect.
 [`.agents/skills/test-architecture/SKILL.md`](../../.agents/skills/test-architecture/SKILL.md): test
 public interfaces and invariants (idempotence, equivalence across input forms, state-machine laws,
 monotonicity), fake only external boundaries, never assert internal call counts or private state,
-and name the requirement in every test. No new dependency: `hypothesis` is not pinned in
-`tests/requirements-test.txt`, so generators are explicit `parametrize` rows (the id carries the
-seed) instead.
+and name the requirement in every test. At the time of this pass `hypothesis` was not pinned in
+`tests/requirements-test.txt`, so generators were explicit `parametrize` rows (the id carries the
+seed) instead. It is now pinned, and the property harnesses use Hypothesis shrinking.
 
 ## Defect found by the rewrite: `serve --turbo` was inert
 
