@@ -19,4 +19,3 @@ data: {"id": "chatcmpl-8cf0f9bdfebf455ebdee20c1", "object": "chat.completion.chu
 data: {"id": "chatcmpl-8cf0f9bdfebf455ebdee20c1", "object": "chat.completion.chunk", "created": 1796624045, "model": "bonsai2-2b", "choices": [{"index": 0, "delta": {}, "finish_reason": "length"}]}
 
 data: [DONE]
-
