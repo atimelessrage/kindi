@@ -25,7 +25,10 @@ official Kindi `v0.9.6` (`93ac6b0`). No new PRs were opened.
 These are the two starting points you named on 2026-12-01. #87 is the OpenCL probe +
 Arc engine rebase; #53 is the small discovery half. #87 remains draft; #53 is ready for
 review. Resident decode/fusion and the 5-trit Arc speedup are follow-ups, not part of
-#87; they stay behind the Arc engine review.
+#87; they stay behind the Arc engine review. Earlier backend-choice evidence: synthetic
+packed-ternary GEMV at 4096x8192 is 0.0690 ms / 129.88 GB/s / 972.80 GFLOP/s with
+`rows4` (1.357x the scalar kernel, bit-exact); this is a kernel A/B, not steady-state,
+and int8 matrix throughput is not yet measured on this head.
 
 ### Dory
 

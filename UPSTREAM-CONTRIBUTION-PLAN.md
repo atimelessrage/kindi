@@ -62,12 +62,8 @@ for a later review. Nothing in 0.9.6 changes that ordering.
 | Fork code baseline | `b8fcd93`: **0 behind / 1,350 ahead** of `v0.9.6`; **1,581 changed files (+312,664/−5,070)**; **1,732 tracked files against 295**; **199 test modules**; **75 benchmark evidence READMEs**; **31 requirements**; **82 claims gates / 948 numbers** |
 | Official merge | `860d55b`; all official 0.9.6 behavior merged; 47 commits before the `b8fcd93` code baseline |
 | PR inventory | 19 open PRs total; **14 authored by `atimelessrage`** (7 draft) |
-| #87 head | `8726dd5` on `arc-a770-0.7.2`; `94 files, +24,482/−38` against `v0.9.6`; body refreshed 2026-12-07 to name both commits |
-| #53 head | `e3994be` on `pr/07-intel-probe`; `5 files, +1,386/−5` against `v0.9.6` |
-| #87 state | open, draft; local 0.9.6 merge clean; GitHub **mergeable: true**, **mergeable_state: clean** |
-| #53 state | open, non-draft; local 0.9.6 merge clean; GitHub **mergeable: true**, **mergeable_state: clean** |
-| #98 state | open, non-draft; 0.9.0-based, local 0.9.6 merge clean; GitHub **mergeable: true**, **mergeable_state: clean** |
-| #99 state | open, draft; 0.9.0-based, local 0.9.6 merge clean; GitHub **mergeable: true**, **mergeable_state: clean** |
+| Live heads | #87 `8726dd5`; #53 `e3994be`; #98 `cc51409`; #99 `b6db493` |
+| GitHub state | #87/#53/#98/#99 clean; #55 `unknown`; held stack `unknown` except #67 `dirty` |
 | New PRs required | **None for 0.9.6 compatibility**; deferred candidates are in §6 |
 
 `v0.9.6` is a bug-fix release over 0.9.5/Qwen4; it does not change the Arc or Intel
@@ -159,8 +155,8 @@ The previous body ended with:
 
 That was wrong on two counts: the head is `8726dd5`, and there are **two** commits. A
 reviewer who checked the body would look at the wrong commit. On 2026-12-07 the body was
-replaced with the version in §4, plus the explicit resident/5-trit scope sentence and the
-precise pattern-scan wording. No code was pushed.
+replaced with the body linked in §4, plus the explicit resident/5-trit scope sentence,
+the backend-choice evidence and the precise pattern-scan wording. No code was pushed.
 
 The branch also carries the original `docs/INTEL-ARC.md` page, whose heading still says
 Kindi 0.9.0. Do **not** rewrite that page in this pass: it would turn a body refresh
@@ -176,6 +172,7 @@ pages instead.
 | `python -m kindi.config_reference --check` | passed |
 | `python -m compileall -q kindi` | passed |
 | `git diff --check` | clean |
+| Earlier backend-choice GEMV A/B (not this head) | packed-ternary 4096x8192, `rows4` 0.0690 ms vs scalar 0.0936 ms (1.357x), 129.88 GB/s / 972.80 GFLOP/s effective, bit-exact; no int8 matrix result |
 | Live A770 run on this head | **not run**; the hardware evidence in the PR body and linked pages is earlier evidence, not a fresh measurement of `8726dd5` |
 
 The second commit changes only `tests/test_intel_server.py` (two deleted lines), so the
@@ -187,78 +184,12 @@ review ping.
 
 ---
 
-## 4. Applied description for #87 (2026-12-07)
+## 4. Applied #87 description (2026-12-07)
 
-The body below is the version applied to #87 at head `8726dd5`. It keeps the useful
-scope and hardware caveats, corrects the head, and names both commits.
-
-````markdown
-## What this does
-
-Rebases the Arc A770 work onto the official Kindi 0.9.6 tag (`93ac6b0`) instead of
-0.7.2. The branch keeps the measured Intel/OpenCL implementation from the original
-Arc reference and drops the fork's unrelated history.
-
-Included:
-
-- Intel/OpenCL probes and the `kindi intel-*` commands: `intel-info`, `intel-smoke`
-  (Level Zero), `intel-cl`, `intel-caps`, `intel-sycl`, `intel-tier`, `intel-gemm`,
-  `intel-ternary`, `intel-pack`, `intel-norm`, `intel-step`, `intel-run` and
-  `intel-support`.
-- The Arc decode engine (`kindi/intel_engine.py`) and `KINDI_DEVICE=intel` routing
-  through `make_engine`, with cache `state_restored` hand-off for saved
-  openings/turns/branches.
-- Dory map/refusal/reference tools (`kindi/dory.py`, `tools/dory_reference.py`),
-  Q5_K/Q6_K dequantising GEMV kernels, and the MTP head (CPU reference + Arc path).
-- `phase_bytes` generalized beyond 128-column tensors for the MTP head, plus an Intel
-  row in `kindi cards` from the same read-only probe.
-- Focused tests and the original A770 evidence pages. The included
-  `docs/INTEL-ARC.md` is the historical 0.9.0 page, not a fresh 0.9.6 claim.
-
-## Scope and limits
-
-This is the probe + Arc engine rebase, **not an M3 support claim**. The fork's
-`backends` registry, `kindi models` Arc labels, installer path, multi-card/CPU+Arc
-tandem and a Dory engine are not part of this PR. Resident decode/fusion and the 5-trit
-pack/speedup work are also follow-ups, not part of this PR. The Arc server path requires
-host attention and f16 K/V; q8_0/k8v4 and device attention remain probe modes.
-
-No A770 was attached during the rebase. The OpenCL paths compile/import and the CPU
-suite runs here.
-
-## Validation
-
-At head `8726dd5`:
-
-- `python -m pytest -q` — **310 passed, 8 skipped** (hardware-gated A770/Dory tests
-  skip without the packs).
-- `python -m kindi.config_reference --check` — green.
-- `python -m compileall -q kindi` — passed.
-- `git diff --check` — clean.
-- Credential/private-key pattern scan of the branch — clean; no model weights are
-  included.
-
-Earlier A770 evidence is in the original 0.9.0 `docs/INTEL-ARC.md` page and the dated
-pages it links; it is not a fresh benchmark of this head. No support claim is made for
-the earlier numbers.
-
-## Commits and scope
-
-- `a40c79c` — rebase the Arc A770 work onto 0.9.6 and refresh the generated
-  configuration reference.
-- `8726dd5` — remove two `Engine.close()` calls from the hardware-gated 27B server
-  test; 0.9.6's CPU engine has no `close` method. This is test cleanup, not a new
-  runtime path.
-
-Head `8726dd5`, two commits, **94 files, +24,482/−38** against `v0.9.6`
-(`93ac6b0`). The branch name `arc-a770-0.7.2` is retained for this PR.
-
-This is a draft. No review request is implied; it keeps the Arc reference current for
-the first 1.0 review step.
-````
-
-Do not add a second Arc PR for resident decode/fusion. That work stays local until
-#87 is reviewed.
+The live PR body is the source of truth: [#87](https://github.com/ahtx/kindi/pull/87).
+It was replaced at head `8726dd5` on 2026-12-07 with the corrected two-commit scope,
+the resident/5-trit follow-up note and the backend-choice evidence. The validation
+summary is in §3.3 and §9; do not keep a second copy of the body here.
 
 ---
 
@@ -391,7 +322,7 @@ If a new PR is authorized later:
 ## 9. Evidence
 
 - Live PR/API audit: 2026-12-07; 19 open PRs total, 14 from `atimelessrage` (7 draft).
-- PR body updates: #87 refreshed at 2026-12-07 14:35Z (head unchanged `8726dd5`);
+- PR body updates: #87 refreshed at 2026-12-07 14:57Z (head unchanged `8726dd5`);
   #98/#99 0.9.6 merge notes updated; #53 and #55 unchanged. The three edited bodies
   contain no credentials or private paths.
 - Official release: `v0.9.6`, `93ac6b0` (tag and `origin/main`); two commits / 33 files
@@ -401,7 +332,10 @@ If a new PR is authorized later:
   gates / 948 numbers; 9 CI jobs. See `UPSTREAM-COMPARISON.md` §0.
 - #87: live head `8726dd5`, base `93ac6b0`, 94 files, +24,482/−38;
   `310 passed, 8 skipped` at the head; config, compile and diff checks green; no fresh
-  A770 run claimed.
+  A770 run claimed. Earlier backend-choice evidence: synthetic packed-ternary GEMV at
+  4096x8192, `rows4` 0.0690 ms vs scalar 0.0936 ms (1.357x), 129.88 GB/s / 972.80
+  GFLOP/s effective, bit-exact; this is a kernel A/B, not steady-state, and no int8
+  matrix throughput was measured on this head.
 - #53: live head `e3994be`, base `93ac6b0`, 5 files; `16 passed`.
 - #98/#99: local `git merge-tree` against `93ac6b0` is clean for both; the merged
   trees pass **39 passed, 1 skipped** and **89 passed, 1 skipped**; #99 remains draft
