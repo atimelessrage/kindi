@@ -44,6 +44,10 @@ from .token_classes import StateMaskCache as _StateMaskCache
 MAX_REPEAT = 10000
 DEFAULT_MAX_STATES = 20000
 DEFAULT_MAX_DEPTH = 0                     # recursion unrolling is opt-in (0 = refuse)
+# A character hint only pays for itself when it is a small subset of the trie's children; a
+# broad range or a large union would add per-state construction cost without pruning much.
+_HINT_MAX_CHARS = 256
+_ACCEPTED_CHARS_CACHE_MAX = 4096
 
 
 def _state_limit():
@@ -530,6 +534,10 @@ class Grammar(object):
         self._mask_table = None
         self._mask_texts = None
         self._self_loop_chars = {}
+        # The token-class trie asks for a state's character hint at every node it visits.
+        # States are immutable and a generation revisits key/string states, so cache the hint
+        # once per state.  Keep it bounded: a long structured reply can create many states.
+        self._accepted_chars_cache = collections.OrderedDict()
         # Reverse epsilon adjacency, built once: a state q's self-loop proof needs every
         # state that can epsilon-reach q (see _self_loop_chars_for).
         self._eps_reverse = collections.defaultdict(list)
@@ -701,11 +709,53 @@ class Grammar(object):
                 out.append(chars)
         return out
 
+    def _accepted_chars(self, state):
+        """A bounded superset of the characters this GBNF state can accept, or None.
+
+        The token-class trie asks this at every node it visits.  A state whose edges are literals
+        or a small positive range can name every first character, so the walk only follows the
+        trie edges that can survive instead of testing all ~8K first characters of the
+        vocabulary.  A negated range, ``any``, or a hint larger than ``_HINT_MAX_CHARS`` is not
+        analytic and returns None; the exact walk then applies, just as it did before this hook
+        existed.  Expanding a range is not free, so cache the result per immutable state.
+        """
+        cache = self._accepted_chars_cache
+        try:
+            return cache[state]
+        except KeyError:
+            pass
+        chars = self._accepted_chars_uncached(state)
+        if len(cache) >= _ACCEPTED_CHARS_CACHE_MAX:
+            cache.popitem(last=False)
+        cache[state] = chars
+        return chars
+
+    def _accepted_chars_uncached(self, state):
+        chars = set()
+        for automaton_state in state:
+            for label, _ in self._char_edges.get(automaton_state, ()):
+                kind = label[0]
+                if kind == "ch":
+                    chars.add(label[1])
+                    if len(chars) > _HINT_MAX_CHARS:
+                        return None
+                elif kind == "any" or label[2]:
+                    return None
+                else:
+                    for lo, hi in label[1]:
+                        if hi - lo >= _HINT_MAX_CHARS:
+                            return None
+                        chars.update(chr(cp) for cp in range(lo, hi + 1))
+                        if len(chars) > _HINT_MAX_CHARS:
+                            return None
+        return frozenset(chars) if chars else None
+
     def _vocab_table(self, texts):
         if self._mask_texts is not texts:
             from .token_classes import TokenClassTable
 
-            self._mask_table = TokenClassTable(texts, self._step, self._token_safe_sets, prefer_trie=True)
+            self._mask_table = TokenClassTable(texts, self._step, self._token_safe_sets,
+                                               prefer_trie=True, state_chars=self._accepted_chars)
             self._mask_texts = texts
             self._vocab_cache.clear()
         table = self._mask_table

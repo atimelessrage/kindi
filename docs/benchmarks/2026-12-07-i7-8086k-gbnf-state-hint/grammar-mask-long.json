@@ -1,0 +1,29 @@
+{
+ "date": "2026-12-07",
+ "pack": "~/.kindi/packs/bonsai-2b",
+ "vocab_entries": 248320,
+ "doc": "long",
+ "prewarm": true,
+ "vocabulary_build_ms": 2548.8,
+ "short": {},
+ "long": {
+  "gbnf_ordered_record": {
+   "tokens": 200,
+   "misses": 55,
+   "filter_ms": 240.8,
+   "ms_per_token": 1.2,
+   "states": 831,
+   "quarters_ms_per_token": "2 / 1 / 1 / 2   (hits 145/200)"
+  },
+  "json_schema": {
+   "tokens": 200,
+   "misses": 43,
+   "filter_ms": 49.8,
+   "ms_per_token": 0.2,
+   "states": 0,
+   "quarters_ms_per_token": "1 / 0 / 0 / 0   (hits 157/200)"
+  }
+ },
+ "rows_ok": true,
+ "wall_ms": 2848.7
+}

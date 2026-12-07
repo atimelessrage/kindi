@@ -10,13 +10,15 @@ subset. That file is recursive, which is refused unless KINDI_GBNF_MAX_DEPTH opt
 bounded unroll: the test pins the layout (it parses), the refusal (it names the
 cycle), and test_gbnf_recursion.py covers the opt-in and its limits.
 """
+import json
+import os
 import string
 
 import pytest
-
-from kindi import gbnf
-from kindi.gbnf import Grammar, parse
 from gbnf_fixtures import CANONICAL_JSON
+
+from kindi import gbnf, token_classes
+from kindi.gbnf import Grammar, parse
 
 
 def _accepts(grammar, text):
@@ -90,6 +92,107 @@ def test_vocab_allowed_keeps_only_tokens_inside_the_language():
     texts = ["y", "ye", "yes", "n", "no", "nope", "x"]
     ids = set(int(i) for i in g.vocab_allowed(g.start(), texts).tolist())
     assert ids == {0, 1, 2, 3, 4}
+
+
+def _reachable_states(grammar, alphabet):
+    states = {grammar.start()}
+    stack = list(states)
+    while stack:
+        state = stack.pop()
+        for ch in alphabet:
+            nxt = grammar._step(state, ch)
+            if nxt is not None and nxt not in states:
+                states.add(nxt)
+                stack.append(nxt)
+    return states
+
+
+def test_the_gbnf_character_hint_is_a_superset_and_never_changes_a_mask():
+    """The trie may skip edges outside the hint, so the hint must cover every accepted char."""
+    grammar = Grammar.from_string('root ::= "ab" | "a" [bc] "d" | [0-9]+')
+    alphabet = "0123456789abcdx"
+    texts = ["a", "ab", "ad", "b", "c", "d", "0", "12", "x", ""]
+    states = _reachable_states(grammar, alphabet)
+    for state in states:
+        accepted = grammar._accepted_chars(state)
+        if accepted is None:
+            continue
+        for ch in alphabet:
+            if grammar._step(state, ch) is not None:
+                assert ch in accepted, (state, ch, accepted)
+    with_hint = grammar._vocab_table(texts)
+    plain = token_classes.TokenClassTable(texts, grammar._step, grammar._token_safe_sets)
+    for state in states:
+        assert with_hint.allowed(state).tolist() == plain.allowed(state).tolist(), state
+
+
+def test_the_fallback_character_hints_never_change_a_mask():
+    """No hint is a valid fallback; check the masks for the states that take it."""
+    texts = ["a", "b", "ab", " ", "x", "\u024f", "\u0100", "12", ""]
+    alphabet = "ab x\u024f\u010012"
+    for grammar_text in ("root ::= [^a]+", "root ::= [ -\u024f]+", "root ::= .+"):
+        grammar = Grammar.from_string(grammar_text)
+        states = _reachable_states(grammar, alphabet)
+        with_hint = grammar._vocab_table(texts)
+        plain = token_classes.TokenClassTable(texts, grammar._step, grammar._token_safe_sets)
+        for state in states:
+            assert with_hint.allowed(state).tolist() == plain.allowed(state).tolist(), state
+
+
+def test_the_gbnf_hint_cap_accepts_256_and_rejects_257_characters():
+    chars = [chr(0x100 + i) for i in range(257)]
+    grammar = Grammar.from_string("root ::= " + " | ".join('"%s"' % c for c in chars))
+    assert grammar._accepted_chars(grammar.start()) is None
+    grammar = Grammar.from_string("root ::= " + " | ".join('"%s"' % c for c in chars[:256]))
+    assert grammar._accepted_chars(grammar.start()) == frozenset(chars[:256])
+
+
+def test_a_small_positive_gbnf_range_has_a_bounded_hint_and_is_cached():
+    grammar = Grammar.from_string("root ::= [a-z]+")
+    hint = grammar._accepted_chars(grammar.start())
+    assert hint == frozenset(string.ascii_lowercase)
+    assert len(hint) <= 256
+    assert grammar._accepted_chars(grammar.start()) is hint
+
+
+def test_the_gbnf_hint_cache_is_bounded(monkeypatch):
+    monkeypatch.setattr(gbnf, "_ACCEPTED_CHARS_CACHE_MAX", 2)
+    grammar = Grammar.from_string('root ::= "a" | "b" | "c" | "d"')
+    for state in _reachable_states(grammar, "abcd"):
+        grammar._accepted_chars(state)
+    assert len(grammar._accepted_chars_cache) <= 2
+
+
+def _real_vocabulary():
+    """A converted 2B pack for the opt-in exactness check, or None."""
+    candidates = [os.environ.get("KINDI_CPU_PACK"),
+                  os.path.expanduser("~/.kindi/packs/bonsai-2b")]
+    for pack in candidates:
+        if not pack:
+            continue
+        if (os.path.isfile(os.path.join(pack, "vocab.json"))
+                and os.path.isfile(os.path.join(pack, "merges.txt"))):
+            return pack
+    return None
+
+
+REAL_PACK = _real_vocabulary()
+
+
+@pytest.mark.skipif(REAL_PACK is None, reason="no converted Bonsai pack for the real-vocabulary oracle")
+def test_the_real_vocabulary_hint_masks_match_the_scan():
+    """The strong oracle: every real token text, not the small test vocabularies."""
+    from kindi.tokenizer import Tok
+
+    vocab = json.load(open(os.path.join(REAL_PACK, "vocab.json"), encoding="utf-8"))
+    tok = Tok(vocab, os.path.join(REAL_PACK, "merges.txt"))
+    texts = [tok.decode_bytes(i).decode("utf-8", "replace") for i in range(len(vocab))]
+    grammar = Grammar.from_string('root ::= "{" [a-z]+ "}"')
+    for prefix in ("", "{", "{ab"):
+        state = grammar.advance(grammar.start(), prefix)
+        assert state is not None
+        assert grammar.vocab_allowed(state, texts).tolist() == \
+            grammar._vocab_allowed_scan(state, texts).tolist()
 
 
 def test_parse_returns_the_rule_table():
