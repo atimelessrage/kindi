@@ -22,7 +22,7 @@ KINDI_ROWS_PREFETCH=0 python tools/qwen4_arc_reference.py \
 
 KINDI_ROWS_PREFETCH=0 python tools/qwen4_arc_finish_ab.py \
   --model T:/qwen4-models/Qwen4-35B-A3B-UD-IQ4_NL-00001-of-00002.gguf \
-  --device Arc --ids 760,6511,314,9338,369 --n-new 8 --hot-gb 10 --runs 2
+  --device Arc --ids 760,6511,314,9338,369 --n-new 8 --hot-gb 10 --runs 3
 ```
 
 The clean A/B kept the final tree and loaded the model once: a warmup generation filled the
