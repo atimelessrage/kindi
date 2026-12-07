@@ -1,86 +1,114 @@
 # This fork vs official Kindi 0.9.6
 
-- **Current code baseline:** `b8fcd93` on `merge/upstream-0.8.0` (2026-12-07); this docs update adds no code
-- **Official baseline:** `v0.9.6` = `93ac6b0`; `origin/main` is the same commit
-- **Official merge:** `860d55b` ("Merge official Kindi v0.9.6 with Qwen4-35B-A3B support"), 47 commits before the `b8fcd93` code baseline
-- **Plan:** [`UPSTREAM-CONTRIBUTION-PLAN.md`](UPSTREAM-CONTRIBUTION-PLAN.md)
+- **Baseline:** `122c97c` on `merge/upstream-0.8.0` (2026-12-07); seven docs-only commits sit on
+  top of the `b8fcd93` code baseline (10 files, +507/−278). This commit carries the llama.cpp
+  streaming backend and this page on top of that baseline.
+- **In this commit:** REQ-0019 T4.6's llama.cpp streaming backend half
+  (`kindi/backends/llamacpp.py`, its tests, and the related docs plus the 2026-11-25 probe); it is
+  not in any PR, and its live gate is still open.
+- **Official baseline:** `v0.9.6` = `93ac6b0`; `origin/main` is the same commit (rechecked
+  2026-12-07)
+- **Official merge:** `860d55b` ("Merge official Kindi v0.9.6 with Qwen4-35B-A3B support"),
+  54 commits before the `122c97c` baseline (47 before `b8fcd93`)
+- **Plan / PR ledger:** [`UPSTREAM-CONTRIBUTION-PLAN.md`](UPSTREAM-CONTRIBUTION-PLAN.md);
+  maintainer summary: [`docs/development/UPSTREAM-PR-OVERVIEW-20261207.md`](docs/development/UPSTREAM-PR-OVERVIEW-20261207.md)
 
 ## 0. Current state on official 0.9.6
 
-`v0.9.6` is an ancestor of this tree: **0 commits behind**, **1,350 ahead**. This page is
-git arithmetic plus the current claims gate, not a fresh engine A/B.
+`v0.9.6` is an ancestor of this tree: **0 commits behind**, **1,357 ahead** at `122c97c`.
+This page is git arithmetic plus the current claims gate, not a fresh engine A/B.
 
-| metric | this fork at `b8fcd93` | official `v0.9.6` |
+| metric | this fork at `122c97c` | official `v0.9.6` |
 |---|---:|---:|
 | commits behind the tag | 0 | — |
-| commits ahead of the tag | 1,350 | — |
-| changed files vs the tag | **1,581 (+312,664/−5,070)** | — |
-| tracked files | **1,732** | **295** |
+| commits ahead of the tag | 1,357 | — |
+| changed files vs the tag | **1,582 (+312,834/−5,011)** | — |
+| tracked files | **1,733** | **295** |
 | test modules under `tests/` | **199** | **0** (three DSV4.1 data files) |
 | benchmark evidence READMEs | **75** | one `RESULTS.md`, not this evidence set |
 | numbered requirements | **31** | 0 |
-| CI jobs | **9** | 0 (no `.github/` tree) |
+| CI jobs | **9** in `.github/workflows/ci.yml` (5 manual GPU jobs separate) | 0 (no `.github/` tree) |
 | claims registry | **82 gates / 948 re-derived numbers** | none |
 
-The current code baseline includes the 0.9.6 release merge. Three upstream paths are
-absent by name and one is renamed, the same deliberate set as 0.9.0: `kindi/anthropic.py` and
-`kindi/apierr.py` are folded into `kindi/api/anthropic.py` and `kindi/api/errors.py`,
-`kindi/reference-bonsai25-27b.json` lives in the pack sidecar, and the root-level
-Inkling script is `tools/verify_inkling2.py`. `tests/test_bonsai25_mtp.py` pins the
-sidecar choice; the rename is `R098`.
+The plan's §2 baseline row is pinned to `b8fcd93`, and its current-baseline row records `122c97c`
+and the same seven-commit difference; this page's table uses `122c97c`. The commit that carries
+this page adds the streaming backend and this comparison; its own delta is not folded into the
+table. The tree still carries the same
+three 0.9.0-era folded paths and one rename: `kindi/anthropic.py` and `kindi/apierr.py` are served
+by `kindi/api/anthropic.py` and `kindi/api/errors.py`, `kindi/reference-bonsai25-27b.json` lives in
+the pack sidecar, and the root-level Inkling script is `tools/verify_inkling2.py`.
+`tests/test_bonsai25_mtp.py` pins the sidecar choice; the rename is `R098`. No **new** 0.9.6 path
+was dropped.
 
-### 0.1 What 0.9.6 adds, and what it does not change
+### 0.1 What moved since the last 0.9.6 snapshot
 
-Official 0.9.6 is **two commits / 33 files (+1,345/−187)** over 0.9.0. 0.9.5 adds the
-Qwen4-35B-A3B text path (Q4_K_M, CPU experts, `install.sh --model qwen4`, upstream
-verify 185/194; known greedy divergence after the first tokens on some prompts). 0.9.6
-fixes tool-call argument newlines, keeps a complete call when generation stops inside
-one, logs engine errors, and retries a long-prompt CUDA OOM once after freeing kept
-state. It ships no new test module, CI workflow or Arc/Intel interface change.
+The 2026-12-07 PR audit was made at the `b8fcd93` code baseline. Seven docs-only commits landed
+after it: `38f447c` records the post-0.9.6 contribution state, `b48d43a` rewrites the README on
+the official 0.9.6 text, `cb34457`/`ecd0fb1`/`224082a` refresh the PR queue and its knowledge
+entries, and `defd630`/`122c97c` close the knowledge-base audit findings. They change no engine,
+server or backend code. This commit then adds the streaming backend and the comparison update.
 
-The fork merged that release at `860d55b` and kept the CPU, Arc, Dory, plan, server and
-verification work. Forty-seven commits after the merge, at the `b8fcd93` code baseline,
-the tree still carries the
-same three 0.9.0-era folded paths and one rename. No **new** 0.9.6 path was dropped.
+REQ-0019 T4.6's llama.cpp proxy now streams `llama-server` SSE and probes `/props`/timings
+instead of one unary call. The live `llama-server` gate is still open, so this is not a serving
+claim, and the work is in no PR.
 
-### 0.2 Where to update, where to create a pull request
+### 0.2 Where to update or create a pull request
 
-**Update an existing PR:** only **#87**, and only its description. **Create a new PR:**
-none for 0.9.6 compatibility. The rest is an existing queue; do not add a fifteenth
-thread or rebase the held stack just because the tag moved. This table is the action
-summary; the full 14-PR ledger with heads and merge checks is the plan’s §2.1.
+**At a glance: no further PR body edit is needed today, and no new PR is required for 0.9.6.**
 
-| PR / branch | Live state (2026-12-07) | Action on 0.9.6 |
-|---|---|---|
-| **#87** `arc-a770-0.7.2` | open draft; head `8726dd5`, base `93ac6b0`; 94 files, +24,482/−38 | **Update body only.** The live body still names `a40c79c` and “1 commit”; the head has two commits. Keep draft; no code push. |
-| **#53** `pr/07-intel-probe` | open; head `e3994be`, base `93ac6b0`; 5 files, 3 commits, 16 tests | **No change.** The body is current and the probe is host-neutral. |
-| **#98** `dory-intake-090` | open; head `cc51409`, base `c71b77a` | **Leave.** It merges cleanly with 0.9.6; optional 0.9.0 wording only when next touched. |
-| **#99** `dory-reference-090` | open draft; head `b6db493`, base `c71b77a` | **Leave draft.** The Dory exactness gate is still 3/4. |
-| **#55** `pr/09-adaptive-draft` | open; head `ce332bf`, base `1cb59d2` | **Leave.** Maintainer measured no speed win; no newer per-card result. |
-| **#66–#71, #77–#79** | open/draft; all base `1cb59d2`; 3–7 conflicts with 0.9.6 | **Hold.** Nine-PR dependency stack; rebase only when the maintainer names one. |
-| **#47–#52, #54, #56–#65, #72–#76, #85, #96, #97** | closed/shipped | **Do not touch.** A body edit only notifies. |
+The live queue was re-read from the GitHub API on 2026-12-07: **19 open PRs**, **14 from
+`atimelessrage`** (7 draft). Every recorded head still matches and `origin/main` is still
+`93ac6b0`. The base is the important part: **only #53 and #87 are based on the 0.9.6 tag**;
+#98/#99 are 0.9.0-based but merge cleanly; #55 is 0.7.1-based but local-merge-clean; #66–#79 are
+0.7.1-based and still conflict with 0.9.6. The plan's §2.1 remains the canonical full ledger; this
+table is the decision summary. Branch test counts are the last recorded results at those heads,
+not fresh branch runs in this docs pass.
 
-**No new PR is required for 0.9.6.** The deferred focused candidates remain: the GBNF
-bounded-character hint, the host top-k sampler, and the server TTFT/benchmark units.
-The Arc resident decode/fusion and 5-trit work is a follow-up behind #87, not a second
-Arc umbrella; Dory already has #98/#99; backend/tandem already have #66–#79. Open none
-of these without a maintainer request or a #87 review.
+| decision | PR | live head / base | on 0.9.6? | action |
+|---|---|---|---|---|
+| **Already updated** | #87 `arc-a770-0.7.2` | head `8726dd5` / base `93ac6b0`; 2 commits, 94 files (+24,482/−38); body rewritten on 2026-12-07 to name both commits and the 94-file scope | **yes, exact tag** | **No further edit.** The body is current; do not re-edit or push. |
+| **No change** | #53 `pr/07-intel-probe` | head `e3994be` / base `93ac6b0`; 3 commits, 5 files (+1,386/−5), 16 tests | **yes, exact tag** | **None.** Current and host-neutral. |
+| **Already updated** | #98 `dory-intake-090` | head `cc51409` / base `c71b77a` (0.9.0); 1 commit, 5 files (+843/−2) | **merge-clean, not rebased** | **None.** Body already records the clean merge. |
+| **Already updated** | #99 `dory-reference-090` | head `b6db493` / base `c71b77a` (0.9.0); 2 commits, 10 files (+3,842/−2); exactness 3/4 at k=1 and k=2 | **merge-clean, not rebased** | **Keep draft.** Body already records the clean merge; revisit only at 4/4. |
+| **Leave** | #55 `pr/09-adaptive-draft` | head `ce332bf` / base `1cb59d2` (0.7.1) | **local merge-clean, not rebased** | **None.** The maintainer measured no win and asked for per-card startup cost; no newer result exists. |
+| **Hold** | #66–#71, #77–#79 | all base `1cb59d2` (0.7.1); 3–7 local conflicts with 0.9.6 | **no: 3–7 conflicts** | **Do not rebase or open replacements.** Wait for the maintainer's review order. |
+| **Do not touch** | closed/shipped set | — | — | A body edit only notifies. |
 
-Latest local Arc work is **not** in #87: the 2026-12-07 5-trit resident pass measured
-**119.012 → 55.025 ms/token (8.40 → 18.17 tok/s, 2.16x)** on the A770, and the earlier
-resident pass measured 218.517 → 126.002 ms/token (1.73x). Both are fork evidence for a
-later follow-up; #87 remains the 94-file Arc reference. Do not add them to its body as
-if they were reviewed scope.
+**Create now: none.** 0.9.6 is a bug-fix release over 0.9.5/Qwen4; it changes no Arc or Intel
+interface, and the two Intel PRs already sit on its tag. A fifteenth thread would add review load
+without a review slot.
+
+**Create later, only when invited** (best first):
+
+| candidate | source | why it is focused | when |
+|---|---|---|---|
+| GBNF bounded-character hint | `86f2c0f` (`kindi/gbnf.py` + `tests/test_gbnf.py`) | one grammar-state cache; the ordered-record mask walk measured **465.8 → 234.4 ms (1.99x)** and a short structured CPU request **1.07 → 0.92 s / 18.6 → 21.6 tok/s**, masks unchanged | the strongest first new PR after #87 gets a review, or if the maintainer asks for non-Intel work |
+| Host top-k sampler | `4a7e299` subset (`kindi/sampling.py` + tests) | smallest code change; selects top-k before the full-vocabulary pass, **365–371 → 520–579 sampler rows/s (1.42–1.56x)**, fixed-seed draw equal | second; do not bundle with TTFT |
+| Server TTFT / benchmark units | `4a7e299` (`kindi/server.py`, `kindi/bench.py`, tests) | observability only; larger surface | **Hold**; do not bundle with the sampler. |
+
+**Behind #87:** Arc resident decode/fusion and the 5-trit pack are stacked on the Arc engine; the
+2026-12-07 5-trit resident pass measured **119.012 → 55.025 ms/token (8.40 → 18.17 tok/s, 2.16x)**
+on the A770, and #87 remains the 94-file Arc reference. Do not open a second Arc umbrella or add
+these to its body as reviewed scope.
+
+**Fork-only, not proposed:** the llama.cpp streaming proxy. The GBNF hint, sampler and TTFT code
+paths are the deferred candidates above; their ratings — including the dense 27B **5.59 tok/s** server
+decode (1.54 s warm TTFT) and **16.25 tok/s** resident (0.359 s TTFT), both below the 30 tok/s
+usable floor — are evidence only.
 
 ### 0.3 Verification and limits
 
-- Current claims gate: **82 gates / 948 numbers**, nine docs keep their quotes.
-- #87 at `8726dd5`: **310 passed / 8 skipped**; config, compile and diff checks green.
-  No fresh A770 run was made for this page.
-- #53 at `e3994be`: **16 passed**; no Intel hardware attached.
-- The current tree's full suite was not re-run for this documentation pass. The page
-  makes no new engine, CUDA, model-pack or end-to-end speed claim; the Arc numbers are
-  the dated local evidence named above.
+- Current claims gate: **82 gates / 948 numbers**, nine docs keep their quotes
+  (`python tools/check_claims.py`).
+- Focused backend gate: **72 passed / 5 skipped** (77 collected); the new streaming module
+  contributes 46 tests.
+- Live PR check: **19 open, 14 ours (7 draft)**; recorded heads and bases match the GitHub API.
+  #87/#53/#98/#99 are mergeable-clean at their live heads; #55 and the held stack's mergeability
+  was not re-queried in this docs pass.
+- Full CPU gate for the code in this commit: **2,748 passed / 65 skipped / 3 failed**; all three
+  failures are the `resident.json` path/history hits in the secret scans, not this change.
+- No fresh A770, model-pack, CUDA or Windows run was made for this page. The Arc, sampler and
+  server numbers above are the dated evidence pages, not a new A/B.
 
 ## Historical: 0.9.0 snapshot (2026-12-03 and 2026-12-05)
 

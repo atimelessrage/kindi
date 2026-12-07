@@ -3,11 +3,12 @@
 - **Date:** 2026-12-07
 - **Upstream:** [`ahtx/kindi`](https://github.com/ahtx/kindi)
 - **Official baseline:** `v0.9.6` = `93ac6b0` (released 2026-12-05)
-- **Current code baseline:** `b8fcd93` on `merge/upstream-0.8.0`; 0 behind / 1,350 ahead
-  of `v0.9.6`, 1,581 changed files (+312,664/−5,070), 1,732 tracked files against 295;
-  this docs update adds no code
-- **Official merge:** `860d55b` — v0.9.6 plus the fork's Qwen4/A3B work; 47 commits
-  before the `b8fcd93` code baseline
+- **Code baseline:** `b8fcd93` on `merge/upstream-0.8.0`; the current baseline is `122c97c`,
+  seven docs-only commits later: 0 behind / 1,357 ahead of `v0.9.6`, 1,582 changed files
+  (+312,834/−5,011), 1,733 tracked files against 295. This commit adds the llama.cpp streaming
+  backend and the comparison update on top of that baseline.
+- **Official merge:** `860d55b` — v0.9.6 plus the fork's Qwen4/A3B work; 54 commits
+  before `122c97c` (47 before the `b8fcd93` code baseline)
 - **Comparison:** [`UPSTREAM-COMPARISON.md` §0](UPSTREAM-COMPARISON.md#0-current-state-on-official-096)
 - **Maintainer overview:** [`docs/development/UPSTREAM-PR-OVERVIEW-20261207.md`](docs/development/UPSTREAM-PR-OVERVIEW-20261207.md)
 - **Fork PR author:** `atimelessrage`
@@ -60,6 +61,7 @@ for a later review. Nothing in 0.9.6 changes that ordering.
 | Official release | `v0.9.6`, tag object peels to `93ac6b0` (2026-12-05) |
 | `origin/main` | `93ac6b0` — same commit as `v0.9.6` |
 | Fork code baseline | `b8fcd93`: **0 behind / 1,350 ahead** of `v0.9.6`; **1,581 changed files (+312,664/−5,070)**; **1,732 tracked files against 295**; **199 test modules**; **75 benchmark evidence READMEs**; **31 requirements**; **82 claims gates / 948 numbers** |
+| Current baseline | `122c97c`: seven docs-only commits after the code baseline; **0 behind / 1,357 ahead**; **1,582 changed files (+312,834/−5,011)**; **1,733 tracked files against 295**; the commit carrying this page adds the streaming backend. |
 | Official merge | `860d55b`; all official 0.9.6 behavior merged; 47 commits before the `b8fcd93` code baseline |
 | PR inventory | 19 open PRs total; **14 authored by `atimelessrage`** (7 draft) |
 | Live heads | #87 `8726dd5`; #53 `e3994be`; #98 `cc51409`; #99 `b6db493` |
@@ -280,8 +282,8 @@ If a new PR is authorized later:
 
 ## 7. Execution order
 
-1. **Verify the live state again** before editing anything (the current code baseline is
-   `b8fcd93`, 0 behind / 1,350 ahead of `v0.9.6`):
+1. **Verify the live state again** before editing anything (the code baseline is
+   `b8fcd93`; the current baseline `122c97c` is 0 behind / 1,357 ahead of `v0.9.6`):
    ```sh
    git fetch origin --tags
    git rev-parse v0.9.6^{commit} origin/main
@@ -327,9 +329,11 @@ If a new PR is authorized later:
   contain no credentials or private paths.
 - Official release: `v0.9.6`, `93ac6b0` (tag and `origin/main`); two commits / 33 files
   (+1,345/−187) over 0.9.0.
-- Current code baseline: `b8fcd93`, 0 behind / 1,350 ahead; 1,581 files (+312,664/−5,070); 1,732
+- Baseline: `122c97c`, 0 behind / 1,357 ahead; 1,582 files (+312,834/−5,011); 1,733
   tracked vs 295; 199 test modules; 75 evidence READMEs; 31 requirements; 82 claims
-  gates / 948 numbers; 9 CI jobs. See `UPSTREAM-COMPARISON.md` §0.
+  gates / 948 numbers; 9 CI jobs. The `b8fcd93` code baseline is seven docs-only commits
+  behind; the commit carrying this page adds the streaming backend. See
+  `UPSTREAM-COMPARISON.md` §0.
 - #87: live head `8726dd5`, base `93ac6b0`, 94 files, +24,482/−38;
   `310 passed, 8 skipped` at the head; config, compile and diff checks green; no fresh
   A770 run claimed. Earlier backend-choice evidence: synthetic packed-ternary GEMV at

@@ -2,6 +2,7 @@
 
 Run: python docs/benchmarks/2026-11-25-llamacpp-proxy-serving/probe.py
 """
+import json
 import os
 import sys
 import threading
@@ -18,17 +19,25 @@ from kindi.backends.base import SamplingParams
 from kindi.backends.llamacpp import LlamaCppBackend
 
 
-def make_backend(opener=None):
+def make_backend(opener=None, streamer=None):
     def canned(request):
         if request["url"].endswith("/health"):
             return {"status": "ok"}
+        if request["url"].endswith("/props"):
+            return {"default_generation_settings": {"n_ctx": 8192}}
+        return {"status": "ok"}
+
+    def canned_stream(request):
         body = request.get("body") or {}
         prompt = body.get("prompt") or ""
-        return {"content": "hello from llama-server", "truncated": False,
-                "tokens_predicted": 4,
-                "timings": {"prompt_n": len(prompt.split()), "predicted_n": 4}}
+        event = {"content": "hello from llama-server", "stop": True,
+                 "stop_type": "eos", "truncated": False, "tokens_predicted": 4,
+                 "tokens_evaluated": len(prompt.split()),
+                 "timings": {"prompt_n": len(prompt.split()), "predicted_n": 4}}
+        return iter(["data: " + json.dumps(event) + "\n\n"])
 
-    backend = LlamaCppBackend(opener=opener or canned)
+    backend = LlamaCppBackend(opener=opener or canned,
+                              streamer=streamer or canned_stream)
     backend.load({})
     return backend
 

@@ -253,8 +253,8 @@ direct sites.
 | `KINDI_KV_EXPERIMENTAL` | `0` | `kindi/intel_step.py:286` (+6 more) |
 | `KINDI_LEGACY_ENGINE_PATH` | (unset) | `kindi/engine.py:1115` |
 | `KINDI_LFM_PCHUNK` | `256` | `kindi/lfm3.py:214` |
-| `KINDI_LLAMACPP_API_KEY` | (unset) | `kindi/backends/llamacpp.py:120` |
-| `KINDI_LLAMACPP_BASE_URL` | (unset) | `kindi/backends/llamacpp.py:117` |
+| `KINDI_LLAMACPP_API_KEY` | (unset) | `kindi/backends/llamacpp.py:229` |
+| `KINDI_LLAMACPP_BASE_URL` | (unset) | `kindi/backends/llamacpp.py:226` |
 | `KINDI_LLVM` | (unset) | `kindi/cpu.py:112` |
 | `KINDI_LOG_RAW` | (unset) | `kindi/lightning_gen.py:404` (+2 more) |
 | `KINDI_LOOP_BA` | `ba` | `kindi/loop9b_ref.py:34` |
@@ -271,7 +271,7 @@ direct sites.
 | `KINDI_LT_ADDED_TAGS` | `1` | `kindi/lightning_gen.py:243` |
 | `KINDI_LT_CHUNK` | (unset) | `kindi/lightning.py:162` |
 | `KINDI_LT_COLD` | (empty) | `kindi/cold_experts.py:46` |
-| `KINDI_LT_DCACHE` | `str(DCACHE_DEFAULT)` | `kindi/bench.py:124` (+3 more) |
+| `KINDI_LT_DCACHE` | `str(DCACHE_DEFAULT)` | `kindi/bench.py:131` (+3 more) |
 | `KINDI_LT_DGRP` | `mvdg` | `kindi/lightning.py:1049` |
 | `KINDI_LT_GRAPH` | `1` | `kindi/lightning.py:1177` |
 | `KINDI_LT_HOST_MB` | (empty) | `kindi/cold_experts.py:62` |

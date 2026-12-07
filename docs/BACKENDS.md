@@ -34,31 +34,38 @@ The `llamacpp` wildcard is the concrete case, and it was investigated rather tha
 things are already true today: routing is not the obstacle (mounting a proxy-shaped object on the
 existing app answers `/health`, `/v1/models`, `/metrics`, non-streaming chat and `/v1/messages`, and
 the capability gates already return 400 for structured output and tools on that backend), and the
-backend's own shape is what blocks an honest gateway. `server.Kindi` is built on four numbers a
-proxy does not have:
+app's engine contract plus the unrun live server gate are what still block an honest gateway.
+`server.Kindi` is built on four numbers a proxy does not have:
 
 - **context** - the app advertises `eng.ctx` in `/health` and as `context_length`/`max_model_len`
-  in `/v1/models`; the proxy declares `max_context=0` and never asks llama-server. Serving would
-  first add a `/props` probe (`default_generation_settings.n_ctx`) to the backend.
+  in `/v1/models`, while the proxy's class default is `max_context=0` (a loaded instance
+  advertises the probed slot context). The backend now probes `GET /props`
+  at load and records `default_generation_settings.n_ctx` in `info()['context_length']` (with the
+  top-level `n_ctx` fallback; a missing route is named, never guessed). A gateway would read that
+  value; the app's own advertised context is still its own engine's.
 - **prompt tokens** - `K.check_prompt` is the engine's tokenizer, used by `dry_run`, `/tokenize`,
   Anthropic's `input_tokens` and the context-overflow check. The proxy's ids are bytes, so those
-  answers would be wrong; upstream `timings.prompt_n`/`predicted_n`/`cache_n` can only report usage
-  after a reply.
-- **streaming** - the backend posts `stream: false` and replays the finished reply as character
-  events (pinned by `tests/backends/test_llamacpp.py`). Through the app's SSE route every frame then
-  waits for the whole reply, so time to first token equals generation time and a cancelled stream
-  does not abort the upstream request. An honest stream needs llama-server's SSE consumed
-  incrementally in the backend.
+  answers would still be wrong; the done event now carries upstream `timings` counts
+  (`prompt_tokens`, `prompt_new_tokens`, `cached_tokens`, `completion_tokens`) so usage can be
+  copied after a reply instead of re-tokenized.
+- **streaming** - the backend posts `stream: true` and consumes llama-server's SSE incrementally:
+  each received event is yielded before the next is read, a stop string split across chunks is held
+  back and never emitted, and a cancel closes the upstream response. Pinned by
+  `tests/backends/test_llamacpp_stream.py`; before 2026-12-07 it posted `stream: false` and replied
+  only after the whole generation. A gateway still has to decide how its own SSE framing maps the
+  backend's byte-level token events.
 - **prompt cache** - cache gauges, session parking and checkpoint reuse live in `Kindi.runner` and
   the upstream server's prefix reuse is invisible to `/metrics`. A gateway would have to omit those
   samples and say `cache_kind=none`, or read llama-server's timings.
 
 So the proxy is not selectable from `kindi serve`, and a pack whose manifest names it is refused
 with that reason instead of the older "no backend adapter serves that family" (which suggested the
-family was never ported; `kindi/engine.py` now names the contract-only backend). The step that
-unlocks serving is adding upstream streaming plus the context probe to the backend and verifying
-them against a real `llama-server` - the same live gate T4.4 has open. The probe, its output table
-and the checklist are in [REQ-0019](development/requirements/REQ-0019.md) T4.6.
+family was never ported; `kindi/engine.py` now names the contract-only backend). The backend half
+of the reopen condition from T4.6 is now implemented and CPU-pinned: incremental SSE, the `/props`
+context probe and the timing/usage mapping. What still unlocks serving is the live verification
+against a real `llama-server` (the same gate T4.4 has open) and the gateway's prompt-cache
+contract. The probe, its output table and the checklist are in
+[REQ-0019](development/requirements/REQ-0019.md) T4.6.
 
 ## The contract
 
@@ -132,19 +139,24 @@ import time.
 a wildcard that declares no model ids and no architectures, so `resolve` picks
 it only for models nothing more specific serves. It forwards generation to a
 running `llama-server` (`llama-server -m model.gguf`) over `POST /completion`
-and replays the reply through the contract. `base_url`/`api_key`/`model`
+with `stream: true` and consumes the resulting SSE incrementally, yielding
+each received piece before the reply ends. `base_url`/`api_key`/`model`
 come from the load config or `KINDI_LLAMACPP_BASE_URL` /
 `KINDI_LLAMACPP_API_KEY` (default `http://127.0.0.1:8080`); `load()` probes
-`/health` and records reachability in `info()` without failing, and
-`generate()` raises `BackendUnavailable` naming the server and the remedy
-when it is missing. Documented limits (module docstring): the prompt is
-ChatML-rendered by Kindi (llama.cpp's own template is bypassed), generation
-is one non-streaming request, and constrained decoding is unsupported —
-`supports_json_grammar`/`supports_token_filter` are False and a
-`token_filter` raises, so a structured-output request must be rejected at
-the API layer on this backend. CPU-tested with an injectable opener
-(`tests/backends/test_llamacpp.py`); the live gate — a real `llama-server`
-behind the contract — is open, and `verify_prompts()` is empty until it runs.
+`/health` and `/props` and records reachability and the slot context in
+`info()` without failing, and `generate()` raises `BackendUnavailable` naming
+the server and the remedy when it is missing. The done event's `timing` maps
+llama-server's `timings` to `prompt_s`, `gen_s`, `gen_tok_s` and the usage
+counts, and adds a wall-clock `ttft_s` from the first content event. Documented limits (module docstring): the prompt is
+ChatML-rendered by Kindi (llama.cpp's own template is bypassed), token ids are
+Kindi's byte transport rather than the upstream vocabulary, and constrained
+decoding is unsupported — `supports_json_grammar`/`supports_token_filter` are
+False and a `token_filter` raises, so a structured-output request must be
+rejected at the API layer on this backend. CPU-tested with an injectable
+opener and streamer (`tests/backends/test_llamacpp.py` plus the requirement
+and property tests in `tests/backends/test_llamacpp_stream.py`); the live gate
+— a real `llama-server` behind the contract — is open, and `verify_prompts()`
+is empty until it runs.
 
 ## FakeBackend
 
