@@ -121,13 +121,15 @@ def test_arc_step_selects_five_trit_gemv_and_embedding_layout(tmp_path):
     class _Dev(object):
         gemv4 = object()
         gemv5 = object()
+        gemv4_wg = object()
+        gemv5_wg = object()
 
     dev = _Dev()
     step = intel_step.ArcStep.__new__(intel_step.ArcStep)
     step.pack_dir, step.report, step.dev = str(tmp_path), {}, dev
     step._load_pack()
     assert step.trit_pack == 5
-    assert dev.gemv is _Dev.gemv5
+    assert dev.gemv is _Dev.gemv5 and dev.gemv_wg is _Dev.gemv5_wg
     want = (trits[2].astype(np.float32) - 1) * np.float32(scales[2, 0])
     np.testing.assert_array_equal(step._embed_row(2), want)
 def test_gates_transcription_matches_vectorized_host_math():
@@ -731,8 +733,8 @@ def test_the_scalar_kv_loads_cast_the_ushort_cache_to_half():
     """``vload_half`` takes ``const __global half *``, and the cache is ``ushort`` storage: an
     uncast call is a type error on every driver (the half8 path already casts)."""
     src = intel_step.GATES_SOURCE
-    assert src.count("vload_half(") == 6
-    assert src.count("(const __global half *)") == 12          # 6 scalar + 6 half8 loads
+    assert src.count("vload_half(") == 8
+    assert src.count("(const __global half *)") == 15          # 8 scalar + 7 half8 loads
     assert "vload_half(base + j, Kdev)" not in src
     assert "vload_half(base + j, Vdev)" not in src
 
@@ -846,65 +848,104 @@ def test_the_device_initialises_its_counters_before_setup():
     assert seen == {"enqueues": 0, "attn_options": b"-DKINDI_NO_HALF8=1"}
 
 def test_every_gemv_takes_the_phase_split(monkeypatch):
-    """A GEMV is one work-group per 128-weight phase, and its parts are summed by the reduce.
+    """A split GEMV reduces its phases in one work-group; a one-phase GEMV writes out directly.
 
     The 2026-11-26 wiring launched `pack_gemv4` with parts=1, one work-item per four rows that
     walked all 40 phases of a 4096 x 5120 row itself: 2.310 ms against 0.470 ms at one part per
-    phase (`kindi intel-ternary --parts 1` vs `--parts 40` on the A770, 0 mismatches both). A
-    decode step then streams the 27B pack at 227.45 ms/step instead of 579.90, and the 2B at
-    63.81 instead of 118.79 (token-exact on both). This pins the split and the reduce, not a
-    number: a fallback to parts=1 would still be a valid kernel, just a fifth of the speed.
+    phase. The split then needed a second reduce launch per matrix, and on the 27B that reduce
+    alone measured 22.3 ms/token (2026-12-07 profile) because every matrix wrote rows x parts
+    partials. The work-group kernel keeps the phase split but sums the parts in local memory,
+    so one launch produces the finished row and the reduce enqueue is gone. This pins that
+    structure, not a number: the phase split and the ascending part order are what keep the
+    arithmetic equal to the old two-launch path.
     """
     shapes = {"wide": (17408, 5120), "thin": (1024, 128)}
-    seen = {"gemv": [], "reduce": []}
+    seen = {"gemv": []}
     launched = []
 
     class _Dev(object):
         lib, queue = object(), 77
-        gemv, reduce = object(), object()
+        gemv, gemv_wg = object(), object()
         enqueues = 0
 
-    def fake_set_gemv_args(_lib, _kernel, codes, scales, x, partial, rows, cols, parts, coff, soff):
-        seen["gemv"].append({"partial": partial, "rows": rows, "cols": cols, "parts": parts,
-                             "coff": coff, "soff": soff})
-
-    def fake_set_arg(_lib, _kernel, index, value):
-        seen["reduce"].append((index, value.value))
+    def fake_set_gemv_args(_lib, _kernel, codes, scales, x, out, rows, cols, parts, coff, soff):
+        seen["gemv"].append({"kernel": _kernel, "out": out, "rows": rows, "cols": cols,
+                             "parts": parts, "coff": coff, "soff": soff})
 
     def fake_launch_2d(_lib, _queue, _kernel, dim0, dim1, _report, key):
         launched.append(("2d", key, dim0, dim1))
 
-    def fake_launch(_lib, _queue, _kernel, total, dim1, _report, key):
-        launched.append(("1d", key, total, dim1))
+    def fake_launch_2d_local(_lib, _queue, _kernel, dim0, dim1, loc0, loc1, _report, key):
+        launched.append(("2d-local", key, dim0, dim1, loc0, loc1))
 
     monkeypatch.setattr(intel_step, "_set_gemv_args", fake_set_gemv_args)
-    monkeypatch.setattr(intel_step, "_set_arg", fake_set_arg)
     monkeypatch.setattr(intel_step, "_launch_2d", fake_launch_2d)
-    monkeypatch.setattr(intel_step, "_launch", fake_launch)
+    monkeypatch.setattr(intel_step, "_launch_2d_local", fake_launch_2d_local)
 
     step = intel_step.ArcStep.__new__(intel_step.ArcStep)
     step.dev = _Dev()
     step.report = {"returncodes": {}}
-    step.xp, step.partial = 1000, 2000
+    step.xp = 1000
     step.bc = {name: {"rows": rows, "ne0": cols} for name, (rows, cols) in shapes.items()}
     step.scales = {name: 3000 + i for i, name in enumerate(shapes)}
     step._codes_args = lambda name: (4000 + list(shapes).index(name), 16)
     dev = step.dev
 
     assert step._gemv_queue("wide", 5000) == 17408
-    assert seen["gemv"][-1]["parts"] == 40 and seen["gemv"][-1]["partial"] == 2000
-    assert launched == [("2d", "clEnqueueGemv", (17408 + 3) // 4, 40),
-                        ("1d", "clEnqueueReduce", 17408, 1)]
-    # the reduce reads the partials in part order and writes the caller buffer
-    assert seen["reduce"][:4] == [(0, 2000), (1, 5000), (2, 17408), (3, 40)]
+    assert seen["gemv"][-1]["parts"] == 28 and seen["gemv"][-1]["out"] == 5000
+    assert seen["gemv"][-1]["kernel"] is dev.gemv_wg
+    assert launched == [("2d-local", "clEnqueueGemv", 4352, 28, 8, 28)]
 
-    seen["gemv"].clear(), seen["reduce"].clear(), launched.clear()
+    seen["gemv"].clear(), launched.clear()
     assert step._gemv_queue("thin", 6000) == 1024
-    # 128 columns is one phase: the GEMV writes the output row directly, no reduce launch
-    assert seen["gemv"][-1]["parts"] == 1 and seen["gemv"][-1]["partial"] == 6000
+    # 128 columns is one phase: the GEMV writes the output row directly, no split
+    assert seen["gemv"][-1]["parts"] == 1 and seen["gemv"][-1]["out"] == 6000
+    assert seen["gemv"][-1]["kernel"] is dev.gemv
     assert launched == [("2d", "clEnqueueGemv", (1024 + 3) // 4, 1)]
-    assert seen["reduce"] == []
-    assert dev.enqueues == 3
+    assert dev.enqueues == 2
+
+
+def test_gemv_group_concatenates_row_blocks_into_one_launch(monkeypatch):
+    """q/k/v (or qkv+gate, gate+up) share one folded input, so their row blocks concatenate.
+
+    The host must still pass each tensor's own codes/scales/output, keep the cumulative block
+    bounds, and enqueue exactly one launch; the device group kernel maps block to item from
+    those bounds. This pins the wiring, not a GPU number.
+    """
+    shapes = {"q": (6144, 5120), "k": (1024, 5120), "v": (1024, 5120)}
+    launched, built = [], []
+
+    class _Dev(object):
+        lib, queue = object(), 77
+        gemv_program = object()
+        enqueues = 0
+
+        def cached_kernel(self, program, name, args):
+            built.append((program, name, args))
+            return object()
+
+    def fake_launch_2d_local(_lib, _queue, _kernel, dim0, dim1, loc0, loc1, _report, key):
+        launched.append((key, dim0, dim1, loc0, loc1))
+
+    monkeypatch.setattr(intel_step, "_launch_2d_local", fake_launch_2d_local)
+    step = intel_step.ArcStep.__new__(intel_step.ArcStep)
+    step.dev = _Dev()
+    step.report = {"returncodes": {}}
+    step.xp = 1000
+    step.trit_pack = 4
+    step.bc = {name: {"rows": rows, "ne0": cols} for name, (rows, cols) in shapes.items()}
+    step.scales = {name: 3000 + i for i, name in enumerate(shapes)}
+    step._codes_args = lambda name: (4000 + list(shapes).index(name), 16)
+
+    bufs, rows = step._gemv_group(list(shapes), [1, 2, 3])
+    assert bufs == (1, 2, 3) and rows == [6144, 1024, 1024]
+    assert launched == [("clEnqueueGemv", 2048, 28, 8, 28)]
+    assert step.dev.enqueues == 1 and len(built) == 1
+    program, name, args = built[0]
+    assert program is step.dev.gemv_program and name == "pack_gemv4_group"
+    assert [args[i].value for i in (3, 9, 15, 21)] == [6144, 1024, 1024, 0]
+    assert [args[i].value for i in (24, 25, 26, 27, 28, 29, 30, 31)] == [
+        3, 5120, 28, 1536, 1792, 2048, 2048, 1000]
 
 
 def test_a_pack_code_file_must_match_its_declared_trit_width():
@@ -1173,3 +1214,115 @@ def test_env_on_normalizes_boolean_switches(monkeypatch, value, default, want):
     else:
         monkeypatch.setenv("KINDI_TEST_SWITCH", value)
     assert intel_step._env_on("KINDI_TEST_SWITCH", default) is want
+
+
+def test_fused_delta_falls_back_to_a_real_l2_pass(monkeypatch):
+    """A failed `gdn_delta_l2` creation must not run plain `gdn_delta` on unnormalized q/k.
+
+    The fused kernel normally owns the L2 normalization.  If the driver cannot create it, the
+    old fallback launched the plain delta directly and silently dropped the L2 pass, changing
+    the layer's arithmetic.  The fallback now launches `l2norm_heads` first and then the plain
+    delta, so the dependency is preserved even without the fused kernel.
+    """
+    launched = []
+
+    class _Dev(object):
+        lib, queue = object(), 77
+        delta, l2norm, delta_l2, gates_program = object(), object(), object(), object()
+        enqueues = 0
+
+        def cached_kernel(self, program, name, args):
+            return None
+
+    step = intel_step.ArcStep.__new__(intel_step.ArcStep)
+    step.dev = _Dev()
+    step.report = {"returncodes": {}}
+    step.cs, step.gb, step.gg, step.Mdev, step.outn = 10, 11, 12, 13, 14
+    step.gate = {0: {"nw": 15}}
+    step.NK, step.NV, step.HK = 2, 2, 128
+    step._gdn_device = lambda il, p, CC, NV: ([1, 2], 3)
+
+    monkeypatch.setattr(intel_step, "_set_arg", lambda *a: None)
+    monkeypatch.setattr(intel_step, "_launch",
+                        lambda lib, queue, kernel, total, local, report, key:
+                        launched.append((key, kernel, total, local)))
+    monkeypatch.setattr(intel_step, "_launch_2d_local",
+                        lambda lib, queue, kernel, d0, d1, l0, l1, report, key:
+                        launched.append((key, kernel, d0, d1, l0, l1)))
+
+    bufs, rows = step._gdn_delta_launch(0, "blk.0.", 4, 2, 2, 128)
+    assert bufs == [1, 2] and rows == 3
+    assert [row[0] for row in launched] == ["clEnqueueL2Norm", "clEnqueueGdnDelta"]
+    assert launched[0][1] is step.dev.l2norm and launched[1][1] is step.dev.delta
+    assert step.dev.enqueues == 2
+
+
+def test_fused_delta_is_one_launch_and_skips_the_l2_pass(monkeypatch):
+    """The fused kernel owns the normalization, so the split L2 launch must be absent."""
+    launched, built = [], []
+
+    class _Dev(object):
+        lib, queue = object(), 77
+        delta, delta_l2, gates_program = object(), object(), object()
+        enqueues = 0
+
+        def cached_kernel(self, program, name, args):
+            built.append(name)
+            return self.delta_l2
+
+    step = intel_step.ArcStep.__new__(intel_step.ArcStep)
+    step.dev = _Dev()
+    step.report = {"returncodes": {}}
+    step.cs, step.gb, step.gg, step.Mdev, step.outn = 10, 11, 12, 13, 14
+    step.gate = {0: {"nw": 15}}
+    step.NK, step.NV, step.HK = 2, 2, 128
+    step._gdn_device = lambda il, p, CC, NV: ([1, 2], 3)
+    monkeypatch.setattr(intel_step, "_set_arg", lambda *a: None)
+    monkeypatch.setattr(intel_step, "_launch_2d_local",
+                        lambda lib, queue, kernel, d0, d1, l0, l1, report, key:
+                        launched.append((key, kernel, d0, d1, l0, l1)))
+
+    step._gdn_delta_launch(0, "blk.0.", 4, 2, 2, 128)
+    assert built == ["gdn_delta_l2"]
+    assert launched == [("clEnqueueGdnDelta", step.dev.delta_l2, 2, 128, 1, 128)]
+    assert step.dev.enqueues == 1
+
+
+def test_attention_uses_the_short_context_work_group_and_falls_back(monkeypatch):
+    """n <= ATTN_WG_MAX takes one work-group per head; longer n keeps the old kernel."""
+    launched, built = [], []
+
+    class _Dev(object):
+        lib, queue = object(), 77
+        gates_program = object()
+        qkrope, qkrope_wg = object(), object()
+        attndec, attndec_wg = object(), object()
+        enqueues = 0
+
+        def cached_kernel(self, program, name, args):
+            built.append(name)
+            return object()
+
+    step = intel_step.ArcStep.__new__(intel_step.ArcStep)
+    step.dev = _Dev()
+    step.report = {"returncodes": {}}
+    step.Kdev, step.Vdev = 201, 202
+    step.attn_layers, step.ctx = [3], 2048
+    step.NKV, step.HD, step.NH = 2, 128, 4
+    step.qnwk = {3: (101, 102)}
+    step.qr, step.kro, step.cosall, step.sinall, step.res = 103, 104, 105, 106, 107
+    monkeypatch.setattr(intel_step, "_set_arg", lambda *a: None)
+    monkeypatch.setattr(intel_step, "_launch",
+                        lambda lib, queue, kernel, total, local, report, key:
+                        launched.append((key, total, local)))
+
+    step._attn_device_resident(3, "blk.3.", 0, 4, 2, 128, 64, 2, (1, 2, 3))
+    assert built == ["qk_norm_rope_wg", "attn_decode_wg"]
+    assert launched == [("clEnqueueQkNormRope", (4 + 2) * 128, 128),
+                        ("clEnqueueAttnDecode", 4 * 256, 256)]
+
+    launched.clear(), built.clear()
+    step._attn_device_resident(3, "blk.3.", intel_step.ATTN_WG_MAX, 4, 2, 128, 64, 2, (1, 2, 3))
+    assert built == ["attn_decode"]
+    assert launched == [("clEnqueueQkNormRope", (4 + 2) * 128, 128),
+                        ("clEnqueueAttnDecode", 4, 1)]

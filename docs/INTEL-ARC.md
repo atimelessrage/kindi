@@ -132,6 +132,18 @@ removed per GDN layer**, not four launches per layer total; applying the 4.212 m
 tracked 126.002 ms row projects ~121.8 ms, still 3.74x from the 30.72 tok/s target. Evidence
 [fusions page](benchmarks/2026-12-05-i7-8086k-arc-a770-resident-fusions/README.md).
 
+**2026-12-07 launch-count follow-up:** the resident 5-trit 27B step is now **119.012 -> 55.025
+ms/token (8.40 -> 18.17 tok/s, 2.16x)** with **1,286 -> 645 enqueues** per token on the same
+host and prompt. The work-group GEMV keeps the phase split but sums it in local memory, one
+launch covers each of qkv+gate, q/k/v and gate+up, `ssm_gates_conv` merges the independent gate and
+conv passes, `gdn_delta` folds the L2 normalization in, and `qk_norm_rope_wg` gives each q/k row a
+work-group, while `attn_decode_wg` runs one 256-lane work-group per head for up to 2,048 decode
+positions (the longer-context path keeps `attn_decode`). The 4-trit pack moves 123.380 -> 62.379 ms/token (1.979x) on the same prompt; the 5-trit
+path is the one that reaches 2x. The 30.72 tok/s target is still 1.70x away. Eight greedy tokens are
+identical (` Paris.<|im_end|>`); the 27B teacher-forced step is 1/1 token-exact, max |dlogit|
+1.69e-04, 645 enqueues. Evidence
+[speedup page](benchmarks/2026-12-07-i7-8086k-arc-a770-5trit-speedup/README.md).
+
 ## Goal
 
 Kindi should support the Intel Arc A770 16 GB as a first-class Kindi platform:

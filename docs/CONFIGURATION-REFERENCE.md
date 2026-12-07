@@ -231,14 +231,16 @@ direct sites.
 | `KINDI_INKLING_SELFCHECK` | `1` | `kindi/inkling2_gen.py:164` |
 | `KINDI_INKLING_SPEC` | `1` | `kindi/inkling2_gen.py:158` |
 | `KINDI_INKLING_SPEC_K` | `3` | `kindi/inkling2_gen.py:156` |
-| `KINDI_INTEL_ARGMAX` | `1` | `kindi/intel_step.py:1247` |
+| `KINDI_INTEL_ARGMAX` | `1` | `kindi/intel_step.py:1586` |
 | `KINDI_INTEL_ATTN` | `0` | `kindi/intel_engine.py:63` (+2 more) |
-| `KINDI_INTEL_ATTN_FUSED` | `0` | `kindi/intel_step.py:1244` |
-| `KINDI_INTEL_DELTA` | `1` | `kindi/intel_step.py:1217` |
+| `KINDI_INTEL_ATTN_FUSED` | `0` | `kindi/intel_step.py:1583` |
+| `KINDI_INTEL_DELTA` | `1` | `kindi/intel_step.py:1556` |
 | `KINDI_INTEL_DEVICES` | (empty) | `kindi/intel_engine.py:40` |
 | `KINDI_INTEL_DEVICE_NAME` | (unset) | `kindi/intel_engine.py:100` |
-| `KINDI_INTEL_FUSE` | `1` | `kindi/intel_step.py:1225` |
-| `KINDI_INTEL_GATES` | `1` | `kindi/intel_step.py:1216` |
+| `KINDI_INTEL_FUSE` | `1` | `kindi/intel_step.py:1564` |
+| `KINDI_INTEL_GATES` | `1` | `kindi/intel_step.py:1555` |
+| `KINDI_INTEL_PARTS` | (unset) | `kindi/intel_step.py:2174` |
+| `KINDI_INTEL_PROFILE` | (empty) | `kindi/intel_step.py:1550` |
 | `KINDI_INTEL_RESIDENT` | `0` | `kindi/__main__.py:614` (+3 more) |
 | `KINDI_IO_REPORT` | (unset) | `kindi/autotune.py:40` (+1 more) |
 | `KINDI_K420_MAX_EXPS` | `64` | `kindi/inkling2_gpu.py:277` |
@@ -248,7 +250,7 @@ direct sites.
 | `KINDI_KQ_SELFCHECK` | `1` | `kindi/kq_gen.py:153` |
 | `KINDI_KV` | (empty) or `q8_0` | `kindi/cpu.py:101` (+9 more) |
 | `KINDI_KV_CACHE` | (unset) | `kindi/nanbeige.py:275` (+1 more) |
-| `KINDI_KV_EXPERIMENTAL` | `0` | `kindi/intel_step.py:284` (+6 more) |
+| `KINDI_KV_EXPERIMENTAL` | `0` | `kindi/intel_step.py:286` (+6 more) |
 | `KINDI_LEGACY_ENGINE_PATH` | (unset) | `kindi/engine.py:1105` |
 | `KINDI_LFM_PCHUNK` | `256` | `kindi/lfm3.py:214` |
 | `KINDI_LLAMACPP_API_KEY` | (unset) | `kindi/backends/llamacpp.py:120` |

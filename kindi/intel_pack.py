@@ -305,12 +305,362 @@ __kernel void pack_gemv_reduce(__global const float *partial,
     }
     y[row] = total;
 }
+
+/* Work-group phase reduction: the row blocks and every phase part for those rows sit in
+   one work-group, each part writes its four partials to local memory, and part 0 sums them
+   in ascending order.  The result is bit-identical to `pack_gemv4` + `pack_gemv_reduce`,
+   but the 400 reduce launches and their partial-buffer traffic leave the token.  The global
+   row axis is padded to the local row-block count; out-of-range blocks compute zeros and
+   only the in-range part-0 lanes write y. */
+#define WG_MAX_PARTS 64
+#define WG_MAX_BLOCKS 8
+__kernel void pack_gemv4_wg(__global const uchar *codes,
+                            __global const float *scales,
+                            __global const float *x,
+                            __global float *y,
+                            uint rows, uint cols, uint parts, ulong coff, ulong soff) {
+    uint r0 = get_global_id(0) << 2;
+    uint part = get_global_id(1);
+    uint lr = get_local_id(0), lp = get_local_id(1);
+    uint phases = cols >> 7;
+    __local float sums[4][WG_MAX_BLOCKS * WG_MAX_PARTS];
+    uint slot = lr * WG_MAX_PARTS + lp;
+    float t0=0.0f,t1=0.0f,t2=0.0f,t3=0.0f;
+    if (r0 < rows && part < parts) {
+        int full = (r0 + 3u) < rows;
+        for (uint ph = part; ph < phases; ph += parts) {
+            float d0=0.0f,d1=0.0f,d2=0.0f,d3=0.0f;
+            ulong base = coff + ((ulong)(ph << 5) * rows) + r0;
+            uint col = ph << 7;
+            for (uint s = 0; s < 32; ++s) {
+                ulong off = base + (ulong)s * rows;
+                uint c = col + (s << 2);
+                if (full) {
+                    uchar4 q = vload4(0, codes + off);
+                    TRI_DOT(d0, q.s0, c); TRI_DOT(d1, q.s1, c);
+                    TRI_DOT(d2, q.s2, c); TRI_DOT(d3, q.s3, c);
+                } else {
+                    TRI_DOT(d0, codes[off], c);
+                    if (r0+1u < rows) { TRI_DOT(d1, codes[off+1u], c); }
+                    if (r0+2u < rows) { TRI_DOT(d2, codes[off+2u], c); }
+                    if (r0+3u < rows) { TRI_DOT(d3, codes[off+3u], c); }
+                }
+            }
+            ulong sb = soff + (ulong)ph * rows + r0;
+            t0 += d0 * scales[sb];
+            if (r0+1u < rows) { t1 += d1 * scales[sb+1u]; }
+            if (r0+2u < rows) { t2 += d2 * scales[sb+2u]; }
+            if (r0+3u < rows) { t3 += d3 * scales[sb+3u]; }
+        }
+    }
+    sums[0][slot]=t0; sums[1][slot]=t1; sums[2][slot]=t2; sums[3][slot]=t3;
+    barrier(CLK_LOCAL_MEM_FENCE);
+    if (lp == 0 && r0 < rows) {
+        float o0=0.0f,o1=0.0f,o2=0.0f,o3=0.0f;
+        for (uint p = 0; p < parts; ++p) {
+            uint col = lr * WG_MAX_PARTS + p;
+            o0+=sums[0][col]; o1+=sums[1][col]; o2+=sums[2][col]; o3+=sums[3][col];
+        }
+        y[r0]=o0;
+        if (r0+1u < rows) { y[r0+1u]=o1; }
+        if (r0+2u < rows) { y[r0+2u]=o2; }
+        if (r0+3u < rows) { y[r0+3u]=o3; }
+    }
+}
+
+__kernel void pack_gemv5_wg(__global const uchar *codes,
+                            __global const float *scales,
+                            __global const float *x,
+                            __global float *y,
+                            uint rows, uint cols, uint parts, ulong coff, ulong soff) {
+    uint r0 = get_global_id(0) << 2;
+    uint part = get_global_id(1);
+    uint lr = get_local_id(0), lp = get_local_id(1);
+    uint phases = cols >> 7;
+    __local float sums[4][WG_MAX_BLOCKS * WG_MAX_PARTS];
+    uint slot = lr * WG_MAX_PARTS + lp;
+    float t0=0.0f,t1=0.0f,t2=0.0f,t3=0.0f;
+    if (r0 < rows && part < parts) {
+        int full = (r0 + 3u) < rows;
+        for (uint ph = part; ph < phases; ph += parts) {
+            float d0=0.0f,d1=0.0f,d2=0.0f,d3=0.0f;
+            ulong base = coff + ((ulong)(ph * __TRIT5_BYTES__u) * rows) + r0;
+            uint col = ph << 7;
+            for (uint s = 0; s < __TRIT5_FIVE__u; ++s) {
+                ulong off = base + (ulong)s * rows;
+                uint c = col + s * 5u;
+                if (full) {
+                    uchar4 q = vload4(0, codes + off);
+                    TRI_DOT5(d0, q.s0, c); TRI_DOT5(d1, q.s1, c);
+                    TRI_DOT5(d2, q.s2, c); TRI_DOT5(d3, q.s3, c);
+                } else {
+                    TRI_DOT5(d0, codes[off], c);
+                    if (r0+1u < rows) { TRI_DOT5(d1, codes[off+1u], c); }
+                    if (r0+2u < rows) { TRI_DOT5(d2, codes[off+2u], c); }
+                    if (r0+3u < rows) { TRI_DOT5(d3, codes[off+3u], c); }
+                }
+            }
+            for (uint s = 0; s < 2; ++s) {
+                ulong off = base + (ulong)(__TRIT5_FIVE__u + s) * rows;
+                uint c = col + 120u + s * 4u;
+                if (full) {
+                    uchar4 q = vload4(0, codes + off);
+                    TRI_DOT(d0, q.s0, c); TRI_DOT(d1, q.s1, c);
+                    TRI_DOT(d2, q.s2, c); TRI_DOT(d3, q.s3, c);
+                } else {
+                    TRI_DOT(d0, codes[off], c);
+                    if (r0+1u < rows) { TRI_DOT(d1, codes[off+1u], c); }
+                    if (r0+2u < rows) { TRI_DOT(d2, codes[off+2u], c); }
+                    if (r0+3u < rows) { TRI_DOT(d3, codes[off+3u], c); }
+                }
+            }
+            ulong sb = soff + (ulong)ph * rows + r0;
+            t0 += d0 * scales[sb];
+            if (r0+1u < rows) { t1 += d1 * scales[sb+1u]; }
+            if (r0+2u < rows) { t2 += d2 * scales[sb+2u]; }
+            if (r0+3u < rows) { t3 += d3 * scales[sb+3u]; }
+        }
+    }
+    sums[0][slot]=t0; sums[1][slot]=t1; sums[2][slot]=t2; sums[3][slot]=t3;
+    barrier(CLK_LOCAL_MEM_FENCE);
+    if (lp == 0 && r0 < rows) {
+        float o0=0.0f,o1=0.0f,o2=0.0f,o3=0.0f;
+        for (uint p = 0; p < parts; ++p) {
+            uint col = lr * WG_MAX_PARTS + p;
+            o0+=sums[0][col]; o1+=sums[1][col]; o2+=sums[2][col]; o3+=sums[3][col];
+        }
+        y[r0]=o0;
+        if (r0+1u < rows) { y[r0+1u]=o1; }
+        if (r0+2u < rows) { y[r0+2u]=o2; }
+        if (r0+3u < rows) { y[r0+3u]=o3; }
+    }
+}
+
+inline void gemv4_item(__global const uchar *codes, __global const float *scales,
+                       __global const float *x, __global float *y,
+                       uint rows, uint part, uint parts, uint r0, uint cols,
+                       ulong coff, ulong soff, __local float *sums, uint slot) {
+    uint phases = cols >> 7;
+    float t0=0.0f,t1=0.0f,t2=0.0f,t3=0.0f;
+    if (r0 < rows && part < parts) {
+        int full = (r0 + 3u) < rows;
+        for (uint ph = part; ph < phases; ph += parts) {
+            float d0=0.0f,d1=0.0f,d2=0.0f,d3=0.0f;
+            ulong base = coff + ((ulong)(ph << 5) * rows) + r0;
+            uint col = ph << 7;
+            for (uint s = 0; s < 32; ++s) {
+                ulong off = base + (ulong)s * rows;
+                uint c = col + (s << 2);
+                if (full) {
+                    uchar4 q = vload4(0, codes + off);
+                    TRI_DOT(d0, q.s0, c); TRI_DOT(d1, q.s1, c);
+                    TRI_DOT(d2, q.s2, c); TRI_DOT(d3, q.s3, c);
+                } else {
+                    TRI_DOT(d0, codes[off], c);
+                    if (r0+1u < rows) { TRI_DOT(d1, codes[off+1u], c); }
+                    if (r0+2u < rows) { TRI_DOT(d2, codes[off+2u], c); }
+                    if (r0+3u < rows) { TRI_DOT(d3, codes[off+3u], c); }
+                }
+            }
+            ulong sb = soff + (ulong)ph * rows + r0;
+            t0 += d0 * scales[sb];
+            if (r0+1u < rows) { t1 += d1 * scales[sb+1u]; }
+            if (r0+2u < rows) { t2 += d2 * scales[sb+2u]; }
+            if (r0+3u < rows) { t3 += d3 * scales[sb+3u]; }
+        }
+    }
+    uint stride = WG_MAX_BLOCKS * WG_MAX_PARTS;
+    sums[0u*stride+slot]=t0; sums[1u*stride+slot]=t1;
+    sums[2u*stride+slot]=t2; sums[3u*stride+slot]=t3;
+}
+
+inline void gemv5_item(__global const uchar *codes, __global const float *scales,
+                       __global const float *x, __global float *y,
+                       uint rows, uint part, uint parts, uint r0, uint cols,
+                       ulong coff, ulong soff, __local float *sums, uint slot) {
+    uint phases = cols >> 7;
+    float t0=0.0f,t1=0.0f,t2=0.0f,t3=0.0f;
+    if (r0 < rows && part < parts) {
+        int full = (r0 + 3u) < rows;
+        for (uint ph = part; ph < phases; ph += parts) {
+            float d0=0.0f,d1=0.0f,d2=0.0f,d3=0.0f;
+            ulong base = coff + ((ulong)(ph * __TRIT5_BYTES__u) * rows) + r0;
+            uint col = ph << 7;
+            for (uint s = 0; s < __TRIT5_FIVE__u; ++s) {
+                ulong off = base + (ulong)s * rows;
+                uint c = col + s * 5u;
+                if (full) {
+                    uchar4 q = vload4(0, codes + off);
+                    TRI_DOT5(d0, q.s0, c); TRI_DOT5(d1, q.s1, c);
+                    TRI_DOT5(d2, q.s2, c); TRI_DOT5(d3, q.s3, c);
+                } else {
+                    TRI_DOT5(d0, codes[off], c);
+                    if (r0+1u < rows) { TRI_DOT5(d1, codes[off+1u], c); }
+                    if (r0+2u < rows) { TRI_DOT5(d2, codes[off+2u], c); }
+                    if (r0+3u < rows) { TRI_DOT5(d3, codes[off+3u], c); }
+                }
+            }
+            for (uint s = 0; s < 2; ++s) {
+                ulong off = base + (ulong)(__TRIT5_FIVE__u + s) * rows;
+                uint c = col + 120u + s * 4u;
+                if (full) {
+                    uchar4 q = vload4(0, codes + off);
+                    TRI_DOT(d0, q.s0, c); TRI_DOT(d1, q.s1, c);
+                    TRI_DOT(d2, q.s2, c); TRI_DOT(d3, q.s3, c);
+                } else {
+                    TRI_DOT(d0, codes[off], c);
+                    if (r0+1u < rows) { TRI_DOT(d1, codes[off+1u], c); }
+                    if (r0+2u < rows) { TRI_DOT(d2, codes[off+2u], c); }
+                    if (r0+3u < rows) { TRI_DOT(d3, codes[off+3u], c); }
+                }
+            }
+            ulong sb = soff + (ulong)ph * rows + r0;
+            t0 += d0 * scales[sb];
+            if (r0+1u < rows) { t1 += d1 * scales[sb+1u]; }
+            if (r0+2u < rows) { t2 += d2 * scales[sb+2u]; }
+            if (r0+3u < rows) { t3 += d3 * scales[sb+3u]; }
+        }
+    }
+    uint stride = WG_MAX_BLOCKS * WG_MAX_PARTS;
+    sums[0u*stride+slot]=t0; sums[1u*stride+slot]=t1;
+    sums[2u*stride+slot]=t2; sums[3u*stride+slot]=t3;
+}
+
+__kernel void pack_gemv4_group(
+    __global const uchar *c0, __global const float *s0, __global float *y0,
+    uint rows0, ulong coff0, ulong soff0,
+    __global const uchar *c1, __global const float *s1, __global float *y1,
+    uint rows1, ulong coff1, ulong soff1,
+    __global const uchar *c2, __global const float *s2, __global float *y2,
+    uint rows2, ulong coff2, ulong soff2,
+    __global const uchar *c3, __global const float *s3, __global float *y3,
+    uint rows3, ulong coff3, ulong soff3,
+    uint items, uint cols, uint parts, uint b0, uint b1, uint b2, uint b3,
+    __global const float *x) {
+    uint block = get_global_id(0);
+    uint part = get_global_id(1);
+    uint lr = get_local_id(0), lp = get_local_id(1);
+    uint slot = lr * WG_MAX_PARTS + lp;
+    __local float sums[4][WG_MAX_BLOCKS * WG_MAX_PARTS];
+    uint item, r0;
+    if (block < b0) { item = 0; r0 = block << 2; }
+    else if (block < b1) { item = 1; r0 = (block - b0) << 2; }
+    else if (block < b2) { item = 2; r0 = (block - b1) << 2; }
+    else { item = 3; r0 = (block - b2) << 2; }
+    if (item == 0) { gemv4_item(c0, s0, x, y0, rows0, part, parts, r0, cols, coff0, soff0, &sums[0][0], slot); }
+    else if (item == 1) { gemv4_item(c1, s1, x, y1, rows1, part, parts, r0, cols, coff1, soff1, &sums[0][0], slot); }
+    else if (item == 2) { gemv4_item(c2, s2, x, y2, rows2, part, parts, r0, cols, coff2, soff2, &sums[0][0], slot); }
+    else { gemv4_item(c3, s3, x, y3, rows3, part, parts, r0, cols, coff3, soff3, &sums[0][0], slot); }
+    barrier(CLK_LOCAL_MEM_FENCE);
+    if (lp == 0) {
+        float o0=0.0f,o1=0.0f,o2=0.0f,o3=0.0f;
+        for (uint p = 0; p < parts; ++p) {
+            uint col = lr * WG_MAX_PARTS + p;
+            o0+=sums[0][col]; o1+=sums[1][col]; o2+=sums[2][col]; o3+=sums[3][col];
+        }
+        if (item == 0 && r0 < rows0) {
+            y0[r0]=o0; if (r0+1u<rows0) y0[r0+1u]=o1;
+            if (r0+2u<rows0) y0[r0+2u]=o2; if (r0+3u<rows0) y0[r0+3u]=o3;
+        } else if (item == 1 && r0 < rows1) {
+            y1[r0]=o0; if (r0+1u<rows1) y1[r0+1u]=o1;
+            if (r0+2u<rows1) y1[r0+2u]=o2; if (r0+3u<rows1) y1[r0+3u]=o3;
+        } else if (item == 2 && r0 < rows2) {
+            y2[r0]=o0; if (r0+1u<rows2) y2[r0+1u]=o1;
+            if (r0+2u<rows2) y2[r0+2u]=o2; if (r0+3u<rows2) y2[r0+3u]=o3;
+        } else if (r0 < rows3) {
+            y3[r0]=o0; if (r0+1u<rows3) y3[r0+1u]=o1;
+            if (r0+2u<rows3) y3[r0+2u]=o2; if (r0+3u<rows3) y3[r0+3u]=o3;
+        }
+    }
+}
+
+__kernel void pack_gemv5_group(
+    __global const uchar *c0, __global const float *s0, __global float *y0,
+    uint rows0, ulong coff0, ulong soff0,
+    __global const uchar *c1, __global const float *s1, __global float *y1,
+    uint rows1, ulong coff1, ulong soff1,
+    __global const uchar *c2, __global const float *s2, __global float *y2,
+    uint rows2, ulong coff2, ulong soff2,
+    __global const uchar *c3, __global const float *s3, __global float *y3,
+    uint rows3, ulong coff3, ulong soff3,
+    uint items, uint cols, uint parts, uint b0, uint b1, uint b2, uint b3,
+    __global const float *x) {
+    uint block = get_global_id(0);
+    uint part = get_global_id(1);
+    uint lr = get_local_id(0), lp = get_local_id(1);
+    uint slot = lr * WG_MAX_PARTS + lp;
+    __local float sums[4][WG_MAX_BLOCKS * WG_MAX_PARTS];
+    uint item, r0;
+    if (block < b0) { item = 0; r0 = block << 2; }
+    else if (block < b1) { item = 1; r0 = (block - b0) << 2; }
+    else if (block < b2) { item = 2; r0 = (block - b1) << 2; }
+    else { item = 3; r0 = (block - b2) << 2; }
+    if (item == 0) { gemv5_item(c0, s0, x, y0, rows0, part, parts, r0, cols, coff0, soff0, &sums[0][0], slot); }
+    else if (item == 1) { gemv5_item(c1, s1, x, y1, rows1, part, parts, r0, cols, coff1, soff1, &sums[0][0], slot); }
+    else if (item == 2) { gemv5_item(c2, s2, x, y2, rows2, part, parts, r0, cols, coff2, soff2, &sums[0][0], slot); }
+    else { gemv5_item(c3, s3, x, y3, rows3, part, parts, r0, cols, coff3, soff3, &sums[0][0], slot); }
+    barrier(CLK_LOCAL_MEM_FENCE);
+    if (lp == 0) {
+        float o0=0.0f,o1=0.0f,o2=0.0f,o3=0.0f;
+        for (uint p = 0; p < parts; ++p) {
+            uint col = lr * WG_MAX_PARTS + p;
+            o0+=sums[0][col]; o1+=sums[1][col]; o2+=sums[2][col]; o3+=sums[3][col];
+        }
+        if (item == 0 && r0 < rows0) {
+            y0[r0]=o0; if (r0+1u<rows0) y0[r0+1u]=o1;
+            if (r0+2u<rows0) y0[r0+2u]=o2; if (r0+3u<rows0) y0[r0+3u]=o3;
+        } else if (item == 1 && r0 < rows1) {
+            y1[r0]=o0; if (r0+1u<rows1) y1[r0+1u]=o1;
+            if (r0+2u<rows1) y1[r0+2u]=o2; if (r0+3u<rows1) y1[r0+3u]=o3;
+        } else if (item == 2 && r0 < rows2) {
+            y2[r0]=o0; if (r0+1u<rows2) y2[r0+1u]=o1;
+            if (r0+2u<rows2) y2[r0+2u]=o2; if (r0+3u<rows2) y2[r0+3u]=o3;
+        } else if (r0 < rows3) {
+            y3[r0]=o0; if (r0+1u<rows3) y3[r0+1u]=o1;
+            if (r0+2u<rows3) y3[r0+2u]=o2; if (r0+3u<rows3) y3[r0+3u]=o3;
+        }
+    }
+}
+
+/* Four rows per work-item for the phase-split reduce.  The parts are still summed in
+   ascending order per row, so every row is bit-identical to `pack_gemv_reduce`; one
+   vload4 replaces four scalar loads and the row axis stays coalesced. */
+__kernel void pack_gemv_reduce4(__global const float *partial,
+                                __global float *y,
+                                uint rows, uint parts) {
+    uint r0 = get_global_id(0) << 2;
+    if (r0 >= rows) {
+        return;
+    }
+    int full = (r0 + 3u) < rows;
+    float4 total = (float4)(0.0f, 0.0f, 0.0f, 0.0f);
+    if (full) {
+        for (uint part = 0; part < parts; ++part) {
+            total += vload4(0, partial + (ulong)part * rows + r0);
+        }
+        vstore4(total, 0, y + r0);
+    } else {
+        float t0 = 0.0f, t1 = 0.0f, t2 = 0.0f;
+        for (uint part = 0; part < parts; ++part) {
+            ulong p = (ulong)part * rows + r0;
+            t0 += partial[p];
+            if (r0 + 1u < rows) { t1 += partial[p + 1u]; }
+            if (r0 + 2u < rows) { t2 += partial[p + 2u]; }
+        }
+        y[r0] = t0;
+        if (r0 + 1u < rows) { y[r0 + 1u] = t1; }
+        if (r0 + 2u < rows) { y[r0 + 2u] = t2; }
+    }
+}
 """
 # Keep the 5-trit kernel and kindi/trit5.py on one definition of the 26/24-byte phase.
 SOURCE = SOURCE.replace("__TRIT5_BYTES__", str(TRIT5_BYTES)).replace("__TRIT5_FIVE__", str(FIVE_TRIT_BYTES))
 KERNEL = "pack_gemv4"
 KERNEL5 = "pack_gemv5"
+KERNEL_WG = "pack_gemv4_wg"
+KERNEL5_WG = "pack_gemv5_wg"
 REDUCE = "pack_gemv_reduce"
+REDUCE4 = "pack_gemv_reduce4"
 PERSIST = "pack_gemv_persist"
 ROWS_PER_ITEM = 8                       # rows one work-item of the persistent kernel covers
 PERSIST_MAX_GRID = 1 << 20

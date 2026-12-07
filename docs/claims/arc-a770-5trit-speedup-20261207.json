@@ -1,0 +1,245 @@
+{
+  "gate": "arc-a770-5trit-speedup-20261207",
+  "title": "Bonsai 2.5 27B 5-trit Arc A770 resident decode: 2.16x, 18.17 tok/s",
+  "measured": "2026-12-07",
+  "commit": "unreleased",
+  "command": "python -m kindi intel-run --resident --pack <PACK> --prompt \"The capital of France is\" --tokens 8 --ctx 2048 --device-name Arc --json; KINDI_INTEL_ARGMAX=0 python -m kindi intel-step --resident --pack <PACK> --steps 1 --device-name Arc --json",
+  "notes": "The baseline and result are the same host, 5-trit pack, prompt and resident path; the three result runs are 55.241, 55.025 and 54.904 ms/token. The 4-trit row is the same prompt on the other pack and stays below 2x (1.979x). The default/server path is unchanged and this is not a support claim.",
+  "evidence": [
+    "docs/benchmarks/2026-12-07-i7-8086k-arc-a770-5trit-speedup/README.md",
+    "docs/benchmarks/2026-12-07-i7-8086k-arc-a770-5trit-speedup/base-27b-5trit.json",
+    "docs/benchmarks/2026-12-07-i7-8086k-arc-a770-5trit-speedup/run-27b-5trit-r1.json",
+    "docs/benchmarks/2026-12-07-i7-8086k-arc-a770-5trit-speedup/run-27b-5trit-r2.json",
+    "docs/benchmarks/2026-12-07-i7-8086k-arc-a770-5trit-speedup/run-27b-5trit-r3.json",
+    "docs/benchmarks/2026-12-07-i7-8086k-arc-a770-5trit-speedup/base-27b-4trit.json",
+    "docs/benchmarks/2026-12-07-i7-8086k-arc-a770-5trit-speedup/run-27b-4trit.json",
+    "docs/benchmarks/2026-12-07-i7-8086k-arc-a770-5trit-speedup/run-27b-4trit-r1.json",
+    "docs/benchmarks/2026-12-07-i7-8086k-arc-a770-5trit-speedup/run-27b-4trit-r2.json",
+    "docs/benchmarks/2026-12-07-i7-8086k-arc-a770-5trit-speedup/run-27b-4trit-r3.json",
+    "docs/benchmarks/2026-12-07-i7-8086k-arc-a770-5trit-speedup/step-27b-5trit-resident-1.json",
+    "docs/benchmarks/2026-12-07-i7-8086k-arc-a770-5trit-speedup/attn-ab.json",
+    "docs/benchmarks/2026-12-07-i7-8086k-arc-a770-5trit-speedup/attn-2048.json",
+    "docs/benchmarks/2026-12-07-i7-8086k-arc-a770-5trit-speedup/full-gate.json",
+    "docs/benchmarks/2026-12-07-i7-8086k-arc-a770-5trit-speedup/queue-profile.json",
+    "docs/benchmarks/2026-12-07-i7-8086k-arc-a770-5trit-speedup/b300-old.json",
+    "docs/benchmarks/2026-12-07-i7-8086k-arc-a770-5trit-speedup/b300-fast.json"
+  ],
+  "numbers": [
+    {
+      "id": "baseline-ms-5trit",
+      "display": "119.012",
+      "quoted_in": [
+        "docs/benchmarks/2026-12-07-i7-8086k-arc-a770-5trit-speedup/README.md",
+        "docs/INTEL-ARC.md",
+        "AGENTS.md"
+      ],
+      "check": {
+        "kind": "json",
+        "file": "docs/benchmarks/2026-12-07-i7-8086k-arc-a770-5trit-speedup/base-27b-5trit.json",
+        "pointer": "/ms_per_step",
+        "expect": 119.012
+      }
+    },
+    {
+      "id": "result-ms-5trit",
+      "display": "55.025",
+      "quoted_in": [
+        "docs/benchmarks/2026-12-07-i7-8086k-arc-a770-5trit-speedup/README.md",
+        "docs/INTEL-ARC.md",
+        "AGENTS.md"
+      ],
+      "check": {
+        "kind": "median",
+        "values": [
+          {
+            "file": "docs/benchmarks/2026-12-07-i7-8086k-arc-a770-5trit-speedup/run-27b-5trit-r1.json",
+            "pointer": "/ms_per_step"
+          },
+          {
+            "file": "docs/benchmarks/2026-12-07-i7-8086k-arc-a770-5trit-speedup/run-27b-5trit-r2.json",
+            "pointer": "/ms_per_step"
+          },
+          {
+            "file": "docs/benchmarks/2026-12-07-i7-8086k-arc-a770-5trit-speedup/run-27b-5trit-r3.json",
+            "pointer": "/ms_per_step"
+          }
+        ],
+        "expect": 55.025
+      }
+    },
+    {
+      "id": "speedup-5trit",
+      "display": "2.16x",
+      "quoted_in": [
+        "docs/benchmarks/2026-12-07-i7-8086k-arc-a770-5trit-speedup/README.md",
+        "docs/INTEL-ARC.md",
+        "AGENTS.md"
+      ],
+      "check": {
+        "kind": "ratio",
+        "a": {
+          "file": "docs/benchmarks/2026-12-07-i7-8086k-arc-a770-5trit-speedup/base-27b-5trit.json",
+          "pointer": "/ms_per_step"
+        },
+        "b": {
+          "file": "docs/benchmarks/2026-12-07-i7-8086k-arc-a770-5trit-speedup/run-27b-5trit-r2.json",
+          "pointer": "/ms_per_step"
+        },
+        "expect": 2.1629
+      }
+    },
+    {
+      "id": "baseline-enqueues",
+      "display": "1,286",
+      "quoted_in": [
+        "docs/benchmarks/2026-12-07-i7-8086k-arc-a770-5trit-speedup/README.md",
+        "docs/INTEL-ARC.md",
+        "AGENTS.md"
+      ],
+      "check": {
+        "kind": "json",
+        "file": "docs/benchmarks/2026-12-07-i7-8086k-arc-a770-5trit-speedup/base-27b-5trit.json",
+        "pointer": "/enqueues_per_step",
+        "expect": 1286
+      }
+    },
+    {
+      "id": "result-enqueues",
+      "display": "645",
+      "quoted_in": [
+        "docs/benchmarks/2026-12-07-i7-8086k-arc-a770-5trit-speedup/README.md",
+        "docs/INTEL-ARC.md",
+        "AGENTS.md"
+      ],
+      "check": {
+        "kind": "json",
+        "file": "docs/benchmarks/2026-12-07-i7-8086k-arc-a770-5trit-speedup/run-27b-5trit-r2.json",
+        "pointer": "/enqueues_per_step",
+        "expect": 645
+      }
+    },
+    {
+      "id": "baseline-ms-4trit",
+      "display": "123.380",
+      "quoted_in": [
+        "docs/benchmarks/2026-12-07-i7-8086k-arc-a770-5trit-speedup/README.md",
+        "docs/INTEL-ARC.md",
+        "AGENTS.md"
+      ],
+      "check": {
+        "kind": "json",
+        "file": "docs/benchmarks/2026-12-07-i7-8086k-arc-a770-5trit-speedup/base-27b-4trit.json",
+        "pointer": "/ms_per_step",
+        "expect": 123.38
+      }
+    },
+    {
+      "id": "result-ms-4trit",
+      "display": "62.379",
+      "quoted_in": [
+        "docs/benchmarks/2026-12-07-i7-8086k-arc-a770-5trit-speedup/README.md",
+        "docs/INTEL-ARC.md",
+        "AGENTS.md"
+      ],
+      "check": {
+        "kind": "median",
+        "values": [
+          {
+            "file": "docs/benchmarks/2026-12-07-i7-8086k-arc-a770-5trit-speedup/run-27b-4trit-r1.json",
+            "pointer": "/ms_per_step"
+          },
+          {
+            "file": "docs/benchmarks/2026-12-07-i7-8086k-arc-a770-5trit-speedup/run-27b-4trit-r2.json",
+            "pointer": "/ms_per_step"
+          },
+          {
+            "file": "docs/benchmarks/2026-12-07-i7-8086k-arc-a770-5trit-speedup/run-27b-4trit-r3.json",
+            "pointer": "/ms_per_step"
+          }
+        ],
+        "expect": 62.379
+      }
+    },
+    {
+      "id": "speedup-4trit",
+      "display": "1.979x",
+      "quoted_in": [
+        "docs/benchmarks/2026-12-07-i7-8086k-arc-a770-5trit-speedup/README.md",
+        "docs/INTEL-ARC.md",
+        "AGENTS.md"
+      ],
+      "check": {
+        "kind": "ratio",
+        "a": {
+          "file": "docs/benchmarks/2026-12-07-i7-8086k-arc-a770-5trit-speedup/base-27b-4trit.json",
+          "pointer": "/ms_per_step"
+        },
+        "b": {
+          "file": "docs/benchmarks/2026-12-07-i7-8086k-arc-a770-5trit-speedup/run-27b-4trit.json",
+          "pointer": "/ms_per_step"
+        },
+        "expect": 1.9779
+      }
+    },
+    {
+      "id": "attn-ab-dlogit",
+      "display": "0.0",
+      "quoted_in": [
+        "docs/benchmarks/2026-12-07-i7-8086k-arc-a770-5trit-speedup/README.md"
+      ],
+      "check": {
+        "kind": "json",
+        "file": "docs/benchmarks/2026-12-07-i7-8086k-arc-a770-5trit-speedup/attn-ab.json",
+        "pointer": "/max_abs_diff",
+        "expect": 0.0
+      }
+    },
+    {
+      "id": "teacher-match",
+      "display": "1/1",
+      "quoted_in": [
+        "docs/benchmarks/2026-12-07-i7-8086k-arc-a770-5trit-speedup/README.md",
+        "AGENTS.md",
+        "docs/INTEL-ARC.md"
+      ],
+      "check": {
+        "kind": "count",
+        "file": "docs/benchmarks/2026-12-07-i7-8086k-arc-a770-5trit-speedup/step-27b-5trit-resident-1.json",
+        "pointer": "/steps",
+        "field": "match",
+        "equals": true,
+        "expect": 1,
+        "total": 1
+      }
+    },
+    {
+      "id": "teacher-dlogit",
+      "display": "1.69e-04",
+      "quoted_in": [
+        "docs/benchmarks/2026-12-07-i7-8086k-arc-a770-5trit-speedup/README.md",
+        "AGENTS.md",
+        "docs/INTEL-ARC.md"
+      ],
+      "check": {
+        "kind": "json",
+        "file": "docs/benchmarks/2026-12-07-i7-8086k-arc-a770-5trit-speedup/step-27b-5trit-resident-1.json",
+        "pointer": "/steps/0/max_abs_diff",
+        "expect": 0.0001690387725830078
+      }
+    },
+    {
+      "id": "teacher-ms",
+      "display": "70.488",
+      "quoted_in": [
+        "docs/benchmarks/2026-12-07-i7-8086k-arc-a770-5trit-speedup/README.md",
+        "AGENTS.md"
+      ],
+      "check": {
+        "kind": "json",
+        "file": "docs/benchmarks/2026-12-07-i7-8086k-arc-a770-5trit-speedup/step-27b-5trit-resident-1.json",
+        "pointer": "/ms_per_step",
+        "expect": 70.488
+      }
+    }
+  ]
+}

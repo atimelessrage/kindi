@@ -232,6 +232,7 @@ __kernel void norm_fold(__global float *h, __global const float *res,
         barrier(CLK_LOCAL_MEM_FENCE);   /* next block overwrites o */
     }
 }
+
 #endif
 """
 
@@ -335,11 +336,16 @@ def ref_rmsfold(h, res, w, sg, hb, add):
 def _launch(lib, queue, kernel, total, local, report, key):
     global_size = (ctypes.c_size_t * 1)(total)
     local_size = (ctypes.c_size_t * 1)(local)
+    event = ctypes.c_void_p() if report.get("profile") is not None else None
+    wait = (ctypes.c_void_p * 1)(event) if event is not None else None
     code = int(lib.clEnqueueNDRangeKernel(queue, kernel, 1, None, global_size, local_size,
-                                          0, None, None))
+                                          0, None, wait))
     report["returncodes"][key] = _hex(code)
     if code != CL_SUCCESS:
         raise ValueError("%s returned %s" % (key, _hex(code)))
+    if event is not None:
+        from .intel_step import _profile_event
+        _profile_event(lib, report, key, wait[0])
 
 
 def _local_arg(lib, kernel, index, nbytes):
