@@ -211,10 +211,11 @@ was verified against is the gitignored host-tools sheet under `bench-logs/`.
 
 ## Upstream PRs against 0.9.6 (2026-12-07)
 
-- **Queue shape:** 14 open upstream PRs by `atimelessrage`, checked against `v0.9.6`
-  (`93ac6b0`). The two Intel starting points are #87 (Arc engine) and #53 (Dory probe);
-  #98/#99 are Dory follow-ups that merge cleanly from 0.9.0; #55 is held; #66–#71 and
-  #77–#79 are one held adapter/tandem stack. The canonical per-head ledger is
+- **Queue snapshot (2026-12-07):** 14 open upstream PRs by `atimelessrage`, checked
+  against `v0.9.6` (`93ac6b0`). The two Intel starting points are #87 (Arc engine) and
+  #53 (read-only Intel probe); #98/#99 are Dory follow-ups that merge cleanly from 0.9.0;
+  #55 is held; #66–#71 and #77–#79 are one held adapter/tandem stack. The canonical
+  per-head ledger is
   [`UPSTREAM-CONTRIBUTION-PLAN.md`](../../UPSTREAM-CONTRIBUTION-PLAN.md); do not copy live
   heads or conflict counts here. The copy-ready maintainer summary is
   [`UPSTREAM-PR-OVERVIEW-20261207.md`](UPSTREAM-PR-OVERVIEW-20261207.md).
@@ -222,14 +223,16 @@ was verified against is the gitignored host-tools sheet under `bench-logs/`.
   4096x8192 measured `rows4` 0.0690 ms vs scalar 0.0936 ms (1.357x), 129.88 GB/s
   effective and 972.80 GFLOP/s, bit-exact. This is a kernel A/B, not steady-state
   bandwidth; no int8 matrix-throughput result exists and no fresh A770 run was made on
-  the updated head. The maintainer's first review question is exactly GEMV bandwidth
+  the updated head. The maintainer's 2026-12-01 review comment asks for GEMV bandwidth
   plus int8 matrix throughput.
 - **Do not add speedups to #87:** resident decode/fusion and the 5-trit
   pack/speedup are follow-ups behind the Arc engine review, not part of #87; no new
   PR was opened for them. The measured 5-trit result is 27B **119.012 -> 55.025
-  ms/token (8.40 -> 18.17 tok/s, 2.16x)** with **1,286 -> 645 enqueues**; the 2B Arc
-  server `verify` passes **4/4 prompts at 21.9-23.4 tok/s**. Neither is a support claim.
-  Evidence is in `docs/benchmarks/2026-12-07-i7-8086k-arc-a770-5trit-speedup/`.
+  ms/token (8.40 -> 18.17 tok/s, 2.16x)** with **1,286 -> 645 enqueues**
+  ([evidence](../benchmarks/2026-12-07-i7-8086k-arc-a770-5trit-speedup/README.md)).
+  The 2B Arc server `verify` passes **4/4 prompts (40/40 each) at 21.9-23.4 tok/s**
+  ([RESULTS.md](../benchmarks/2026-12-07-i7-8086k-arc-a770-2b-server/RESULTS.md)).
+  Neither is a support claim.
 - **PR text:** the live PR body is the source of truth; do not keep a second body copy
   in the plan. See L-0015.
 

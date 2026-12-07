@@ -234,20 +234,18 @@ refusal rows. The first run was red only because the shared test stub did not ex
 **Practice:** Keep one test tier that goes through the official client for every advertised wire dialect.
 An app-level JSON assertion is necessary but not sufficient for an SDK compatibility claim.
 
-## L-0015: A quoted PR body is not the PR
+## L-0015: A second PR body copy is not the PR
 
-**Observation:** The 0.9.6 plan kept a full second copy of #87's intended description
-next to a block quote of the previous body (`a40c79c`, one commit). The live PR was at
-`8726dd5` with two commits, and the plan's correct live-state row did not stop the quoted
-old body from reading like current state. The live-state row was already correct by
-`cb34457`; the duplicate body was removed only in `ecd0fb1`.
+**Observation:** The 0.9.6 plan had a correct live-state row for #87 (`8726dd5`, two
+commits) and a correctly labelled quote of the stale old body (`a40c79c`, one commit),
+but §4 still carried a full duplicate of the intended description. That copy, not the
+labelled quote, was the drift risk: editing the plan could look like editing the PR.
+`ecd0fb1` replaced it with a link.
 
-**Evidence:** `git show cb34457:UPSTREAM-CONTRIBUTION-PLAN.md` (quote under "The
-description was stale"; row names `8726dd5`), `GET /repos/ahtx/kindi/pulls/87` on
-2026-12-07, and the `ecd0fb1` removal of the duplicate body.
+**Evidence:** `git show cb34457:UPSTREAM-CONTRIBUTION-PLAN.md` §3.2/§4;
+`GET /repos/ahtx/kindi/pulls/87`; `ecd0fb1` removes §4's body.
 
-**Practice:** Treat the live PR body as the source of truth. Store the head SHA and a link,
-not a second body copy or an unlabelled quotation. Re-fetch the head and body before a
-PATCH and after it. Test the credential's write scope instead of assuming it is read-only,
-and never print or commit the token. A merge-clean PR can stay on its older base when it
-needs no newer behavior, but say so explicitly in the body and overview.
+**Practice:** Link the live PR and store its head SHA; do not keep a second body copy.
+Re-fetch before and after a PATCH. Test write scope rather than assuming read-only; never
+print or commit the token. A merge-clean PR may stay on its older base when it needs no
+newer behavior, but say so.
