@@ -17,7 +17,8 @@ It complements the user-facing documentation in `docs/` and the handoff notes in
 | [`AUDIT-TRIAGE-2026-11-18.md`](AUDIT-TRIAGE-2026-11-18.md) | Status of every finding in the MiniMax-M3.1-Flash round-2 review, with the evidence or the open gate for each. |
 | [`AUDIT-TRIAGE-2026-11-25.md`](AUDIT-TRIAGE-2026-11-25.md) | The same for the round-4 review: what was fixed (path rule, toolchain flags, backend limits), what was already closed, and the open gates. |
 | [`ARC-BACKEND-DESIGN-20261126.md`](ARC-BACKEND-DESIGN-20261126.md) | Intel Arc backend proposal, reconciled 2026-11-27: canonical K1–K11 numbers, every file reference tagged tracked/scratch/proposed, Windows-first timeline. |
-| [`UPSTREAM-CONTRIBUTION-PLAN-20261205.md`](UPSTREAM-CONTRIBUTION-PLAN-20261205.md) | Live upstream PR queue for 0.9.6: update #87 and #53 in place, hold the backend/tandem stack, and open no new PRs. |
+| [`UPSTREAM-CONTRIBUTION-PLAN-20261205.md`](UPSTREAM-CONTRIBUTION-PLAN-20261205.md) | Historical 0.9.6 queue, superseded by the current root merge/contribution plan. |
+| [`../../UPSTREAM-CONTRIBUTION-PLAN.md`](../../UPSTREAM-CONTRIBUTION-PLAN.md) | Current post-0.9.6 merge/contribution plan: current tree, live PR matrix, update-vs-create decision and deferred candidates. |
 | [`PREFIX-REUSE-GATE.md`](PREFIX-REUSE-GATE.md) | Stable-prefix agent-cache report format, thresholds, restart evidence and the still-open live 2B/9B run. |
 | [`ZERO-TILE-AUDIT.md`](ZERO-TILE-AUDIT.md) | Zero-tile density gate: the stored-trit contract, separate zero-scale counts, 8x8/16x16/1x128 results, test record and the measured no-go for a structured skip. |
 | [`../../.agents/skills/project-memory/SKILL.md`](../../.agents/skills/project-memory/SKILL.md) | The project-local workflow skill. |

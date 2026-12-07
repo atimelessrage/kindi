@@ -1,6 +1,91 @@
-# This fork vs official Kindi 0.8.1, 0.9.0 and 0.9.6
+# This fork vs official Kindi 0.9.6
 
-Official **0.9.6** (`93ac6b0`) is merged, including the 0.9.5 Qwen4-35B-A3B text path and 0.9.6 tool-call and OOM fixes. The comparison below records historical 0.9.0 snapshots, not the current tree.
+- **Current code baseline:** `b8fcd93` on `merge/upstream-0.8.0` (2026-12-07); this docs update adds no code
+- **Official baseline:** `v0.9.6` = `93ac6b0`; `origin/main` is the same commit
+- **Official merge:** `860d55b` ("Merge official Kindi v0.9.6 with Qwen4-35B-A3B support"), 47 commits before the `b8fcd93` code baseline
+- **Plan:** [`UPSTREAM-CONTRIBUTION-PLAN.md`](UPSTREAM-CONTRIBUTION-PLAN.md)
+
+## 0. Current state on official 0.9.6
+
+`v0.9.6` is an ancestor of this tree: **0 commits behind**, **1,350 ahead**. This page is
+git arithmetic plus the current claims gate, not a fresh engine A/B.
+
+| metric | this fork at `b8fcd93` | official `v0.9.6` |
+|---|---:|---:|
+| commits behind the tag | 0 | — |
+| commits ahead of the tag | 1,350 | — |
+| changed files vs the tag | **1,581 (+312,664/−5,070)** | — |
+| tracked files | **1,732** | **295** |
+| test modules under `tests/` | **199** | **0** (three DSV4.1 data files) |
+| benchmark evidence READMEs | **75** | one `RESULTS.md`, not this evidence set |
+| numbered requirements | **31** | 0 |
+| CI jobs | **9** | 0 (no `.github/` tree) |
+| claims registry | **82 gates / 948 re-derived numbers** | none |
+
+The current code baseline includes the 0.9.6 release merge. Three upstream paths are
+absent by name and one is renamed, the same deliberate set as 0.9.0: `kindi/anthropic.py` and
+`kindi/apierr.py` are folded into `kindi/api/anthropic.py` and `kindi/api/errors.py`,
+`kindi/reference-bonsai25-27b.json` lives in the pack sidecar, and the root-level
+Inkling script is `tools/verify_inkling2.py`. `tests/test_bonsai25_mtp.py` pins the
+sidecar choice; the rename is `R098`.
+
+### 0.1 What 0.9.6 adds, and what it does not change
+
+Official 0.9.6 is **two commits / 33 files (+1,345/−187)** over 0.9.0. 0.9.5 adds the
+Qwen4-35B-A3B text path (Q4_K_M, CPU experts, `install.sh --model qwen4`, upstream
+verify 185/194; known greedy divergence after the first tokens on some prompts). 0.9.6
+fixes tool-call argument newlines, keeps a complete call when generation stops inside
+one, logs engine errors, and retries a long-prompt CUDA OOM once after freeing kept
+state. It ships no new test module, CI workflow or Arc/Intel interface change.
+
+The fork merged that release at `860d55b` and kept the CPU, Arc, Dory, plan, server and
+verification work. Forty-seven commits after the merge, at the `b8fcd93` code baseline,
+the tree still carries the
+same three 0.9.0-era folded paths and one rename. No **new** 0.9.6 path was dropped.
+
+### 0.2 Where to update, where to create a pull request
+
+**Update an existing PR:** only **#87**, and only its description. **Create a new PR:**
+none for 0.9.6 compatibility. The rest is an existing queue; do not add a fifteenth
+thread or rebase the held stack just because the tag moved. This table is the action
+summary; the full 14-PR ledger with heads and merge checks is the plan’s §2.1.
+
+| PR / branch | Live state (2026-12-07) | Action on 0.9.6 |
+|---|---|---|
+| **#87** `arc-a770-0.7.2` | open draft; head `8726dd5`, base `93ac6b0`; 94 files, +24,482/−38 | **Update body only.** The live body still names `a40c79c` and “1 commit”; the head has two commits. Keep draft; no code push. |
+| **#53** `pr/07-intel-probe` | open; head `e3994be`, base `93ac6b0`; 5 files, 3 commits, 16 tests | **No change.** The body is current and the probe is host-neutral. |
+| **#98** `dory-intake-090` | open; head `cc51409`, base `c71b77a` | **Leave.** It merges cleanly with 0.9.6; optional 0.9.0 wording only when next touched. |
+| **#99** `dory-reference-090` | open draft; head `b6db493`, base `c71b77a` | **Leave draft.** The Dory exactness gate is still 3/4. |
+| **#55** `pr/09-adaptive-draft` | open; head `ce332bf`, base `1cb59d2` | **Leave.** Maintainer measured no speed win; no newer per-card result. |
+| **#66–#71, #77–#79** | open/draft; all base `1cb59d2`; 3–7 conflicts with 0.9.6 | **Hold.** Nine-PR dependency stack; rebase only when the maintainer names one. |
+| **#47–#52, #54, #56–#65, #72–#76, #85, #96, #97** | closed/shipped | **Do not touch.** A body edit only notifies. |
+
+**No new PR is required for 0.9.6.** The deferred focused candidates remain: the GBNF
+bounded-character hint, the host top-k sampler, and the server TTFT/benchmark units.
+The Arc resident decode/fusion and 5-trit work is a follow-up behind #87, not a second
+Arc umbrella; Dory already has #98/#99; backend/tandem already have #66–#79. Open none
+of these without a maintainer request or a #87 review.
+
+Latest local Arc work is **not** in #87: the 2026-12-07 5-trit resident pass measured
+**119.012 → 55.025 ms/token (8.40 → 18.17 tok/s, 2.16x)** on the A770, and the earlier
+resident pass measured 218.517 → 126.002 ms/token (1.73x). Both are fork evidence for a
+later follow-up; #87 remains the 94-file Arc reference. Do not add them to its body as
+if they were reviewed scope.
+
+### 0.3 Verification and limits
+
+- Current claims gate: **82 gates / 948 numbers**, nine docs keep their quotes.
+- #87 at `8726dd5`: **310 passed / 8 skipped**; config, compile and diff checks green.
+  No fresh A770 run was made for this page.
+- #53 at `e3994be`: **16 passed**; no Intel hardware attached.
+- The current tree's full suite was not re-run for this documentation pass. The page
+  makes no new engine, CUDA, model-pack or end-to-end speed claim; the Arc numbers are
+  the dated local evidence named above.
+
+## Historical: 0.9.0 snapshot (2026-12-03 and 2026-12-05)
+
+The next five sections are the retained 0.9.0 comparison, kept because their counts,
+measurements and merge history are registered claims. They are not the live gap; §0 is.
 
 Official Kindi **0.9.0** is the annotated tag `v0.9.0` (tag object `5c14d41`), peeled to commit
 **`c71b77a`**, which is also upstream `main`, released 2026-12-01. The fork is **0 commits behind**
@@ -40,7 +125,7 @@ tested `kindi/api/anthropic.py` and `kindi/api/errors.py`. The standalone
 `tests/test_bonsai25_mtp.py` asserts the standalone file stays absent. The rename is the root-level
 Inkling script above.
 
-## 1. How the delta is measured
+## Historical: 1. How the 0.9.0 delta is measured
 
 This is git arithmetic plus the tracked evidence pages, not a re-run of the 0.9 engines. The two
 snapshots are deliberately separate: `25ebcd7` is the requested 1,271-ahead snapshot, 19 commits
@@ -73,7 +158,7 @@ The 0.9.0 changelog names the model, speed, server, usability and fix groups sum
 0.9.0 engine or pack was run for this page on this host; the measurements quoted in the fork rows
 are the dated evidence pages they name, not a fresh A/B against 0.9.0.
 
-## 2. What official 0.9.0 adds
+## Historical: 2. What official 0.9.0 adds
 
 | release group | what 0.9.0 adds | status in this tree |
 |---|---|---|
@@ -86,7 +171,7 @@ are the dated evidence pages they name, not a fresh A/B against 0.9.0.
 The release note is in the upstream `CHANGELOG.md` `0.9.0` section. The fork's merge commit contains
 the same tree content; where a path overlapped, the fork's implementation and tests win.
 
-## 3. What this fork keeps that official 0.9.0 lacks
+## Historical: 3. What this fork keeps that official 0.9.0 lacks
 
 Every row names the implementation and the evidence that keeps it honest. "Absent upstream" means
 the path does not exist at `v0.9.0`, not merely that it is unwired.
@@ -106,7 +191,7 @@ The fork's release identity is `0.9.6-fork`. That is a fork release, not an offi
 the release page and container tags are not published, and `README.md` says the installer URLs
 return 404 until the release owner uploads them.
 
-## 4. Where this fork adds verification
+## Historical: 4. Where this fork adds verification
 
 This is the largest difference. Official 0.9.0 ships no pytest modules under `tests/` and no CI
 workflow (it does ship one root-level Inkling verification script). This tree ships a verification
@@ -158,7 +243,7 @@ Dory gates are real hardware runs on the A770 where their pages say so, and are 
 These are the recorded evidence pages; no new GPU, pack, container or Windows run was performed
 for this page.
 
-## 5. What official 0.9.0 has that this fork does not carry
+## Historical: 5. What official 0.9.0 has that this fork does not carry
 
 - **Three paths are folded or deleted, not silently lost.** `kindi/anthropic.py` and
   `kindi/apierr.py` were older duplicate modules; the served copies are the tested
@@ -179,9 +264,9 @@ for this page.
 
 ## 6. Historical baselines
 
-The historical 0.9.0 comparison is §1-§5. The rest of this page is the retained 0.8.x-and-earlier evidence
-archive, kept because its counts and measurements are registered claims and because it records the
-merge history. For the record, the 0.7.1 read was **1,095 files (+160,189/−2,269)**, and the 0.8.0
+The historical 0.9.0 comparison is §Historical 1-§Historical 5. The rest of this page is the retained
+0.8.x-and-earlier evidence archive, kept because its counts and measurements are registered claims and
+because it records the merge history. For the record, the 0.7.1 read was **1,095 files (+160,189/−2,269)**, and the 0.8.0
 release itself was **78 files (+7,662/−397)**.
 
 ### The 0.8.1 baseline (requested; historical)
@@ -207,8 +292,8 @@ git rev-list --count v0.8.0..v0.8.1                 # 2 release commits
 git diff --shortstat v0.8.0 v0.8.1                   # 10 files, +40, -36
 ```
 
-This is a historical baseline, not the live gap: official 0.9.6 is newer and §1 records historical
-0.9.0 comparisons. The four 0.8.1-targeted PR updates are prepared in
+This is a historical baseline, not the live gap: the current 0.9.6 comparison is §0; the sections above
+record the historical 0.9.0 snapshot. The four 0.8.1-targeted PR updates are prepared in
 [`docs/development/UPSTREAM-PR-UPDATES-20261204.md`](docs/development/UPSTREAM-PR-UPDATES-20261204.md).
 
 ## Historical: 0a. The 0.8.0 merge (2026-11-28)
@@ -310,7 +395,7 @@ The delta moved with them: **778 → 797 commits**, **1,027 → 1,077 changed fi
 +154,573/−2,238**, **1,159 → 1,209 tracked files** against 232 upstream. No engine speed or quality figure in §3 or
 §4 was re-measured in this refresh; the Arc numbers are probe measurements on the installed card, not engine runs.
 
-## Historical: 1. The 0.8.0 baseline (historical)
+## Historical: 0.8.0 baseline (2026-11-29)
 
 > **Historical baseline: this fork at `3f0d38c` (2026-11-29) against official `v0.8.0` (`88d6b61`).**
 > **0 commits behind** (the tag is an ancestor), **1,149 commits ahead**, **1,324 changed files
@@ -455,7 +540,7 @@ surface is the part measured; the GPU and model paths were not re-run for this s
 A previously clean coverage run at `539a504` remains **1,241 passed / 28 skipped / 0 failed**.
 The preview chips are computed at render time from the committed baseline and its shortstat, and show the working-tree delta separately when it differs.
 
-## Historical: 2. Upstream features already present here (the 0.6.x table; 0.7.x arrivals are in the historical sections above)
+## Historical: 0.6.x upstream features already present here
 
 | 0.6.0 item | in this tree | status here |
 |---|---|---|
@@ -467,7 +552,7 @@ The preview chips are computed at render time from the committed baseline and it
 | Turn-save cache (`turn_keep`, `turn_disk_mb`), priority scheduler, `/v1/tokenize` + `/detokenize`, `dry_run` | present (merged) | CPU-tested; the Windows run covered the installer, not this path (§4.3) |
 | New card classes (M5000 sm_52 fix, Lightning offers, DSpine profile) | present (merged) | rig-measured cards remain `not measured` except the 4060 Ti (§4) |
 
-## Historical: 3. What this fork has beyond official 0.7.2
+## Historical: 0.7.x fork additions
 
 Every row is absent from `v0.7.2` unless it says otherwise. The measurements were taken against stock
 `v0.6.1` when it was the newest release, on the hardware named in each row; they were not re-run against
@@ -692,7 +777,7 @@ open branches.
 tests or measurements that no PR proposes; it is an inventory of what could be proposed next,
 not a promise that each item should be.
 
-## Historical: 4. What is worse, missing or unverified against official 0.8.0
+## Historical: 0.8.0 gaps and unverified rows
 
 The rows below §4.1 are the 0.6.1-era measurements they name and were not re-run against 0.8.0 (no
 CUDA device, no 0.8.0 engine packs, one card). §4.0 is the 0.8.0-specific answer: what the release
@@ -873,7 +958,7 @@ trees, exits non-zero on the first differing token, and refreshes the tracked
 `parity-report.json`. The captured run is **12/12 exact**. The page records the plain-engine/exact-head settings and the
 limits; it makes no speed claim and does not replace the §4.6 A/B.
 
-## Historical: 5. Model and hardware status
+## Historical: model and hardware status
 
 **Rig.** i7-8086K (6 cores / 12 threads), RTX 4060 Ti 8 GB with the full **BAR1 8192 MiB**
 window, 2026-11-18. Every engine measurement in §3 and §4 was taken on that card. An Arc A770 16 GB was

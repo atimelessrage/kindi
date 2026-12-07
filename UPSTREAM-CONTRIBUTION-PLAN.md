@@ -1,12 +1,22 @@
-# Upstream contribution plan — Kindi 0.9.6
+# Upstream merge and contribution plan — after Kindi 0.9.6
 
 - **Date:** 2026-12-07
 - **Upstream:** [`ahtx/kindi`](https://github.com/ahtx/kindi)
 - **Official baseline:** `v0.9.6` = `93ac6b0` (released 2026-12-05)
+- **Current code baseline:** `b8fcd93` on `merge/upstream-0.8.0`; 0 behind / 1,350 ahead
+  of `v0.9.6`, 1,581 changed files (+312,664/−5,070), 1,732 tracked files against 295;
+  this docs update adds no code
+- **Official merge:** `860d55b` — v0.9.6 plus the fork's Qwen4/A3B work; 47 commits
+  before the `b8fcd93` code baseline
+- **Comparison:** [`UPSTREAM-COMPARISON.md` §0](UPSTREAM-COMPARISON.md#0-current-state-on-official-096)
 - **Fork PR author:** `atimelessrage`
 - **Supersedes:** [`docs/development/UPSTREAM-CONTRIBUTION-PLAN-20261205.md`](docs/development/UPSTREAM-CONTRIBUTION-PLAN-20261205.md)
-- **Status:** plan and live-state audit. No PR was pushed, closed, reopened or edited
-  while preparing this file.
+- **Status:** plan and live-state audit. #87's code is current; its description still
+  needs a body-only refresh. No PR was pushed, closed, reopened or edited while
+  preparing this file; the body refresh remains outstanding.
+
+> This is the current merge/contribution plan. `docs/development/MERGE-PLAN-v0.8.0.md`
+> is the historical v0.8.0 merge record and is not the plan for 0.9.6.
 
 ---
 
@@ -17,6 +27,10 @@
 The only immediate PR change is a **body-only refresh of #87**. Its code head is already
 the 0.9.6 rebase, but the description still names the earlier `a40c79c` head and says
 “1 commit”. The live head is `8726dd5` with two commits. There is no code update to push.
+
+**Update vs create at a glance:** update #87's description only; #53 needs no edit;
+**create no new PR** for 0.9.6 compatibility. Do not rebase the held #66–#79 stack just
+because the tag moved.
 
 The rest of the queue stays as it is:
 
@@ -44,11 +58,13 @@ for a later review. Nothing in 0.9.6 changes that ordering.
 |---|---|
 | Official release | `v0.9.6`, tag object peels to `93ac6b0` (2026-12-05) |
 | `origin/main` | `93ac6b0` — same commit as `v0.9.6` |
-| PR inventory | 54 PRs returned by the GitHub API; 14 are open and authored by `atimelessrage` |
-| #87 head | `8726dd5` on `arc-a770-0.7.2`; `94 files, +24,482/−38` against `v0.9.6` |
+| Fork code baseline | `b8fcd93`: **0 behind / 1,350 ahead** of `v0.9.6`; **1,581 changed files (+312,664/−5,070)**; **1,732 tracked files against 295**; **199 test modules**; **75 benchmark evidence READMEs**; **31 requirements**; **82 claims gates / 948 numbers** |
+| Official merge | `860d55b`; all official 0.9.6 behavior merged; 47 commits before the `b8fcd93` code baseline |
+| PR inventory | 19 open PRs total; **14 authored by `atimelessrage`** (7 draft) |
+| #87 head | `8726dd5` on `arc-a770-0.7.2`; `94 files, +24,482/−38` against `v0.9.6`; body still names `a40c79c` and one commit |
 | #53 head | `e3994be` on `pr/07-intel-probe`; `5 files, +1,386/−5` against `v0.9.6` |
-| #87 state | open, draft, GitHub `mergeable: true` |
-| #53 state | open, non-draft, GitHub `mergeable: true` |
+| #87 state | open, draft; local 0.9.6 merge clean; GitHub **mergeable: true**, **mergeable_state: clean** |
+| #53 state | open, non-draft; local 0.9.6 merge clean; GitHub **mergeable: true**, **mergeable_state: clean** |
 | New PRs required | **None for 0.9.6 compatibility**; deferred candidates are in §6 |
 
 `v0.9.6` is a bug-fix release over 0.9.5/Qwen4; it does not change the Arc or Intel
@@ -60,8 +76,9 @@ This table is the canonical live state. §1 and §7 refer to it rather than carr
 separate hashes.
 
 “0.9.6 merge” is a local `git merge-tree --write-tree` against `93ac6b0` using the
-**live GitHub head**, not the older local branch. GitHub reports `unknown` for several
-branches until it computes mergeability; the local merge is the stronger signal here.
+**live GitHub head**, not the older local branch. GitHub reports **mergeable: true** and
+**mergeable_state: clean** for #87 and #53; several held branches still return `unknown`
+until it computes mergeability. The local merge remains the stronger signal for the stack.
 
 | PR | Branch | Live state | 0.9.6 merge | Action |
 |---:|---|---|---|---|
@@ -84,7 +101,22 @@ The nine conflicting branches are one dependency stack, not nine independent fea
 #66 is the contract, #67–#71 are adapters, and #77–#79 are the tandem runtime. Do not
 rebase them “to be current”; wait for the maintainer to name the first one to review.
 
-### 2.2 Closed PRs
+### 2.2 Current tree and the 0.9.6 release delta
+
+Official 0.9.6 is **two commits / 33 files (+1,345/−187)** over 0.9.0: 0.9.5 adds the
+Qwen4-35B-A3B text path, and 0.9.6 fixes tool-call argument newlines, truncated-call
+handling, engine-error logging and a long-prompt CUDA OOM retry. It adds no test module,
+CI workflow or Arc/Intel interface. The fork merge is `860d55b`; the tag is an ancestor
+of `b8fcd93`, so there is nothing left to merge from 0.9.6.
+
+The current code baseline still has the same three folded upstream paths and one rename
+described in the comparison: `kindi/anthropic.py` and `kindi/apierr.py` are served by
+`kindi/api/`, `kindi/reference-bonsai25-27b.json` lives in the pack sidecar, and the
+Inkling script is `tools/verify_inkling2.py`. No **new** 0.9.6 path was dropped; these
+are the same 0.9.0-era folds. The full
+numbers and the PR matrix are in [`UPSTREAM-COMPARISON.md` §0](UPSTREAM-COMPARISON.md#0-current-state-on-official-096).
+
+### 2.3 Closed PRs
 
 Do not update or reopen:
 
@@ -123,7 +155,9 @@ The live body ends with:
 
 That is wrong on two counts: the head is `8726dd5`, and there are **two** commits. This
 is worth fixing because a reviewer who checks the body would look at the wrong commit.
-There is no code push to make.
+There is no code push to make. The body edit is still outstanding: the stored GitHub
+credential could read the PR but the PATCH was rejected, so apply the replacement with a
+write-capable GitHub session rather than treating it as landed.
 
 The branch also carries the original `docs/INTEL-ARC.md` page, whose heading still says
 Kindi 0.9.0. Do **not** rewrite that page in this pass: it would turn a body refresh
@@ -317,7 +351,8 @@ If a new PR is authorized later:
 
 ## 7. Execution order
 
-1. **Verify the live state again** before editing anything:
+1. **Verify the live state again** before editing anything (the current code baseline is
+   `b8fcd93`, 0 behind / 1,350 ahead of `v0.9.6`):
    ```sh
    git fetch origin --tags
    git rev-parse v0.9.6^{commit} origin/main
@@ -325,7 +360,8 @@ If a new PR is authorized later:
    ```
    Compare the results with the live ledger in §2.1. If any head or base has moved,
    stop and re-audit instead of applying this plan.
-2. **Update #87’s body only** with §4. Do not push code.
+2. **Update #87’s body only** with §4, once a write-capable GitHub session is
+   available. Do not push code. The live body still says `a40c79c` / “1 commit”.
 3. **Leave #53, #98, #99, #55 and #66–#79 untouched.** No rebases, no review pings,
    no “still interested?” comments.
 4. **Do not open a new PR.** The only candidates are the deferred list in §6.2; open
@@ -356,8 +392,12 @@ If a new PR is authorized later:
 
 ## 9. Evidence
 
-- Live PR/API audit: 2026-12-07; 54 PRs returned, 14 open from `atimelessrage`.
-- Official release: `v0.9.6`, `93ac6b0` (tag and `origin/main`).
+- Live PR/API audit: 2026-12-07; 19 open PRs total, 14 from `atimelessrage` (7 draft).
+- Official release: `v0.9.6`, `93ac6b0` (tag and `origin/main`); two commits / 33 files
+  (+1,345/−187) over 0.9.0.
+- Current code baseline: `b8fcd93`, 0 behind / 1,350 ahead; 1,581 files (+312,664/−5,070); 1,732
+  tracked vs 295; 199 test modules; 75 evidence READMEs; 31 requirements; 82 claims
+  gates / 948 numbers; 9 CI jobs. See `UPSTREAM-COMPARISON.md` §0.
 - #87: live head `8726dd5`, base `93ac6b0`, 94 files, +24,482/−38;
   `310 passed, 8 skipped` at the head; config, compile and diff checks green; no fresh
   A770 run claimed.

@@ -1,5 +1,10 @@
 # Merge plan: upstream v0.8.0 into the Intel/MTP tree
 
+> **Historical (v0.8.0), superseded; do not execute.** This is the merge record for v0.8.0.
+> The current post-0.9.6 merge/contribution plan is
+> [`../../UPSTREAM-CONTRIBUTION-PLAN.md`](../../UPSTREAM-CONTRIBUTION-PLAN.md); the live
+> comparison is [`../../UPSTREAM-COMPARISON.md`](../../UPSTREAM-COMPARISON.md) §0.
+
 Status: **phases 1-4 executed** (merge `8160225`, MTP unification 2026-11-29); phase 5 (close-out gate and
 push) outstanding. The inventory below is the plan as written before the merge, kept for its reasoning.
 The conflict inventory below comes from a read-only trial merge against the local object database
