@@ -103,7 +103,7 @@ The nine conflicting branches are one dependency stack, not nine independent fea
 #66 is the contract, #67–#71 are adapters, and #77–#79 are the tandem runtime. Do not
 rebase them “to be current”; wait for the maintainer to name the first one to review.
 
-### 2.2 Current tree and the 0.9.6 release delta
+### 2.2 Code baseline and the 0.9.6 release delta
 
 Official 0.9.6 is **two commits / 33 files (+1,345/−187)** over 0.9.0: 0.9.5 adds the
 Qwen4-35B-A3B text path, and 0.9.6 fixes tool-call argument newlines, truncated-call
@@ -111,7 +111,7 @@ handling, engine-error logging and a long-prompt CUDA OOM retry. It adds no test
 CI workflow or Arc/Intel interface. The fork merge is `860d55b`; the tag is an ancestor
 of `b8fcd93`, so there is nothing left to merge from 0.9.6.
 
-The current code baseline still has the same three folded upstream paths and one rename
+The `b8fcd93` code baseline still has the same three folded upstream paths and one rename
 described in the comparison: `kindi/anthropic.py` and `kindi/apierr.py` are served by
 `kindi/api/`, `kindi/reference-bonsai25-27b.json` lives in the pack sidecar, and the
 Inkling script is `tools/verify_inkling2.py`. No **new** 0.9.6 path was dropped; these

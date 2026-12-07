@@ -1,8 +1,8 @@
 # This fork vs official Kindi 0.9.6
 
 - **Code tip:** `c45fafc` on `merge/upstream-0.8.0` (2026-12-07): the llama.cpp streaming commit,
-  one commit after the seven docs-only commits (`122c97c`) on the `b8fcd93` code baseline (10
-  files, +507/−278).
+  one commit after the seven docs-only commits (`122c97c`, 10 files, +507/−278) on the `b8fcd93`
+  code baseline.
 - **Streaming backend:** REQ-0019 T4.6's llama.cpp streaming backend half
   (`kindi/backends/llamacpp.py`, its tests, and the related docs plus the 2026-11-25 probe) is in
   `c45fafc`; it is not in any PR, and its live gate is still open.
@@ -33,9 +33,9 @@ This page is git arithmetic plus the current claims gate, not a fresh engine A/B
 The plan's §2 baseline row is pinned to `b8fcd93`; its code-tip row records `c45fafc` and the
 same counts; this page's table uses `c45fafc`. This docs-only commit refreshes both pages;
 commits after `c45fafc` only refresh generated history, the handoff, and these docs. The tree
-still carries the same
-three 0.9.0-era folded paths and one rename: `kindi/anthropic.py` and `kindi/apierr.py` are served
-by `kindi/api/anthropic.py` and `kindi/api/errors.py`, `kindi/reference-bonsai25-27b.json` lives in
+still carries the same three 0.9.0-era folded paths and one rename: `kindi/anthropic.py` and
+`kindi/apierr.py` are served by `kindi/api/anthropic.py` and `kindi/api/errors.py`,
+`kindi/reference-bonsai25-27b.json` lives in
 the pack sidecar, and the root-level Inkling script is `tools/verify_inkling2.py`.
 `tests/test_bonsai25_mtp.py` pins the sidecar choice; the rename is `R098`. No **new** 0.9.6 path
 was dropped.
