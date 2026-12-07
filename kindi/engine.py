@@ -59,9 +59,7 @@ def _kernel(kernels, name):
 
 
 VOCAB = 248320
-DEFAULT_DIMS = {"layers": 24, "width": 2048, "ffn": 6144, "heads": 8, "kv_heads": 2,
-                "groups": 16, "head_dim": 256, "rope_dim": 64, "state_size": 128, "gdn_inner": 2048,
-                "rope_base": 1e7, "full_attention_interval": 4}
+DEFAULT_DIMS = layout.DEFAULT_DIMS          # the legacy 2B fallback, shared with the CPU/plan engines
 EOS = (248044, 248046)
 FIRST_SPECIAL = 248044                 # Qwen3.5 vocabulary: ids 248044.. are the special / control tokens
 CU = os.path.join(os.path.dirname(os.path.abspath(__file__)), "kindi.cu")
@@ -100,6 +98,18 @@ def _kv_mode(kv=None):
     if env not in ("", "f16", "fp16"):
         raise SystemExit("kindi: KINDI_KV must be f16 or q8_0 for the plain engine (got %r)" % env)
     return "f16"
+
+
+def _split_groups(raw):
+    """Parse KINDI_SPLIT_GROUPS: an integer threshold, not an allocation size or divisor.
+
+    <= 0 deliberately disables the column-split heuristic; a large value only widens it. A
+    non-integer is a named startup refusal instead of the bare int() traceback this used to get.
+    """
+    try:
+        return int(raw)
+    except (TypeError, ValueError):
+        raise SystemExit("kindi: KINDI_SPLIT_GROUPS must be an integer (got %r)" % (raw,)) from None
 
 
 def _no_thp():
@@ -175,7 +185,9 @@ class Engine(object):
         if man.get("pack_format") != 1:
             raise SystemExit("kindi: pack format %r is not supported - re-run kindi convert" % man.get("pack_format"))
         require_four(man, "the CUDA/ROCm engine")
-        self.dims = dict(DEFAULT_DIMS, **man.get("dimensions", {}))
+        self.idx = load_json(os.path.join(pack, "index.json"))
+        self.bi = load_json(os.path.join(pack, "bcodes_index.json"))["tensors"]
+        self.dims = layout.resolve_dims(man, self.bi)
         self.HB = int(man.get("hadamard_block", 512))          # Hadamard block of the folded inputs (2B/4B 512, 9B 4096)
         self.head_name = man.get("head", "token_embd.weight")   # the tied embedding, or a separate output.weight
         self.D, self.NL, self.NFF = self.dims["width"], self.dims["layers"], self.dims["ffn"]
@@ -245,7 +257,7 @@ class Engine(object):
         self.inv_freq = np.float64(self.dims["rope_base"]) ** (-2.0 * np.arange(self.dims["rope_dim"] // 2) / self.dims["rope_dim"])
         self.k = Kernels()
         self._f32 = {}
-        self.split_groups = int(os.environ.get("KINDI_SPLIT_GROUPS", "128"))   # column-split a single GEMV below this many 16-row groups per SM
+        self.split_groups = _split_groups(os.environ.get("KINDI_SPLIT_GROUPS", "128"))   # column-split a single GEMV below this many 16-row groups per SM
         # one GEMV block per multiprocessor (K420: 1 SMX, K1200: 4 SMMs); a 16-row group stays in one warp, so the
         # sums and the output are the same for any count
         prop = cp.cuda.runtime.getDeviceProperties(cp.cuda.Device().id)
@@ -255,8 +267,6 @@ class Engine(object):
                                                    prop["multiProcessorCount"], unit,
                                                    "" if prop["multiProcessorCount"] == 1 else "s",
                                                    prop["totalGlobalMem"] // 2 ** 20))
-        self.idx = load_json(os.path.join(pack, "index.json"))
-        self.bi = load_json(os.path.join(pack, "bcodes_index.json"))["tensors"]
         self._all_bi = self.bi
         if layers is not None:
             self.bi = self._select_layers(self.bi, self.layers, self.need_embed,

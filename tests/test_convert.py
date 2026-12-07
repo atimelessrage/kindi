@@ -54,6 +54,43 @@ def test_the_slot_decoder_recovers_every_trit(group):
     assert np.array_equal(trits_from_slots(raw, group), trits.reshape(7, group))
 
 
+def test_the_ptq_decoder_matches_a_scalar_lane_for_every_byte():
+    """The table is an optimization, not a second format definition: every byte value appears in
+    every 16/8/2-byte lane, in a distinct position, so a lane-order swap cannot pass unnoticed."""
+    raw = np.zeros((256, 28), dtype=np.uint8)
+    raw[:, :26] = ((np.arange(26, dtype=np.int32)[None, :]
+                    + np.arange(256, dtype=np.int32)[:, None]) % 256).astype(np.uint8)
+    got = trits_from_raw(raw)
+
+    def lane(b, n):
+        return ((int(b) * (3 ** n)) & 0xFF) * 3 >> 8
+
+    want = np.empty((256, 128), dtype=np.uint8)
+    for b in range(256):
+        for n in range(5):
+            for j in range(16):
+                want[b, n * 16 + j] = lane(raw[b, j], n)
+            for j in range(8):
+                want[b, 80 + n * 8 + j] = lane(raw[b, 16 + j], n)
+        for n in range(4):
+            for j in range(2):
+                want[b, 120 + n * 2 + j] = lane(raw[b, 24 + j], n)
+    assert np.array_equal(got, want)
+    assert np.array_equal(trits_from_raw(raw.astype(np.uint16)), got)   # wider integer view
+
+
+def test_the_slot_decoder_matches_a_scalar_lane_for_every_ternary_byte():
+    """All 3**4 code bytes, in every slot position, decode in byte order (j = byte//...)."""
+    combos = np.array([[(v // 3 ** k) % 3 for k in range(4)] for v in range(81)], dtype=np.uint8)
+    raw = np.zeros((81, 34), dtype=np.uint8)
+    raw[:, 2:] = (combos[:, 0] | combos[:, 1] << 2 | combos[:, 2] << 4 | combos[:, 3] << 6)[:, None]
+    got = trits_from_slots(raw, 128)
+    for v in range(81):
+        for j in range(32):
+            assert got[v, 4 * j:4 * j + 4].tolist() == combos[v].tolist()
+    assert np.array_equal(trits_from_slots(raw.astype(np.uint16), 128), got)
+
+
 def _pack_siblings(path):
     return sorted(p.name for p in path.iterdir() if not p.name.endswith(".kindi-lock"))
 
@@ -285,6 +322,9 @@ def test_phase_bytes_packs_four_trits_per_byte():
     assert b.shape == (1, 2)                      # one byte per four trits, rows kept
     assert b[0, 0] == 0 + 3 * 1 + 9 * 2 + 27 * 1
     assert b[0, 1] == 2 + 3 * 0 + 9 * 1 + 27 * 0
+    assert phase_bytes(np.full((1, 4), 2, dtype=np.uint8))[0, 0] == 80   # no uint8 wrap at the maximum
+    empty = phase_bytes(np.empty((0, 128), dtype=np.uint8))
+    assert empty.shape == (0, 32) and empty.dtype == np.uint8
 
 MTP_27B = (65, 5120, 17408, 24, 4, 16)
 MTP_NAMES = [

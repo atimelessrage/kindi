@@ -39,3 +39,14 @@ def test_unknown_format_is_refused(monkeypatch):
         engine._kv_mode()
     with pytest.raises(SystemExit, match="kv must be f16 or q8_0"):
         engine._kv_mode("fp32")
+
+
+def test_split_groups_is_an_integer_threshold_and_zero_disables_it():
+    # The report's divide-by-zero premise is false: this value only gates a comparison. Zero and
+    # negative values intentionally disable the split; only a non-integer is a startup refusal.
+    assert engine._split_groups("0") == 0
+    assert engine._split_groups("-1") == -1
+    assert engine._split_groups("128") == 128
+    assert engine._split_groups("1000000") == 1000000
+    with pytest.raises(SystemExit, match="KINDI_SPLIT_GROUPS must be an integer"):
+        engine._split_groups("abc")

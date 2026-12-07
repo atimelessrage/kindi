@@ -1418,3 +1418,67 @@ Older report rows rechecked: `KEEPALIVE_S` already uses `env_seconds_or_exit` wi
 
 - `python -m pytest tests/test_cache_decisions.py tests/test_turn_durability.py tests/test_sessions.py tests/test_dsv41_server.py tests/test_intel_step.py tests/test_server.py tests/test_server_boundaries.py tests/test_agents_handoff.py tests/test_docs_links.py tests/test_config_reference.py -q` -> **367 passed, 10 skipped**.
 - No full suite, model pack, Arc/CUDA hardware run, or coverage measurement; the recommended full-gate command is in the final review report.
+
+## 2026-12-07 07:34 review round (`nemotron-3-ultra_ReviewAudit_202612070734.txt`)
+
+The report was written against `1b393c4`; every row was re-checked against `2158ebf`, which contains
+the between-round fixes it could not see. Most rows repeat the 2026-11-29/30 and 2026-12-06 findings,
+so their prior verdicts stand; the remaining actionable items were the converter decode and the
+legacy dimension fallback.
+
+### Fixed in this round
+
+| finding | change and pin |
+|---|---|
+| `trits_from_raw` / `trits_from_slots` / `phase_bytes` are slow and allocate block-sized temporaries | **fixed further**: the report's "5.6M Python iterations" premise was already stale - the decoder used 14 block-wide NumPy stages - but those stages still spent ~330 s of synthetic 27B-scale NumPy work. `kindi/convert.py` now decodes both ternary source formats through 256-entry byte lookup tables (one gather and three transposes instead of 14 multiply/mask stages) and keeps `phase_bytes` in uint8 (the maximum byte is 80, so it cannot wrap, and the old int32 copy is gone). `tests/test_convert.py` checks every one of the 256 PTQ1_0 byte values in every lane and all 81 ternary slot-byte combinations, plus the 80-byte no-wrap case. |
+| `DEFAULT_DIMS` fallback was owned and checked separately by three engines | **fixed**: `kindi/layout.py` now owns `DEFAULT_DIMS` and `resolve_dims`; the plain, CPU and plan engines all call it. Explicit `dimensions` win, a non-object value is refused, and a manifest without dimensions accepts the fallback only for the legacy 2B inventory `(24 layers, width 2048, ffn 6144)`; a dimension-less 27B or other inventory is refused with its geometry named. A partial explicit dict is allowed only for a legacy 2B inventory whose provided values match the 2B defaults; a 27B pack missing head fields is refused. `tests/test_pack_dims.py` covers explicit, partial, empty, missing, legacy 2B, 27B and incomplete maps; `tests/test_plan_engine.py` constructs `TPEngine` far enough to prove its resolver call is the module function, not the local split-layout name. |
+
+Measured on this host with 16,384-row chunks (20-run mean; the 27B estimate scales the chunk by
+its 210M 128-weight groups and is indicative, not a full conversion):
+
+- PTQ1_0 decode: **17.3 -> 8.6 ms/chunk (2.0x)**; scale estimate 221 -> 110 s.
+- PQ2_0/Q2_0 slot decode: **8.5 -> 6.8 ms/chunk (1.25x)**; 109 -> 87 s.
+- four-trit packing: **8.9 -> 2.3 ms/chunk (3.8x)**; 114 -> 30 s.
+
+The decoder's output bytes are unchanged: the table is generated from the same scalar multiply/mask
+expression, and the existing slot-layout and MTP-head tests still pass.
+
+### Closed, dismissed, or deferred
+
+| report row | verdict |
+|---|---|
+| B-1/B-6 `_kv_mode` raises `SystemExit`; duplicated in `cache.py` | **closed - deliberate**: it is the constructor's startup-config refusal before a model is loaded, as its docstring says; `cache.py` has no duplicate `_kv_mode` (the other parsers belong to `cpu.py`, `intel_step.py` and the plan engine). The report cited a function that does not exist. |
+| B-2 `_turn_state` triggers `_State.__iter__` | **false premise**: `hasattr` performs an attribute lookup, not a call. `tests/test_turn_durability.py` constructs a real `_State` whose slot raises if the copy is completed and proves the predicate does not trigger it; `_iter_state` is the documented action that does. |
+| B-3 `_to_dev` copies the full prefix | **closed - deliberate resume contract**: parked rows and the rows already in the engine belong to different sequences, so a suffix delta could mix conversations. The docstring records the exactness rule and the GTX 1080 OOM case it avoids; no "delta" claim exists in the code. |
+| B-4 `KEEPALIVE_S` accepts 0/negative/non-numeric and has no maximum | **already fixed**: both servers use `config.env_seconds_or_exit(..., maximum=config.KEEPALIVE_MAX_S)` (3600 s); `tests/test_env_seconds.py` pins 0, negative, non-numeric, 3600 and 3601. |
+| B-5 `split_groups` accepts 0/negative and can divide by zero or launch a huge grid | **false premise, parser hardened**: the value is only a comparison threshold for the column-split heuristic; it sizes no allocation, grid or divisor. `<= 0` deliberately disables the split and a large value only widens it. A non-integer now gets a named `SystemExit` from `engine._split_groups` instead of the bare `int()` traceback; `tests/test_plain_kv.py` pins 0, negative, default, large and `abc`. |
+| high: side-stream event recorded on the null stream | **false premise**: the event is recorded on the null stream after the earlier work and the non-blocking side stream waits on it; that is the ordering handshake. The source comment states it. The Arc path has no CuPy arrays, so `_host_many` takes its NumPy branch. |
+| high: `_host_many` catches all exceptions and masks CuPy errors | **closed**: there is no broad catch around the copy. A failed pinned allocation increments `PINNED_FALLBACKS`, exposed as `kindi_ckpt_pinned_fallback_total`; non-contiguous and multi-card views take the documented host path. Adding a second counter for an expected path would be noise. |
+| high: pinned checkpoint copies on by default / side stream on with slots | **closed - measured choices**: WDDM first token 1.52 -> 0.98 s (issue #4, A/B in `tests/test_cache_pinned.py`); the stream is CUDA-only and the Arc/CPU paths do not use it. Both remain opt-out, not speculative defaults. |
+| high: `_CURRENT` defaults to `None` and crashes `_log_internal` | **already fixed**: every read uses `_CURRENT.get() or {}` or the request-state fallback; `_log_internal` guards `None` and the access log ignores a missing meta. |
+| medium: `DEFAULT_DIMS` lets a 27B pack load with 2B dimensions | **fixed**: the fallback moved to `layout.resolve_dims`; a manifest without dimensions is accepted only when its tensor inventory is the legacy 2B geometry. Explicit dimensions still win and old 2B packs keep loading; a dimension-less 27B map is now a startup refusal naming the geometry. `tests/test_pack_dims.py` pins all four cases. |
+| medium: host residual stream / unfused attention / device argmax not default | **deferred or already addressed**: resident mode and device attention exist as opt-in experiment paths and the server deliberately refuses them because saved turns cannot represent device state; the Arc engine forces K11 off for sampling/grammar, while `intel-step` already defaults `KINDI_INTEL_ARGMAX=1`. The measured split path (1056 -> 1753 ms at long context for fused) is why the fused attention stays opt-in. |
+| medium: `pack_gemv_persist` should replace the phase GEMV | **closed - measured negative**: 27B 241.70 -> 330.63 ms/step (+36.8%) in the tracked A/B; see the standing correction above. |
+| medium: MTP has no verify loop and acceptance is low | **deferred strategic**: CP1 (batched verify, head K/V seeding) is roadmap work needing a kernel and a measured A/B, not a review-pass defect. The measured 6.9/8.0/8.6% rows and the no-speed-claim decision are already recorded. |
+| low: `KERNELS` unsorted / Python 3.6 / Q2_0 exact scale equality / stale `work_lists` comment | **closed**: the tuple is a stable declaration order, the project runtime is 3.10 and the legacy 3.6 image is documented unusable, raw fp16 scale-bit equality is the pack's format contract (a tolerance would accept corrupted packs), and `work_lists` already documents element offsets. |
+| low: `_dir_bytes` follows symlinks | **already fixed**: `_regular_size` uses `lstat` and is used by `_dir_bytes` and both block scans. |
+
+The "could not assess" table (CUDA kernels, `kcpu.c`, full Arc layer path, MTP sources) is not an
+actionable finding; those files were not part of the report's read, and the CUDA/CPU paths remain
+covered by the existing focused suites and hardware-gated tests.
+
+### Verification for this round
+
+- `python -m pytest -q tests/test_pack_dims.py tests/test_plain_kv.py tests/test_convert.py tests/test_mtp_cpu.py tests/test_engine_gateway.py tests/test_plan_engine.py tests/test_tandem.py tests/test_cpu_kv.py tests/test_gqa_heads.py tests/test_agents_handoff.py tests/test_docs_links.py tests/test_project_memory.py` -> **213 passed, 1 skipped**.
+- Synthetic converter benchmark (16,384-row chunks, 20 runs): PTQ1_0 17.3 -> 8.6 ms, slot decode
+  8.5 -> 6.8 ms, four-trit packing 8.9 -> 2.3 ms.
+- Real 2B PTQ1_0 end-to-end conversion: 320 tensors in 21 s; `bcodes.bin`, `dpm.bin` and `f32.bin`
+  are SHA-256-identical to the installed older pack, and the `index.json` / `bcodes_index.json`
+  tensor maps are equal. The only top-level key the new pack adds is `trit_pack`, the format field
+  that older packs predate. No 27B conversion was run.
+- All five installed packs (2B, 4B, 9B, 27B base, 27B `-mtp`) resolve through `layout.resolve_dims`
+  to their manifest dimensions, so the inventory check did not disturb the working packs.
+- Full CPU suite: **2,688 passed, 65 skipped, 3 warnings in 401.20 s**. The Python quality ratchet
+  still reports 11 pre-existing findings in untouched files (`dsv41_server.py`, `intel_step.py`,
+  `server.py`, `intel_layer.py`, `intel_ternary.py`, `jsonbody.py`); the changed files are clean.
+- No CUDA, Arc or MTP hardware run in this round; hardware paths were not changed.

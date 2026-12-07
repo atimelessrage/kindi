@@ -2033,3 +2033,15 @@ is what makes it trip.
 ## 2026-12-05 zero-tile gate (moved from AGENTS.md)
 
 - **2026-12-05 zero-tile gate (NO-GO):** `tools/zero_tile_audit.py` and `tests/test_zero_tile_audit.py` measured the roadmap's structured-skip premise on the local 2B/4B/9B/2.5 27B packs: individual zero trits are 31.7-32.8%, but every 8x8 and 16x16 tile has a non-zero trit; the only 1x128 groups are 224 in the 2B's `blk.0.attn_qkv.weight` (0.228% of that tensor), and the same tensor holds all 224 zero fp16 scales (other packs none), below the 15% candidate bar. No kernel, pack, API or speed change. Contract/test record `docs/development/ZERO-TILE-AUDIT.md`, evidence `docs/benchmarks/2026-12-05-i7-8086k-cpu-zero-tile-audit/`, roadmap row updated, knowledge entry added. Focused 34 audit tests (46 with docs/handoff/project-memory) passed; quality **182/53/798/243**; full suite **2,456 passed / 57 skipped / 1 failed** in 432.03 s, the pre-existing claims-count failure (`upstream-delta/v071-pr-footprint` and `v071-no-pr-files`); no GPU or model load. Parent `6674c4a`.
+
+## 2026-11-29 coverage floors (moved from AGENTS.md 2026-12-07)
+
+- **Coverage floors (2026-11-29):** `kindi/gen_common.py` (helpers extracted from `server.py` and the four `*_gen` modules) is now in `tests/coverage_floors.json`, and the two lines that were uncovered (56, the json_schema payload that is the schema; 72, `type: json_object`) and their two branch edges are now covered by `tests/test_gen_common.py`, so its floor is raised 92 -> 100 at a measured 100.00% line+branch; the covered suite is 2135 passed / 53 skipped at 43.76%.
+
+## 2026-11-29 prompt-cache state machine (moved from AGENTS.md 2026-12-07)
+
+- **Prompt-cache state machine (2026-11-29):** `tests/test_property_cache.py` drives `Openings` and `Turns` against token-space models in `tests/property_models.py` (save/capture, load, best, drop, restart over real files and a NumPy stand-in engine), and its first run found a real asymmetry: `Openings.load` wrote its recency stamp to `meta.json` while `Turns.load` kept it in memory, so a restart evicted the turn it had just resumed. Fixed in `kindi/cache.py` and pinned by `test_a_restart_keeps_the_recency_of_a_loaded_turn`; five reintroduced bugs (extra eviction, older turn kept, K/V not restored, drop keeping the entry, restart ignoring turns) each turn the machines red, and 15 focused tests pass.
+
+## 2026-12-03 upstream v0.9.0 (moved from AGENTS.md 2026-12-07)
+
+- **2026-12-03 upstream v0.9.0:** merged `c71b77a` (tag `v0.9.0`) at `282a7f1`, then wired KQ (MiniCPM5/LFM3) and qwen4exp (Qwen3.6 A3B/Qwen3.8) serving, `kindi plan FILE` fingerprint + verify recording, `serve --lora`, and 0.9.0-fork; the fork wins all 45 overlapping files, and the SSE2 CPU tier is deferred because its kernel rewrite conflicts with the fork's batched CPU engine.

@@ -2,6 +2,17 @@
 
 ## 0.9.6-fork (2026-12-05)
 
+- **2026-12-07: `kindi convert` ternary decoding is table-driven.** PTQ1_0 and PQ2_0/Q2_0 code
+  bytes are decoded through 256-entry lookup tables, and four-trit packing stays in uint8 instead
+  of making an int32 copy. The decoder's output bytes are unchanged; the existing decode and MTP-head tests
+  pass, plus new per-byte lane-parity tests. On a synthetic 27B-scale decode this cuts PTQ1_0
+  decoding from 17.3 to 8.6 ms per 16,384-row chunk and four-trit packing from 8.9 to 2.3 ms.
+- **2026-12-07: a manifest without `dimensions` is no longer guessed for a 27B pack.** The plain,
+  CPU and plan engines share one resolver: explicit dimensions win, and the legacy 2B fallback is
+  accepted only when the tensor inventory is the 2B geometry (24 layers, width 2048, FFN 6144).
+  A partial explicit dict is allowed only for that legacy 2B inventory; a 27B pack missing head
+  fields is refused. Old 2B packs keep loading; any other inventory is refused at startup instead
+  of running with the wrong head/layer counts.
 - **2026-12-06: chat-session storage can be bounded.** `session_max` and
   `session_disk_mb` (both `0` = unlimited, so existing installations are unchanged)
   cap the count and total bytes of the JSON session store. A create, append or import

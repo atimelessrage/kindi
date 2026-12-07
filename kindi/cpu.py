@@ -34,12 +34,10 @@ from typing import Any, cast
 import numpy as np
 
 from .jsonio import load_json
+from .layout import resolve_dims
 from .trit5 import BYTES_PER_PHASE, check_pack, to_four
 
 VOCAB = 248320
-DEFAULT_DIMS = {"layers": 24, "width": 2048, "ffn": 6144, "heads": 8, "kv_heads": 2,
-                "groups": 16, "head_dim": 256, "rope_dim": 64, "state_size": 128, "gdn_inner": 2048,
-                "rope_base": 1e7, "full_attention_interval": 4}
 HERE = os.path.dirname(os.path.abspath(__file__))
 F32 = np.float32
 _LIB: dict[str, Any] = {}                    # built library path -> loaded DLL; the path carries a source stamp, so a rebuild is a new path and can never return a stale handle
@@ -741,7 +739,7 @@ class Engine(object):
             self.trit_pack = check_pack(man, bc_index, pack)
         except ValueError as exc:
             raise SystemExit("kindi: %s" % exc) from None
-        d = self.dims = dict(DEFAULT_DIMS, **man.get("dimensions", {}))
+        d = self.dims = resolve_dims(man, bc_index["tensors"])
         self.HB = int(man.get("hadamard_block", 512))
         self.head_name = man.get("head", "token_embd.weight")
         D, NL, NFF = d["width"], d["layers"], d["ffn"]

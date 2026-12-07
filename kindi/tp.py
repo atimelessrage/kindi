@@ -35,7 +35,7 @@ import numpy as np
 from . import calib as _calib
 from . import hostram, layout
 from . import slots as _slots
-from .engine import DEFAULT_DIMS, VOCAB, Kernels
+from .engine import VOCAB, Kernels
 from .jsonio import load_json
 from .trit5 import require_four
 
@@ -1193,7 +1193,8 @@ class TPEngine(object):
         if layers is not None and self.W != 1:
             raise SystemExit("kindi: a tandem GPU owner runs on one card; set KINDI_CARDS=1")
         self.pack = pack
-        self.dims = dict(DEFAULT_DIMS, **man.get("dimensions", {}))
+        self.bi = load_json(os.path.join(pack, "bcodes_index.json"))["tensors"]
+        self.dims = layout.resolve_dims(man, self.bi)
         self.HB = int(man.get("hadamard_block", 512))
         self.D, self.NL = self.dims["width"], self.dims["layers"]
         self.NHg, self.NHKVg, self.HD = self.dims["heads"], self.dims["kv_heads"], self.dims["head_dim"]
@@ -1256,7 +1257,7 @@ class TPEngine(object):
                                  "ffn_rows": self.ffn_rows, "ffn_cols": self.ffn_cols,
                                  "head_split": self.head_split}
         else:
-            layout = None
+            split = None
             if self.split_mode == "auto":
                 free = []
                 for c in range(self.W):
@@ -1265,11 +1266,11 @@ class TPEngine(object):
                 fraction = vram_share(free, 512 * 2 ** 20)
                 fraction = min(0.8, max(0.2, fraction))
                 if abs(fraction - 0.5) > 0.05:
-                    layout = plan_split(self.dims, self.HB, VOCAB, fraction)
-                    self.split_tag = layout_tag(layout)
+                    split = plan_split(self.dims, self.HB, VOCAB, fraction)
+                    self.split_tag = layout_tag(split)
                     log("plan engine: proportional split %.0f%% / %.0f%% from %.2f / %.2f GiB free"
                         % (100 * fraction, 100 * (1 - fraction), free[0] / 2 ** 30, free[1] / 2 ** 30))
-            if layout is None:
+            if split is None:
                 for x in (self.NKg, self.NVg, self.NHg, self.NHKVg):
                     if x % 2:
                         raise SystemExit("kindi: dimensions do not split over two cards")
@@ -1291,16 +1292,15 @@ class TPEngine(object):
                     self.ffn_rows = self.ffn_cols = [(0, m), (m, self.NFFg)]
                     self.split_tag = "-b"
             else:
-                self.gdn_groups, self.gdn_v = layout["gdn_groups"], layout["gdn_v"]
-                self.attn_q, self.attn_kv = layout["attn_q"], layout["attn_kv"]
-                self.ffn_rows, self.ffn_cols = layout["ffn_rows"], layout["ffn_cols"]
-                self.head_split = layout["head_split"]
+                self.gdn_groups, self.gdn_v = split["gdn_groups"], split["gdn_v"]
+                self.attn_q, self.attn_kv = split["attn_q"], split["attn_kv"]
+                self.ffn_rows, self.ffn_cols = split["ffn_rows"], split["ffn_cols"]
+                self.head_split = split["head_split"]
             self.split_layout = {"gdn_groups": self.gdn_groups, "gdn_v": self.gdn_v,
                                  "attn_q": self.attn_q, "attn_kv": self.attn_kv,
                                  "ffn_rows": self.ffn_rows, "ffn_cols": self.ffn_cols,
                                  "head_split": self.head_split}
         self.idx = load_json(os.path.join(pack, "index.json"))
-        self.bi = load_json(os.path.join(pack, "bcodes_index.json"))["tensors"]
         self.tied_head = "output.weight" not in self.bi   # tied embeddings (2B, 4B): the head is token_embd
         if self.tied_head:
             self.bi["output.weight"] = self.bi["token_embd.weight"]

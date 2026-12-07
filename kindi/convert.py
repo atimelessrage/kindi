@@ -35,7 +35,18 @@ PTQ1_0, PQ2_0, Q2_0, F32 = 143, 142, 42, 0
 # ternary tensor type -> (weights per scale group, block bytes, name). The pack keeps one fp16 scale per 128
 # weights, so a Q2_0 file (upstream type 42, groups of 64) is folded two groups at a time.
 TERNARY = {PTQ1_0: (128, 28, "PTQ1_0"), PQ2_0: (128, 34, "PQ2_0"), Q2_0: (64, 18, "Q2_0")}
+# One code byte -> its trits, in ggml's staged order. The old decoder ran 14 block-wide
+# multiply/mask stages per chunk; a table turns the same arithmetic into one gather.
 POW3 = np.array([1, 3, 9, 27, 81, 243], dtype=np.uint32)
+_POW3 = POW3[:5]                            # the five trits in a PTQ1_0 code byte
+_TRIT5 = np.empty((256, 5), dtype=np.uint8)
+for _b in range(256):
+    for _n in range(5):
+        _TRIT5[_b, _n] = (((_b * _POW3[_n]) & 0xFF) * 3) >> 8
+_TRIT4 = np.empty((256, 4), dtype=np.uint8)
+for _b in range(256):
+    for _n in range(4):
+        _TRIT4[_b, _n] = (_b >> (2 * _n)) & 3
 PROFILES = {
     (24, 2048, 6144, 8, 2, 16): "Ternary-Bonsai-2-2B",
     (32, 2560, 9216, 16, 4, 16): "Ternary-Bonsai-2-4B",
@@ -71,23 +82,20 @@ PACK_FORMAT = 1
 def trits_from_raw(raw):
     """raw (nb, 28) uint8 PTQ1_0 blocks -> (nb, 128) trits in {0,1,2} (ggml's staged element order).
 
-    The three loops walk the 5/5/4 byte planes; each body is a block-wide NumPy stage (a few vector ops),
-    so the work is 14 stages for any nb, not 128 Python steps per block.
+    One 256-entry table holds the five trits of every code byte, so the decoder is one gather and
+    three transposes rather than 14 block-wide multiply/mask stages. The table is built from the same
+    scalar arithmetic a byte-at-a-time decoder uses; `tests/test_convert.py` checks every byte value.
     """
     if raw.ndim != 2 or raw.shape[1] != 28:
         raise SystemExit("kindi convert: PQ1_0 blocks must be 28 bytes (got shape %r)"
                          % (tuple(raw.shape),))
+    raw = np.asarray(raw, dtype=np.uint8)      # the block format is bytes; tolerate a wider integer view
     nb = raw.shape[0]
+    dec = _TRIT5[raw[:, :26]]
     out = np.empty((nb, 128), dtype=np.uint8)
-    for n in range(5):
-        q = (raw[:, 0:16].astype(np.uint32) * POW3[n]) & 0xFF
-        out[:, n * 16:(n + 1) * 16] = (q * 3) >> 8
-    for n in range(5):
-        q = (raw[:, 16:24].astype(np.uint32) * POW3[n]) & 0xFF
-        out[:, 80 + n * 8:88 + n * 8] = (q * 3) >> 8
-    for n in range(4):
-        q = (raw[:, 24:26].astype(np.uint32) * POW3[n]) & 0xFF
-        out[:, 120 + n * 2:122 + n * 2] = (q * 3) >> 8
+    out[:, :80] = dec[:, :16].transpose(0, 2, 1).reshape(nb, 80)
+    out[:, 80:120] = dec[:, 16:24].transpose(0, 2, 1).reshape(nb, 40)
+    out[:, 120:] = dec[:, 24:26, :4].transpose(0, 2, 1).reshape(nb, 8)
     return out
 
 
@@ -105,8 +113,8 @@ def trits_from_slots(raw, group, label="Q2_0"):
     if raw.ndim != 2 or raw.shape[1] != want:
         raise SystemExit("kindi convert: %s blocks must be %d bytes for a group of %d (got shape %r)"
                          % (label, want, group, tuple(raw.shape)))
-    q = (raw[:, 2:, None] >> np.array([0, 2, 4, 6], dtype=np.uint8)) & 3
-    q = q.reshape(raw.shape[0], group)
+    raw = np.asarray(raw, dtype=np.uint8)      # the block format is bytes; tolerate a wider integer view
+    q = _TRIT4[raw[:, 2:]].reshape(raw.shape[0], group)
     if q.size and int(q.max()) > 2:
         raise SystemExit("kindi convert: a %s block uses code 3 (+2*scale); the pack stores ternary weights only"
                          % label)
@@ -129,9 +137,13 @@ def q2_groups(tr, d, rows, spr):
 
 def phase_bytes(tr):
     """(nb, N) trits -> (nb, N/4) bytes, byte s = t0 + 3 t1 + 9 t2 + 27 t3 of elements 4s .. 4s+3."""
-    tr = np.asarray(tr)
-    g = tr.reshape(tr.shape[0], -1, 4).astype(np.int32)
-    return (g[:, :, 0] + 3 * g[:, :, 1] + 9 * g[:, :, 2] + 27 * g[:, :, 3]).astype(np.uint8)
+    tr = np.asarray(tr, dtype=np.uint8)
+    if tr.shape[0] == 0 and tr.shape[1] % 4 == 0:
+        return np.empty((0, tr.shape[1] // 4), dtype=np.uint8)
+    g = tr.reshape(tr.shape[0], -1, 4)
+    # The largest byte is 2 + 3*2 + 9*2 + 27*2 = 80, so uint8 arithmetic is exact and does not wrap.
+    # Keeping every stage in uint8 avoids the full int32 copy the old expression made for a 27B file.
+    return g[:, :, 0] + 3 * g[:, :, 1] + 9 * g[:, :, 2] + 27 * g[:, :, 3]
 
 
 def phase_bytes_for(tr, trit_pack):
@@ -212,7 +224,7 @@ def convert(gguf_path, out_dir, log=print, trit_pack=4):
             # expert tensors. Name that explicitly instead of leaking the E4B shape error.
             reason = unsupported_reason(g)
             if reason:
-                raise SystemExit("kindi convert: " + reason)
+                raise SystemExit("kindi convert: " + reason) from None
             raise
         os.makedirs(out_dir, exist_ok=True)
         manifest = {

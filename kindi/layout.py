@@ -10,6 +10,60 @@ reorder_head(): optional, for the fast head: the head/embedding rows in cluster 
   16-row groups (padding rows: zero weights, token id -1)."""
 import numpy as np
 
+DEFAULT_DIMS = {"layers": 24, "width": 2048, "ffn": 6144, "heads": 8, "kv_heads": 2,
+                "groups": 16, "head_dim": 256, "rope_dim": 64, "state_size": 128, "gdn_inner": 2048,
+                "rope_base": 1e7, "full_attention_interval": 4}
+LEGACY_2B = (24, 2048, 6144)                 # layers, width, ffn of the only manifest-less packs
+
+
+def _inventory_geometry(bi):
+    """(layers, width, ffn) from a pack's tensor map, or None entries where the map is incomplete."""
+    blocks = []
+    for name in bi:
+        if name.startswith("blk."):
+            head = name.split(".", 2)[1]
+            if head.isdigit():
+                blocks.append(int(head))
+    emb = bi.get("token_embd.weight") or {}
+    gate = bi.get("blk.0.ffn_gate.weight") or bi.get("blk.0.ffn_up.weight") or {}
+    return (max(blocks) + 1 if blocks else None, emb.get("ne0"), gate.get("rows"))
+
+
+def resolve_dims(man, bi):
+    """Resolve a pack's dimensions, with the legacy manifest-less 2B fallback made safe.
+
+    A current `kindi convert` always writes `dimensions`. Old 2B packs predate that key and rely on
+    `DEFAULT_DIMS`; accepting that fallback for any other inventory would load a 27B pack as 24
+    layers of width 2048. The fallback therefore applies only when the tensor map is the legacy 2B
+    geometry; every other manifest without dimensions is refused by name instead of guessed.
+    """
+    explicit = man.get("dimensions")
+    if explicit is not None and not isinstance(explicit, dict):
+        raise SystemExit("kindi: kindi_pack.json dimensions must be an object (got %r)" % (explicit,))
+    dims = dict(DEFAULT_DIMS, **explicit) if explicit else dict(DEFAULT_DIMS)
+    geometry = _inventory_geometry(bi)
+    if explicit:
+        missing = sorted(set(DEFAULT_DIMS) - set(explicit))
+        # A partial manifest is safe only when it is a legacy 2B pack and every provided value
+        # agrees with the 2B defaults; otherwise the missing fields would silently be 2B values.
+        defaults_only = all(explicit[k] == DEFAULT_DIMS[k] for k in explicit)
+        if missing and (geometry != LEGACY_2B or not defaults_only):
+            raise SystemExit(
+                "kindi: kindi_pack.json dimensions are incomplete (missing %s); a non-legacy "
+                "pack must write every dimension field" % ", ".join(missing))
+        resolved = (dims["layers"], dims["width"], dims["ffn"])
+        if all(x is not None for x in geometry) and geometry != resolved:
+            raise SystemExit(
+                "kindi: kindi_pack.json dimensions %r do not match the tensor inventory %r; "
+                "the file is inconsistent, not a legacy pack" % (resolved, geometry))
+        return dims
+    if geometry != LEGACY_2B:
+        raise SystemExit(
+            "kindi: kindi_pack.json has no dimensions and its tensor inventory is %r; "
+            "the legacy fallback is only for 2B packs with %r. Re-run kindi convert."
+            % (geometry, LEGACY_2B))
+    return dims
+
 
 def _base_row(lane):
     return (lane & 1) * 8 + ((lane >> 1) & 1) * 4 + ((lane >> 2) & 1) * 2

@@ -128,6 +128,35 @@ def test_optional_turns_a_broken_accelerator_off_with_one_line(spec_tp):
     assert len(said) == 1 and "speculation off" in said[0] and "no config.json" in said[0]
 
 
+def test_tp_engine_reaches_the_module_resolver_before_its_split_layout(spec_tp, monkeypatch, tmp_path):
+    """The constructor has a local split-layout dict; calling `layout.resolve_dims` there must not
+    bind that name as a local and raise UnboundLocalError. The resolver aborts with a sentinel so
+    no device buffers or kernels are needed."""
+    spec, tp = spec_tp
+    (tmp_path / "kindi_pack.json").write_text(json.dumps({
+        "trit_pack": 4,
+        "dimensions": {"layers": 24, "width": 2048, "ffn": 6144},
+    }), encoding="utf-8")
+    (tmp_path / "bcodes_index.json").write_text(json.dumps({"trit_pack": 4, "tensors": {}}),
+                                                encoding="utf-8")
+    monkeypatch.setattr(tp.rt, "getDeviceCount", lambda: 1)
+    monkeypatch.setattr("kindi.sched.blocking_sync", lambda log: None)
+
+    class Reached(Exception):
+        pass
+
+    seen = []
+
+    def resolve(man, bi):
+        seen.append((man, bi))
+        raise Reached("resolver called")
+
+    monkeypatch.setattr(tp.layout, "resolve_dims", resolve)
+    with pytest.raises(Reached, match="resolver called"):
+        tp.TPEngine(str(tmp_path), log=lambda line: None)
+    assert seen and seen[0][1] == {}
+
+
 def test_a_garbage_mtp_head_switches_speculation_off_and_the_engine_still_generates(spec_tp, monkeypatch, tmp_path):
     """The corrupt-head path, with the real MTPDraft: the file exists, so it passes the
     head_paths existence check and the reserve's getsize, then MTPDraft raises (np.load on
