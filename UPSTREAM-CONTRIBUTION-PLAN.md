@@ -9,11 +9,12 @@
 - **Official merge:** `860d55b` — v0.9.6 plus the fork's Qwen4/A3B work; 47 commits
   before the `b8fcd93` code baseline
 - **Comparison:** [`UPSTREAM-COMPARISON.md` §0](UPSTREAM-COMPARISON.md#0-current-state-on-official-096)
+- **Maintainer overview:** [`docs/development/UPSTREAM-PR-OVERVIEW-20261207.md`](docs/development/UPSTREAM-PR-OVERVIEW-20261207.md)
 - **Fork PR author:** `atimelessrage`
 - **Supersedes:** [`docs/development/UPSTREAM-CONTRIBUTION-PLAN-20261205.md`](docs/development/UPSTREAM-CONTRIBUTION-PLAN-20261205.md)
-- **Status:** plan and live-state audit. #87's code is current; its description still
-  needs a body-only refresh. No PR was pushed, closed, reopened or edited while
-  preparing this file; the body refresh remains outstanding.
+- **Status:** PR queue checked against live `v0.9.6`. #87's description now matches
+  head `8726dd5`; #53 needed no edit; #98/#99 now record their clean 0.9.6 merge. No
+  code branch was pushed, rebased or force-pushed; no PR was opened or closed.
 
 > This is the current merge/contribution plan. `docs/development/MERGE-PLAN-v0.8.0.md`
 > is the historical v0.8.0 merge record and is not the plan for 0.9.6.
@@ -24,21 +25,21 @@
 
 **Open no new pull request now.**
 
-The only immediate PR change is a **body-only refresh of #87**. Its code head is already
-the 0.9.6 rebase, but the description still names the earlier `a40c79c` head and says
-“1 commit”. The live head is `8726dd5` with two commits. There is no code update to push.
+The immediate PR changes are **body-only**: #87's description now names head
+`8726dd5`, both commits and the 94-file scope; #98/#99 now record that their 0.9.0
+branches merge cleanly with 0.9.6. No code was pushed.
 
-**Update vs create at a glance:** update #87's description only; #53 needs no edit;
-**create no new PR** for 0.9.6 compatibility. Do not rebase the held #66–#79 stack just
-because the tag moved.
+**Update vs create at a glance:** #87 and the two Dory bodies are current; #53 needs no
+edit; **create no new PR** for 0.9.6 compatibility. Do not rebase the held #66–#79 stack
+just because the tag moved.
 
 The rest of the queue stays as it is:
 
 | Action | PRs | Why |
 |---|---|---|
-| **Refresh body only** | **#87** | Live head is `8726dd5`; the body names `a40c79c` and one commit. The second commit is a two-line test cleanup required by 0.9.6. |
+| **Body refreshed** | **#87** | Live head is `8726dd5`; the body now names both commits and the 94-file scope. No code push. |
 | **No action** | **#53** | Head, base and body match the canonical ledger in §2.1; no change. |
-| **Leave** | **#98, #99** | Both still merge cleanly with 0.9.6. #98 is ready; #99 is a draft with the Dory exactness gate still open. Do not create a base-only notification. |
+| **Body status updated** | **#98, #99** | Both merge cleanly with 0.9.6; their bodies now say so. #98 is ready; #99 is a draft with the Dory exactness gate still open. No code push. |
 | **Leave** | **#55** | The maintainer asked for a per-card startup-cost result. We have no newer result; do not re-open the measurement debate. |
 | **Leave** | **#66–#71, #77–#79** | Nine branches based on `v0.7.1` still conflict with 0.9.6. Rebasing the stack now would create nine review threads with no review slot. |
 | **Do not touch** | **#47–#52, #54, #56–#65, #72–#76, #85, #96, #97** | Closed/shipped, or replaced by #98/#99. A body edit would only notify. |
@@ -61,10 +62,12 @@ for a later review. Nothing in 0.9.6 changes that ordering.
 | Fork code baseline | `b8fcd93`: **0 behind / 1,350 ahead** of `v0.9.6`; **1,581 changed files (+312,664/−5,070)**; **1,732 tracked files against 295**; **199 test modules**; **75 benchmark evidence READMEs**; **31 requirements**; **82 claims gates / 948 numbers** |
 | Official merge | `860d55b`; all official 0.9.6 behavior merged; 47 commits before the `b8fcd93` code baseline |
 | PR inventory | 19 open PRs total; **14 authored by `atimelessrage`** (7 draft) |
-| #87 head | `8726dd5` on `arc-a770-0.7.2`; `94 files, +24,482/−38` against `v0.9.6`; body still names `a40c79c` and one commit |
+| #87 head | `8726dd5` on `arc-a770-0.7.2`; `94 files, +24,482/−38` against `v0.9.6`; body refreshed 2026-12-07 to name both commits |
 | #53 head | `e3994be` on `pr/07-intel-probe`; `5 files, +1,386/−5` against `v0.9.6` |
 | #87 state | open, draft; local 0.9.6 merge clean; GitHub **mergeable: true**, **mergeable_state: clean** |
 | #53 state | open, non-draft; local 0.9.6 merge clean; GitHub **mergeable: true**, **mergeable_state: clean** |
+| #98 state | open, non-draft; 0.9.0-based, local 0.9.6 merge clean; GitHub **mergeable: true**, **mergeable_state: clean** |
+| #99 state | open, draft; 0.9.0-based, local 0.9.6 merge clean; GitHub **mergeable: true**, **mergeable_state: clean** |
 | New PRs required | **None for 0.9.6 compatibility**; deferred candidates are in §6 |
 
 `v0.9.6` is a bug-fix release over 0.9.5/Qwen4; it does not change the Arc or Intel
@@ -77,13 +80,14 @@ separate hashes.
 
 “0.9.6 merge” is a local `git merge-tree --write-tree` against `93ac6b0` using the
 **live GitHub head**, not the older local branch. GitHub reports **mergeable: true** and
-**mergeable_state: clean** for #87 and #53; several held branches still return `unknown`
-until it computes mergeability. The local merge remains the stronger signal for the stack.
+**mergeable_state: clean** for #87, #53, #98 and #99; #55 and several held branches
+still return `unknown` until it computes mergeability. The local merge remains the
+stronger signal for the stack.
 
 | PR | Branch | Live state | 0.9.6 merge | Action |
 |---:|---|---|---|---|
 | **#53** | `pr/07-intel-probe` | open | clean | **No action.** Body is current. |
-| #55 | `pr/09-adaptive-draft` | open | clean | **Leave.** Maintainer measured no win; asked for per-card cost only. |
+| #55 | `pr/09-adaptive-draft` | open; GitHub `unknown` | local clean | **Leave.** Maintainer measured no win; asked for per-card cost only. |
 | #66 | `pr/23-backend-contract` | open | 3 conflicts: `__main__.py`, `config.py`, `engine.py` | **Hold.** |
 | #67 | `pr/24-bonsai-adapter` | open, draft, GitHub `dirty` | 3 conflicts: same set | **Hold.** |
 | #68 | `pr/25-gemma4-adapter` | open, draft | 3 conflicts: same set | **Hold.** |
@@ -93,9 +97,9 @@ until it computes mergeability. The local merge remains the stronger signal for 
 | #77 | `pr/31-tandem-core` | open | 5 conflicts: above plus `cpu.py`, `kcpu.c`, `server.py` | **Hold.** |
 | #78 | `pr/32-tandem-placement` | open | 5 conflicts: same set | **Hold.** |
 | #79 | `pr/33-tandem-memory` | open | 7 conflicts: above plus `tp.py` and `config.py` | **Hold.** |
-| **#87** | `arc-a770-0.7.2` | open, draft | clean | **Refresh body only.** Head is current. |
-| #98 | `dory-intake-090` | open | clean | **Leave.** #98 is ready; body says 0.9.0 (optional wording fix below). |
-| #99 | `dory-reference-090` | open, draft | clean | **Leave draft.** Exactness gate is still open; body says 0.9.0. |
+| **#87** | `arc-a770-0.7.2` | open, draft | clean | **Body refreshed 2026-12-07.** Head is current. |
+| #98 | `dory-intake-090` | open | clean | **No code action; body notes 0.9.6 merge.** Ready. |
+| #99 | `dory-reference-090` | open, draft | clean | **Leave draft.** Body notes 0.9.6 merge; exactness gate is still open. |
 
 The nine conflicting branches are one dependency stack, not nine independent features:
 #66 is the contract, #67–#71 are adapters, and #77–#79 are the tandem runtime. Do not
@@ -146,18 +150,17 @@ The branch is **94 files, +24,482/−38** against `v0.9.6`. It contains the orig
 kernels and the MTP plumbing remain part of the original PR. Resident decode/fusion is
 not in this PR.
 
-### 3.2 The description is stale
+### 3.2 The description was stale
 
-The live body ends with:
+The previous body ended with:
 
 > The branch name is retained for this PR; the 0.9.6 rebase is `a40c79c` (1 commit,
 > 94 files ...).
 
-That is wrong on two counts: the head is `8726dd5`, and there are **two** commits. This
-is worth fixing because a reviewer who checks the body would look at the wrong commit.
-There is no code push to make. The body edit is still outstanding: the stored GitHub
-credential could read the PR but the PATCH was rejected, so apply the replacement with a
-write-capable GitHub session rather than treating it as landed.
+That was wrong on two counts: the head is `8726dd5`, and there are **two** commits. A
+reviewer who checked the body would look at the wrong commit. On 2026-12-07 the body was
+replaced with the version in §4, plus the explicit resident/5-trit scope sentence and the
+precise pattern-scan wording. No code was pushed.
 
 The branch also carries the original `docs/INTEL-ARC.md` page, whose heading still says
 Kindi 0.9.0. Do **not** rewrite that page in this pass: it would turn a body refresh
@@ -184,9 +187,9 @@ review ping.
 
 ---
 
-## 4. Copy/paste description for #87
+## 4. Applied description for #87 (2026-12-07)
 
-Replace the entire PR body with the text below. It keeps the current body’s useful
+The body below is the version applied to #87 at head `8726dd5`. It keeps the useful
 scope and hardware caveats, corrects the head, and names both commits.
 
 ````markdown
@@ -216,8 +219,9 @@ Included:
 
 This is the probe + Arc engine rebase, **not an M3 support claim**. The fork's
 `backends` registry, `kindi models` Arc labels, installer path, multi-card/CPU+Arc
-tandem and a Dory engine are not part of this PR. The Arc server path requires host
-attention and f16 K/V; q8_0/k8v4 and device attention remain probe modes.
+tandem and a Dory engine are not part of this PR. Resident decode/fusion and the 5-trit
+pack/speedup work are also follow-ups, not part of this PR. The Arc server path requires
+host attention and f16 K/V; q8_0/k8v4 and device attention remain probe modes.
 
 No A770 was attached during the rebase. The OpenCL paths compile/import and the CPU
 suite runs here.
@@ -231,8 +235,8 @@ At head `8726dd5`:
 - `python -m kindi.config_reference --check` — green.
 - `python -m compileall -q kindi` — passed.
 - `git diff --check` — clean.
-- Credential/private-key scan of the branch — no secrets, model weights or private
-  keys included.
+- Credential/private-key pattern scan of the branch — clean; no model weights are
+  included.
 
 Earlier A770 evidence is in the original 0.9.0 `docs/INTEL-ARC.md` page and the dated
 pages it links; it is not a fresh benchmark of this head. No support claim is made for
@@ -272,22 +276,16 @@ Do not add a second Arc PR for resident decode/fusion. That work stays local unt
 
 Do not push a refresh just to change the notification timestamp.
 
-### #98 / #99 — no code update; defer wording
+### #98 / #99 — no code update; body status updated
 
 Both Dory branches still use `c71b77a` (0.9.0) as their recorded base. Their code
-**merges cleanly** with `93ac6b0`; no 0.9.6 behavior is required. The only stale text is
-the sentence “rebased to current main (0.9.0)”.
+**merges cleanly** with `93ac6b0`; no 0.9.6 behavior is required. On 2026-12-07 both
+bodies were updated to say that: 0.9.0 is the preparation base, and 0.9.6 is the clean
+merge target. No code was pushed.
 
-Do **not** send a body-only notification now. When one of them is next touched for a
-substantive reason, replace that paragraph with:
-
-```markdown
-Prepared on the 0.8.1 line and rebased to 0.9.0 (`c71b77a`). The branch merges cleanly
-with the official 0.9.6 tag (`93ac6b0`); no 0.9.6 behavior is required by this change.
-```
-
-For #99, keep the draft and the open exactness gate. It is not ready for review at
-3/4 greedy goldens. A base-line edit does not close that gate.
+A local 0.9.6 merge also passes the Dory suites: **39 passed, 1 skipped** for #98 and
+**89 passed, 1 skipped** for #99. For #99, keep the draft and the open exactness gate. It
+is not ready for review at 3/4 greedy goldens. A base-line edit does not close that gate.
 
 ### #55 — leave held
 
@@ -360,10 +358,10 @@ If a new PR is authorized later:
    ```
    Compare the results with the live ledger in §2.1. If any head or base has moved,
    stop and re-audit instead of applying this plan.
-2. **Update #87’s body only** with §4, once a write-capable GitHub session is
-   available. Do not push code. The live body still says `a40c79c` / “1 commit”.
-3. **Leave #53, #98, #99, #55 and #66–#79 untouched.** No rebases, no review pings,
-   no “still interested?” comments.
+2. **Done 2026-12-07:** #87’s body was refreshed with §4; #98/#99 now record the clean
+   0.9.6 merge. No code was pushed.
+3. **Leave #53, #55 and #66–#79 untouched.** No rebases, no review pings, no “still
+   interested?” comments. #98/#99 needed no code change.
 4. **Do not open a new PR.** The only candidates are the deferred list in §6.2; open
    one only after an explicit maintainer request or a #87 review gives a natural
    follow-up slot.
@@ -393,6 +391,9 @@ If a new PR is authorized later:
 ## 9. Evidence
 
 - Live PR/API audit: 2026-12-07; 19 open PRs total, 14 from `atimelessrage` (7 draft).
+- PR body updates: #87 refreshed at 2026-12-07 14:35Z (head unchanged `8726dd5`);
+  #98/#99 0.9.6 merge notes updated; #53 and #55 unchanged. The three edited bodies
+  contain no credentials or private paths.
 - Official release: `v0.9.6`, `93ac6b0` (tag and `origin/main`); two commits / 33 files
   (+1,345/−187) over 0.9.0.
 - Current code baseline: `b8fcd93`, 0 behind / 1,350 ahead; 1,581 files (+312,664/−5,070); 1,732
@@ -402,8 +403,9 @@ If a new PR is authorized later:
   `310 passed, 8 skipped` at the head; config, compile and diff checks green; no fresh
   A770 run claimed.
 - #53: live head `e3994be`, base `93ac6b0`, 5 files; `16 passed`.
-- #98/#99: local `git merge-tree` against `93ac6b0` is clean for both; #99 remains
-  draft with the Dory gate open.
+- #98/#99: local `git merge-tree` against `93ac6b0` is clean for both; the merged
+  trees pass **39 passed, 1 skipped** and **89 passed, 1 skipped**; #99 remains draft
+  with the Dory gate open.
 - #66–#79: local merge-tree conflicts against `93ac6b0` in 3–7 paths per branch; read
   the live GitHub state again before any rebase.
 - Deferred candidate evidence: `86f2c0f` (GBNF hint) and `4a7e299` (sampler/TTFT);
