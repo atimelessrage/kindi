@@ -3,6 +3,7 @@ and the saved-opening K/V restore path."""
 import contextlib
 import json
 import os
+import threading
 from types import SimpleNamespace
 
 import numpy as np
@@ -298,6 +299,63 @@ def test_an_opening_left_half_written_by_a_crash_is_removed_at_startup(tmp_path)
     openings = cache.Openings(_FakeOpeningEngine(), str(root), 4, lambda *a: None)
     assert openings.entries == {}
     assert not half.exists()          # skipped as an entry, but also reclaimed: otherwise it is disk nobody frees
+
+
+def test_startup_scan_waits_for_a_live_cache_writer(tmp_path):
+    """The startup `.tmp` purge is not allowed to delete a save that is still being written."""
+    root = tmp_path / "openings"
+    root.mkdir()
+    live = root / "live.tmp"
+    live.mkdir()
+    (live / "state.npz").write_bytes(b"still being written")
+    started, finished, errors = threading.Event(), threading.Event(), []
+
+    def construct():
+        started.set()
+        try:
+            cache.Openings(_FakeOpeningEngine(), str(root), 4, lambda *a: None)
+        except BaseException as e:       # noqa: BLE001 - the assertion below reports it
+            errors.append(e)
+        finally:
+            finished.set()
+
+    with cache._cache_lock(root):
+        thread = threading.Thread(target=construct)
+        thread.start()
+        assert started.wait(2)
+        assert not finished.wait(0.2), "startup scan did not wait for the cache writer lock"
+        assert live.exists()
+    assert finished.wait(5)
+    thread.join(5)
+    assert not errors, errors
+    assert not live.exists()
+
+
+def test_metadata_writes_use_distinct_temporary_paths(tmp_path, monkeypatch):
+    """Two metadata writes must not share `meta.json.tmp` and remove each other's file."""
+    target = tmp_path / "meta.json"
+    first_started, release_first, seen = threading.Event(), threading.Event(), []
+    real_dump = cache.json.dump
+
+    def blocking_dump(obj, handle):
+        seen.append(os.path.basename(handle.name))
+        if len(seen) == 1:
+            first_started.set()
+            assert release_first.wait(5)
+        return real_dump(obj, handle)
+
+    monkeypatch.setattr(cache.json, "dump", blocking_dump)
+    first = threading.Thread(target=cache._dump_json, args=(str(target), {"p": 1}))
+    first.start()
+    assert first_started.wait(2)
+    cache._dump_json(str(target), {"p": 2})
+    release_first.set()
+    first.join(5)
+    assert not first.is_alive()
+    assert len(seen) == 2 and seen[0] != seen[1], seen
+    assert all(name.endswith(".tmp") and name != "meta.json.tmp" for name in seen), seen
+    assert json.loads(target.read_text(encoding="utf-8"))["p"] in (1, 2)
+    assert [name for name in os.listdir(tmp_path) if name.endswith(".tmp")] == []
 
 
 def _rewrite_opening_state(openings, key, mutate):

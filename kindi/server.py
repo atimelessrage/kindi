@@ -67,10 +67,11 @@ from .gen_common import looping as _looping
 from .gen_common import response_format_grammar as _response_format_grammar
 from .gen_common import response_format_schema as _response_format_schema
 from .grammar_prewarm import GrammarPrewarm
-from .jsonbody import MAX_JSON_DEPTH, JSONBodyError
+from .jsonbody import MAX_JSON_DEPTH, MAX_JSON_NODES, JSONBodyError
 from .jsonbody import loads as load_json_body
 from .jsonio import load_json
-from .request_limits import IMAGE_PART_TYPES, MAX_TOKENIZE_CHARS
+from .request_limits import CONTENT_TOO_LARGE, IMAGE_PART_TYPES, MAX_TOKENIZE_CHARS, token_ids
+from .request_limits import MAX_DETOKENIZE_IDS                        # public re-export for callers/tests
 from .request_limits import PROMPT_TOO_LARGE as _PROMPT_TOO_LARGE
 from .request_limits import prompt_too_large as _prompt_too_large
 from .sampling import EngineFault, Sampler
@@ -97,34 +98,6 @@ def _finite_number(value):
         return math.isfinite(value)
     except (OverflowError, TypeError):
         return False
-
-MAX_JSON_NODES = 200_000
-
-def _json_problem(value, depth_limit):
-    """Why a parsed JSON value is too expensive to walk, or None.
-
-    Depth is not the only cheap-to-send/expensive-to-walk shape: a flat array of hundreds of
-    thousands of values is shallow. The node budget bounds both the recursive walk and the
-    validation work that follows it, while remaining far above real message/tool payloads.
-    """
-    stack = [(value, 1)]
-    nodes = 0
-    while stack:
-        node, depth = stack.pop()
-        nodes += 1
-        if nodes > MAX_JSON_NODES:
-            return "large"
-        if depth > depth_limit:
-            return "deep"
-        if isinstance(node, dict):
-            stack.extend((child, depth + 1) for child in node.values())
-        elif isinstance(node, list):
-            stack.extend((child, depth + 1) for child in node)
-    return None
-
-def _json_depth(value, limit):
-    """True when a parsed JSON value nests deeper than `limit` (kept for callers/tests)."""
-    return _json_problem(value, limit) == "deep"
 
 def _gbnf_literal(text):
     """A GBNF string literal for a tool name (quotes, backslashes and controls escaped)."""
@@ -170,9 +143,6 @@ _RESERVED_REQUEST_KEYS = ("_kindi_check", "_kindi_session", "_grammar")
 # One engine runs one request; this bounds how many clients may wait behind it (KINDI_QUEUE_MAX=0: no waiting).
 MAX_QUEUE = _env_int("KINDI_QUEUE_MAX", os.environ.get("KINDI_QUEUE_MAX", "8"), 0)
 
-# Tokenizer/detokenizer are host-only but still bounded work: a 16 MiB body of text or ids can block
-# the event loop far longer than any useful request. These caps keep a malformed or hostile body a 400.
-MAX_DETOKENIZE_IDS = 100_000
 # A GBNF grammar or JSON schema is compiled synchronously in the request path; the 16 MiB body cap
 # alone still allows a parse that blocks the event loop. Real grammars are far smaller than this.
 MAX_GRAMMAR_CHARS = 100_000
@@ -283,14 +253,9 @@ def _parse_json_body(raw):
     this runs on a worker thread.
     """
     try:
-        value = load_json_body(raw, MAX_JSON_DEPTH)
+        value = load_json_body(raw, MAX_JSON_DEPTH, MAX_JSON_NODES)
     except JSONBodyError as e:
         raise RequestError(str(e)) from None
-    problem = _json_problem(value, MAX_JSON_DEPTH)
-    if problem == "large":
-        raise RequestError("the body has too many values")
-    if problem:
-        raise RequestError("the body is nested too deeply")
     return value
 
 async def _read_json_body(request):
@@ -2167,8 +2132,7 @@ def create_app(cfg, log=print):
                 if not isinstance(text, str):
                     return _err(400, "send content (text) or messages")
                 if len(text) > MAX_TOKENIZE_CHARS:
-                    return _err(400, "content is too large to tokenize (max %d characters)" % MAX_TOKENIZE_CHARS,
-                                param="content")
+                    return _err(400, CONTENT_TOO_LARGE, param="content")
                 special = req.get("add_special_tokens", True)
                 if not isinstance(special, bool) and special not in (0, 1):
                     return _err(400, "add_special_tokens must be a boolean", "invalid_request_error",
@@ -2197,14 +2161,10 @@ def create_app(cfg, log=print):
             return _err(400, str(e), param=getattr(e, "param", None))
         if not isinstance(req, dict):
             return _err(400, "the body must be a JSON object")
-        raw = req.get("tokens")
-        if not isinstance(raw, list):
-            return _err(400, "send tokens: a list of token ids", param="tokens")
-        if len(raw) > MAX_DETOKENIZE_IDS:
-            return _err(400, "too many token ids (max %d)" % MAX_DETOKENIZE_IDS, param="tokens")
-        if any(isinstance(i, bool) or not isinstance(i, int) for i in raw):
-            return _err(400, "send tokens: a list of integer token ids", param="tokens")
-        ids = list(raw)
+        try:
+            ids = token_ids(req.get("tokens"))
+        except ValueError as e:
+            return _err(400, str(e), param="tokens")
         vocab = getattr(getattr(K, "eng", None), "vocab", None)
         if vocab is None:
             vocab = getattr(getattr(K, "tok", None), "vocab", None)

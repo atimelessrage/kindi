@@ -1388,3 +1388,33 @@ eviction; the ArcEngine fix records step ownership instead of closing every step
 the counter fix uses one lock around both writers instead of retrying a lost update. The deferred rows are performance or
 lifecycle items that need a profile or a device A/B; changing them without that evidence would repeat the
 `pack_gemv_persist` mistake (a plausible-looking launch reduction that measured 36.8% slower).
+
+## 2026-12-07 review round (`Buffy_ReviewAudit_202612070506.txt`)
+
+Re-checked against `07659ed`; this round changed code, not just the report. The older
+`nemotron-3-ultra_ReviewAudit_202612061236.txt` and `nemotron-3-ultra_PerformanceAudit_202612062312.txt`
+were re-read for still-open items; their stale/duplicate rows are noted below.
+
+| Finding | Verdict in this round |
+|---|---|
+| QW-1 cache startup scan deletes a live `.tmp` | **fixed**: startup scan and turn/opening rebuild hold `_cache_lock`; pinned by a two-thread lock test. |
+| QW-2 opening/turn load stamps share `meta.json.tmp` | **fixed**: unique temp names plus the cache lock around both stamps; pinned by a concurrent-write test. |
+| QW-3 crash-left session write temps consume quota | **fixed**: age-gated reclaim (one hour, writer temp pattern) when the byte budget is first exceeded; fresh temps are untouched. It is not run on every read-only store construction. Tests cover old/fresh and quota reclaim. |
+| QW-4 DSv4.1 `/detokenize` accepts coerced/out-of-range ids | **fixed**: shared `token_ids` validates list, exact int (no bool), count cap, and vocabulary bounds; tests cover string, bool, negative, `len(vocab)`, and the success-shaped route. |
+| QW-5 non-fp16 OpenCL device gives a generic build error | **fixed statically**: `_require_fp16` refuses before a program is built; fake-device tests cover absent and present extension. No non-fp16 hardware was available. |
+| QW-6 `ATTN_WG_MAX` C/Python drift | **fixed**: Python value is passed as `-DATTN_WG_MAX`; the source literal is gone and tests pin the build option. |
+| QW-7 AGENTS HEAD is stale | **partly fixed**: live HEAD corrected to `07659ed` and the working-tree status named. The proposed archive split of the 14k-word append-only ledger is deferred; it is documentation restructuring, not a correctness fix. |
+| HIF-1 Phase A DSv4.1 admission/body boundary | **phase A fixed**: a bounded reservation rejects a full queue before headers, then the admitted request sends its 200/SSE and keepalive while waiting outside the gate lock; bounded waiters (64), 300 s deadline, one 429 with `Retry-After`, bounded `/warm` reservation, 128-connection listen backlog, shared 200k-node body budget, non-object JSON bodies rejected with 400, and plain-text `/tokenize` cap. Tests pin the rejected-stream no-header case, admitted-wait progress, the `/warm` full-queue case, malformed non-object bodies, and a background yield's release-before-reacquire order. Phase B (shared per-client rate limiter/error helpers) is deferred; it needs a policy decision, not a local patch. |
+| HIF-1 Phase B rate limiter | **deferred**: the main server's limiter is coupled to its middleware; extracting it is a cross-stack API change and was not required to close the unbounded-thread failure. |
+| HIF-2 Arc server contract / headline speedup | **deferred**: `ArcEngine` deliberately refuses resident/device-attention and q8_0/k8v4 because saved turns do not store the state those modes need. No Arc hardware run in this round; the probe-vs-serve limitation remains explicit in `intel_engine.py` and the benchmark page. |
+| HIF-3 OpenCL source split/CI compile gate | **partly fixed**: fp16 fail-fast and single-source `ATTN_WG_MAX`; extracting the 800-line `GATES_SOURCE` and adding a hardware compile job need an OpenCL runner and are deferred. |
+| SU-1 coverage floors for sessions/DSv4.1/Qwen4exp | **deferred**: focused tests were added, but a floor needs a measured full-suite coverage run; the current floors file still omits those modules. |
+| SU-2 `/sessions` scalability | **deferred**: the endpoint still parses full records; a sidecar index needs a migration and compatibility plan. |
+| SU-3 dependency-audit baseline | **deferred/open**: CI still reports rather than blocks; the tracked baseline remains an empty placeholder. |
+
+Older report rows rechecked: `KEEPALIVE_S` already uses `env_seconds_or_exit` with a 3600 s maximum; `_CURRENT` already defaults to `{}` at the log site; `_turn_state` is already a side-effect-free `hasattr` predicate; `_to_dev` already documents why it copies the whole prefix; and `_regular_size` already uses `lstat`. `engine._kv_mode` keeps `SystemExit` deliberately for startup configuration, matching its docstring. The performance report's `pack_gemv_persist` launch-overhead premise is already contradicted by the tracked 241.70 -> 330.63 ms/step A/B; it remains a measured negative, not an open defect.
+
+### Verification for this round
+
+- `python -m pytest tests/test_cache_decisions.py tests/test_turn_durability.py tests/test_sessions.py tests/test_dsv41_server.py tests/test_intel_step.py tests/test_server.py tests/test_server_boundaries.py tests/test_agents_handoff.py tests/test_docs_links.py tests/test_config_reference.py -q` -> **367 passed, 10 skipped**.
+- No full suite, model pack, Arc/CUDA hardware run, or coverage measurement; the recommended full-gate command is in the final review report.

@@ -7,10 +7,12 @@ part rule cannot make one stack tokenize a hostile prompt before the other
 rejects it.
 """
 MAX_TOKENIZE_CHARS = 1_000_000
+MAX_DETOKENIZE_IDS = 100_000
 
 # One wording for every route: the OpenAI envelope carries it in `param: messages`.
 PROMPT_TOO_LARGE = ("messages content is too large to tokenize (max %d characters of message/tool text)"
                     % MAX_TOKENIZE_CHARS)
+CONTENT_TOO_LARGE = "content is too large to tokenize (max %d characters)" % MAX_TOKENIZE_CHARS
 
 IMAGE_PART_TYPES = ("image_url", "image", "input_image")
 # Fields that hold an image's bytes or URL. They are skipped only inside a message's
@@ -68,3 +70,19 @@ def prompt_chars(req):
 def prompt_too_large(req):
     """True when the request's rendered-text fields exceed the tokenizer cap."""
     return prompt_chars(req) > MAX_TOKENIZE_CHARS
+
+
+def token_ids(value):
+    """Validate a detokenize `tokens` value and return a plain list of ints.
+
+    `int(i)` is deliberately not used: it accepts strings and floats, so a
+    malformed or hostile body is silently reinterpreted. Bool is an int in
+    Python and is refused too. The cap bounds the decode work in both servers.
+    """
+    if not isinstance(value, list):
+        raise ValueError("send tokens: a list of token ids")
+    if len(value) > MAX_DETOKENIZE_IDS:
+        raise ValueError("too many token ids (max %d)" % MAX_DETOKENIZE_IDS)
+    if any(isinstance(i, bool) or not isinstance(i, int) for i in value):
+        raise ValueError("send tokens: a list of integer token ids")
+    return list(value)

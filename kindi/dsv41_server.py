@@ -57,10 +57,11 @@ import numpy as np
 
 from . import config, dsv41
 from .api.auth import bearer_matches, bind_refusal, health_is_detailed, is_loopback
-from .jsonbody import JSONBodyError
+from .jsonbody import MAX_JSON_DEPTH, MAX_JSON_NODES, JSONBodyError
 from .jsonbody import loads as load_json_body
 from .jsonio import load_json
-from .request_limits import MAX_TOKENIZE_CHARS, PROMPT_TOO_LARGE, prompt_chars
+from .request_limits import (CONTENT_TOO_LARGE, MAX_TOKENIZE_CHARS, PROMPT_TOO_LARGE,
+                             prompt_chars, token_ids)
 
 MODEL_ID = "deepseek-v4.1-flash"
 # the per-session part an agent puts at the end of its system prompt (hermes: "Conversation started: <date>",
@@ -136,9 +137,10 @@ def read_json_body(headers, rfile, limit=MAX_BODY_BYTES):
     if len(raw) != length:
         raise ValueError("the body is shorter than its Content-Length")
     try:
-        return load_json_body(raw or b"{}")
+        value = load_json_body(raw or b"{}", MAX_JSON_DEPTH, MAX_JSON_NODES)
     except JSONBodyError as e:
         raise ValueError(str(e)) from None
+    return value
 
 
 def write_all(wfile, connection, data):
@@ -204,6 +206,23 @@ def priority_of(req, headers=None):
     return _PRIO_NAMES.get(str(v).strip().lower(), PRIO_CHAT)
 
 
+class Reservation(object):
+    """An admitted engine queue slot, before the request waits for the engine."""
+
+    __slots__ = ("gate", "prio", "active")
+
+    def __init__(self, gate, prio):
+        self.gate = gate
+        self.prio = prio
+        self.active = True
+
+    def wait(self, timeout=None):
+        return self.gate._wait_reserved(self, timeout)
+
+    def cancel(self):
+        self.gate._cancel_reservation(self)
+
+
 class Gate(object):
     """The engine: one request at a time, chat requests before background ones (0.6.0 priority classes). A
     background request that is reading its prompt stops between two chunks while a chat request waits (run's
@@ -214,21 +233,56 @@ class Gate(object):
         self.busy = False
         self.wait = {PRIO_CHAT: 0, PRIO_BACKGROUND: 0}
 
-    def acquire(self, blocking=True, prio=PRIO_CHAT):
-        with self.cv:
-            if not blocking:
+    def acquire(self, blocking=True, prio=PRIO_CHAT, max_wait=None, timeout=None):
+        if not blocking:
+            with self.cv:
                 if self.busy or self.wait[PRIO_CHAT] or self.wait[PRIO_BACKGROUND]:
                     return False
                 self.busy = True
                 return True
+        reservation = self.reserve(prio=prio, max_wait=max_wait)
+        return reservation.wait(timeout=timeout)
+
+    def reserve(self, prio=PRIO_CHAT, max_wait=None):
+        """Take a waiting slot without waiting for the engine.
+
+        A full queue raises QueueFull here, before the HTTP layer can send a header. The
+        returned reservation is then waited (or cancelled) outside the condition lock, so
+        keepalive/header I/O can never stall `release()`.
+        """
+        with self.cv:
+            if max_wait is not None and self.waiting() >= max_wait:
+                raise QueueFull("the engine queue is full (max %d waiting)" % max_wait)
             self.wait[prio] += 1
+            return Reservation(self, prio)
+
+    def _wait_reserved(self, reservation, timeout=None):
+        with self.cv:
+            if not reservation.active or reservation.gate is not self:
+                raise RuntimeError("the reservation is no longer active")
+            deadline = None if timeout is None else time.monotonic() + timeout
             try:
-                while self.busy or (prio > PRIO_CHAT and self.wait[PRIO_CHAT] > 0):
-                    self.cv.wait()
+                while self.busy or (reservation.prio > PRIO_CHAT and self.wait[PRIO_CHAT] > 0):
+                    if deadline is None:
+                        self.cv.wait()
+                    else:
+                        remaining = deadline - time.monotonic()
+                        if remaining <= 0:
+                            raise QueueTimeout("the engine queue wait timed out")
+                        self.cv.wait(remaining)
             finally:
-                self.wait[prio] -= 1
+                self.wait[reservation.prio] -= 1
+                reservation.active = False
+                self.cv.notify_all()
             self.busy = True
             return True
+
+    def _cancel_reservation(self, reservation):
+        with self.cv:
+            if reservation.active and reservation.gate is self:
+                self.wait[reservation.prio] -= 1
+                reservation.active = False
+                self.cv.notify_all()
 
     def release(self):
         with self.cv:
@@ -250,6 +304,26 @@ class Gate(object):
 
     def __exit__(self, *exc):
         self.release()
+
+
+class QueueFull(RuntimeError):
+    """The waiting-request budget is full: the HTTP layer answers 429 instead of adding a thread."""
+
+
+class QueueTimeout(RuntimeError):
+    """A waiting request exceeded its bounded wait: the HTTP layer answers 429."""
+
+
+# A request waits for the one engine slot; this is the maximum number of waiters, not the
+# number of running requests. Socket accept backlog is bounded separately on the HTTP server.
+MAX_WAITING = 64
+MAX_WAIT_S = 300.0
+
+
+class RequestServer(ThreadingHTTPServer):
+    """Bounded accept backlog so a burst cannot create unbounded handler threads."""
+
+    request_queue_size = 128
 
 
 def _looping(gen, min_span=240):
@@ -1257,13 +1331,15 @@ def make_handler(E):
         def log_message(self, fmt, *args):
             pass
 
-        def _json(self, code, obj):
+        def _json(self, code, obj, headers=None):
             b = json.dumps(obj).encode()
             if getattr(self, "_body_error", False):
                 self.close_connection = True
             self.send_response(code)
             self.send_header("Content-Type", "application/json")
             self.send_header("Content-Length", str(len(b)))
+            for key, value in (headers or {}).items():
+                self.send_header(key, value)
             # A body error can leave unread request bytes in rfile; tell the client not to reuse
             # the connection instead of letting the next request parse those bytes.
             if getattr(self, "close_connection", False):
@@ -1275,6 +1351,13 @@ def make_handler(E):
 
         def _err(self, code, msg, typ="invalid_request_error"):
             self._json(code, {"error": {"message": msg, "type": typ, "code": typ}})
+
+        def _busy(self):
+            """One 429 for a queue rejection; never called after an early 200/SSE header."""
+            return self._json(429, {"error": {"message": "server busy; retry shortly",
+                                                "type": "rate_limit_error",
+                                                "code": "rate_limit_error"}},
+                              {"Retry-After": "1"})
 
         def _overflow(self, e):
             self._json(400, {"error": {"message": str(e), "type": "invalid_request_error", "param": "messages",
@@ -1326,6 +1409,8 @@ def make_handler(E):
             except Exception:
                 self.close_connection = True
                 return self._err(400, "invalid JSON")
+            if not isinstance(req, dict):
+                return self._err(400, "the body must be a JSON object")
             if req.get("messages") is not None:
                 try:
                     validate_request(req)      # messages/tools shape and settings, before E.count()
@@ -1343,6 +1428,8 @@ def make_handler(E):
                 text = req.get("content", req.get("prompt"))
                 if not isinstance(text, str):
                     return self._err(400, "send content (text) or messages")
+                if len(text) > MAX_TOKENIZE_CHARS:
+                    return self._err(400, CONTENT_TOO_LARGE)
                 ids = list(E.model.tok.encode(text))
             out = {"count": len(ids), "max_model_len": ctx, "fits": len(ids) + RESERVE <= ctx}
             if req.get("return_tokens", True) is not False:
@@ -1351,7 +1438,7 @@ def make_handler(E):
 
         def _detokenize(self):
             try:
-                ids = [int(i) for i in self._body().get("tokens") or []]
+                body = self._body()
             except BodyTooLarge as e:
                 self.close_connection = True
                 return self._err(413, str(e), "request_too_large")
@@ -1361,7 +1448,22 @@ def make_handler(E):
             except Exception:
                 self.close_connection = True
                 return self._err(400, "send tokens: a list of token ids")
-            text = b"".join(E.model.tok.decode_bytes(i) for i in ids).decode("utf-8", "replace")
+            try:
+                ids = token_ids(body.get("tokens") if isinstance(body, dict) else None)
+            except ValueError as e:
+                return self._err(400, str(e))
+            vocab = getattr(getattr(E.model, "tok", None), "vocab", None)
+            if vocab is not None:
+                try:
+                    n = len(vocab)
+                except TypeError:
+                    n = 0
+                if n and any(i < 0 or i >= n for i in ids):
+                    return self._err(400, "token id outside the vocabulary")
+            try:
+                text = b"".join(E.model.tok.decode_bytes(i) for i in ids).decode("utf-8", "replace")
+            except (IndexError, KeyError, OverflowError, TypeError, ValueError):
+                return self._err(400, "send decodable token ids")
             return self._json(200, {"prompt": text, "content": text})
 
         def _auth(self):
@@ -1409,14 +1511,24 @@ def make_handler(E):
                 except Exception:
                     self.close_connection = True
                     return self._err(400, "invalid JSON")
+                if not isinstance(body, dict):
+                    return self._err(400, "the body must be a JSON object")
+                pf = str(body.get("platform") or "telegram")
+                if not platform_ok(pf):   # it names a file under reqdir: never a path
+                    return self._err(400, "platform: letters, digits, '_' and '-' only",
+                                     "invalid_request_error")
                 try:
-                    with E.lock:
+                    reservation = E.lock.reserve(prio=PRIO_CHAT, max_wait=MAX_WAITING)
+                except QueueFull:
+                    return self._busy()
+                try:
+                    reservation.wait(timeout=MAX_WAIT_S)
+                except QueueTimeout:
+                    return self._busy()
+                try:
+                    try:
                         E.state.update(busy=True, since=time.strftime("%H:%M:%S"))
                         try:
-                            pf = str(body.get("platform") or "telegram")
-                            if not platform_ok(pf):   # it names a file under reqdir: never a path
-                                return self._err(400, "platform: letters, digits, '_' and '-' only",
-                                                 "invalid_request_error")
                             r = {}
                             if body.get("fresh"):
                                 r["fresh"] = E.warm_fresh(pf, body.get("system"), body.get("tools"))
@@ -1426,6 +1538,8 @@ def make_handler(E):
                                 r.update({"warm": pf, "status": "skipped: a request is waiting"})
                         finally:
                             E.state.update(busy=False)
+                    finally:
+                        E.lock.release()
                     return self._json(200, r)
                 except Exception as e:
                     _log("warm failed:", repr(e))   # the log keeps the detail; the client gets no repr()
@@ -1447,6 +1561,8 @@ def make_handler(E):
             except Exception:
                 self.close_connection = True
                 return self._err(400, "invalid JSON")
+            if not isinstance(req, dict):
+                return self._err(400, "the body must be a JSON object")
             try:
                 validate_request(req)
             except ValueError as e:
@@ -1497,18 +1613,6 @@ def make_handler(E):
                         write((": kindi progress " + json.dumps(note) + "\n\n").encode() if stream else b" ")
                     except OSError:
                         return
-            if keepalive:
-                # the status is sent now (the prompt is known to fit); later errors go in the body
-                self.send_response(200)
-                self.send_header("Content-Type", "text/event-stream" if stream else "application/json")
-                self.send_header("Cache-Control", "no-cache")
-                self.send_header("Connection", "close")
-                self.end_headers()
-                self.close_connection = True
-                if stream:
-                    chunk({"role": "assistant", "content": ""})
-                threading.Thread(target=ticker, daemon=True, name="dsv-keepalive").start()
-
             def client_gone():
                 """the client closed the connection (hermes /stop, a new session, a timeout)"""
                 return peer_closed(self.connection)
@@ -1531,9 +1635,61 @@ def make_handler(E):
             answered = False
             prio = priority_of(req, self.headers)
             yielded = [False]
+
+            def start_keepalive():
+                if not keepalive:
+                    return
+                # Admission is already guaranteed; the status is sent before the engine
+                # wait so a queued stream still gets progress and keepalive bytes.
+                self.send_response(200)
+                self.send_header("Content-Type", "text/event-stream" if stream else "application/json")
+                self.send_header("Cache-Control", "no-cache")
+                self.send_header("Connection", "close")
+                self.end_headers()
+                self.close_connection = True
+                if stream:
+                    chunk({"role": "assistant", "content": ""})
+                threading.Thread(target=ticker, daemon=True, name="dsv-keepalive").start()
+
+            # A full queue rejects here, before `start_keepalive` can send any header. The
+            # reservation is made under the gate lock; header I/O happens outside it so a
+            # slow client cannot stall release().
+            try:
+                reservation = E.lock.reserve(prio=prio, max_wait=MAX_WAITING)
+            except QueueFull:
+                return self._busy()
+            try:
+                start_keepalive()
+            except Exception:
+                reservation.cancel()
+                self.close_connection = True
+                return
+            try:
+                reservation.wait(timeout=MAX_WAIT_S)
+            except QueueTimeout:
+                if not keepalive:
+                    return self._busy()
+                # The early 200 is already on the wire; a second status would corrupt it.
+                mine["done"] = True
+                err = {"error": {"message": "server busy; retry shortly",
+                                 "type": "rate_limit_error", "code": "rate_limit_error"}}
+                try:
+                    if stream:
+                        write(b"data: " + json.dumps(err).encode() + b"\n\n")
+                        write(b"data: [DONE]\n\n")
+                    else:
+                        write(json.dumps(err).encode())
+                except OSError:
+                    pass
+                self.close_connection = True
+                return
             while True:
+                if yielded[0]:
+                    # The previous attempt yielded after releasing the lock. Re-enter
+                    # outside the reservation cap: a 429 after the early 200/SSE would
+                    # corrupt the response.
+                    E.lock.acquire(prio=prio)
                 yielded[0] = False
-                E.lock.acquire(prio=prio)
                 mine["started"] = True
                 with _Held(E.lock):
                     E.state.update(busy=True, since=time.strftime("%H:%M:%S"), phase="starting")
@@ -1667,7 +1823,7 @@ def main(argv=None):
     turbo.apply("deepseek", log=_log)
     turbo.dsv_prefill(a, log=_log)
     E = Engine(a)
-    srv = ThreadingHTTPServer((a.host, a.port), make_handler(E))
+    srv = RequestServer((a.host, a.port), make_handler(E))
 
     install_stop(srv, E, a)
     _log("serving %s on %s:%d (ctx %d, DSpark %s, cache %s)" % (MODEL_ID, a.host, a.port, a.ctx, bool(a.dspark),

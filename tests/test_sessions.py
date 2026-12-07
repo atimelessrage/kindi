@@ -20,6 +20,41 @@ def test_record_list_and_get(tmp_path):
     assert [r["id"] for r in st.list()] == [rec["id"]]
 
 
+def test_a_crash_left_write_temp_is_reclaimed_before_it_consumes_the_quota(tmp_path):
+    root = tmp_path / "sessions"
+    root.mkdir()
+    orphan = root / ("deadbeefcafe.json.%s.tmp" % ("a" * 8))
+    orphan.write_bytes(b"x" * 4096)
+    old = time.time() - 7200
+    os.utime(orphan, (old, old))
+    st = SessionStore(str(root), max_bytes=4096)
+    st.create(title="fits after reclaim", messages=[("user", "hello")])
+    assert not orphan.exists()
+
+
+def test_a_fresh_temp_is_not_stolen_from_another_writer(tmp_path):
+    root = tmp_path / "sessions"
+    root.mkdir()
+    fresh = root / ("deadbeefcafe.json.%s.tmp" % ("b" * 8))
+    fresh.write_bytes(b"x" * 3900)
+    st = SessionStore(str(root), max_bytes=4096)
+    with pytest.raises(ValueError, match="store is full"):
+        st.create(title="blocked by a live temp", messages=[("user", "hello")])
+    assert fresh.exists()
+
+
+def test_a_quota_refusal_reclaims_an_old_temp_before_giving_up(tmp_path):
+    root = tmp_path / "sessions"
+    st = SessionStore(str(root), max_bytes=4096)
+    orphan = root / ("deadbeefcafe.json.%s.tmp" % ("c" * 8))
+    orphan.write_bytes(b"x" * 3900)
+    old = time.time() - 7200
+    os.utime(orphan, (old, old))
+    rec = st.create(title="fits after reclaim", messages=[("user", "hello")])
+    assert not orphan.exists()
+    assert st.get(rec["id"])["title"] == "fits after reclaim"
+
+
 def test_create_writes_the_whole_session_in_one_save(tmp_path, monkeypatch):
     st = SessionStore(str(tmp_path / "sessions"))
     saves = []

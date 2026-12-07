@@ -16,6 +16,7 @@ import os
 import re
 import stat
 import threading
+import time
 import uuid
 
 STATUSES = ("open", "needs-review", "resolved")
@@ -29,6 +30,7 @@ def _message_fence(content):
 
 
 _STORE_LOCK = threading.RLock()
+_WRITE_TMP_RE = re.compile(r".+\.json(?:\.[0-9a-f]{8})?\.tmp$")
 
 
 @contextlib.contextmanager
@@ -179,6 +181,28 @@ class SessionStore(object):
         if os.name != "nt":
             try:
                 os.chmod(self.root, 0o700)
+            except OSError:
+                pass
+
+    def _reclaim_temporaries_locked(self, max_age=3600):
+        """Remove old crash-left write temps; callers already hold `_store_lock`.
+
+        `_write_text` removes its temp on every error, but a killed process cannot. An
+        orphan is otherwise permanent: `_stored_bytes` counts it, so it can keep a full
+        store full forever. The grace keeps a temp another writer created just before
+        this scan. This runs only when a write first exceeds the byte budget (see
+        `_check_quota`), not on every `SessionStore` construction: the server builds one
+        per session route.
+        """
+        cutoff = time.time() - max_age
+        for name in os.listdir(self.root):
+            if _WRITE_TMP_RE.fullmatch(name) is None:
+                continue
+            path = os.path.join(self.root, name)
+            try:
+                st = os.lstat(path)
+                if stat.S_ISREG(st.st_mode) and st.st_mtime <= cutoff:
+                    os.remove(path)
             except OSError:
                 pass
 
@@ -563,6 +587,10 @@ class SessionStore(object):
                     % (new, self.max_bytes), status=413, error_type="request_too_large")
             if old is None or new > old:
                 used = self._stored_bytes(exclude=path)
+                if used + new > self.max_bytes:
+                    # Reclaim only old crash leftovers, never a live writer's temp.
+                    self._reclaim_temporaries_locked()
+                    used = self._stored_bytes(exclude=path)
                 if used + new > self.max_bytes:
                     raise SessionQuotaExceeded(
                         "session store is full: %d of %d bytes used" % (used, self.max_bytes))

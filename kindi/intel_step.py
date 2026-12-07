@@ -978,7 +978,6 @@ __kernel void qk_norm_rope_wg(__global const float *qn, __global const float *kr
 /// accumulator is private (HD <= 256, guarded host-side); the score row is recomputed three
 /// times instead of being spilled because n is dynamic. Output lands in h for the fold.
 #define ATTN_HD_MAX 256
-#define ATTN_WG_MAX 2048
 __kernel void attn_decode(__global const float *qr,
                           __global const ushort *Kdev, __global const ushort *Vdev,
                           uint moff,
@@ -1080,7 +1079,8 @@ __kernel void attn_decode(__global const float *qr,
    exp-sum and the softmax weights, and lanes 0..HD-1 accumulate V over t in
    ascending order.  Every operation order is unchanged, so the result is
    bit-identical; the win is one work-group per head instead of one item per head.
-   ATTN_WG_MAX must match the Python constant of the same name. */
+   ATTN_WG_MAX comes from the Python constant as a -D build option, so the two cannot
+   drift. */
 __kernel void attn_decode_wg(__global const float *qr,
                              __global const ushort *Kdev, __global const ushort *Vdev,
                              uint moff,
@@ -1300,10 +1300,25 @@ def _attn_build_options(hd):
     these kernels at all (the f16 K/V cache uses ``vstore_half``/``vload_half``), and the scalar
     tail is the lane-alignment fallback on a driver that has it. There the half8 loads index
     with ``(base + j) >> 3``, exact only when ``base = moff + (t * NKV + kv) * HD`` is an 8-half
-    multiple -- i.e. when HD is. A pack whose head_dim is not is built without half8, not refused
-    (only ``KINDI_NO_HALF8`` does that), and pays the scalar K/V loop.
+    multiple -- i.e. when HD is. A pack whose head_dim is not is built with
+    ``KINDI_NO_HALF8`` and pays the scalar K/V loop. The work-group capacity is a
+    ``-D`` option from the Python constant, not a second literal in the source.
     """
-    return None if int(hd) % 8 == 0 else b"-DKINDI_NO_HALF8=1"
+    option = b"-DATTN_WG_MAX=%d" % ATTN_WG_MAX
+    return option if int(hd) % 8 == 0 else option + b" -DKINDI_NO_HALF8=1"
+
+
+def _require_fp16(info):
+    """Refuse an OpenCL device without fp16 before any program is built.
+
+    The K/V cache is f16 and the gates/attention sources use ``vstore_half`` and
+    ``vload_half``. Without ``cl_khr_fp16`` those kernels cannot build; failing here
+    turns a late opaque build error into a named device capability error.
+    """
+    if "cl_khr_fp16" not in (info.get("extensions") or ""):
+        raise ValueError(
+            "the selected OpenCL device lacks cl_khr_fp16; the f16 K/V cache and attention "
+            "kernels need it (choose another device or the CPU engine)")
 
 
 class _Device(object):
@@ -1341,11 +1356,13 @@ class _Device(object):
         if error or picked is None or info is None:
             raise ValueError((error or "the selected device could not be read"))
         platform, device_handle, platform_entry = devices[picked]
+        _require_fp16(info)
         report["platform"] = platform_entry["name"]
         report["device"] = info
         report["fp64"] = "cl_khr_fp64" in (info.get("extensions") or "")
         report["fp16"] = "cl_khr_fp16" in (info.get("extensions") or "")
-        report["attn_half8"] = bool(report["fp16"]) and self.attn_options is None
+        report["attn_half8"] = (bool(report["fp16"])
+                                and b"KINDI_NO_HALF8" not in (self.attn_options or b""))
         if "arc" not in (info.get("name") or "").lower():
             report["warnings"].append(
                 "the selected device is %r, not an Arc: pass --device-name Arc for a run whose "

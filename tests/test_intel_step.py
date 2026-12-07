@@ -612,10 +612,24 @@ def test_the_attn_build_option_follows_the_head_dim():
     """HD % 8 == 0 is the only head_dim the half8 K/V loads can index exactly, so every other one
     asks for the scalar path instead of being refused at pack load. That tail is a lane-alignment
     fallback on a driver that has fp16; without `cl_khr_fp16` neither path builds (`vstore_half`)."""
-    assert intel_step._attn_build_options(128) is None
-    assert intel_step._attn_build_options(256) is None
-    assert intel_step._attn_build_options(100) == b"-DKINDI_NO_HALF8=1"
-    assert intel_step._attn_build_options(6) == b"-DKINDI_NO_HALF8=1"
+    wg = b"-DATTN_WG_MAX=%d" % intel_step.ATTN_WG_MAX
+    assert intel_step._attn_build_options(128) == wg
+    assert intel_step._attn_build_options(256) == wg
+    assert intel_step._attn_build_options(100) == wg + b" -DKINDI_NO_HALF8=1"
+    assert intel_step._attn_build_options(6) == wg + b" -DKINDI_NO_HALF8=1"
+
+
+def test_attn_workgroup_capacity_is_a_build_option_not_a_second_literal():
+    """The Python constant is passed with -D; the source has no 2048 to drift from."""
+    assert "#define ATTN_WG_MAX" not in intel_step.GATES_SOURCE
+    assert (b"-DATTN_WG_MAX=%d" % intel_step.ATTN_WG_MAX) in intel_step._attn_build_options(128)
+
+
+def test_a_device_without_fp16_is_refused_before_a_program_is_built():
+    """The f16 K/V cache needs cl_khr_fp16; a late OpenCL build error is not a useful diagnosis."""
+    with pytest.raises(ValueError, match="cl_khr_fp16"):
+        intel_step._require_fp16({"extensions": "cl_khr_fp64"})
+    intel_step._require_fp16({"extensions": "cl_khr_fp16 cl_khr_fp64"})
 
 
 def _half8_lane(base, j):
@@ -657,7 +671,7 @@ def test_half8_kv_lanes_read_the_wrong_block_when_head_dim_is_not_a_multiple_of_
     rng = np.random.default_rng(11)
     K = rng.standard_normal(2048).astype(np.float16)   # the f16 K cache, one distinct half per index
     q = rng.standard_normal(hd).astype(np.float32)
-    assert intel_step._attn_build_options(hd) == b"-DKINDI_NO_HALF8=1"
+    assert intel_step._attn_build_options(hd).endswith(b"-DKINDI_NO_HALF8=1")
     # the mirror is only useful while the kernel says the same two things
     assert "vload_half8((base + j) >> 3" in intel_step.GATES_SOURCE
     assert "vload_half(base + j, (const __global half *)Kdev)" in intel_step.GATES_SOURCE
@@ -689,7 +703,7 @@ def test_half8_kv_lanes_are_exact_when_head_dim_is_a_multiple_of_8():
     rng = np.random.default_rng(5)
     K = rng.standard_normal(hd * nkv * (ctx + n) * 3).astype(np.float16)
     q = rng.standard_normal(hd).astype(np.float32)
-    assert intel_step._attn_build_options(hd) is None
+    assert b"KINDI_NO_HALF8" not in intel_step._attn_build_options(hd)
     for ai in range(3):
         moff = ai * ctx * nkv * hd          # the host's moff, intel_step.py:1558
         for t in range(n):

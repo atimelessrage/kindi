@@ -4,6 +4,7 @@ import io
 import json
 import socket
 import threading
+import time
 from http.server import ThreadingHTTPServer
 
 import pytest
@@ -405,7 +406,7 @@ def _router(engine, path, headers, body=b""):
     h.close_connection = False
     sent, answered = [], []
     h._err = lambda code, msg, typ="invalid_request_error": sent.append((code, msg, typ))
-    h._json = lambda code, payload: answered.append((code, payload))
+    h._json = lambda code, payload, _headers=None: answered.append((code, payload))
     return h, sent, answered
 
 
@@ -421,10 +422,27 @@ class _WarmEngine(object):
     def __init__(self):
         self.state = {}
         self.calls = []
+        self.waiting = False
         self.lock_entries = 0
         outer = self
 
+        class _Reservation(object):
+            @staticmethod
+            def wait(timeout=None):
+                return True
+
+            @staticmethod
+            def cancel():
+                return None
+
         class _Lock(object):
+            def reserve(self, prio=dsv41_server.PRIO_CHAT, max_wait=None):
+                outer.lock_entries += 1
+                return _Reservation()
+
+            def release(self):
+                return None
+
             def __enter__(self):
                 outer.lock_entries += 1
                 return self
@@ -471,6 +489,47 @@ def test_the_warm_endpoint_returns_411_without_a_content_length():
     assert sent and sent[0][0] == 411 and sent[0][2] == "length_required", sent
     assert h.close_connection is True
     assert eng.lock_entries == 0 and eng.calls == []
+
+
+def test_the_warm_endpoint_uses_the_bounded_gate():
+    body = json.dumps({"platform": "telegram"}).encode()
+    eng = _WarmEngine()
+    h, sent, answered = _router(eng, "/v1/kindi/warm",
+                                {"Content-Length": str(len(body))}, body)
+    h.do_POST()
+    assert not sent, sent
+    assert answered and answered[0][0] == 200, answered
+    assert eng.lock_entries == 1, eng.lock_entries
+
+
+def test_the_warm_endpoint_rejects_a_full_queue_before_running():
+    class BusyLock:
+        @staticmethod
+        def reserve(**_kwargs):
+            raise dsv41_server.QueueFull("the engine queue is full")
+
+        @staticmethod
+        def release():
+            raise AssertionError("a rejected warm request released a lock it never held")
+
+    body = json.dumps({"platform": "telegram"}).encode()
+    eng = _WarmEngine()
+    eng.lock = BusyLock()
+    h, sent, answered = _router(eng, "/v1/kindi/warm",
+                                {"Content-Length": str(len(body))}, body)
+    h.do_POST()
+    assert not sent, sent
+    assert answered and answered[0][0] == 429, answered
+    assert eng.calls == []
+
+
+@pytest.mark.parametrize("path", ("/v1/kindi/warm", "/v1/tokenize", "/v1/chat/completions"))
+def test_a_non_object_json_body_is_400_not_a_crash(path):
+    body = b"[]"
+    h, sent, _answered = _router(_WarmEngine(), path, {"Content-Length": str(len(body))}, body)
+    h.do_POST()
+    assert sent and sent[0][0] == 400, sent
+    assert "JSON object" in sent[0][1]
 
 
 def test_the_detokenize_endpoint_returns_411_without_a_content_length():
@@ -545,6 +604,354 @@ def test_the_json_boundary_rejects_non_finite_and_deep_bodies():
     deep = b"[" * 200 + b"0" + b"]" * 200
     with pytest.raises(ValueError, match="nested too deeply"):
         dsv41_server.read_json_body({"Content-Length": str(len(deep))}, io.BytesIO(deep))
+
+
+def test_the_json_boundary_bounds_flat_node_count(monkeypatch):
+    """A shallow body of many values is cheap to send and expensive for every later walk."""
+    monkeypatch.setattr(dsv41_server, "MAX_JSON_NODES", 10)
+    raw = json.dumps({"values": [0] * 20}).encode()
+    with pytest.raises(ValueError, match="too many values"):
+        dsv41_server.read_json_body({"Content-Length": str(len(raw))}, io.BytesIO(raw))
+
+
+def test_the_detokenize_endpoint_refuses_non_integer_ids():
+    class Tok:
+        @staticmethod
+        def decode_bytes(_i):
+            return b"x"
+
+    class Engine:
+        class model:
+            ctx = 1024
+            tok = Tok()
+
+        class a:
+            api_key = ""
+
+    body = json.dumps({"tokens": [1, "2"]}).encode()
+    h, sent, _answered = _router(Engine(), "/v1/detokenize",
+                                 {"Content-Length": str(len(body))}, body)
+    h.do_POST()
+    assert sent and sent[0][0] == 400, sent
+    assert "integer token ids" in sent[0][1]
+
+
+@pytest.mark.parametrize("bad", ([True], [1.0], [1, "2"]))
+def test_the_shared_token_id_boundary_refuses_bool_float_and_string_ids(bad):
+    from kindi.request_limits import token_ids
+
+    with pytest.raises(ValueError, match="integer token ids"):
+        token_ids(bad)
+
+
+def test_the_shared_token_id_boundary_caps_the_list_and_accepts_plain_ints():
+    from kindi.request_limits import MAX_DETOKENIZE_IDS, token_ids
+
+    assert token_ids([1, 2, 3]) == [1, 2, 3]
+    with pytest.raises(ValueError, match="too many token ids"):
+        token_ids([1] * (MAX_DETOKENIZE_IDS + 1))
+
+
+def test_the_detokenize_endpoint_keeps_the_success_shape():
+    class Tok:
+        @staticmethod
+        def decode_bytes(_i):
+            return b"ok"
+
+    class Engine:
+        class model:
+            ctx = 1024
+            tok = Tok()
+
+        class a:
+            api_key = ""
+
+    body = json.dumps({"tokens": [1]}).encode()
+    h, sent, answered = _router(Engine(), "/v1/detokenize",
+                                {"Content-Length": str(len(body))}, body)
+    h.do_POST()
+    assert not sent, sent
+    assert answered and answered[0] == (200, {"prompt": "ok", "content": "ok"}), answered
+
+
+@pytest.mark.parametrize("bad_id", (-1, 4))
+def test_the_detokenize_endpoint_refuses_ids_outside_the_vocabulary(bad_id):
+    class Tok:
+        vocab = (b"a", b"b", b"c", b"d")
+
+        @staticmethod
+        def decode_bytes(_i):
+            return b"x"
+
+    class Engine:
+        class model:
+            ctx = 1024
+            tok = Tok()
+
+        class a:
+            api_key = ""
+
+    body = json.dumps({"tokens": [bad_id]}).encode()
+    h, sent, _answered = _router(Engine(), "/v1/detokenize",
+                                 {"Content-Length": str(len(body))}, body)
+    h.do_POST()
+    assert sent and sent[0][0] == 400, sent
+    assert "outside the vocabulary" in sent[0][1]
+
+
+def test_the_tokenize_endpoint_caps_plain_text_before_encoding():
+    from kindi.request_limits import MAX_TOKENIZE_CHARS
+
+    class NoEncode:
+        class model:
+            ctx = 1024
+
+            class tok:
+                @staticmethod
+                def encode(_text):
+                    raise AssertionError("encode() ran before the plain-text cap")
+
+    body = json.dumps({"content": "x" * (MAX_TOKENIZE_CHARS + 1)}).encode()
+    h, sent = _handler({"Content-Length": str(len(body))}, body, engine=NoEncode)
+    h._tokenize()
+    assert sent and sent[0][0] == 400, sent
+    assert "too large to tokenize" in sent[0][1]
+
+
+def test_the_gate_rejects_a_new_waiter_after_its_budget():
+    gate = dsv41_server.Gate()
+    gate.busy = True
+    gate.wait[dsv41_server.PRIO_CHAT] = 2
+    with pytest.raises(dsv41_server.QueueFull, match="queue is full"):
+        gate.reserve(max_wait=2)
+
+
+def test_the_gate_bounds_a_wait_that_never_gets_the_engine():
+    gate = dsv41_server.Gate()
+    gate.busy = True
+    with pytest.raises(dsv41_server.QueueTimeout, match="wait timed out"):
+        gate.acquire(timeout=0.01)
+
+
+def test_a_reservation_is_ready_before_its_engine_wait():
+    gate = dsv41_server.Gate()
+    gate.busy = True
+    done = threading.Event()
+    reservation = gate.reserve()
+
+    def wait_for_engine():
+        reservation.wait()
+        done.set()
+
+    thread = threading.Thread(target=wait_for_engine)
+    thread.start()
+    assert not done.is_set()
+    gate.release()
+    assert done.wait(2)
+    thread.join(2)
+
+
+def test_the_gate_does_not_send_keepalive_headers_for_a_rejected_request():
+    gate = dsv41_server.Gate()
+    gate.busy = True
+    gate.wait[dsv41_server.PRIO_CHAT] = 2
+    with pytest.raises(dsv41_server.QueueFull):
+        gate.reserve(max_wait=2)
+
+
+def test_an_admitted_stream_gets_keepalive_bytes_while_waiting(monkeypatch):
+    monkeypatch.setattr(dsv41_server, "KEEPALIVE_S", 0.01)
+    gate = dsv41_server.Gate()
+    gate.busy = True
+    ran = threading.Event()
+
+    class Engine:
+        class model:
+            ctx = 1024
+
+        class a:
+            api_key = ""
+
+        lock = gate
+        waiting = False
+        state = {"busy": False, "phase": ""}
+
+        @staticmethod
+        def count(_req):
+            return [1]
+
+        @staticmethod
+        def progress():
+            return {"phase": "queued"}
+
+        @staticmethod
+        def run(_req, _emit, **_kwargs):
+            ran.set()
+            return {"ids": [1], "gen": [2], "computed": 0,
+                    "msg": {"content": "ok"}, "finish": "stop", "think": False}
+
+        @staticmethod
+        def after_turn():
+            return None
+
+    body = json.dumps({"messages": [{"role": "user", "content": "hi"}], "stream": True}).encode()
+    h, _sent, _answered = _router(Engine(), "/v1/chat/completions",
+                                  {"Content-Length": str(len(body))}, body)
+    h._auth = lambda: True
+    h.wfile = io.BytesIO()
+    h.connection = None
+    statuses, headers = [], []
+    h.send_response = lambda code: statuses.append(code)
+    h.send_header = lambda key, value: headers.append((key, value))
+    h.end_headers = lambda: None
+    thread = threading.Thread(target=h.do_POST, daemon=True)
+    thread.start()
+    assert _wait(lambda: statuses == [200])
+    assert _wait(lambda: b": kindi progress" in h.wfile.getvalue())
+    assert not ran.is_set(), "the fake engine ran while the gate was still busy"
+    gate.release()
+    assert _wait(ran.is_set)
+    thread.join(5)
+    assert not thread.is_alive()
+    assert statuses == [200], statuses
+    assert ("Content-Type", "text/event-stream") in headers
+    assert b"data: [DONE]" in h.wfile.getvalue()
+
+
+def test_a_stream_timeout_after_headers_stays_in_band(monkeypatch):
+    monkeypatch.setattr(dsv41_server, "MAX_WAIT_S", 0.05)
+    gate = dsv41_server.Gate()
+    gate.busy = True
+
+    class Engine:
+        class model:
+            ctx = 1024
+
+        class a:
+            api_key = ""
+
+        lock = gate
+        waiting = False
+        state = {"busy": False, "phase": ""}
+
+        @staticmethod
+        def count(_req):
+            return [1]
+
+        @staticmethod
+        def progress():
+            return {"phase": "queued"}
+
+        @staticmethod
+        def run(*_args, **_kwargs):
+            raise AssertionError("run() ran after the queue deadline")
+
+    body = json.dumps({"messages": [{"role": "user", "content": "hi"}], "stream": True}).encode()
+    h, _sent, _answered = _router(Engine(), "/v1/chat/completions",
+                                  {"Content-Length": str(len(body))}, body)
+    h._auth = lambda: True
+    h.wfile = io.BytesIO()
+    h.connection = None
+    statuses = []
+    h.send_response = lambda code: statuses.append(code)
+    h.send_header = lambda _key, _value: None
+    h.end_headers = lambda: None
+    thread = threading.Thread(target=h.do_POST, daemon=True)
+    thread.start()
+    assert _wait(lambda: statuses == [200])
+    thread.join(2)
+    assert not thread.is_alive()
+    assert statuses == [200], statuses
+    raw = h.wfile.getvalue()
+    assert b"rate_limit_error" in raw and b"data: [DONE]" in raw
+    gate.release()
+
+
+def test_a_background_yield_reacquires_after_releasing(monkeypatch):
+    monkeypatch.setattr(dsv41_server, "peer_closed", lambda _connection: False)
+
+    class Engine:
+        class model:
+            ctx = 1024
+
+        class a:
+            api_key = ""
+
+        def __init__(self):
+            self.lock = dsv41_server.Gate()
+            self.waiting = False
+            self.state = {"busy": False, "phase": ""}
+            self.yields = 0
+            self.calls = 0
+
+        @staticmethod
+        def count(_req):
+            return [1]
+
+        def run(self, _req, _emit, **_kwargs):
+            self.calls += 1
+            if self.calls == 1:
+                raise dsv41_server.dsv41.Cancelled()
+            return {"ids": [1], "gen": [2], "computed": 0,
+                    "msg": {"content": "ok"}, "finish": "stop", "think": False}
+
+        @staticmethod
+        def after_turn():
+            return None
+
+    eng = Engine()
+    body = json.dumps({"messages": [{"role": "user", "content": "hi"}],
+                       "kindi_priority": "background"}).encode()
+    h, _sent, answered = _router(eng, "/v1/chat/completions",
+                                 {"Content-Length": str(len(body))}, body)
+    h.connection = None
+    thread = threading.Thread(target=h.do_POST, daemon=True)
+    thread.start()
+    thread.join(3)
+    assert not thread.is_alive(), "the yield path did not release and reacquire the engine"
+    assert eng.calls == 2
+    assert eng.yields == 1
+    assert answered and answered[0][0] == 200, answered
+
+
+def _wait(predicate, timeout=3.0):
+    deadline = time.monotonic() + timeout
+    while time.monotonic() < deadline:
+        if predicate():
+            return True
+        time.sleep(0.01)
+    return predicate()
+
+
+def test_a_saturated_chat_queue_returns_one_429_before_any_stream_headers():
+    class Lock:
+        @staticmethod
+        def reserve(**_kwargs):
+            raise dsv41_server.QueueFull("the engine queue is full")
+
+    class Engine:
+        class model:
+            ctx = 1024
+
+        class a:
+            api_key = ""
+
+        lock = Lock()
+
+        @staticmethod
+        def count(_req):
+            return [1]
+
+    body = json.dumps({"messages": [{"role": "user", "content": "hi"}], "stream": True}).encode()
+    h, sent, answered = _router(Engine(), "/v1/chat/completions",
+                                {"Content-Length": str(len(body))}, body)
+    h._auth = lambda: True
+    statuses = []
+    h.send_response = lambda code: statuses.append(code)
+    h.do_POST()
+    assert answered and answered[0][0] == 429, (answered, sent)
+    assert statuses == [], statuses
+    assert sent == [], sent
 
 
 def test_validate_request_rejects_an_oversized_prompt():

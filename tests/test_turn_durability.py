@@ -17,7 +17,7 @@ import numpy as np
 import pytest
 
 from kindi import server
-from kindi.cache import Turns, _dir_bytes, _State, _turn_state
+from kindi.cache import Turns, _cache_lock, _dir_bytes, _State, _turn_state
 
 
 def bare_turns():
@@ -274,6 +274,35 @@ def test_a_restart_removes_a_temp_directory_left_by_a_killed_write(tmp_path):
     turns = Turns(eng, str(tmp_path / "turns"), keep=4, disk_mb=8, log=lambda *a, **k: None)
     assert not dead.exists()
     assert turns.entries == {}
+
+
+def test_turn_startup_scan_waits_for_a_live_writer(tmp_path):
+    root = tmp_path / "turns"
+    (root / "turns").mkdir(parents=True)
+    (root / "blocks").mkdir()
+    live = root / "turns" / "live.tmp"
+    live.mkdir()
+    started, finished, errors = threading.Event(), threading.Event(), []
+
+    def construct():
+        started.set()
+        try:
+            Turns(SimpleNamespace(ctx=4096), str(root), keep=4, disk_mb=8, log=lambda *a, **k: None)
+        except BaseException as e:       # noqa: BLE001 - the assertion below reports it
+            errors.append(e)
+        finally:
+            finished.set()
+
+    with _cache_lock(root):
+        thread = threading.Thread(target=construct)
+        thread.start()
+        assert started.wait(2)
+        assert not finished.wait(0.2), "turn startup scan did not wait for the cache writer lock"
+        assert live.exists()
+    assert finished.wait(5)
+    thread.join(5)
+    assert not errors, errors
+    assert not live.exists()
 
 
 def test_gc_deletes_evicted_turns_after_releasing_the_condition(tmp_path, monkeypatch):

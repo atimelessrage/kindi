@@ -27,6 +27,7 @@ import shutil
 import stat
 import threading
 import time
+import uuid
 from typing import Any
 
 import numpy as np
@@ -309,7 +310,7 @@ def _dump_json(path, obj, durable=True):
     power cut is harmless, and fsyncing every cache hit made a read-only restore pay a disk
     flush. Initial entry writes keep the default durable path.
     """
-    tmp = path + ".tmp"
+    tmp = "%s.%s.tmp" % (path, uuid.uuid4().hex)
     try:
         with open(tmp, "w", encoding="utf-8") as handle:
             json.dump(obj, handle)
@@ -514,23 +515,27 @@ class Openings(object):
         self.save_failures = 0
         try:
             os.makedirs(root, exist_ok=True)
-            _recover_dir_swaps(root)
-            for key in os.listdir(root):
-                d = os.path.join(root, key)
-                if key.endswith(".tmp"):
-                    shutil.rmtree(d, ignore_errors=True)   # a save that died mid-write, not an entry
-                    continue
-                if key.endswith(".old"):
-                    continue       # recovery failed: keep the last valid entry for the next start
-                try:
-                    meta = load_json(os.path.join(d, "meta.json"))
-                    if self.fp is not None and meta.get("engine") != self.fp[0]:
-                        continue                  # made by another engine configuration
-                    if meta["p"] < eng.ctx:
-                        self.entries[key] = {"p": meta["p"], "used": meta.get("used", 0),
-                                             "tokens": np.load(os.path.join(d, "tokens.npy"), allow_pickle=False)}
-                except Exception:  # noqa: BLE001 - a damaged entry is skipped, not fatal
-                    continue
+            # The startup scan removes crash-left `.tmp` directories. A save from another
+            # process can be doing the same swap; take the same lock as `save` so a live
+            # temp directory cannot be mistaken for a dead one.
+            with _cache_lock(root):
+                _recover_dir_swaps(root)
+                for key in os.listdir(root):
+                    d = os.path.join(root, key)
+                    if key.endswith(".tmp"):
+                        shutil.rmtree(d, ignore_errors=True)   # a save that died mid-write, not an entry
+                        continue
+                    if key.endswith(".old"):
+                        continue       # recovery failed: keep the last valid entry for the next start
+                    try:
+                        meta = load_json(os.path.join(d, "meta.json"))
+                        if self.fp is not None and meta.get("engine") != self.fp[0]:
+                            continue                  # made by another engine configuration
+                        if meta["p"] < eng.ctx:
+                            self.entries[key] = {"p": meta["p"], "used": meta.get("used", 0),
+                                                 "tokens": np.load(os.path.join(d, "tokens.npy"), allow_pickle=False)}
+                    except Exception:  # noqa: BLE001 - a damaged entry is skipped, not fatal
+                        continue
         except OSError as e:
             log("saved openings disabled: %s" % e)
         log("saved openings: %d in %s" % (len(self.entries), root))
@@ -696,7 +701,13 @@ class Openings(object):
         self.entries[key]["used"] = time.time()
         try:
             meta["used"] = time.time()
-            _dump_json(os.path.join(d, "meta.json"), meta, durable=False)
+            # The stamp rewrites the entry's metadata. A concurrent save can replace the
+            # entry, so use the same cache lock as the save and the startup scan; a failed
+            # lock only skips the best-effort recency update.
+            with _cache_lock(self.root):
+                _dump_json(os.path.join(d, "meta.json"), meta, durable=False)
+        except OSError:  # the lock file cannot be opened: the entry is already usable
+            pass
         except Exception:  # noqa: BLE001 - the stamp is best-effort; the entry is already usable
             pass
         self.log("loaded a saved opening of %d tokens (%.1fs)" % (p, time.time() - t0))
@@ -778,29 +789,33 @@ class Turns(object):
         try:
             os.makedirs(os.path.join(root, "blocks"), exist_ok=True)
             os.makedirs(os.path.join(root, "turns"), exist_ok=True)
-            _recover_dir_swaps(os.path.join(root, "turns"))
-            for name in os.listdir(os.path.join(root, "blocks")):
-                if name.endswith(".npz"):
-                    n = _regular_size(os.path.join(root, "blocks", name))
-                    if n is not None:
-                        self.blocks[name[:-4]] = n
-            for key in os.listdir(os.path.join(root, "turns")):
-                d = os.path.join(root, "turns", key)
-                if key.endswith(".tmp"):        # a write that died (full disk, killed process): not a turn
-                    shutil.rmtree(d, ignore_errors=True)
-                    continue
-                if key.endswith(".old"):        # recovery failed: retry on the next start, do not load as a turn
-                    continue
-                try:
-                    meta = load_json(os.path.join(d, "meta.json"))
-                    if self.fp is not None and meta.get("engine") != self.fp[0]:
+            # A live writer's `.tmp` directory is not a crash leftover. The writer holds
+            # this lock for each `_write`; taking it here also makes the initial index a
+            # consistent snapshot of blocks and turns.
+            with _cache_lock(root):
+                _recover_dir_swaps(os.path.join(root, "turns"))
+                for name in os.listdir(os.path.join(root, "blocks")):
+                    if name.endswith(".npz"):
+                        n = _regular_size(os.path.join(root, "blocks", name))
+                        if n is not None:
+                            self.blocks[name[:-4]] = n
+                for key in os.listdir(os.path.join(root, "turns")):
+                    d = os.path.join(root, "turns", key)
+                    if key.endswith(".tmp"):        # a write that died (full disk, killed process): not a turn
+                        shutil.rmtree(d, ignore_errors=True)
                         continue
-                    if meta["p"] >= eng.ctx or any(b not in self.blocks for b in meta["blocks"]):
+                    if key.endswith(".old"):        # recovery failed: retry on the next start, do not load as a turn
                         continue
-                    self.entries[key] = {"p": meta["p"], "used": meta.get("used", 0), "blocks": meta["blocks"],
-                                         "tokens": np.load(os.path.join(d, "tokens.npy"), allow_pickle=False), "bytes": _dir_bytes(d)}
-                except Exception:  # noqa: BLE001 - a damaged or half-written entry is skipped
-                    continue
+                    try:
+                        meta = load_json(os.path.join(d, "meta.json"))
+                        if self.fp is not None and meta.get("engine") != self.fp[0]:
+                            continue
+                        if meta["p"] >= eng.ctx or any(b not in self.blocks for b in meta["blocks"]):
+                            continue
+                        self.entries[key] = {"p": meta["p"], "used": meta.get("used", 0), "blocks": meta["blocks"],
+                                             "tokens": np.load(os.path.join(d, "tokens.npy"), allow_pickle=False), "bytes": _dir_bytes(d)}
+                    except Exception:  # noqa: BLE001 - a damaged or half-written entry is skipped
+                        continue
         except OSError as e:
             log("saved turns disabled: %s" % e)
             self.on = False
@@ -957,7 +972,12 @@ class Turns(object):
             e["used"] = used
         try:   # and on disk: without the stamp there, a restart evicts the turn it just resumed
             meta["used"] = used
-            _dump_json(os.path.join(d, "meta.json"), meta, durable=False)
+            # Same metadata file as the writer: without the cache lock, a load stamp can
+            # replace a newer turn's metadata (or race its temp file).
+            with _cache_lock(self.root):
+                _dump_json(os.path.join(d, "meta.json"), meta, durable=False)
+        except OSError:  # the lock file cannot be opened: the turn is already usable
+            pass
         except Exception:  # noqa: BLE001 - the stamp is best-effort; the entry is already usable
             pass
         self.log("loaded a saved turn of %d tokens (%.1fs)" % (p, time.time() - t0))
