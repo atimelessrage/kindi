@@ -271,12 +271,12 @@ Use this shape:
 - Requirements: none (upstream contribution process; see `UPSTREAM-CONTRIBUTION-PLAN.md`)
 - Context: `v0.9.6` is released; #87 and #53 are already on `93ac6b0`; #98/#99 were
   prepared on 0.9.0 but merge cleanly and pass their Dory tests on a 0.9.6 merge; #55
-  was measured by the maintainer and showed no speed gain; #66-#79 are a dependency
-  stack that conflicts with 0.9.6.
-- Decision: Update #87's stale body and the #98/#99 base-status text only. Do not rebase
-  merge-clean Dory branches, do not rebase the held stack before the maintainer names a
-  review order, and open no new PR. Keep resident/5-trit Arc speedups as follow-ups behind
-  #87 rather than folding them into the Arc engine PR.
+  was measured by the maintainer and showed no speed gain; #66–#71 and #77–#79 are a
+  dependency stack that conflicts with 0.9.6.
+- Decision: Update #87's body to name the live head and the #98/#99 base-status text
+  only. Do not rebase merge-clean Dory branches, do not rebase the held stack before the
+  maintainer names a review order, and open no new PR. Keep resident/5-trit Arc speedups
+  as follow-ups behind #87 rather than folding them into the Arc engine PR.
 - Consequences: #98/#99 remain 0.9.0-based but merge cleanly; their bodies say so. #99
   stays draft at 3/4 exactness. The two Intel PRs remain the 1.0 starting points. Revisit
   after #87 review or a maintainer request; a later rebase would move heads without a

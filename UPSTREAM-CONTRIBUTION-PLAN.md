@@ -30,7 +30,7 @@ The immediate PR changes are **body-only**: #87's description now names head
 branches merge cleanly with 0.9.6. No code was pushed.
 
 **Update vs create at a glance:** #87 and the two Dory bodies are current; #53 needs no
-edit; **create no new PR** for 0.9.6 compatibility. Do not rebase the held #66–#79 stack
+edit; **create no new PR** for 0.9.6 compatibility. Do not rebase the held #66–#71/#77–#79 stack
 just because the tag moved.
 
 The rest of the queue stays as it is:

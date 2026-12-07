@@ -19,7 +19,7 @@ It complements the user-facing documentation in `docs/` and the handoff notes in
 | [`ARC-BACKEND-DESIGN-20261126.md`](ARC-BACKEND-DESIGN-20261126.md) | Intel Arc backend proposal, reconciled 2026-11-27: canonical K1–K11 numbers, every file reference tagged tracked/scratch/proposed, Windows-first timeline. |
 | [`UPSTREAM-CONTRIBUTION-PLAN-20261205.md`](UPSTREAM-CONTRIBUTION-PLAN-20261205.md) | Historical 0.9.6 queue, superseded by the current root merge/contribution plan. |
 | [`../../UPSTREAM-CONTRIBUTION-PLAN.md`](../../UPSTREAM-CONTRIBUTION-PLAN.md) | Current post-0.9.6 merge/contribution plan: current tree, live PR matrix, update-vs-create decision and deferred candidates. |
-| [`UPSTREAM-PR-OVERVIEW-20261207.md`](UPSTREAM-PR-OVERVIEW-20261207.md) | Copy-ready maintainer summary of the 14 open 0.9.6 PRs and the body-only updates, 2026-12-07. |
+| [`UPSTREAM-PR-OVERVIEW-20261207.md`](UPSTREAM-PR-OVERVIEW-20261207.md) | Copy-ready maintainer summary of the 14 open upstream PRs checked against 0.9.6, 2026-12-07. |
 | [`PREFIX-REUSE-GATE.md`](PREFIX-REUSE-GATE.md) | Stable-prefix agent-cache report format, thresholds, restart evidence and the still-open live 2B/9B run. |
 | [`ZERO-TILE-AUDIT.md`](ZERO-TILE-AUDIT.md) | Zero-tile density gate: the stored-trit contract, separate zero-scale counts, 8x8/16x16/1x128 results, test record and the measured no-go for a structured skip. |
 | [`../../.agents/skills/project-memory/SKILL.md`](../../.agents/skills/project-memory/SKILL.md) | The project-local workflow skill. |

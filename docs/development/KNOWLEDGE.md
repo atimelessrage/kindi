@@ -28,8 +28,9 @@ guide. Keep commands copy-pasteable and avoid local machine paths and credential
   measure bandwidth on zeros.
 - **Bonsai 2.5 has a verify reference:** `kindi verify` resolves to
   `kindi/reference-2.5-27b.json` and passes **4/4 prompts** on the CPU engine
-  (40/40 tokens each). The A770 server check is token-exact for its teacher-forced
-  tokens. The `-mtp` head is recorded in `kindi_pack.json`, not wired for drafting.
+  (`40/40, 3/3, 40/40, 40/40`; every greedy token matches). The A770 server check is
+  token-exact for its teacher-forced tokens. The `-mtp` head is recorded in
+  `kindi_pack.json`, not wired for drafting.
 - **The pack is 7,242 MB from a 6 GB GGUF** (codes 6.717 GB, scales 0.42 GB, f32 0.105 GB), and the
   CPU engine loads it in about 340 s here at 4.02 tok/s (the 2026-11-25 CPU page, not this header).
 
@@ -210,13 +211,12 @@ was verified against is the gitignored host-tools sheet under `bench-logs/`.
 
 ## Upstream PRs against 0.9.6 (2026-12-07)
 
-- **Live queue (as of 2026-12-07):** 14 open PRs by `atimelessrage` against
-  `ahtx/kindi`. #87 (`8726dd5`) and #53 (`e3994be`) contain `v0.9.6` (`93ac6b0`).
-  #98 (`cc51409`) and #99 (`b6db493`) were prepared on 0.9.0 but merge cleanly with
-  0.9.6; #99's exactness gate remains 3/4. #55 is held; #66-#71 and #77-#79 are one
-  nine-PR stack with 3 and 5/5/7 local conflicts. The canonical ledger is
-  [`UPSTREAM-CONTRIBUTION-PLAN.md`](../../UPSTREAM-CONTRIBUTION-PLAN.md); the
-  copy-ready maintainer summary is
+- **Queue shape:** 14 open upstream PRs by `atimelessrage`, checked against `v0.9.6`
+  (`93ac6b0`). The two Intel starting points are #87 (Arc engine) and #53 (Dory probe);
+  #98/#99 are Dory follow-ups that merge cleanly from 0.9.0; #55 is held; #66–#71 and
+  #77–#79 are one held adapter/tandem stack. The canonical per-head ledger is
+  [`UPSTREAM-CONTRIBUTION-PLAN.md`](../../UPSTREAM-CONTRIBUTION-PLAN.md); do not copy live
+  heads or conflict counts here. The copy-ready maintainer summary is
   [`UPSTREAM-PR-OVERVIEW-20261207.md`](UPSTREAM-PR-OVERVIEW-20261207.md).
 - **#87 backend-choice evidence:** the earlier synthetic packed-ternary GEMV A/B at
   4096x8192 measured `rows4` 0.0690 ms vs scalar 0.0936 ms (1.357x), 129.88 GB/s
@@ -226,13 +226,12 @@ was verified against is the gitignored host-tools sheet under `bench-logs/`.
   plus int8 matrix throughput.
 - **Do not add speedups to #87:** resident decode/fusion and the 5-trit
   pack/speedup are follow-ups behind the Arc engine review, not part of #87; no new
-  PR was opened for them. The 5-trit evidence is in
-  `docs/benchmarks/2026-12-07-i7-8086k-arc-a770-5trit-speedup/`.
-- **GitHub body-only updates:** on the 2026-12-07 host `gh` was absent; the GitHub
-  REST API worked. A stored repo-scoped credential can `PATCH /repos/ahtx/kindi/pulls/N`;
-  load it inside a helper with `git credential fill`, never print or commit it, and
-  check the live head plus the old body marker before patching. The earlier assumption
-  that the stored credential was read-only was wrong.
+  PR was opened for them. The measured 5-trit result is 27B **119.012 -> 55.025
+  ms/token (8.40 -> 18.17 tok/s, 2.16x)** with **1,286 -> 645 enqueues**; the 2B Arc
+  server `verify` passes **4/4 prompts at 21.9-23.4 tok/s**. Neither is a support claim.
+  Evidence is in `docs/benchmarks/2026-12-07-i7-8086k-arc-a770-5trit-speedup/`.
+- **PR text:** the live PR body is the source of truth; do not keep a second body copy
+  in the plan. See L-0015.
 
 ## Git archaeology
 
