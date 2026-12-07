@@ -191,8 +191,9 @@ def describe(pack, ctx, spec, mode="cpu-first", gpu_kind=None,
                             chunk_tokens=chunk_tokens, chunk_lane=chunk_lane,
                             rates=rates)
     dims = dict(man.get("dimensions") or {})
-    # ArcEngine is gated to the measured Bonsai 2.5 27B artifact, not merely its
-    # geometry; other packs get the intel-step probe as their follow-up.
+    # ArcEngine is gated to the measured Bonsai 2.5 27B and Bonsai 2 2B
+    # artifacts, not merely their geometry; other packs get the intel-step
+    # probe as their follow-up.
     from .intel_gate import server_supported
 
     intel_server = bool(intel and server_supported(man))

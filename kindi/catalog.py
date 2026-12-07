@@ -145,6 +145,35 @@ def _download_state(path, m):
     return "present (size ok, unchecked)"
 
 
+def _pack_dir(d, mid):
+    return os.path.join(os.path.dirname(os.path.normpath(d)), "packs", mid)
+
+
+def _server_pack(d, mid):
+    """Whether the installed pack, if any, is the artifact the Arc gate accepts.
+
+    `kindi models` is a catalog listing, so no local pack means the catalog
+    artifact's measured SHA decides (the row stays labelled).  When a pack is
+    installed under the id, its own manifest decides: a local PQ2/Q2 or five-trit
+    pack must not be advertised as an Arc server just because the catalog row
+    has the same name.
+    """
+    from .intel_gate import server_supported
+    from .jsonio import load_json
+
+    pack = _pack_dir(d, mid)
+    manifest = os.path.join(pack, "kindi_pack.json")
+    if not os.path.exists(pack):
+        return True
+    if not os.path.isdir(pack) or not os.path.isfile(manifest):
+        return False
+    try:
+        man = load_json(manifest)
+        return isinstance(man, dict) and bool(server_supported(man))
+    except (OSError, TypeError, ValueError):
+        return False
+
+
 def _no_card_label(m):
     """What this machine can do with a model when no card fits it (the human listing only).
 
@@ -186,10 +215,12 @@ def list_models(cfg, log=print, as_json=False):
         where = fits(m, cards) or _no_card_label(m)
         from .intel_gate import SERVER_PACK_IDS
 
-        if intel and mid in SERVER_PACK_IDS:
-            # Only the 2.5 27B artifact (and its -mtp variant, whose base model is
-            # the same) has the live Arc server check; Bonsai 2's 27B row stays
-            # CPU until its own pack is run on the card.
+        if intel and mid in SERVER_PACK_IDS and _server_pack(d, mid):
+            # The 2.5 27B artifact (and its -mtp variant, whose base model is the
+            # same) and Bonsai 2's 2B pack have the live Arc server check.  The
+            # `bonsai-2b` row's catalog SHA is the gate's measured PTQ1_0 source
+            # (pinned by a test); Bonsai 2's 27B row stays CPU until its own pack
+            # is run on the card.
             where = "Arc server" if where == "GPU only" else "Arc server / CPU"
         log("  %-13s %-52s %5.1f GB  %-10s %s" % (mid, m["what"], m["size"] / 1e9, where, state))
     log("kindi use ID  downloads a model, builds its pack and selects it")
@@ -344,7 +375,7 @@ def use(cfg, mid, gguf=None, log=print):
             else:
                 log("downloading %s (%.1f GB)" % (m["file"], m["size"] / 1e9))
             _download("%s/%s/resolve/main/%s" % (HF, m["repo"], m["file"]), gguf, m["size"], m["sha"], log)
-    pack = os.path.join(os.path.dirname(model_dir(cfg)), "packs", mid)
+    pack = _pack_dir(model_dir(cfg), mid)
     from .convert import convert_atomic
     if not os.path.isfile(os.path.join(pack, "kindi_pack.json")):
         convert_atomic(gguf, pack, log=log)

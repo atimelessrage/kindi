@@ -1,7 +1,10 @@
 # Arc A770: Bonsai 2.5 27B server/cache check and model readiness (2026-12-04)
 
 Status: **measured**. This is a server-path hardware check and a metadata report, not an Intel
-support claim. M3 (`kindi verify`, the 2B server path and the installer) remains open.
+support claim. At this date M3 (`kindi verify` and the 2B server path) and the installer were open. Later
+(2026-12-07) M3/M4 passed for the Bonsai 2 2B; see
+[the 2B page](../2026-12-07-i7-8086k-arc-a770-2b-server/RESULTS.md). The installer and support
+claim remain open.
 
 ## Environment
 
@@ -164,7 +167,8 @@ the Q6_K attention-V path stays host by default because `--device-q6v` loses gol
 
 ## Limits
 
-- One card, one driver, one pack; no 2B server run, no `kindi verify`, no installer.
+- One card, one driver, one pack at the time of this 27B check; the later 2B
+  M3/M4 run is the page linked above, not part of this measurement.
 - The `intel-support` fit is an arithmetic estimate with a 512 MiB reserve, not a run.
 - Inkling is reported unsupported on Arc; no Inkling GGUF or Arc kernel exists here.
 - The Dory synthetic timing is a kernel microbenchmark; it is not a model throughput claim.

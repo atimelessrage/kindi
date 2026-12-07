@@ -4,9 +4,11 @@ opt-out: what a user sees in `kindi models` and what the server does by default.
 These test user-visible contracts (which models fit which cards, the
 KINDI_BLOCKING_SYNC opt-out), not implementation internals.
 """
+import json
 import os
 
 from kindi import catalog, sched
+from kindi.intel_gate import SERVER_2B_SOURCE_SHA256
 
 
 def _cards(*mbs):
@@ -106,6 +108,57 @@ def test_list_models_marks_a_size_matching_file_unchecked_until_use_verifies_it(
     lines = []
     catalog.list_models(cfg, log=lines.append)
     assert any("present (size ok, unchecked)" in line for line in lines)
+
+
+def test_list_models_does_not_advertise_a_local_pack_the_arc_gate_refuses(tmp_path, monkeypatch):
+    """The catalog id and the installed pack can disagree; the installed manifest
+    decides, so `kindi models` never advertises a PQ2 2B pack as an Arc server."""
+    pack = tmp_path / "x" / "packs" / "bonsai-2b"
+    pack.mkdir(parents=True)
+    (pack / "kindi_pack.json").write_text(json.dumps({
+        "model": "Ternary-Bonsai-2-2B", "source_format": "PQ2_0",
+        "source_sha256": "36061ad406df8a4903a6db005be350c50fabfaf717f9ef0acf4b76adcd9929fa",
+        "dimensions": {"width": 2048, "layers": 24},
+    }), encoding="utf-8")
+    monkeypatch.setattr(catalog, "_cards", lambda: [])
+    monkeypatch.setattr(catalog, "_intel_cards", lambda: [("Intel(R) Arc(TM) A770 Graphics", 15932)])
+    lines = []
+    catalog.list_models({"pack": str(pack)}, log=lines.append)
+    row = next(line for line in lines if "bonsai-2b " in line)
+    assert "Arc server" not in row
+
+
+def _installed_2b(tmp_path, manifest):
+    pack = tmp_path / "x" / "packs" / "bonsai-2b"
+    pack.mkdir(parents=True)
+    (pack / "kindi_pack.json").write_text(json.dumps(manifest), encoding="utf-8")
+    return pack
+
+
+def _arc_row(tmp_path, monkeypatch, pack):
+    monkeypatch.setattr(catalog, "_cards", lambda: [])
+    monkeypatch.setattr(catalog, "_intel_cards", lambda: [("Intel(R) Arc(TM) A770 Graphics", 15932)])
+    lines = []
+    catalog.list_models({"pack": str(pack)}, log=lines.append)
+    return next(line for line in lines if "bonsai-2b " in line)
+
+
+def test_list_models_keeps_a_measured_local_pack_as_an_arc_server(tmp_path, monkeypatch):
+    pack = _installed_2b(tmp_path, {
+        "model": "Ternary-Bonsai-2-2B", "source_format": "PTQ1_0",
+        "source_sha256": SERVER_2B_SOURCE_SHA256,
+        "dimensions": {"width": 2048, "layers": 24},
+    })
+    assert "Arc server" in _arc_row(tmp_path, monkeypatch, pack)
+
+
+def test_list_models_fails_closed_on_a_local_pack_without_a_readable_manifest(tmp_path, monkeypatch):
+    pack = tmp_path / "x" / "packs" / "bonsai-2b"
+    pack.mkdir(parents=True)
+    assert "Arc server" not in _arc_row(tmp_path, monkeypatch, pack)
+
+    (pack / "kindi_pack.json").write_text("[1]", encoding="utf-8")
+    assert "Arc server" not in _arc_row(tmp_path, monkeypatch, pack)
 
 
 def test_blocking_sync_opt_out_is_honored(monkeypatch):

@@ -10,6 +10,7 @@ import types
 import pytest
 
 from kindi import plan as _plan
+from kindi.intel_gate import SERVER_27B_SOURCE_SHA256
 
 ARC_MIB = 15932
 
@@ -22,7 +23,8 @@ def make_pack(tmp_path, *, layers=4, width=None, model="fake"):
     if width is not None:
         dims["width"] = width
     man = {"model": model, "backend": "kindi", "dimensions": dims,
-           "source_sha256": "x", "f32_bytes": 0, "head": "token_embd.weight"}
+           "source_sha256": (SERVER_27B_SOURCE_SHA256 if model == "Ternary-Bonsai-2.5-27B" else "x"),
+           "f32_bytes": 0, "head": "token_embd.weight"}
     (pack / "kindi_pack.json").write_text(json.dumps(man))
     tensors = {}
     for il in range(layers):

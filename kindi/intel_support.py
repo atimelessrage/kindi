@@ -7,7 +7,8 @@ loaded, no kernel is compiled and no support claim is made.  The three paths it
 names are the ones the tree actually has:
 
 * **Bonsai dense packs** - ``KINDI_DEVICE=intel`` builds ``ArcEngine`` for the
-  measured 2.5 27B pack; the smaller packs (and a same-shaped Bonsai 2 27B)
+  measured 2.5 27B and Bonsai 2 2B packs; the other packs (including a
+  same-shaped Bonsai 2 27B and a 2B pack from another source quantization)
   remain ``intel-step`` probes.  The report
   prices the resident ternary weights and the host K/V cache, including the q8_0
   and k8v4 sizes, so a context can be chosen before the card runs out.
@@ -127,7 +128,7 @@ def _int_bytes(value):
 
 
 def _bonsai(path, ctx, device):
-    from .intel_gate import SERVER_MODEL, server_supported
+    from .intel_gate import server_name
 
     man = load_json(os.path.join(path, "kindi_pack.json"))
     dims = man.get("dimensions") or {}
@@ -144,7 +145,8 @@ def _bonsai(path, ctx, device):
         raise ValueError("%s: kindi_pack.json does not carry the weight byte counts" % path)
     kv = _kv_sizes(n_attn, ctx, kv_heads, head_dim)
     max_ctx = int(man.get("context_length") or 0)
-    server = server_supported(man)
+    measured = server_name(man)
+    server = measured is not None
     max_alloc = device.get("max_alloc_mib")
     chunked = bool(max_alloc and parts["bcodes_bytes"] > int(max_alloc) * 1024 * 1024)
     # The host-attention server path no longer reserves the unused device K/V
@@ -174,10 +176,9 @@ def _bonsai(path, ctx, device):
         "fits": fits,
         "headroom_bytes": headroom,
         "path_kind": "server" if server else "probe",
-        "reason": ("ArcEngine serves the measured %s pack (width 5120, 64 layers)"
-                   % SERVER_MODEL if server else
-                   "ArcEngine is gated to the measured %s pack; use intel-step for "
-                   "this pack" % SERVER_MODEL),
+        "reason": ("ArcEngine serves the measured %s pack" % measured if server else
+                   "ArcEngine is gated to the measured Bonsai 2.5 27B and Bonsai 2 2B "
+                   "packs; use intel-step for this pack"),
         "command": (_intel_prefix() + _pasteable(
                          [sys.executable, "-m", "kindi", "--pack", os.path.abspath(path),
                           "--ctx", str(ctx), "serve"])

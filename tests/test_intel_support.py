@@ -11,6 +11,7 @@ import os
 import pytest
 
 from kindi import cards, intel_support
+from kindi.intel_gate import SERVER_2B_SOURCE_SHA256, SERVER_27B_SOURCE_SHA256
 
 DEVICE = {"result": "pass", "device_index": 0, "device": {
     "name": "Intel(R) Arc(TM) A770 Graphics", "driver_version": "32.0.101.9175",
@@ -18,10 +19,11 @@ DEVICE = {"result": "pass", "device_index": 0, "device": {
     "max_alloc_mib": 4095, "local_mem_kib": 64, "max_work_group_size": 1024}}
 
 
-def _pack(tmp_path, model="Bonsai-2.5-27B"):
+def _pack(tmp_path, model="Ternary-Bonsai-2.5-27B"):
     (tmp_path / "kindi_pack.json").write_text(json.dumps({
         "model": model,
-        "source_format": "dense ternary",
+        "source_format": "PTQ1_0",
+        "source_sha256": SERVER_27B_SOURCE_SHA256,
         "context_length": 262144,
         "bcodes_bytes": 6717440000,
         "dpm_bytes": 419840000,
@@ -78,6 +80,43 @@ def test_smaller_arc_pack_is_a_probe_not_a_serving_claim(tmp_path):
     assert model["path_kind"] == "probe"
     assert "intel-step" in model["command"]
     assert "server" not in model["reason"]
+
+
+def test_the_measured_2b_pack_is_a_server_path(tmp_path):
+    manifest = json.loads((_pack(tmp_path) / "kindi_pack.json").read_text(encoding="utf-8"))
+    manifest["model"] = "Ternary-Bonsai-2-2B"
+    manifest["source_sha256"] = SERVER_2B_SOURCE_SHA256
+    manifest["dimensions"].update(width=2048, layers=24)
+    manifest.pop("source_format", None)
+    (tmp_path / "kindi_pack.json").write_text(json.dumps(manifest), encoding="utf-8")
+    model = intel_support.inspect_path(tmp_path, caps=DEVICE)["model"]
+    assert model["path_kind"] == "server"
+    assert "Bonsai 2 2B" in model["reason"]
+    assert "serve" in model["command"]
+
+
+def test_the_catalog_arc_artifacts_are_the_gate_measured_sources():
+    """`kindi models` labels catalog rows; each must name the exact source file
+    the server gate was measured on, not just a shape."""
+    from kindi.catalog import MODELS
+    from kindi.intel_gate import SERVER_2B_SOURCE_SHA256, SERVER_27B_MTP_SOURCE_SHA256, SERVER_27B_SOURCE_SHA256
+
+    assert MODELS["bonsai-2b"]["sha"] == SERVER_2B_SOURCE_SHA256
+    assert MODELS["bonsai-2.5-27b"]["sha"] == SERVER_27B_SOURCE_SHA256
+    assert MODELS["bonsai25-27b"]["sha"] == SERVER_27B_SOURCE_SHA256
+    assert MODELS["bonsai-2.5-27b-mtp"]["sha"] == SERVER_27B_MTP_SOURCE_SHA256
+
+
+def test_a_2b_pack_from_another_source_quantization_stays_a_probe(tmp_path):
+    manifest = json.loads((_pack(tmp_path) / "kindi_pack.json").read_text(encoding="utf-8"))
+    manifest["model"] = "Ternary-Bonsai-2-2B"
+    manifest["source_sha256"] = SERVER_2B_SOURCE_SHA256
+    manifest["dimensions"].update(width=2048, layers=24)
+    manifest["source_format"] = "PQ2_0"
+    (tmp_path / "kindi_pack.json").write_text(json.dumps(manifest), encoding="utf-8")
+    model = intel_support.inspect_path(tmp_path, caps=DEVICE)["model"]
+    assert model["path_kind"] == "probe"
+    assert "intel-step" in model["command"]
 
 
 def test_a_non_arc_intel_gpu_is_not_advertised_as_an_arc_path(tmp_path):

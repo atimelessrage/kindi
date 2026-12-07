@@ -12,6 +12,7 @@ import numpy as np
 import pytest
 
 from kindi import cache, intel_engine
+from kindi.intel_gate import SERVER_27B_SOURCE_SHA256
 
 
 class _FakeDev(object):
@@ -274,7 +275,7 @@ def test_kindi_generate_applies_a_json_grammar_over_the_arc_engine(tmp_path):
     assert picked
 
 
-def test_the_server_path_is_gated_to_the_27b_shape(tmp_path):
+def test_the_arc_server_gate_refuses_a_non_measured_manifest(tmp_path):
     (tmp_path / "kindi_pack.json").write_text(json.dumps({"dimensions": {"width": 2048, "layers": 24}}),
                                             encoding="utf-8")
     with pytest.raises(SystemExit, match="Bonsai 2.5 27B"):
@@ -312,8 +313,26 @@ def _write_27b_pack(tmp_path):
     pack.mkdir()
     (pack / "kindi_pack.json").write_text(json.dumps({
         "model": "Ternary-Bonsai-2.5-27b",
+        "source_format": "PTQ1_0",
+        "source_sha256": SERVER_27B_SOURCE_SHA256,
         "dimensions": {"width": 5120, "layers": 64},
     }), encoding="utf-8")
+    (pack / "vocab.json").write_text(json.dumps(["<a>", "<b>", "<c>", "<d>"]), encoding="utf-8")
+    (pack / "merges.txt").write_text("", encoding="utf-8")
+    return pack
+
+
+def _write_2b_pack(tmp_path, source_format=None):
+    pack = tmp_path / "pack-2b"
+    pack.mkdir()
+    man = {
+        "model": "Ternary-Bonsai-2-2B",
+        "source_sha256": "36061ad406df8a4903a6db005be350c50fabfaf717f9ef0acf4b76adcd9929fa",
+        "dimensions": {"width": 2048, "layers": 24},
+    }
+    if source_format is not None:
+        man["source_format"] = source_format
+    (pack / "kindi_pack.json").write_text(json.dumps(man), encoding="utf-8")
     (pack / "vocab.json").write_text(json.dumps(["<a>", "<b>", "<c>", "<d>"]), encoding="utf-8")
     (pack / "merges.txt").write_text("", encoding="utf-8")
     return pack
@@ -362,6 +381,65 @@ def test_the_intel_gateway_loads_a_27b_pack_through_the_bonsai_backend(tmp_path,
         backend.close()
     assert backend.engine is None
     assert not backend.loaded
+
+
+def test_the_intel_gateway_dispatches_the_measured_2b_pack(tmp_path, monkeypatch):
+    from kindi.engine import make_engine
+
+    pack = _write_2b_pack(tmp_path)
+
+    class GatewayArcStep(object):
+        def __new__(cls, pack, ctx=4096, device=0, device_name=None):
+            return _FakeStep(ctx=ctx, vocab=4)
+
+    from kindi import intel_step
+    monkeypatch.setattr(intel_step, "ArcStep", GatewayArcStep)
+    monkeypatch.setenv("KINDI_DEVICE", "intel")
+    engine = make_engine(str(pack), ctx=16, log=lambda *a: None)
+    try:
+        assert isinstance(engine, intel_engine.ArcEngine)
+        assert engine.kv == "f16"
+    finally:
+        engine.close()
+
+
+def test_a_2b_pack_from_another_source_quantization_is_not_the_measured_artifact(tmp_path):
+    from kindi import intel_gate
+
+    measured = json.loads((_write_2b_pack(tmp_path) / "kindi_pack.json").read_text(encoding="utf-8"))
+    assert intel_gate.server_supported(measured)
+    assert intel_gate.server_name(measured) == intel_gate.SERVER_2B_MODEL
+    for fmt in ("PQ2_0", "Q2_0"):
+        other = dict(measured, source_format=fmt)
+        assert not intel_gate.server_supported(other), fmt
+        assert "Bonsai 2 2B" in intel_gate.server_refusal(other)
+    five_trit = dict(measured, trit_pack=5)
+    assert not intel_gate.server_supported(five_trit)
+    assert not intel_gate.server_supported(dict(measured, model="x2b"))
+    assert not intel_gate.server_supported(dict(measured, source_sha256="0" * 64))
+
+
+def test_generate_walks_every_prompt_token_and_the_requested_steps(tmp_path):
+    step = _FakeStep()
+    eng = _engine(tmp_path, step)
+    got = eng.generate([1, 2, 3], 4)
+    assert len(got) == 4
+    # Three prompt tokens feed two positions, then four head steps run.
+    assert len(step.m_before) == 6
+    assert got == [3, 3, 3, 3]      # _FakeStep's argmax is the token it was fed
+
+
+def test_the_27b_gate_requires_a_measured_source_and_four_trit_layout():
+    from kindi import intel_gate
+
+    man = {"model": "Ternary-Bonsai-2.5-27B", "source_format": "PTQ1_0",
+           "source_sha256": intel_gate.SERVER_27B_SOURCE_SHA256,
+           "dimensions": {"width": 5120, "layers": 64}}
+    assert intel_gate.server_name(man) == intel_gate.SERVER_MODEL
+    assert intel_gate.server_name(dict(man, source_sha256=intel_gate.SERVER_27B_MTP_SOURCE_SHA256)) \
+        == intel_gate.SERVER_MODEL
+    assert not intel_gate.server_supported(dict(man, source_sha256="0" * 64))
+    assert not intel_gate.server_supported(dict(man, trit_pack=5))
 
 
 def test_a_failed_upload_blocks_decode_until_reset(tmp_path):

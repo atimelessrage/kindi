@@ -217,8 +217,8 @@ direct sites.
 | `KINDI_G5_PINS` | (empty) | `kindi/tp.py:155` |
 | `KINDI_G5_TUNE` | `1` | `kindi/tp.py:181` |
 | `KINDI_G5_TUNELOG` | (unset) | `kindi/tp.py:301` |
-| `KINDI_GBNF_MAX_DEPTH` | `str(DEFAULT_MAX_DEPTH)` | `kindi/gbnf.py:63` |
-| `KINDI_GBNF_MAX_STATES` | `str(DEFAULT_MAX_STATES)` | `kindi/gbnf.py:53` |
+| `KINDI_GBNF_MAX_DEPTH` | `str(DEFAULT_MAX_DEPTH)` | `kindi/gbnf.py:67` |
+| `KINDI_GBNF_MAX_STATES` | `str(DEFAULT_MAX_STATES)` | `kindi/gbnf.py:57` |
 | `KINDI_GEMV_BLOCKS` | (unset) | `kindi/engine.py:252` |
 | `KINDI_HIP_LIB` | `libamdhip64.so` | `kindi/gpudrv.py:28` |
 | `KINDI_HOST_RAM_CHECK` | `1` | `kindi/hostram.py:181` |
@@ -236,7 +236,7 @@ direct sites.
 | `KINDI_INTEL_ATTN_FUSED` | `0` | `kindi/intel_step.py:1600` |
 | `KINDI_INTEL_DELTA` | `1` | `kindi/intel_step.py:1573` |
 | `KINDI_INTEL_DEVICES` | (empty) | `kindi/intel_engine.py:40` |
-| `KINDI_INTEL_DEVICE_NAME` | (unset) | `kindi/intel_engine.py:100` |
+| `KINDI_INTEL_DEVICE_NAME` | (unset) | `kindi/intel_engine.py:101` |
 | `KINDI_INTEL_FUSE` | `1` | `kindi/intel_step.py:1581` |
 | `KINDI_INTEL_GATES` | `1` | `kindi/intel_step.py:1572` |
 | `KINDI_INTEL_PARTS` | (unset) | `kindi/intel_step.py:2191` |
@@ -286,7 +286,7 @@ direct sites.
 | `KINDI_LT_SELFCHECK` | `1` | `kindi/lightning_gen.py:254` |
 | `KINDI_LT_SM75` | (unset) | `kindi/lightning.py:150` |
 | `KINDI_LT_TC` | `1` | `kindi/lightning.py:145` |
-| `KINDI_LT_USAGE` | (unset) | `kindi/plan.py:745` |
+| `KINDI_LT_USAGE` | (unset) | `kindi/plan.py:746` |
 | `KINDI_MASK_CACHE_MB` | `64` | `kindi/token_classes.py:51` |
 | `KINDI_MAX_BODY_MB` | `16` or `os.environ.get("KINDI_MAX_BODY_MB", "16")` | `kindi/dsv41_server.py:82` (+1 more) |
 | `KINDI_MEM_RESERVE_MB` | `96` or `256` or `32` | `kindi/engine.py:372` (+4 more) |
@@ -354,7 +354,7 @@ direct sites.
 | `KINDI_NVRTC` | (unset) | `kindi/qx_gpu.py:34` (+3 more) |
 | `KINDI_ONEAPI_ROOT` | (unset) | `kindi/intel.py:688` |
 | `KINDI_P100_FP16_PROMPT` | (empty) | `kindi/chunk.py:144` |
-| `KINDI_PACK` | `/data/pack` | `kindi/catalog.py:295` (+2 more) |
+| `KINDI_PACK` | `/data/pack` | `kindi/catalog.py:326` (+2 more) |
 | `KINDI_PARK_BRANCH` | `_PARK_DEFAULT` | `kindi/cache.py:1598` (+1 more) |
 | `KINDI_PARK_SHARE` | `1` | `kindi/cache.py:1599` |
 | `KINDI_PF_MOE` | `1` | `kindi/qwen4exp_gpu.py:50` |
@@ -364,7 +364,7 @@ direct sites.
 | `KINDI_Q8X2` | `1` | `kindi/chunk.py:345` |
 | `KINDI_QD_CHUNK` | `512` | `kindi/qwen35dense.py:141` |
 | `KINDI_QUEUE_MAX` | `os.environ.get("KINDI_QUEUE_MAX", "8")` or `8` | `kindi/server.py:144` |
-| `KINDI_QWEN4_HOT_GB` | (unset) | `kindi/intel_support.py:327` (+1 more) |
+| `KINDI_QWEN4_HOT_GB` | (unset) | `kindi/intel_support.py:328` (+1 more) |
 | `KINDI_QXG_ADAPT` | `0` | `kindi/qwen4exp_gpu.py:596` |
 | `KINDI_QXG_ADAPT_DECAY` | `0.9` | `kindi/qwen4exp_cache.py:320` |
 | `KINDI_QXG_ADAPT_RING` | `32` | `kindi/qwen4exp_cache.py:425` |
@@ -481,7 +481,7 @@ direct sites.
 | `KINDI_STALL_LOG_S` | `30` | `kindi/cache.py:410` |
 | `KINDI_STATE_DIR` | `~/.kindi/state` | `kindi/dsv41_xcal.py:108` |
 | `KINDI_TANDEM_DEBUG_TIMING` | `0` | `kindi/tandem.py:735` |
-| `KINDI_TANDEM_GPU` | `auto` | `kindi/plan.py:255` (+2 more) |
+| `KINDI_TANDEM_GPU` | `auto` | `kindi/plan.py:256` (+2 more) |
 | `KINDI_TANDEM_HEAD_SPLIT` | (empty) | `kindi/tandem.py:679` |
 | `KINDI_TANDEM_RATIO` | (unset) | `kindi/tandem.py:356` |
 | `KINDI_TANDEM_RESERVE_MB` | `512` | `kindi/__main__.py:212` (+3 more) |

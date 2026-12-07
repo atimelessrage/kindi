@@ -85,10 +85,11 @@ class ArcEngine(object):
         self.step_impl: Any = None
         if step is None:
             _server_modes()
-            # The server/cache path is wired and measured for the 2.5 27B; the
-            # smaller packs remain `intel-step` probes until a server run exists.
-            # A same-shaped Bonsai 2 27B is refused too: geometry alone is not
-            # the artifact that was run (kindi.intel_gate owns this decision).
+            # The server/cache path is wired and measured for the 2.5 27B and
+            # Bonsai 2 2B; the other packs remain `intel-step` probes until a
+            # server run exists.  A same-shaped Bonsai 2 27B, or a 2B pack from
+            # a different source quantization, is refused too: geometry alone is
+            # not the artifact that was run (kindi.intel_gate owns this decision).
             from .intel_gate import server_refusal, server_supported
 
             man = load_json(os.path.join(pack, "kindi_pack.json"))
@@ -225,6 +226,27 @@ class ArcEngine(object):
         self.logits = self.ylog
         self._host_dirty = bool(getattr(self.step_impl, "use_gates", False))
         return int(got)
+
+    def generate(self, ids, n):
+        """Greedy continuation, the CPU/verify engine contract.
+
+        The server drives ``feed``/``step`` itself; ``kindi verify`` and
+        ``verify.gap_after`` call this method, which the Arc adapter did not
+        expose before the 2B exactness gate.
+        """
+        ids = [int(t) for t in ids]
+        n = int(n)
+        if n <= 0:
+            return []
+        self.reset()
+        for pos, tok in enumerate(ids[:-1]):
+            self.feed(tok, pos)
+        pos = len(ids) - 1
+        out = [self.step(ids[-1], pos)]
+        while len(out) < n:
+            pos += 1
+            out.append(self.step(out[-1], pos))
+        return out
 
     def reset(self):
         self.step_impl.reset()
