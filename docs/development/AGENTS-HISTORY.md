@@ -6,6 +6,12 @@ the resume protocol and the local audit follow-up. It is kept verbatim (only thi
 it is the reasoning behind the current rules; the live handoff is `AGENTS.md` and the durable record
 starts at `docs/development/README.md`.
 
+## 2026-12-05 -- Integration handoff (moved from the live AGENTS.md, 2026-12-07)
+
+- **2026-12-05 integration:** merged pending hardening commit `e57711a` with local `main` at `363a8d6`, preserving the resident-fusion work and shared strict JSON decoder. Combined focused pytest (CLI, server, cache, sessions, tool calls, DSv4.1, Intel step, config and claims) **395 passed / 10 skipped**; `python tools/check_claims.py` **80 gates / 887 numbers**, `python -m kindi.config_reference --check` and `git diff --check` passed. Combined full `python -m pytest -q` **2,579 passed / 64 skipped** in 425.63 s (log `bench-logs/integration-full.log`); no combined-tree live GPU run was made. `main` remains at `363a8d6` until its separately checked-out worktree can be safely fast-forwarded; unrelated untracked reports and plans remain in this worktree.
+
+---
+
 ## 2026-11-27 -- ARC branch updated to the 2026-11-27 probe state (edbc51a, PR text refreshed)
 
 Ported the device decode path onto `arc-a770-0.7.2` (still based exactly on official v0.7.2,
