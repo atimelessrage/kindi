@@ -1,39 +1,39 @@
 # This fork vs official Kindi 0.9.6
 
-- **Baseline:** `122c97c` on `merge/upstream-0.8.0` (2026-12-07); seven docs-only commits sit on
-  top of the `b8fcd93` code baseline (10 files, +507/−278). This commit carries the llama.cpp
-  streaming backend and this page on top of that baseline.
-- **In this commit:** REQ-0019 T4.6's llama.cpp streaming backend half
-  (`kindi/backends/llamacpp.py`, its tests, and the related docs plus the 2026-11-25 probe); it is
-  not in any PR, and its live gate is still open.
+- **Code tip:** `c45fafc` on `merge/upstream-0.8.0` (2026-12-07): the llama.cpp streaming commit,
+  one commit after the seven docs-only commits (`122c97c`) on the `b8fcd93` code baseline (10
+  files, +507/−278).
+- **Streaming backend:** REQ-0019 T4.6's llama.cpp streaming backend half
+  (`kindi/backends/llamacpp.py`, its tests, and the related docs plus the 2026-11-25 probe) is in
+  `c45fafc`; it is not in any PR, and its live gate is still open.
 - **Official baseline:** `v0.9.6` = `93ac6b0`; `origin/main` is the same commit (rechecked
   2026-12-07)
 - **Official merge:** `860d55b` ("Merge official Kindi v0.9.6 with Qwen4-35B-A3B support"),
-  54 commits before the `122c97c` baseline (47 before `b8fcd93`)
+  55 commits before `c45fafc` (47 before `b8fcd93`)
 - **Plan / PR ledger:** [`UPSTREAM-CONTRIBUTION-PLAN.md`](UPSTREAM-CONTRIBUTION-PLAN.md);
   maintainer summary: [`docs/development/UPSTREAM-PR-OVERVIEW-20261207.md`](docs/development/UPSTREAM-PR-OVERVIEW-20261207.md)
 
 ## 0. Current state on official 0.9.6
 
-`v0.9.6` is an ancestor of this tree: **0 commits behind**, **1,357 ahead** at `122c97c`.
+`v0.9.6` is an ancestor of this tree: **0 commits behind**, **1,358 ahead** at `c45fafc`.
 This page is git arithmetic plus the current claims gate, not a fresh engine A/B.
 
-| metric | this fork at `122c97c` | official `v0.9.6` |
+| metric | this fork at `c45fafc` | official `v0.9.6` |
 |---|---:|---:|
 | commits behind the tag | 0 | — |
-| commits ahead of the tag | 1,357 | — |
-| changed files vs the tag | **1,582 (+312,834/−5,011)** | — |
-| tracked files | **1,733** | **295** |
-| test modules under `tests/` | **199** | **0** (three DSV4.1 data files) |
+| commits ahead of the tag | 1,358 | — |
+| changed files vs the tag | **1,583 (+313,774/−5,011)** | — |
+| tracked files | **1,734** | **295** |
+| test modules under `tests/` | **200** | **0** (three DSV4.1 data files) |
 | benchmark evidence READMEs | **75** | one `RESULTS.md`, not this evidence set |
 | numbered requirements | **31** | 0 |
 | CI jobs | **9** in `.github/workflows/ci.yml` (5 manual GPU jobs separate) | 0 (no `.github/` tree) |
 | claims registry | **82 gates / 948 re-derived numbers** | none |
 
-The plan's §2 baseline row is pinned to `b8fcd93`, and its current-baseline row records `122c97c`
-and the same seven-commit difference; this page's table uses `122c97c`. The commit that carries
-this page adds the streaming backend and this comparison; its own delta is not folded into the
-table. The tree still carries the same
+The plan's §2 baseline row is pinned to `b8fcd93`; its code-tip row records `c45fafc` and the
+same counts; this page's table uses `c45fafc`. This docs-only commit refreshes both pages;
+commits after `c45fafc` only refresh generated history, the handoff, and these docs. The tree
+still carries the same
 three 0.9.0-era folded paths and one rename: `kindi/anthropic.py` and `kindi/apierr.py` are served
 by `kindi/api/anthropic.py` and `kindi/api/errors.py`, `kindi/reference-bonsai25-27b.json` lives in
 the pack sidecar, and the root-level Inkling script is `tools/verify_inkling2.py`.
@@ -46,11 +46,12 @@ The 2026-12-07 PR audit was made at the `b8fcd93` code baseline. Seven docs-only
 after it: `38f447c` records the post-0.9.6 contribution state, `b48d43a` rewrites the README on
 the official 0.9.6 text, `cb34457`/`ecd0fb1`/`224082a` refresh the PR queue and its knowledge
 entries, and `defd630`/`122c97c` close the knowledge-base audit findings. They change no engine,
-server or backend code. This commit then adds the streaming backend and the comparison update.
+server or backend code. `c45fafc` then adds the streaming backend; this docs-only commit refreshes
+the comparison.
 
-REQ-0019 T4.6's llama.cpp proxy now streams `llama-server` SSE and probes `/props`/timings
-instead of one unary call. The live `llama-server` gate is still open, so this is not a serving
-claim, and the work is in no PR.
+REQ-0019 T4.6's llama.cpp proxy in `c45fafc` now streams `llama-server` SSE and probes
+`/props`/timings instead of one unary call. The live `llama-server` gate is still open, so this
+is not a serving claim, and the work is in no PR.
 
 ### 0.2 Where to update or create a pull request
 
@@ -105,7 +106,7 @@ usable floor — are evidence only.
 - Live PR check: **19 open, 14 ours (7 draft)**; recorded heads and bases match the GitHub API.
   #87/#53/#98/#99 are mergeable-clean at their live heads; #55 and the held stack's mergeability
   was not re-queried in this docs pass.
-- Full CPU gate for the code in this commit: **2,748 passed / 65 skipped / 3 failed**; all three
+- Full CPU gate for the code in `c45fafc`: **2,748 passed / 65 skipped / 3 failed**; all three
   failures are the `resident.json` path/history hits in the secret scans, not this change.
 - No fresh A770, model-pack, CUDA or Windows run was made for this page. The Arc, sampler and
   server numbers above are the dated evidence pages, not a new A/B.
