@@ -431,10 +431,16 @@ def _finish(lib, queue, report, key):
         raise ValueError("%s returned %s" % (key, _hex(code)))
 
 
-def _read_back(lib, queue, handle, elements, report, key):
+def _read_back(lib, queue, handle, elements, report, key, blocking=1):
+    """Read a buffer, waiting for completion by default (``blocking=CL_TRUE``).
+
+    Callers that rely on this read as their only completion wait must pass
+    ``blocking=1`` explicitly so a future non-blocking read cannot silently race
+    the kernel.
+    """
     total = elements * 4
     out = ctypes.create_string_buffer(total)
-    code = int(lib.clEnqueueReadBuffer(queue, handle, 1, 0, total,
+    code = int(lib.clEnqueueReadBuffer(queue, handle, int(blocking), 0, total,
                                        ctypes.cast(out, ctypes.c_void_p), 0, None, None))
     report["returncodes"][key] = _hex(code)
     if code != CL_SUCCESS:

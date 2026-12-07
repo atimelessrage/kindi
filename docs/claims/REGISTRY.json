@@ -74,6 +74,10 @@
     {
       "dir": "2026-12-05-i7-8086k-arc-a770-qwen4",
       "reason": "cited by docs/ROADMAP.md for the Qwen4 2-part conversion smoke test; the page reports a first-token check, not a requoted speed figure, and no claim JSON owns it yet"
+    },
+    {
+      "dir": "2026-12-07-i7-8086k-arc-a770-qwen4-clfinish",
+      "reason": "local same-tree A/B for the GEMV completion-wait cleanup; the page is its own report and is not a support or tok/s claim"
     }
   ]
 }

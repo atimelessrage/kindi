@@ -72,6 +72,17 @@ layers, prompt 91.243 s, one decode 2.393 s and 1,093 cached experts (1.95 GiB, 
 speed claim
 ([run](benchmarks/2026-12-05-i7-8086k-arc-a770-qwen4/README.md)).
 
+**2026-12-07 Qwen4 sync cleanup.** `Q5KMatVec.matmul` relied on a blocking
+`clEnqueueReadBuffer` but called `clFinish` first, adding a second host round trip to every
+Q4_K/IQ4_XS/Q5_K/Q6_K GEMV (960 per Qwen4 token). A clean same-tree warm A/B removes the
+finish and moves Qwen4 decode medians from 0.843 s to 0.732 s (about 13.2%), with the same
+ids; warm prompt stays ~1.6-2.0 s. A failed read best-effort drains the queue before the
+input buffer is released, and tests pin both the no-extra-finish
+success path and the error path. This is still only ~1.3-1.4 tok/s warm and far from the
+20-25 tok/s target because the reference's dense, attention, shared-expert and PLE work stays
+on the host. Focused Arc suites: 57 passed.
+[run](benchmarks/2026-12-07-i7-8086k-arc-a770-qwen4-clfinish/README.md)
+
 
 The kernel inventory - every op one 27B decode step needs, what the Arc code has of it, and the
 cheapest-first build order - is kept separately in [INTEL-ARC-KERNELS.md](INTEL-ARC-KERNELS.md).

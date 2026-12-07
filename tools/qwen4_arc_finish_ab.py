@@ -1,0 +1,86 @@
+#!/usr/bin/env python3
+# SPDX-License-Identifier: AGPL-3.0-only
+"""Same-tree A/B for the Q5K-family GEMV completion wait.
+
+The legacy arm calls ``clFinish`` immediately before the blocking read; the
+current arm lets the blocking read be the only completion wait.  Both arms use
+the same model, expert hot set, prompt and greedy ids, so the only difference is
+the extra host synchronization.  This is the harness behind
+``docs/benchmarks/2026-12-07-i7-8086k-arc-a770-qwen4-clfinish/``.
+"""
+import argparse
+import json
+import os
+import statistics
+import sys
+import time
+
+
+def parse_args(argv=None):
+    parser = argparse.ArgumentParser(description=__doc__)
+    parser.add_argument("--model", required=True, help="Qwen4 GGUF first shard")
+    parser.add_argument("--device", default="Arc")
+    parser.add_argument("--ids", default="760,6511,314,9338,369")
+    parser.add_argument("--n-new", type=int, default=8)
+    parser.add_argument("--hot-gb", type=float, default=10.0)
+    parser.add_argument("--warmup", type=int, default=2)
+    parser.add_argument("--runs", type=int, default=2, help="runs per arm")
+    return parser.parse_args(argv)
+
+
+def main(argv=None):
+    args = parse_args(argv)
+    # qwen4exp_ref reads this at import time; set it before importing it.
+    os.environ.setdefault("KINDI_ROWS_PREFETCH", "0")
+    root = os.path.dirname(os.path.dirname(os.path.abspath(__file__)))
+    if root not in sys.path:
+        sys.path.insert(0, root)
+    from kindi import intel_q5k as q5
+    from kindi import qwen4exp_ref
+    from kindi.qwen4exp_arc import ArcExperts
+
+    ids = [int(part) for part in args.ids.split(",") if part.strip()]
+    original_read = q5._read_back
+    original_finish = q5._finish
+    legacy = {"on": False}
+
+    def read_with_finish(lib, queue, handle, elements, report, key, blocking=1):
+        if legacy["on"]:
+            original_finish(lib, queue, report, "clFinishAB")
+        return original_read(lib, queue, handle, elements, report, key, blocking=blocking)
+
+    q5._read_back = read_with_finish
+    experts = None
+    try:
+        model = qwen4exp_ref.Model(args.model)
+        experts = ArcExperts(model, device_name=args.device, hot_gb=args.hot_gb,
+                             log=lambda *a: print(*a, file=sys.stderr))
+        object.__setattr__(model, "cpu_experts", experts)
+        if args.warmup:
+            legacy["on"] = False
+            model.generate(ids, args.warmup)
+        for index in range(args.runs):
+            # Alternate arm order so a clock/thermal warm-up cannot favor the
+            # current arm just because it always ran second.
+            for on in ((True, False) if index % 2 == 0 else (False, True)):
+                legacy["on"] = on
+                start = time.time()
+                tokens, prompt_s, times = model.generate(ids, args.n_new)
+                print(json.dumps({
+                    "run": index,
+                    "legacy_finish": on,
+                    "prompt_s": round(prompt_s, 3),
+                    "wall_s": round(time.time() - start, 3),
+                    "tokens": tokens,
+                    "token_s": [round(t, 3) for t in times],
+                    "median": round(statistics.median(times), 3),
+                    "mean": round(statistics.mean(times), 3),
+                }), flush=True)
+    finally:
+        if experts is not None:
+            experts.close()
+        q5._read_back = original_read
+
+
+if __name__ == "__main__":
+    main()

@@ -353,9 +353,21 @@ class Q5KMatVec(object):
             if code != CL_SUCCESS:
                 raise ValueError("clEnqueueNDRangeKernel(%s) returned %s"
                                  % (self.KERNEL.decode(), _hex(code)))
-            _finish(lib, self.queue, self.report, "clFinish")
-            packed = _read_back(lib, self.queue, ybuf, tokens * rows, self.report,
-                                "clEnqueueReadBuffer")
+            # The read below is blocking: it does not return until every preceding
+            # command has completed.  A separate clFinish was therefore a second
+            # host round trip on every Dory/Qwen4 GEMV (960 per Qwen4 token).  If
+            # the read itself fails, the finish below is a best-effort drain before
+            # `finally` releases the input buffer; a failing drain is re-raised only
+            # as the read error because the device is already in an error state.
+            try:
+                packed = _read_back(lib, self.queue, ybuf, tokens * rows, self.report,
+                                    "clEnqueueReadBuffer", blocking=1)
+            except Exception:
+                try:
+                    _finish(lib, self.queue, self.report, "clFinishAfterReadError")
+                except Exception:
+                    pass
+                raise
             self.calls += 1
             return np.frombuffer(packed, dtype=np.float32).reshape(tokens, rows).copy()
         finally:
