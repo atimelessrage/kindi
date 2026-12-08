@@ -5,7 +5,7 @@
 - **Official baseline:** `v0.9.6` = `93ac6b0` (released 2026-12-05)
 - **Code baseline:** `b8fcd93` on `merge/upstream-0.8.0`; the current code tip is `54c2abe`,
   27 commits after the streaming commit `c45fafc`: 0 behind / 1,385 ahead of `v0.9.6`, 1,613
-  changed files (+317,085/−5,017), 1,764 tracked files against 295, 195 test modules and 79
+  changed files (+317,085/−5,017), 1,764 tracked files against 295, 203 test modules and 79
   benchmark evidence READMEs. This pass records the two PR updates below.
 - **Official merge:** `860d55b` — v0.9.6 plus the fork's Qwen4/A3B work; 81 commits
   before `3dea128` (47 before the `b8fcd93` code baseline)
@@ -64,7 +64,7 @@ for a later review. Nothing in 0.9.6 changes that ordering.
 | Official release | `v0.9.6`, tag object peels to `93ac6b0` (2026-12-05) |
 | `origin/main` | `93ac6b0` — same commit as `v0.9.6` |
 | Historical code baseline | `b8fcd93`: **0 behind / 1,350 ahead** of `v0.9.6`; **1,581 changed files (+312,664/−5,070)**; **1,732 tracked files against 295**; **199 test modules**; **75 benchmark evidence READMEs**; **31 requirements**; **82 claims gates / 948 numbers** |
-| Current code tip | `54c2abe`: 27 commits after the streaming commit `c45fafc`; **0 behind / 1,385 ahead**; **1,613 changed files (+317,085/−5,017)**; **1,764 tracked files against 295**; **195 test modules**; **79 benchmark evidence READMEs**; **86 claims gates / 975 numbers**. |
+| Current code tip | `54c2abe`: 27 commits after the streaming commit `c45fafc`; **0 behind / 1,385 ahead**; **1,613 changed files (+317,085/−5,017)**; **1,764 tracked files against 295**; **203 test modules**; **79 benchmark evidence READMEs**; **86 claims gates / 975 numbers**. |
 | Official merge | `860d55b`; all official 0.9.6 behavior merged; 47 commits before the `b8fcd93` code baseline |
 | PR inventory (2026-12-07) | 19 open PRs total; **14 authored by `atimelessrage`** (7 draft) |
 | Live heads (2026-12-08) | #87 `789ce77`; #108 `4010960`; #53 `e3994be`; #98 `cc51409`; #99 `b6db493` |
@@ -334,7 +334,7 @@ If a new PR is authorized later:
 - Official release: `v0.9.6`, `93ac6b0` (tag and `origin/main`); two commits / 33 files
   (+1,345/−187) over 0.9.0.
 - Code tip: `54c2abe`, 0 behind / 1,385 ahead; 1,613 files (+317,085/−5,017); 1,764
-  tracked vs 295; 195 test modules; 79 evidence READMEs; 86 claims gates / 975 numbers.
+  tracked vs 295; 203 test modules; 79 evidence READMEs; 86 claims gates / 975 numbers.
 - #87: six commits on `93ac6b0`; `370 passed, 13 skipped` at `789ce77`; config, compile
   and diff checks green. Fresh A770 5-trit server at ctx 2048: 20.34 tok/s median over six
   8-token requests, one cold and five warm (20.19-20.39), 16.95 tok/s median over four 64-token requests,

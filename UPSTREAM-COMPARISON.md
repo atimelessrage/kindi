@@ -3,7 +3,7 @@
 **Snapshot 2026-12-08.** Public git arithmetic and the current claims gate; no fresh engine A/B.
 
 - **Snapshot base:** `6c286ee` on `merge/upstream-0.8.0` (2026-12-08): **0 behind / 1,389
-  ahead** of `v0.9.6`. This comparison edit is one docs-only commit on top of that base.
+  ahead** of `v0.9.6`. The comparison edits are docs-only commits on top of that base.
 - **Code/evidence tip:** `54c2abe`, 1,385 ahead; the four commits to `6c286ee` are docs/handoff
   only.
 - **Streaming backend:** REQ-0019 T4.6's llama.cpp streaming backend half
@@ -13,8 +13,8 @@
 - **Official baseline:** `v0.9.6` = `93ac6b0` (annotated tag `ca74bb8`, released 2026-12-05);
   `upstream/main` and `origin/main` are the same commit (remotes rechecked 2026-12-08).
 - **Official merge:** `860d55b` ("Merge official Kindi v0.9.6 with Qwen4-35B-A3B support"),
-  81 commits before `3dea128` (47 before `b8fcd93`); the current tip is four docs commits after
-  `54c2abe`.
+  81 commits before `3dea128` (47 before `b8fcd93`); the snapshot base is four docs commits after
+  `54c2abe`, and this comparison adds docs commits on top.
 - **Plan / PR ledger:** [`UPSTREAM-CONTRIBUTION-PLAN.md`](UPSTREAM-CONTRIBUTION-PLAN.md);
   maintainer summary: [`docs/development/UPSTREAM-PR-OVERVIEW-20261207.md`](docs/development/UPSTREAM-PR-OVERVIEW-20261207.md)
 
@@ -22,7 +22,7 @@
 
 `v0.9.6` is an ancestor of this tree: **0 commits behind**, **1,389 ahead** at the snapshot
 base `6c286ee` (**1,385 ahead** at the code/evidence tip `54c2abe`). This page is git arithmetic
-plus the current claims gate, not a fresh engine A/B; the comparison edit itself is docs-only.
+plus the current claims gate, not a fresh engine A/B; the comparison edits themselves are docs-only.
 
 | metric | this fork at `6c286ee` | official `v0.9.6` |
 |---|---:|---:|
@@ -30,7 +30,7 @@ plus the current claims gate, not a fresh engine A/B; the comparison edit itself
 | commits ahead of the tag | **1,389** (1,385 at `54c2abe`) | — |
 | changed files vs the tag | **1,613 (+317,081/−5,017)** | — |
 | tracked files | **1,764** | **295** |
-| test modules under `tests/` | **195** | **0** (three DSV4.1 data files) |
+| test modules under `tests/` | **203** (195 top-level + 8 under `tests/api`/`tests/backends`) | **0** (three DSV4.1 data files) |
 | benchmark evidence READMEs | **79** | one `RESULTS.md`, not this evidence set |
 | numbered requirements | **31** | 0 |
 | CI jobs | **9** in `.github/workflows/ci.yml` (5 manual GPU jobs separate) | 0 (no `.github/` tree) |
@@ -62,8 +62,9 @@ its A/B, and cache identity bound to the pack's trit layout; the remaining commi
 identity, record the 914.93 s 5-trit parked-resume pass with its 14.53 s wrong-layout control,
 and refresh requirement history, config reference and handoff docs. Four docs-only commits then
 landed on `main` (`34caeec`, `e383831`, `1230b83`, `6c286ee`) to record #87 at `789ce77` and
-#108, and to close the documentation audit. No official 0.9.6 code changed, and no fresh
-upstream merge was made for this snapshot.
+#108, and to close the documentation audit. The comparison update and its correction are two more
+docs commits. No official 0.9.6 code changed, and no fresh upstream merge was made for this
+snapshot.
 
 REQ-0019 T4.6's llama.cpp proxy in `c45fafc` now streams `llama-server` SSE and probes
 `/props`/timings instead of one unary call. The live `llama-server` gate is still open, so this
@@ -114,7 +115,7 @@ usable floor — are evidence only.
 
 ### 0.3 Verification and limits
 
-- Current claims gate at `6c286ee`: **86 gates / 975 numbers**, including the Qwen4 Vulkan
+- Claims gate at the snapshot base `6c286ee`: **86 gates / 975 numbers**, including the Qwen4 Vulkan
   evidence claim in that commit (`python tools/check_claims.py`).
 - Focused docs/claims/handoff checks: **pass** (32 in the 2026-12-08 run).
 - 5-trit parked-resume hardware gate: **1 passed in 914.93 s** on the A770; the wrong-layout
