@@ -49,7 +49,7 @@ the official 0.9.6 text, `cb34457`/`ecd0fb1`/`224082a` refresh the PR queue and 
 entries, and `defd630`/`122c97c` close the knowledge-base audit findings. They change no engine,
 server or backend code. `c45fafc` then added the streaming backend.
 
-Since `c45fafc`, 26 commits landed. They add the measured 5-trit 27B server path and its
+Since `c45fafc`, 27 commits landed. They add the measured 5-trit 27B server path and its
 declarative gate, the resident-layer decode loop, a Qwen4 Arc GEMV `clFinish` cleanup and its
 A/B, and cache identity bound to the pack's trit layout; the remaining commits pin that identity,
 record the 914.93 s 5-trit parked-resume pass with its 14.53 s wrong-layout control, and refresh
@@ -65,14 +65,14 @@ is not a serving claim, and the work is in no PR.
 **At a glance (2026-12-08): #87 is updated and #108 is the one new PR from this pass. No other
 queue action was taken.**
 
-#87 now carries the five-commit Arc speed path at head `a3580cf` and a body with the fresh A770
+#87 now carries the six-commit Arc speed path at head `fe12ef6` and a body with the fresh A770
 5-trit server numbers. #108 is a new draft evidence PR for the external Qwen4 Vulkan path on
 `93ac6b0`; it adds no Kindi runtime. #53/#98/#99 were not re-queried in this pass and keep the
 2026-12-07 API snapshot; their recorded heads and bases still match the previous audit.
 
 | decision | PR | live head / base | on 0.9.6? | action |
 |---|---|---|---|---|
-| **Code + body updated** | #87 `arc-a770-0.7.2` | head `a3580cf` / base `93ac6b0`; 5 commits, 108 files (+28,420/−92); resident/5-trit included | **yes, exact tag** | **Done 2026-12-08.** Keep draft. |
+| **Code + body updated** | #87 `arc-a770-0.7.2` | head `fe12ef6` / base `93ac6b0`; 6 commits, 125 files (+38,506/−92); resident/5-trit and its 2026-12-07 evidence included | **yes, exact tag** | **Done 2026-12-08.** Keep draft. |
 | **New draft evidence PR** | #108 `pr/qwen4-vulkan` | head `4010960` / base `93ac6b0`; 1 commit, 12 files (+603) | **yes, exact tag** | **Created 2026-12-08.** External llama.cpp Vulkan path only. |
 | **No change** | #53 `pr/07-intel-probe` | head `e3994be` / base `93ac6b0`; 3 commits, 5 files (+1,386/−5), 16 tests | **yes, exact tag** | **None.** Current and host-neutral. |
 | **Already updated** | #98 `dory-intake-090` | head `cc51409` / base `c71b77a` (0.9.0); 1 commit, 5 files (+843/−2) | **merge-clean, not rebased** | **None.** Body already records the clean merge. |
@@ -82,7 +82,7 @@ queue action was taken.**
 | **Do not touch** | closed/shipped set | — | — | A body edit only notifies. |
 
 **Create now: none beyond #108.** The Vulkan evidence was the natural separate PR from the
-108-file Arc update; further threads would add review load without a review slot.
+125-file Arc update; further threads would add review load without a review slot.
 
 **Create later, only when invited** (best first):
 
@@ -92,10 +92,10 @@ queue action was taken.**
 | Host top-k sampler | `4a7e299` subset (`kindi/sampling.py` + tests) | smallest code change; selects top-k before the full-vocabulary pass, **365–371 → 520–579 sampler rows/s (1.42–1.56x)**, fixed-seed draw equal | second; do not bundle with TTFT |
 | Server TTFT / benchmark units | `4a7e299` (`kindi/server.py`, `kindi/bench.py`, tests) | observability only; larger surface | **Hold**; do not bundle with the sampler. |
 
-**In #87:** the Arc resident decode/fusion and 5-trit pack are now part of the 108-file PR at
-`a3580cf`; the 2026-12-07 5-trit resident pass measured **119.012 → 55.025 ms/token (8.40 → 18.17
+**In #87:** the Arc resident decode/fusion and 5-trit pack are now part of the 125-file PR at
+`fe12ef6`; the 2026-12-07 5-trit resident pass measured **119.012 → 55.025 ms/token (8.40 → 18.17
 tok/s, 2.16x)** on the A770. The fresh 5-trit server run on the PR head measured **20.34 tok/s**
-over six 8-token warm requests and **16.95 tok/s** over 64 tokens. The Qwen4 Vulkan evidence is
+over six 8-token requests (one cold, five warm) and **16.95 tok/s** over 64 tokens. The Qwen4 Vulkan evidence is
 the separate #108 draft, not a Kindi backend. Do not open a second Arc umbrella.
 
 **Fork-only, not proposed:** the llama.cpp streaming proxy. The GBNF hint, sampler and TTFT code
@@ -110,11 +110,11 @@ usable floor — are evidence only.
 - Focused docs/claims/handoff checks: **37 passed**.
 - 5-trit parked-resume hardware gate: **1 passed in 914.93 s** on the A770; the wrong-layout
   control failed in **14.53 s** with `pack layout is 4, expected '5'`.
-- Live PR check (2026-12-08): #87 now at `a3580cf` (108 files) and #108 opened as a draft
+- Live PR check (2026-12-08): #87 now at `fe12ef6` (125 files) and #108 opened as a draft
   (12 files); #53/#98/#99 are unchanged and mergeable-clean. #55 and the held stack's
   mergeability was not re-queried.
 - Full CPU gate on the `3dea128` code tree: **2,780 passed / 66 skipped / 0 failed**. The PR
-  head `a3580cf` has its own **370 passed / 13 skipped** focused 0.9.6 gate.
+  head `fe12ef6` has its own **370 passed / 13 skipped** focused 0.9.6 gate.
 - No fresh model-quality, CUDA or Windows run was made for this page; the A770 gate above is the
   dated hardware evidence, not a new engine A/B.
 
