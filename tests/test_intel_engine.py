@@ -166,6 +166,44 @@ def test_a_saved_opening_restores_the_host_arrays_and_the_device_state(tmp_path)
     assert [a[2, 0, 0] for a in eng.Kc] == [np.float16(4), np.float16(6)]
 
 
+def test_the_arc_cache_fingerprint_identifies_the_pack_layout_and_source(tmp_path):
+    """A 4-trit state must never be resumed by a 5-trit (or other-source) engine.
+
+    The saved-opening/turn key is the token prefix; the fingerprint is what keeps
+    differently packed arithmetic apart when two packs share a state directory.
+    """
+    def fingerprint(trit_pack, source_sha256):
+        step = _FakeStep()
+        step.manifest = dict(step.manifest, model="Ternary-Bonsai-2.5-27B",
+                             trit_pack=trit_pack, source_sha256=source_sha256)
+        eng = _engine(tmp_path, step)
+        try:
+            return eng.cache_fingerprint()
+        finally:
+            eng.close()
+
+    base = SERVER_27B_SOURCE_SHA256
+    four = fingerprint(4, base)
+    five = fingerprint(5, base)
+    other_source = fingerprint(4, "0" * 64)
+    assert len({four, five, other_source}) == 3
+
+
+def test_the_cache_engine_fingerprint_separates_arc_pack_layouts(tmp_path):
+    """`cache.Runner` saves under `engine_fingerprint`, not the raw Arc string."""
+    fingerprints = []
+    for trit_pack in (4, 5):
+        step = _FakeStep()
+        step.manifest = dict(step.manifest, model="Ternary-Bonsai-2.5-27B",
+                             trit_pack=trit_pack, source_sha256=SERVER_27B_SOURCE_SHA256)
+        eng = _engine(tmp_path, step)
+        try:
+            fingerprints.append(cache.engine_fingerprint(eng, {"head": "exact"})[0])
+        finally:
+            eng.close()
+    assert fingerprints[0] != fingerprints[1]
+
+
 def test_a_saved_turn_restores_the_device_state_too(tmp_path):
     step = _FakeStep()
     eng = _engine(tmp_path, step)

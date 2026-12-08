@@ -1,8 +1,8 @@
 # Intel Arc A770 support: goal and implementation plan
 
 Status: **M2 probe measured on the Windows test rig; a runnable OpenCL Arc path exists; M3 and M4
-measured for the Bonsai 2 2B; support gate not passed** (planning and architecture audit
-2026-11-10, updated 2026-12-07). The `KINDI_DEVICE=intel` path now builds `ArcEngine` and
+measured for the Bonsai 2 2B; saved-cache identity is pack-aware; support gate not passed**
+(planning and architecture audit 2026-11-10, updated 2026-12-08). The `KINDI_DEVICE=intel` path now builds `ArcEngine` and
 `intel-step`/`intel-run` execute on the A770. M3 and M4 now pass for the Bonsai 2 2B pack: `kindi
 verify` is 4/4 exact against the bundled llama.cpp reference, and the server serves non-stream and
 stream replies from the same tokens with the prompt cache exercised. The installer path and the
@@ -275,7 +275,7 @@ record, not a support claim.
 | engine selection | `KINDI_DEVICE=intel` builds `kindi.intel_engine.ArcEngine` for dense Bonsai packs (2026-12-04); `KINDI_DEVICE=cpu` and the default CUDA/ROCm path are unchanged | the 27B and 2B server paths are hardware-checked; the installer path is still pending |
 | kernels | 22 `.cu` files with CUDA/HIP preambles; runtime compilation through CuPy/NVRTC or hipRTC | an OpenCL host launcher and kernels exist (`intel_step.py`, `intel_layer.py`, `intel_pack.py`); there is still no SYCL port |
 | plan engine | `kindi/spec.py`, `kindi/tp.py`, `kindi/tcf.cu` and `kindi/tc*.cu` use CUDA driver functions, CUDA graphs and tensor-core plans | the first Arc path must use the plain engine; graphs and TC plans come later |
-| prompt cache | `ArcEngine` presents CPU-shaped host `M`/`conv`/`Kc`/`Vc`; resident/device attention keeps K/V on the card and fills the host mirror lazily for checkpoints/saves, uploading it after a restore. Saved openings/turns need f16 K/V | `Openings`/`Turns` work on the Arc; q8_0/k8v4 stay probe-only |
+| prompt cache | `ArcEngine` presents CPU-shaped host `M`/`conv`/`Kc`/`Vc`; resident/device attention keeps K/V on the card and fills the host mirror lazily for checkpoints/saves, uploading it after a restore. Saved openings/turns need f16 K/V; the fingerprint also names the pack's model, dimensions, trit layout, source format and source SHA, so different Arc packs cannot share state | `Openings`/`Turns` work on the Arc; q8_0/k8v4 stay probe-only; a pack/layout change is a cache miss, not a wrong resume |
 | server | dense `kindi serve` routes `KINDI_DEVICE=intel` through `make_engine`/`BonsaiBackend` to `ArcEngine`; the resident layer loop is the default (`KINDI_INTEL_SERVER_RESIDENT=0` keeps the host-attention A/B) and the server samples from the full NumPy logits row (K11 stays off) | 27B and 2B server/cache tested on the A770 (2 passed, 151.99 s / 3 passed, 16.46-21.14 s); the 27B resident A/B is 5.59 -> 15.68 tok/s; the 2B HTTP test streams the same content and checks `/metrics` counters; device counts/fit reporting includes Arc (`cards`, `models`, `intel-support`) |
 | installer | `install.sh` detects NVIDIA with `nvidia-smi` and AMD through `/dev/kfd`; there is no Intel path | detection and a container image are release work, not the first correctness milestone |
 | CPU engine | whole-model C engine; verified for 2B/4B/9B, not 27B; per-layer `kc_embed`/`kc_layer`/`kc_head` entry point added 2026-11-11, but no placement or GPU handoff | CPU+Arc tandem now has the CPU primitive; it still needs layer placement, state ownership and an Arc backend |

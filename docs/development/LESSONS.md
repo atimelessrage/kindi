@@ -249,3 +249,23 @@ labelled quote, was the drift risk: editing the plan could look like editing the
 Re-fetch before and after a PATCH. Test write scope rather than assuming read-only; never
 print or commit the token. A merge-clean PR may stay on its older base when it needs no
 newer behavior, but say so.
+
+## L-0016: A cache fingerprint must name the quantization layout, not just the engine
+
+**Observation:** `ArcEngine.cache_fingerprint()` hashed the Arc kernel files and the
+gates/delta/attention/resident modes, but not the pack. The same token prefix in a
+4-trit and a 5-trit conversion therefore produced the same fingerprint, so an opening
+saved by one could be scanned and restored by the other when both used one `state_dir`.
+The engine code was identical; the decoded weights were not.
+
+**Evidence:** `tests/test_intel_engine.py::test_the_arc_cache_fingerprint_identifies_the_pack_layout_and_source`
+was red before the fix (one fingerprint for 4-trit, 5-trit and a different source SHA)
+and green after the pack model, dimensions, trit layout, source format and source SHA
+were added; `test_the_cache_engine_fingerprint_separates_arc_pack_layouts` pins the
+`cache.Runner` path, and `tests/test_property_intel_cache.py` checks every distinct
+manifest identity.
+
+**Practice:** A resumed-state key must cover every input that changes the arithmetic
+or the weights, not only the code that runs them. When one engine serves several
+pack layouts, fingerprint the layout and source identity too; a mismatch is a safe
+cache miss, never a wrong resume.

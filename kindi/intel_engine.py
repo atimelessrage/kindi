@@ -67,6 +67,30 @@ def _server_resident():
     return raw not in ("", "0", "false", "no", "off")
 
 
+def _pack_identity(man):
+    """The pack facts a saved Arc state is only valid for.
+
+    Saved openings and turns are keyed by their token prefix; the fingerprint is
+    what keeps two different packs sharing a state directory apart.  The Arc
+    arithmetic is the same for a 4-trit and a 5-trit conversion, but the decoded
+    weights are not, so layout and source identity belong in the fingerprint.
+    """
+    if not isinstance(man, dict):
+        man = {}
+    dims = man.get("dimensions")
+    if not isinstance(dims, dict):
+        dims = {}
+    fields = (
+        ("model", man.get("model")),
+        ("width", dims.get("width")),
+        ("layers", dims.get("layers")),
+        ("trit", man.get("trit_pack")),
+        ("format", man.get("source_format")),
+        ("source", man.get("source_sha256")),
+    )
+    return ",".join("%s=%s" % (name, "" if value is None else value) for name, value in fields)
+
+
 class ArcEngine(object):
     """``ArcStep`` presented with the CPU engine's server/cache contract."""
 
@@ -339,7 +363,11 @@ class ArcEngine(object):
         self._restoring = False
 
     def cache_fingerprint(self):
-        """The Arc arithmetic a saved opening depends on, for ``engine_fingerprint``."""
+        """The Arc arithmetic and pack identity a saved opening depends on.
+
+        ``cache.engine_fingerprint`` hashes this description, so a saved state is
+        reused only by the same kernels, modes and pack layout/source.
+        """
         here = os.path.dirname(os.path.abspath(__file__))
         h = hashlib.sha256()
         for name in ("intel_engine.py", "intel_step.py", "intel_layer.py", "intel_pack.py", "intel_ternary.py",
@@ -351,10 +379,10 @@ class ArcEngine(object):
             except OSError:
                 h.update(name.encode())
         step = self.step_impl
-        return "arc-%s gates=%d delta=%d attn=%d resident=%d kv=%s" % (
+        return "arc-%s gates=%d delta=%d attn=%d resident=%d kv=%s pack[%s]" % (
             h.hexdigest()[:12], int(getattr(step, "use_gates", False)),
             int(getattr(step, "use_delta", False)), int(getattr(step, "use_attn", False)),
-            int(self._mirror), self.kv)
+            int(self._mirror), self.kv, _pack_identity(self.man))
 
     def close(self):
         if self._closed:

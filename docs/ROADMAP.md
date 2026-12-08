@@ -244,8 +244,11 @@ q8_0 remains the default and its kernels and arithmetic are untouched.
   and the Bonsai 2 2B now passes M3/M4 on the same rig: `kindi verify` 4/4 prompts at 40/40 tokens
   with the exact head, identical non-stream/stream replies, a 10-token cache hit and saved-opening/
   branch restore. `libksycl.so`, the installer, the Linux target and the support claim remain open;
-  the 2B check and its evidence are in [INTEL-ARC.md](INTEL-ARC.md). The card stays
-  `not measured` in the support matrix (no `verify_matrix` row) and is not offered by the installer.
+  the 2B check and its evidence are in [INTEL-ARC.md](INTEL-ARC.md). Saved Arc openings/turns
+  now fingerprint the pack's model, dimensions, trit layout, source format and source SHA, so a
+  4-trit and 5-trit pack cannot resume each other's state; unit, integration and Hypothesis
+  properties pin it. The card stays `not measured` in the support matrix (no `verify_matrix` row)
+  and is not offered by the installer.
   - **Packed ternary GEMV, vectorized (2026-11-25):** `kindi intel-ternary --kernel rows4` loads four
     rows of a slot with one 4-byte `vload4` instead of four scalar loads and decodes trits with a
     multiply-shift, keeping the same per-phase int32 accumulation and the bit-exact host check; it
