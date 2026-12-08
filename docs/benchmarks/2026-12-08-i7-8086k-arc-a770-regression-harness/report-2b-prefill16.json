@@ -58,13 +58,13 @@
   "prefix_len": 16,
   "schema": 1,
   "timings": {
-    "cpu_prefill_s": 0.544192,
+    "cpu_prefill_s": 0.580383,
     "cpu_step_s": [
-      0.048001
+      0.05146
     ],
     "decode_s": [],
-    "first_step_s": 0.014401,
-    "prefill_s": 0.186688,
-    "wall_s": 0.796819
+    "first_step_s": 0.013659,
+    "prefill_s": 0.187365,
+    "wall_s": 0.836327
   }
 }

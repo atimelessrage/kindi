@@ -72,7 +72,10 @@ BONSAI_NEW = 3
 QWEN4_NEW = 2
 ATOL = 2e-3
 RTOL = 2e-3
-PACK_IDENTITY = {"2b": (24, "2b"), "27b": (64, "27b")}
+PACK_IDENTITY = {
+    "2b": (24, "2b", "36061ad406df8a4903a6db005be350c50fabfaf717f9ef0acf4b76adcd9929fa"),
+    "27b": (64, "27b", "929560ec9d37cf3cadd4b00cc87b51c570082a628dd830b4692dc0b2ed18dbbe"),
+}
 
 CLEAR_ENV = (
     "KINDI_DEVICE", "KINDI_TC", "KINDI_TP", "KINDI_SPEC", "KINDI_MTP_HEAD",
@@ -175,14 +178,19 @@ def manifest(pack):
 
 
 def _require_pack(check, info):
-    """Refuse the other Bonsai pack before the CPU oracle can agree with it."""
-    layers, marker = PACK_IDENTITY[check]
+    """Refuse anything but the measured pack before the CPU oracle can agree with it."""
+    layers, marker, source = PACK_IDENTITY[check]
     model = str(info.get("model") or "")
-    if info.get("layers") != layers or marker not in model.lower():
+    if (info.get("layers") != layers or marker not in model.lower()
+            or info.get("source_sha256") != source):
         raise SetupError(
-            "the %s case needs a %d-layer %s pack, but %s has %r layers and model %r"
-            % (check, layers, marker.upper(), info.get("pack"), info.get("layers"),
-               info.get("model")))
+            "the %s case needs the measured %d-layer %s pack (source %s), but %s has "
+            "%r layers, model %r and source %r"
+            % (check, layers, marker.upper(), source[:12], info.get("pack"),
+               info.get("layers"), info.get("model"), info.get("source_sha256")))
+    if info.get("trit_pack") not in (None, 4):
+        raise SetupError("the %s case needs the measured 4-trit pack, but %s has trit_pack %r"
+                         % (check, info.get("pack"), info.get("trit_pack")))
 
 
 def device_report(engine):
@@ -216,8 +224,8 @@ def _env_restore(saved):
             os.environ[name] = value
 
 
-def load_golden(path, check, prefix, n_new):
-    """Load a recorded expected-id list and verify it belongs to this case."""
+def load_golden(path, check, prefix, n_new, ctx, source_sha256):
+    """Load a recorded expected-id list and verify the case, pack and context."""
     path = _resolve(path)
     if not path.is_file():
         raise SetupError("golden file %s does not exist" % path.name)
@@ -233,6 +241,11 @@ def load_golden(path, check, prefix, n_new):
     if int(data.get("n_new") or 0) != int(n_new):
         raise SetupError("golden file %s has n_new %r, not %d"
                          % (path.name, data.get("n_new"), n_new))
+    if int(data.get("ctx") or 0) != int(ctx):
+        raise SetupError("golden file %s has ctx %r, not %d"
+                         % (path.name, data.get("ctx"), ctx))
+    if data.get("source_sha256") != source_sha256:
+        raise SetupError("golden file %s is for another pack source" % path.name)
     ids = parse_ids(data.get("expected_ids"), "golden expected_ids")
     if len(ids) != int(n_new):
         raise SetupError("golden file %s has %d ids, expected %d"
@@ -240,12 +253,13 @@ def load_golden(path, check, prefix, n_new):
     return ids
 
 
-def save_golden(path, check, prefix, n_new, ids):
+def save_golden(path, check, prefix, n_new, ids, ctx, source_sha256):
     """Write a golden file that can replace the CPU oracle later."""
     path = _resolve(path)
     path.parent.mkdir(parents=True, exist_ok=True)
     data = {"schema": SCHEMA, "check": check, "prefix_ids": list(prefix),
-            "n_new": int(n_new), "expected_ids": [int(value) for value in ids]}
+            "n_new": int(n_new), "ctx": int(ctx), "source_sha256": source_sha256,
+            "expected_ids": [int(value) for value in ids]}
     path.write_text(json.dumps(data, indent=2) + "\n", encoding="utf-8")
 
 
@@ -270,7 +284,8 @@ def _run_bonsai(check, pack, ctx, prefix, n_new, args):
     expected = None
     oracle = "cpu"
     if args.golden:
-        expected = load_golden(args.golden, check, prefix, n_new)
+        expected = load_golden(args.golden, check, prefix, n_new, args.ctx,
+                               info.get("source_sha256"))
         oracle = "golden"
     elif args.expected_ids:
         expected = parse_ids(args.expected_ids, "expected ids")
@@ -376,7 +391,8 @@ def _run_bonsai(check, pack, ctx, prefix, n_new, args):
         if args.save_golden:
             if oracle != "cpu":
                 raise SetupError("--save-golden needs the CPU oracle, not --expected-ids/--golden")
-            save_golden(args.save_golden, check, prefix, n_new, expected_ids)
+            save_golden(args.save_golden, check, prefix, n_new, expected_ids, args.ctx,
+                        info.get("source_sha256"))
         return report
     except SetupError:
         raise
@@ -566,7 +582,7 @@ def _run_all(args):
                 print("%s stderr: %s" % (check, proc.stderr.strip().splitlines()[-1]),
                       file=sys.stderr)
             reports.append({"schema": SCHEMA, "measured": _today(), "check": check,
-                            "ok": False, "setup_error": proc.returncode == 2,
+                            "ok": False, "setup_error": True,
                             "error": "the %s subprocess exited %d" % (check, proc.returncode)})
     return aggregate(reports)
 

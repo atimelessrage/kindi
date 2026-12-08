@@ -61,8 +61,8 @@
     "cpu_prefill_s": null,
     "cpu_step_s": [],
     "decode_s": [],
-    "first_step_s": 0.014387,
-    "prefill_s": 0.18672,
-    "wall_s": 0.201112
+    "first_step_s": 0.014276,
+    "prefill_s": 0.188245,
+    "wall_s": 0.202527
   }
 }

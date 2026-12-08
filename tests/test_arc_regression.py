@@ -18,12 +18,15 @@ TOOL = ROOT / "tools" / "arc_regression.py"
 _spec = importlib.util.spec_from_file_location("arc_regression_under_test", TOOL)
 H = importlib.util.module_from_spec(_spec)
 _spec.loader.exec_module(H)
+SOURCE_2B = H.PACK_IDENTITY["2b"][2]
+SOURCE_27B = H.PACK_IDENTITY["27b"][2]
 
 
-def _write_pack(path, model, layers):
+def _write_pack(path, model, layers, source_sha256=None, trit_pack=None):
     path.mkdir()
     (path / "kindi_pack.json").write_text(json.dumps({
-        "model": model, "dimensions": {"layers": layers},
+        "model": model, "source_sha256": source_sha256, "trit_pack": trit_pack,
+        "dimensions": {"layers": layers},
     }), encoding="utf-8")
     return path
 
@@ -76,24 +79,34 @@ def test_manifest_reads_identity_without_the_path(tmp_path):
 
 
 def test_pack_guard_rejects_the_other_bonsai_pack(tmp_path):
-    p2 = _write_pack(tmp_path / "2b", "Ternary-Bonsai-2-2B", 24)
-    p27 = _write_pack(tmp_path / "27b", "Ternary-Bonsai-2.5-27B", 64)
+    p2 = _write_pack(tmp_path / "2b", "Ternary-Bonsai-2-2B", 24, SOURCE_2B)
+    p27 = _write_pack(tmp_path / "27b", "Ternary-Bonsai-2.5-27B", 64, SOURCE_27B)
+    variant = _write_pack(tmp_path / "variant", "Ternary-Bonsai-2-2B", 24, "a" * 64)
+    trit5 = _write_pack(tmp_path / "trit5", "Ternary-Bonsai-2.5-27B", 64, SOURCE_27B, 5)
     H._require_pack("2b", H.manifest(p2))
     H._require_pack("27b", H.manifest(p27))
-    with pytest.raises(H.SetupError, match="24-layer 2B"):
+    with pytest.raises(H.SetupError, match="measured 24-layer 2B"):
         H._require_pack("2b", H.manifest(p27))
-    with pytest.raises(H.SetupError, match="64-layer 27B"):
+    with pytest.raises(H.SetupError, match="measured 64-layer 27B"):
         H._require_pack("27b", H.manifest(p2))
+    with pytest.raises(H.SetupError, match="measured 24-layer 2B"):
+        H._require_pack("2b", H.manifest(variant))
+    with pytest.raises(H.SetupError, match="measured 4-trit"):
+        H._require_pack("27b", H.manifest(trit5))
 
 
-def test_golden_round_trip_and_prefix_guard(tmp_path):
+def test_golden_round_trip_and_case_guard(tmp_path):
     golden = tmp_path / "golden.json"
-    H.save_golden(golden, "2b", [1, 2, 3], 2, [10, 11])
-    assert H.load_golden(golden, "2b", [1, 2, 3], 2) == [10, 11]
+    H.save_golden(golden, "2b", [1, 2, 3], 2, [10, 11], 2048, "a" * 64)
+    assert H.load_golden(golden, "2b", [1, 2, 3], 2, 2048, "a" * 64) == [10, 11]
     with pytest.raises(H.SetupError):
-        H.load_golden(golden, "2b", [1, 2, 4], 2)
+        H.load_golden(golden, "2b", [1, 2, 4], 2, 2048, "a" * 64)
     with pytest.raises(H.SetupError):
-        H.load_golden(golden, "27b", [1, 2, 3], 2)
+        H.load_golden(golden, "27b", [1, 2, 3], 2, 2048, "a" * 64)
+    with pytest.raises(H.SetupError, match="ctx"):
+        H.load_golden(golden, "2b", [1, 2, 3], 2, 4096, "a" * 64)
+    with pytest.raises(H.SetupError, match="another pack source"):
+        H.load_golden(golden, "2b", [1, 2, 3], 2, 2048, "b" * 64)
 
 
 def test_extract_json_ignores_leading_log_lines():
@@ -204,8 +217,8 @@ def test_all_requires_all_three_paths():
 
 
 def test_all_preflights_pack_identity(tmp_path):
-    p2 = _write_pack(tmp_path / "2b", "Ternary-Bonsai-2-2B", 24)
-    p27 = _write_pack(tmp_path / "27b", "Ternary-Bonsai-2.5-27B", 64)
+    p2 = _write_pack(tmp_path / "2b", "Ternary-Bonsai-2-2B", 24, SOURCE_2B)
+    p27 = _write_pack(tmp_path / "27b", "Ternary-Bonsai-2.5-27B", 64, SOURCE_27B)
     qwen = tmp_path / "qwen4.gguf"
     qwen.write_bytes(b"GGUF")
     args = H.build_parser().parse_args([
@@ -216,8 +229,8 @@ def test_all_preflights_pack_identity(tmp_path):
 
 
 def test_all_records_a_child_timeout(monkeypatch, tmp_path):
-    p2 = _write_pack(tmp_path / "2b", "Ternary-Bonsai-2-2B", 24)
-    p27 = _write_pack(tmp_path / "27b", "Ternary-Bonsai-2.5-27B", 64)
+    p2 = _write_pack(tmp_path / "2b", "Ternary-Bonsai-2-2B", 24, SOURCE_2B)
+    p27 = _write_pack(tmp_path / "27b", "Ternary-Bonsai-2.5-27B", 64, SOURCE_27B)
     qwen = tmp_path / "qwen4.gguf"
     qwen.write_bytes(b"GGUF")
 
@@ -233,6 +246,27 @@ def test_all_records_a_child_timeout(monkeypatch, tmp_path):
     assert len(report["cases"]) == 3
     assert all(row.get("setup_error") for row in report["cases"])
     assert all("exceeded" in row["error"] for row in report["cases"])
+
+
+def test_all_marks_a_child_without_a_report_as_setup(monkeypatch, tmp_path):
+    p2 = _write_pack(tmp_path / "2b", "Ternary-Bonsai-2-2B", 24, SOURCE_2B)
+    p27 = _write_pack(tmp_path / "27b", "Ternary-Bonsai-2.5-27B", 64, SOURCE_27B)
+    qwen = tmp_path / "qwen4.gguf"
+    qwen.write_bytes(b"GGUF")
+
+    class Proc:
+        returncode = 1
+        stdout = ""
+        stderr = "boom"
+
+    monkeypatch.setattr(H.subprocess, "run", lambda *args, **kwargs: Proc())
+    argv = ["--check", "all", "--pack-2b", str(p2), "--pack-27b", str(p27),
+            "--qwen4-model", str(qwen)]
+    report = H._run_all(H.build_parser().parse_args(argv))
+    assert report["ok"] is False
+    assert all(row.get("setup_error") for row in report["cases"])
+    assert all("exited 1" in row["error"] for row in report["cases"])
+    assert H.main(argv) == 2
 
 
 def test_child_command_forwards_the_qwen4_options():

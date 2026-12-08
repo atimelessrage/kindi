@@ -4,8 +4,9 @@
 prefill and long-context work lands. It is a regression gate, not a speed or support claim.
 
 The host is the i7-8086K, 32 GB RAM, Windows, Arc A770 16 GB (driver 32.0.101.9175). Both
-Bonsai packs are the measured 4-trit layouts: the 2B is the PTQ1_0 24-layer pack, the 27B the
-PTQ1_0 64-layer pack, source SHA-256
+Bonsai packs are the measured 4-trit layouts: the 2B is the PTQ1_0 24-layer pack, source SHA-256
+`36061ad406df8a4903a6db005be350c50fabfaf717f9ef0acf4b76adcd9929fa`; the 27B is the PTQ1_0
+64-layer pack, source SHA-256
 `929560ec9d37cf3cadd4b00cc87b51c570082a628dd830b4692dc0b2ed18dbbe`.
 
 ## Cases
@@ -18,10 +19,11 @@ PTQ1_0 64-layer pack, source SHA-256
 
 For the Bonsai cases both engines receive the same input token at each position, so a mismatch
 is pinned to its position instead of cascading through the rest of the reply. The labels are
-enforced before the engine opens: `2b` needs a 24-layer 2B pack and `27b` a 64-layer 27B pack,
-so a swapped path is a setup error (exit 2) instead of a self-consistent wrong-model pass. The
-Qwen4 case is an ids check, not a token-exact comparison: the native Qwen4 reference has no
-llama.cpp golden.
+enforced before the engine opens: `2b` needs the measured 24-layer 2B pack and `27b` the measured
+64-layer 27B pack, including each source SHA-256 and the measured 4-trit layout. A swapped or
+unmeasured same-shape pack is a setup error (exit 2) instead of a self-consistent wrong-model
+pass; a 5-trit 27B is refused even when its source matches. The Qwen4 case is an ids check, not a
+token-exact comparison: the native Qwen4 reference has no llama.cpp golden.
 
 ## Result (2026-12-08)
 
@@ -54,6 +56,12 @@ with max absolute logit delta 5.46e-4. `report-2b-prefill16.json` is the CPU-ora
 `golden-2b-prefill16.json` is the recorded golden; `report-2b-golden16-run.json` is the Arc-only
 check. The same flags validate a prefill change at a new length without a new harness.
 
+The 2,048-token 2B case uses ctx 4,096 and the same seed repeated to length. It generated `128`
+with max absolute logit delta **6.87e-5**; the CPU-oracle run was 119.65 s and the Arc-only
+golden check was 32.38 s. `report-2b-prefill2048.json`, `golden-2b-prefill2048.json` and
+`report-2b-golden2048-run.json` record the case. The golden pins the 2B source SHA-256, ctx,
+prefix and ids, so a different pack or context cannot load it.
+
 ## Commands
 
 ```bash
@@ -85,23 +93,26 @@ individual checks. It does not record an absolute model path.
 
 - `0`: every requested case passed.
 - `1`: a token mismatch or a failed logits tolerance.
-- `2`: a setup error (missing model, missing card, refused pack or failed subprocess).
+- `2`: a setup error (missing model, missing card, refused pack, failed subprocess or a child that
+  writes no report).
 
 ## Checks run
 
-- `python -m pytest -q tests/test_arc_regression.py`: **17 passed, 1 skipped** (the hardware test
+- `python -m pytest -q tests/test_arc_regression.py`: **18 passed, 1 skipped** (the hardware test
   skips without a pack).
 - `KINDI_ARC_2B_PACK=... python -m pytest -q tests/test_arc_regression.py -k a770`: **1 passed**,
   and the test asserts the 24-layer 2B pack identity.
-- The 2B and 27B cases above; the 16-token prefill and golden round-trip.
+- The 2B and 27B cases above; the 16-token and 2,048-token prefill and golden round-trips.
 
 ## Limits
 
-- One host, one driver, one A770, the measured 2B and 4-trit 27B packs. The 5-trit 27B, the
-  `-mtp` source, other cards and a listening server are not covered.
+- One host, one driver, one A770, the measured 2B and 4-trit 27B packs. The guard refuses the
+  5-trit 27B. The `-mtp` source, other cards and a listening server are not covered.
 - The Qwen4 case is an ids check and was not run here. It is not a token-exact or support claim.
 - The timings are diagnostic; one run per case is not a speed measurement and no tok/s claim is
   made. The in-process `2b`/`27b` cases have no wall-clock timeout; `--check all` bounds each child
   with `--timeout` (default 1800 s).
 - The golden mode compares the Arc path's own greedy sequence with a recorded sequence. The CPU
-  mode is teacher-forced along the CPU ids; the report names which oracle ran.
+  mode is teacher-forced along the CPU ids; the report names which oracle ran. The golden pins the
+  pack source SHA-256, ctx, prefix and `n_new`.
+- The long case is 2,048 tokens at ctx 4,096, not near a 32K or 64K window.
