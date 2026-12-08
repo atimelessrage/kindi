@@ -280,7 +280,8 @@ generator after the commit fixed it; no hand edit was needed.
 
 **Evidence:** Commit `e69126d` adds the three requirement files; the failure was
 `tests/test_project_memory.py::test_generated_requirement_history_is_current` with
-`uncommitted` versus `e69126db8e8e`; the regenerated file passes.
+`uncommitted` versus `e69126db8e8e`; commit `3cacca1` regenerates the file and the check
+passes.
 
 **Practice:** Run the generator **after** the requirement commit, then commit the generated
 file. A check before the first commit does not cover the committed state.
@@ -300,17 +301,21 @@ docs-only on top; `git rev-list --count v0.9.6..3808e0c` and `git diff --shortst
 top, and re-measure every row at that base. Do not compute a row from the working tree or from
 the tip after a docs commit.
 
-## L-0019: The handoff worktree table moves with HEAD, not just the HEAD line
+## L-0019: The handoff HEAD line and worktree table move together
 
-**Observation:** Bumping only the `HEAD:` line in `AGENTS.md` left the worktree table on
-`bc16d96`; `tests/test_agents_handoff.py::test_agents_worktree_table_names_current_head` failed
-at `3808e0c` until both the `main` row and the `<worktree>` row were set to the parent of the
-next commit. A docs commit on top may name its parent, but a cell older than that parent fails.
+**Observation:** At `3808e0c`, `AGENTS.md`'s `HEAD:` line and its `<worktree>` row both still
+named `bc16d96`, an older commit, while the `T:/kindi` row named `6ea3c7b`, which was then
+`main`. Both handoff checks failed: the HEAD line was stale, and the `<worktree>` row failed
+the worktree-table check (`T:/kindi` matched `main` and passed). Commit `3cacca1` set the
+`HEAD:` line and both rows to `3808e0c` (its parent), and both checks passed. A later docs
+commit can name its parent, but a cell older than that parent fails.
 
-**Evidence:** The failure at `3808e0c` named the table cell `bc16d96`; commit `c49759c` sets both
-cells to `3cacca1` (its parent) and the test passes; the `HEAD:` line is bumped in the same
-commit.
+**Evidence:** `git show 3808e0c:AGENTS.md` has `bc16d96` in the HEAD line and the `<worktree>`
+row; `git show 3cacca1:AGENTS.md` has `3808e0c` in all three. The tests are
+`test_agents_current_state_head_line_names_current_head` and
+`test_agents_worktree_table_names_current_head` in `tests/test_agents_handoff.py`.
 
 **Practice:** When `AGENTS.md` changes, bump the `HEAD:` line **and** every worktree table cell
-to `HEAD` or its parent in that commit. Run `tests/test_agents_handoff.py` after the commit, not
-only before it.
+to `HEAD` or its parent in that commit. The `T:/kindi` row follows `main`, so fast-forward
+`main` before setting it. Run `tests/test_agents_handoff.py` after the commit, not only before
+it.

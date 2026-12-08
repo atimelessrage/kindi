@@ -91,12 +91,12 @@ guide. Keep commands copy-pasteable and avoid local machine paths and credential
 - `tests/test_check_coverage.py` protects the required set. `tools/check_coverage.py --coverage
   <report>` is the gate; it reports missing modules and every module below its floor.
 
-## Upstream comparison and main fast-forward (2026-12-08)
+## Upstream comparison snapshots (2026-12-08)
 
 - The live gap is [`UPSTREAM-COMPARISON.md`](../../UPSTREAM-COMPARISON.md) §0. Its table belongs to
-  one **snapshot base** commit, not to the moving tip. The header names that commit and says which
-  commits are docs on top; do not re-measure a row from the working tree or from the tip after a
-  docs commit.
+  one **snapshot base** commit, not to the moving tip. The header names that commit and says that
+  the refresh's edits are docs-only on top; do not re-measure a row from the working tree or from
+  the tip after a docs commit.
 - Re-derive a row at the base commit:
 
   ```sh
@@ -112,9 +112,11 @@ guide. Keep commands copy-pasteable and avoid local machine paths and credential
   `ls-tree` counts tracked files only, so untracked evidence and scratch are excluded by design.
   The CI job count is from `.github/workflows/ci.yml` at `<base>`; claims are
   `python tools/check_claims.py`.
-- The comparison, [`UPSTREAM-CONTRIBUTION-PLAN.md`](../../UPSTREAM-CONTRIBUTION-PLAN.md) §2/§9 and
-  the `AGENTS.md` worktree table repeat the same snapshot. Update them together; a count in one
-  document that is not in the others is drift.
+- The comparison and [`UPSTREAM-CONTRIBUTION-PLAN.md`](../../UPSTREAM-CONTRIBUTION-PLAN.md) §2/§9
+  repeat the same counts; the `AGENTS.md` worktree table repeats the tip hashes. Update all three
+  when the tip or the snapshot changes; a count or hash that is only in one place is drift.
+## Main handoff (2026-12-08)
+
 - `main` is checked out in the **primary worktree**, not this worktree. Check it is clean, then
   fast-forward:
 
@@ -133,7 +135,7 @@ guide. Keep commands copy-pasteable and avoid local machine paths and credential
   are). Add one with `git add -f` only after scanning it for credentials and local paths.
 - A log with a local path or other machine data stays untracked. Mark it as a local probe log in
   the evidence README and keep the measured fields in the tracked README/JSON. The 2026-12-08
-  presence `identity.log` (`C:\Users\...`) is that case.
+  presence `identity.log` (it names local user directories) is that case.
 - Every file named in an evidence page's file list must be tracked or labelled local. A reader
   should not have to guess whether a named log exists in the record.
 
