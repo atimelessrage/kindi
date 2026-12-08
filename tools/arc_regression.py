@@ -179,8 +179,8 @@ def device_report(engine):
     return {
         "name": info.get("name") or getattr(engine, "device_name", None),
         "driver_version": info.get("driver_version"),
-        "global_mem_size": info.get("global_mem_size"),
-        "max_compute_units": info.get("max_compute_units"),
+        "global_mem_mib": info.get("global_mem_mib"),
+        "compute_units": info.get("compute_units"),
         "kv": getattr(engine, "kv", None),
         "vocab": int(getattr(engine, "ylog_n", 0) or 0),
     }
@@ -190,11 +190,10 @@ def _env_saved():
     return {name: os.environ.get(name) for name in CLEAR_ENV + tuple(SET_ENV)}
 
 
-def _env_clean(saved):
+def _env_clean():
     for name in CLEAR_ENV:
         os.environ.pop(name, None)
     os.environ.update(SET_ENV)
-    return saved
 
 
 def _env_restore(saved):
@@ -205,13 +204,9 @@ def _env_restore(saved):
             os.environ[name] = value
 
 
-def _golden_path(path):
-    return _resolve(path)
-
-
 def load_golden(path, check, prefix, n_new):
     """Load a recorded expected-id list and verify it belongs to this case."""
-    path = _golden_path(path)
+    path = _resolve(path)
     if not path.is_file():
         raise SetupError("golden file %s does not exist" % path.name)
     try:
@@ -271,7 +266,7 @@ def _run_bonsai(check, pack, ctx, prefix, n_new, args):
                              % (len(expected), n_new))
 
     saved = _env_saved()
-    _env_clean(saved)
+    _env_clean()
     engine = reference = None
     try:
         try:
@@ -387,6 +382,16 @@ def _run_bonsai(check, pack, ctx, prefix, n_new, args):
         _env_restore(saved)
 
 
+def _qwen4_command(args, model, n_new):
+    """The one place that builds the Qwen4 reference command."""
+    return [
+        sys.executable, str(ROOT / "tools" / "qwen4_arc_reference.py"),
+        "--model", str(model), "--device", args.device,
+        "--prompt", args.prompt, "--n-new", str(n_new),
+        "--hot-gb", str(args.hot_gb), "--json",
+    ]
+
+
 def _run_qwen4(args):
     model = _resolve(args.qwen4_model)
     if not model.is_file():
@@ -400,11 +405,7 @@ def _run_qwen4(args):
     if len(expected) != n_new:
         raise SetupError("the Qwen4 expected ids have %d entries, but --n-new is %d"
                          % (len(expected), n_new))
-    command = [
-        sys.executable, str(ROOT / "tools" / "qwen4_arc_reference.py"),
-        "--model", str(model), "--device", args.device,
-        "--prompt", args.prompt, "--n-new", str(n_new), "--json",
-    ]
+    command = _qwen4_command(args, model, n_new)
     env = os.environ.copy()
     for name in CLEAR_ENV:
         env.pop(name, None)
@@ -511,10 +512,16 @@ def _child_command(check, args, out):
 
 
 def _run_all(args):
-    for check, value in (("2b", args.pack_2b), ("27b", args.pack_27b),
-                         ("qwen4", args.qwen4_model)):
+    for check, value, is_dir in (("2b", args.pack_2b, True),
+                                 ("27b", args.pack_27b, True),
+                                 ("qwen4", args.qwen4_model, False)):
         if not value:
             raise SetupError("--check all needs --pack-2b, --pack-27b and --qwen4-model")
+        path = _resolve(value)
+        if is_dir and not path.is_dir():
+            raise SetupError("the %s pack %s is not a directory" % (check, path.name))
+        if not is_dir and not path.is_file():
+            raise SetupError("the Qwen4 model %s does not exist" % path.name)
     if args.expected_ids or args.golden or args.save_golden:
         raise SetupError("--expected-ids/--golden/--save-golden are per case; run one check")
     reports = []
@@ -552,6 +559,8 @@ def _print_summary(report, quiet=False):
             state = "PASS" if row.get("ok") else "FAIL"
             ids = row.get("got_ids") or []
             print("%-5s %s ids=%s" % (row.get("check"), state, ids))
+            if row.get("error"):
+                print("  %s: %s" % (row.get("check"), row["error"]), file=sys.stderr)
         print("OVERALL %s" % ("PASS" if report.get("ok") else "FAIL"))
         return
     print("%s %s ids=%s" % (report.get("check"), "PASS" if report.get("ok") else "FAIL",

@@ -2,7 +2,7 @@
 
 The CPU tests never need a card. The last test runs the real harness on the 2B
 pack when ``KINDI_ARC_2B_PACK`` or ``KINDI_ARC_PACK`` is set, which is also the
-hardware gate for the harness itself.
+hardware gate for the harness itself; it asserts the 24-layer 2B identity.
 """
 import importlib.util
 import json
@@ -90,14 +90,23 @@ def test_qwen4_case_compares_the_recorded_ids(monkeypatch, tmp_path):
                "layers": 40, "text": " Paris.", "load_s": 1.0, "prompt_s": 2.0,
                "token_s": [0.1], "hot": {"hits": 1}}
 
+    seen = []
+
     class Proc:
         returncode = 0
         stdout = json.dumps(payload)
         stderr = ""
 
-    monkeypatch.setattr(H.subprocess, "run", lambda *args, **kwargs: Proc())
+    def fake_run(command, **kwargs):
+        seen.append(command)
+        return Proc()
+
+    monkeypatch.setattr(H.subprocess, "run", fake_run)
     args = H.build_parser().parse_args(["--check", "qwen4", "--qwen4-model", str(model)])
     report = H._run_qwen4(args)
+    assert seen[0][seen[0].index("--hot-gb") + 1] == "10.0"
+    assert seen[0][seen[0].index("--device") + 1] == "Arc"
+    assert seen[0][seen[0].index("--prompt") + 1] == H.QWEN4_PROMPT
     assert report["ok"] is True
     assert report["got_ids"] == [11751, 13]
     assert report["checks"] == {"generated_n": True, "ids_match": True}
@@ -105,6 +114,30 @@ def test_qwen4_case_compares_the_recorded_ids(monkeypatch, tmp_path):
     Proc.stdout = json.dumps(payload)
     report = H._run_qwen4(args)
     assert report["ok"] is False and report["first_diff"] == 1
+
+
+def test_device_report_uses_the_engine_keys():
+    class Engine:
+        report = {"device": {"name": "Arc A770", "driver_version": "32.0.101.9175",
+                             "global_mem_mib": 16256, "compute_units": 512}}
+        kv = "f16"
+        ylog_n = 248320
+
+    got = H.device_report(Engine())
+    assert got["name"] == "Arc A770"
+    assert got["global_mem_mib"] == 16256
+    assert got["compute_units"] == 512
+    assert got["vocab"] == 248320
+
+
+def test_summary_prints_a_case_error(capsys):
+    report = {"schema": 1, "check": "all", "ok": False, "cases": [
+        {"check": "qwen4", "ok": False, "got_ids": [],
+         "error": "the qwen4 subprocess exited 2"}]}
+    H._print_summary(report)
+    captured = capsys.readouterr()
+    assert "qwen4" in captured.err and "exited 2" in captured.err
+    assert "OVERALL FAIL" in captured.out
 
 
 def test_main_writes_a_passing_report_and_returns_zero(monkeypatch, tmp_path):
@@ -154,7 +187,7 @@ def test_all_requires_all_three_paths():
 PACK = os.environ.get("KINDI_ARC_2B_PACK") or os.environ.get("KINDI_ARC_PACK")
 
 
-@pytest.mark.skipif(not PACK, reason="set KINDI_ARC_2B_PACK or KINDI_ARC_PACK to the 2B pack")
+@pytest.mark.skipif(not PACK, reason="set KINDI_ARC_2B_PACK (or KINDI_ARC_PACK) to the 2B pack")
 def test_the_harness_runs_the_2b_case_on_the_a770(tmp_path):
     out = tmp_path / "2b.json"
     proc = subprocess.run(
@@ -167,3 +200,5 @@ def test_the_harness_runs_the_2b_case_on_the_a770(tmp_path):
     assert report["checks"]["ids_exact"] is True
     assert report["checks"]["logits_within_tolerance"] is True
     assert report["got_ids"] == report["expected_ids"]
+    assert report["pack"]["layers"] == 24, report["pack"]
+    assert "2b" in str(report["pack"]["model"]).lower(), report["pack"]

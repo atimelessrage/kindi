@@ -26,11 +26,12 @@ One run per Bonsai case:
 
 | case | ids | max absolute logit delta | prefill | first step | decode steps |
 |---|---|---:|---:|---:|---:|
-| `2b` | `9624, 198, 760` | 4.54e-4 | 0.050 s | 0.014 s | 0.013 / 0.013 s |
-| `27b` | `9624, 271, 2` | 1.10e-4 | 0.214 s | 0.064 s | 0.062 / 0.062 s |
+| `2b` | `9624, 198, 760` | 4.54e-4 | 0.049 s | 0.014 s | 0.013 / 0.013 s |
+| `27b` | `9624, 271, 2` | 1.10e-4 | 0.211 s | 0.063 s | 0.062 / 0.062 s |
 
 The CPU oracle produced the same ids in the same run. `report-2b.json` and `report-27b.json`
-hold the full ids, timings, pack identity and device fields.
+hold the full ids, timings, pack identity and device fields. The device reports 15,932 MiB of
+global memory, 512 compute units and driver 32.0.101.9175.
 
 The Qwen4 case was **not run on this host**: the 30.8 GiB Unsloth two-part shard is not present.
 The fixed prompt and expected ids come from the 2026-12-05 run
@@ -85,9 +86,10 @@ individual checks. It does not record an absolute model path.
 
 ## Checks run
 
-- `python -m pytest -q tests/test_arc_regression.py`: **11 passed, 1 skipped** (the hardware test
+- `python -m pytest -q tests/test_arc_regression.py`: **13 passed, 1 skipped** (the hardware test
   skips without a pack).
-- `KINDI_ARC_PACK=... python -m pytest -q tests/test_arc_regression.py -k a770`: **1 passed**.
+- `KINDI_ARC_2B_PACK=... python -m pytest -q tests/test_arc_regression.py -k a770`: **1 passed**,
+  and the test asserts the 24-layer 2B pack identity.
 - The 2B and 27B cases above; the 16-token prefill and golden round-trip.
 
 ## Limits

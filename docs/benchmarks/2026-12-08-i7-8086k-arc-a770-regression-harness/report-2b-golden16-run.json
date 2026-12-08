@@ -7,10 +7,10 @@
   },
   "ctx": 2048,
   "device": {
+    "compute_units": 512,
     "driver_version": "32.0.101.9175",
-    "global_mem_size": null,
+    "global_mem_mib": 15932,
     "kv": "f16",
-    "max_compute_units": null,
     "name": "Intel(R) Arc(TM) A770 Graphics",
     "vocab": 248320
   },
@@ -23,7 +23,7 @@
   ],
   "ids_sha256": "2747b7c718564ba5f066f0523b03e17f6a496b06851333d2d59ab6d863225848",
   "max_abs_dlogit": null,
-  "measured": "2026-12-08",
+  "measured": "2026-12-09",
   "n_new": 1,
   "ok": true,
   "oracle": "golden",
@@ -61,8 +61,8 @@
     "cpu_prefill_s": null,
     "cpu_step_s": [],
     "decode_s": [],
-    "first_step_s": 0.01421,
-    "prefill_s": 0.187888,
-    "wall_s": 0.202102
+    "first_step_s": 0.013938,
+    "prefill_s": 0.186792,
+    "wall_s": 0.200734
   }
 }
