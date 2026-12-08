@@ -165,8 +165,29 @@ python tools/qwen4_arc_reference.py \
 This is a **reference path, not a serving engine**: there is no `kindi serve`, prompt cache, batched prefill or speed
 claim for Qwen4 on the Arc. `kindi intel-support FILE --device-name Arc` prints the file's shape, the expert cache
 ceiling and that command without loading a weight. `ArcExperts.forward` validates the routed ids as an integer
-array in `[0, experts)` before any cache mutation, and `_ensure` bounds the expert index before eviction
+array in the range `0 <= id < experts` before any cache mutation, and `_ensure` bounds the expert index before eviction
 (2026-12-06), so a malformed route cannot evict a live expert or index the hot set out of range.
+
+### External Vulkan fast path (2026-12-08)
+
+llama.cpp build **b13065** (`5bc3f57a4`, official Windows x64 Vulkan build) also loads this
+`qwen4exp` file and runs it well on one Arc A770. The measured split keeps 28 layers' experts
+on the card and 12 on the CPU (`-ncmoe 12`), with the 10.7 GiB PLE table in host memory
+(`-ot per_layer_token_embd=CPU`), `-lm mmap -lzm on -fa on`, and `Vulkan0` pinned. Two
+64-token sessions measured **25.43 ± 0.57** and **26.18 ± 0.52 tok/s generation**; at
+2,048-token server context, **25.95 / 26.20 tok/s** came from warm OpenAI requests in one
+session and **21.89 / 20.36 tok/s** in a later session (**20.36-26.20 tok/s** warm overall).
+Prefill
+was **65.79 ± 2.32 tok/s at 512 tokens** and **70.30 tok/s at 2,048** in the first session,
+and **186.03 ± 9.67** / **199.80** in a second session; the cause of that difference was not
+isolated, so generation is the stable headline. The same chat template answered
+`The capital of France is Paris.` and the CLI printed `**Paris**.`
+
+This is an **external llama.cpp Vulkan path, not Kindi's native Arc engine**. It is not
+`kindi serve`, has no Kindi pack or catalog entry, does not run the file's MTP block (`blk.40`
+is reported unused), and has no token-exact gate. Kindi's own Qwen4 Arc reference remains at
+about 1.3-1.4 tok/s. Commands and raw logs are in the
+[run page](benchmarks/2026-12-08-i7-8086k-arc-a770-qwen4-vulkan/README.md).
 
 `kindi verify` reads 9 prompts and 194 generated tokens teacher-forced against a reference run of llama.cpp on the same
 file. The release file gives 185 of 194 on an RTX 3090 and 186 of 194 on an RTX 3060; every miss is a near-tie.

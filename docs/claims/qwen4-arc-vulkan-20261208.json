@@ -1,0 +1,174 @@
+{
+  "gate": "qwen4-arc-vulkan-20261208",
+  "title": "Qwen4-35B-A3B on one Arc A770 via llama.cpp Vulkan: 25.43-26.18 tok/s generation",
+  "measured": "2026-12-08",
+  "commit": "3dea128",
+  "command": "llama-bench -m <QWEN4_GGUF> -dev Vulkan0 -ngl 99 -ncmoe 12 -ot per_layer_token_embd=CPU -lm mmap -lzm on -fa on -p 0,512 -n 64 -r 3; llama-server with the same flags, -c 2048 -np 1",
+  "evidence": [
+    "docs/benchmarks/2026-12-08-i7-8086k-arc-a770-qwen4-vulkan/README.md",
+    "docs/benchmarks/2026-12-08-i7-8086k-arc-a770-qwen4-vulkan/results.json",
+    "docs/benchmarks/2026-12-08-i7-8086k-arc-a770-qwen4-vulkan/bench-stable.txt",
+    "docs/benchmarks/2026-12-08-i7-8086k-arc-a770-qwen4-vulkan/bench-stable-2.txt",
+    "docs/benchmarks/2026-12-08-i7-8086k-arc-a770-qwen4-vulkan/bench-tg.txt",
+    "docs/benchmarks/2026-12-08-i7-8086k-arc-a770-qwen4-vulkan/bench-2k-2.txt",
+    "docs/benchmarks/2026-12-08-i7-8086k-arc-a770-qwen4-vulkan/server.jsonl",
+    "docs/benchmarks/2026-12-08-i7-8086k-arc-a770-qwen4-vulkan/server-session3.jsonl",
+    "docs/benchmarks/2026-12-08-i7-8086k-arc-a770-qwen4-vulkan/request.json",
+    "docs/benchmarks/2026-12-08-i7-8086k-arc-a770-qwen4-vulkan/cli.txt"
+  ],
+  "numbers": [
+    {
+      "id": "tg64",
+      "display": "25.43",
+      "quoted_in": [
+        "docs/benchmarks/2026-12-08-i7-8086k-arc-a770-qwen4-vulkan/README.md",
+        "docs/A3B.md",
+        "docs/INTEL-ARC.md",
+        "docs/ROADMAP.md"
+      ],
+      "check": {
+        "kind": "json",
+        "file": "docs/benchmarks/2026-12-08-i7-8086k-arc-a770-qwen4-vulkan/results.json",
+        "pointer": "/bench/tg64_tok_s",
+        "expect": 25.43
+      }
+    },
+    {
+      "id": "pp512",
+      "display": "65.79",
+      "quoted_in": [
+        "docs/benchmarks/2026-12-08-i7-8086k-arc-a770-qwen4-vulkan/README.md",
+        "docs/A3B.md",
+        "docs/INTEL-ARC.md"
+      ],
+      "check": {
+        "kind": "json",
+        "file": "docs/benchmarks/2026-12-08-i7-8086k-arc-a770-qwen4-vulkan/results.json",
+        "pointer": "/bench/pp512_tok_s",
+        "expect": 65.79
+      }
+    },
+    {
+      "id": "tg64-session2",
+      "display": "26.18",
+      "quoted_in": [
+        "docs/benchmarks/2026-12-08-i7-8086k-arc-a770-qwen4-vulkan/README.md",
+        "docs/A3B.md",
+        "docs/INTEL-ARC.md"
+      ],
+      "check": {
+        "kind": "json",
+        "file": "docs/benchmarks/2026-12-08-i7-8086k-arc-a770-qwen4-vulkan/results.json",
+        "pointer": "/bench/session2/tg64_tok_s",
+        "expect": 26.18
+      }
+    },
+    {
+      "id": "pp512-session2",
+      "display": "186.03",
+      "quoted_in": [
+        "docs/benchmarks/2026-12-08-i7-8086k-arc-a770-qwen4-vulkan/README.md",
+        "docs/A3B.md",
+        "docs/INTEL-ARC.md"
+      ],
+      "check": {
+        "kind": "json",
+        "file": "docs/benchmarks/2026-12-08-i7-8086k-arc-a770-qwen4-vulkan/results.json",
+        "pointer": "/bench/session2/pp512_tok_s",
+        "expect": 186.03
+      }
+    },
+    {
+      "id": "pp2048-session2",
+      "display": "199.80",
+      "quoted_in": [
+        "docs/benchmarks/2026-12-08-i7-8086k-arc-a770-qwen4-vulkan/README.md",
+        "docs/A3B.md",
+        "docs/INTEL-ARC.md"
+      ],
+      "check": {
+        "kind": "json",
+        "file": "docs/benchmarks/2026-12-08-i7-8086k-arc-a770-qwen4-vulkan/results.json",
+        "pointer": "/bench/session2/pp2048_tok_s",
+        "expect": 199.8
+      }
+    },
+    {
+      "id": "pp2048",
+      "display": "70.30",
+      "quoted_in": [
+        "docs/benchmarks/2026-12-08-i7-8086k-arc-a770-qwen4-vulkan/README.md",
+        "docs/A3B.md",
+        "docs/INTEL-ARC.md"
+      ],
+      "check": {
+        "kind": "json",
+        "file": "docs/benchmarks/2026-12-08-i7-8086k-arc-a770-qwen4-vulkan/results.json",
+        "pointer": "/bench/pp2048_tok_s",
+        "expect": 70.3
+      }
+    },
+    {
+      "id": "server-warm-1",
+      "display": "25.95",
+      "quoted_in": [
+        "docs/benchmarks/2026-12-08-i7-8086k-arc-a770-qwen4-vulkan/README.md",
+        "docs/A3B.md",
+        "docs/INTEL-ARC.md"
+      ],
+      "check": {
+        "kind": "json",
+        "file": "docs/benchmarks/2026-12-08-i7-8086k-arc-a770-qwen4-vulkan/results.json",
+        "pointer": "/server/warm/0/predicted_tok_s",
+        "expect": 25.9479
+      }
+    },
+    {
+      "id": "server-later-warm-1",
+      "display": "21.89",
+      "quoted_in": [
+        "docs/benchmarks/2026-12-08-i7-8086k-arc-a770-qwen4-vulkan/README.md",
+        "docs/A3B.md",
+        "docs/INTEL-ARC.md"
+      ],
+      "check": {
+        "kind": "json",
+        "file": "docs/benchmarks/2026-12-08-i7-8086k-arc-a770-qwen4-vulkan/results.json",
+        "pointer": "/server_later/warm/0/predicted_tok_s",
+        "expect": 21.8891
+      }
+    },
+    {
+      "id": "server-later-warm-2",
+      "display": "20.36",
+      "quoted_in": [
+        "docs/benchmarks/2026-12-08-i7-8086k-arc-a770-qwen4-vulkan/README.md",
+        "docs/A3B.md",
+        "docs/INTEL-ARC.md",
+        "docs/ROADMAP.md"
+      ],
+      "check": {
+        "kind": "json",
+        "file": "docs/benchmarks/2026-12-08-i7-8086k-arc-a770-qwen4-vulkan/results.json",
+        "pointer": "/server_later/warm/1/predicted_tok_s",
+        "expect": 20.3625
+      }
+    },
+    {
+      "id": "server-warm-2",
+      "display": "26.20",
+      "quoted_in": [
+        "docs/benchmarks/2026-12-08-i7-8086k-arc-a770-qwen4-vulkan/README.md",
+        "docs/A3B.md",
+        "docs/INTEL-ARC.md",
+        "docs/ROADMAP.md"
+      ],
+      "check": {
+        "kind": "json",
+        "file": "docs/benchmarks/2026-12-08-i7-8086k-arc-a770-qwen4-vulkan/results.json",
+        "pointer": "/server/warm/1/predicted_tok_s",
+        "expect": 26.2047
+      }
+    }
+  ]
+}

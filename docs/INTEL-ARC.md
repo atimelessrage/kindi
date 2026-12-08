@@ -73,6 +73,20 @@ layers, prompt 91.243 s, one decode 2.393 s and 1,093 cached experts (1.95 GiB, 
 speed claim
 ([run](benchmarks/2026-12-05-i7-8086k-arc-a770-qwen4/README.md)).
 
+**2026-12-08 external Vulkan fast path.** llama.cpp b13065 (`5bc3f57a4`, Vulkan) loads the
+same two-shard IQ4_NL file and runs two 64-token sessions at **25.43 ± 0.57** and
+**26.18 ± 0.52 tok/s** generation. At 2,048-token server context, warm OpenAI requests
+measured **25.95 / 26.20 tok/s** in one session and **21.89 / 20.36 tok/s** in a later one
+(**20.36-26.20 tok/s** warm overall). Prefill was **65.79 ± 2.32 tok/s** at 512 and **70.30** at
+2,048 in the first session, and **186.03 ± 9.67** / **199.80** in a second session; the
+cause of that difference was not isolated, so generation is the stable figure. The working placement is
+`-dev Vulkan0 -ngl 99 -ncmoe 12 -ot per_layer_token_embd=CPU -lm mmap -lzm on -fa on`:
+28 layers' experts on the A770, 12 layers' experts and the 10.7 GiB PLE table in host RAM.
+This is an external llama.cpp path, not Kindi's native Arc engine; it has no Kindi pack or
+server route, does not run the file's MTP block, and the native Qwen4 Arc reference remains
+at about 1.3-1.4 tok/s. Commands and raw logs:
+[run](benchmarks/2026-12-08-i7-8086k-arc-a770-qwen4-vulkan/README.md).
+
 **2026-12-07 Qwen4 sync cleanup.** `Q5KMatVec.matmul` relied on a blocking
 `clEnqueueReadBuffer` but called `clFinish` first, adding a second host round trip to every
 Q4_K/IQ4_XS/Q5_K/Q6_K GEMV (960 per Qwen4 token). A clean same-tree warm A/B removes the

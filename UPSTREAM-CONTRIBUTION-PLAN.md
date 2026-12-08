@@ -1,21 +1,22 @@
 # Upstream merge and contribution plan — after Kindi 0.9.6
 
-- **Date:** 2026-12-07
+- **Date:** 2026-12-08
 - **Upstream:** [`ahtx/kindi`](https://github.com/ahtx/kindi)
 - **Official baseline:** `v0.9.6` = `93ac6b0` (released 2026-12-05)
-- **Code baseline:** `b8fcd93` on `merge/upstream-0.8.0`; the code tip is `c45fafc`, one commit
-  after the seven docs-only commits at `122c97c`: 0 behind / 1,358 ahead of `v0.9.6`, 1,583
-  changed files (+313,774/−5,011), 1,734 tracked files against 295. This docs-only commit
-  refreshes the comparison and plan tables.
-- **Official merge:** `860d55b` — v0.9.6 plus the fork's Qwen4/A3B work; 55 commits
-  before `c45fafc` (47 before the `b8fcd93` code baseline)
+- **Code baseline:** `b8fcd93` on `merge/upstream-0.8.0`; the current code tip is `3dea128`,
+  26 commits after the streaming commit `c45fafc`: 0 behind / 1,384 ahead of `v0.9.6`, 1,600
+  changed files (+316,258/−5,017), 1,751 tracked files against 295, 202 test modules and 78
+  benchmark evidence READMEs. This pass refreshes the comparison and plan tables.
+- **Official merge:** `860d55b` — v0.9.6 plus the fork's Qwen4/A3B work; 81 commits
+  before `3dea128` (47 before the `b8fcd93` code baseline)
 - **Comparison:** [`UPSTREAM-COMPARISON.md` §0](UPSTREAM-COMPARISON.md#0-current-state-on-official-096)
 - **Maintainer overview:** [`docs/development/UPSTREAM-PR-OVERVIEW-20261207.md`](docs/development/UPSTREAM-PR-OVERVIEW-20261207.md)
 - **Fork PR author:** `atimelessrage`
 - **Supersedes:** [`docs/development/UPSTREAM-CONTRIBUTION-PLAN-20261205.md`](docs/development/UPSTREAM-CONTRIBUTION-PLAN-20261205.md)
-- **Status:** PR queue checked against live `v0.9.6`. #87's description now matches
-  head `8726dd5`; #53 needed no edit; #98/#99 now record their clean 0.9.6 merge. No
-  code branch was pushed, rebased or force-pushed; no PR was opened or closed.
+- **Status:** PR queue last checked against live `v0.9.6` on 2026-12-07; this 2026-12-08 pass
+  refreshed the comparison counts and did not re-query the PR queue. #87's description matches
+  head `8726dd5`; #53 needed no edit; #98/#99 record their clean 0.9.6 merge. No code branch was
+  pushed, rebased or force-pushed; no PR was opened or closed.
 
 > This is the current merge/contribution plan. `docs/development/MERGE-PLAN-v0.8.0.md`
 > is the historical v0.8.0 merge record and is not the plan for 0.9.6.
@@ -45,8 +46,8 @@ The rest of the queue stays as it is:
 | **Leave** | **#66–#71, #77–#79** | Nine branches based on `v0.7.1` still conflict with 0.9.6. Rebasing the stack now would create nine review threads with no review slot. |
 | **Do not touch** | **#47–#52, #54, #56–#65, #72–#76, #85, #96, #97** | Closed/shipped, or replaced by #98/#99. A body edit would only notify. |
 
-The queue remains **14 open PRs authored by `atimelessrage`**. This plan adds a
-fifteenth PR: **no**.
+At the last check (2026-12-07), the queue had **14 open PRs authored by `atimelessrage`**.
+This plan adds a fifteenth PR: **no**.
 
 The maintainer’s latest signal is still the 2026-12-01 comment on #87 and #53: Intel
 Arc is on the 1.0 plan, starting from those two PRs; the backend and tandem stack waits
@@ -60,11 +61,11 @@ for a later review. Nothing in 0.9.6 changes that ordering.
 |---|---|
 | Official release | `v0.9.6`, tag object peels to `93ac6b0` (2026-12-05) |
 | `origin/main` | `93ac6b0` — same commit as `v0.9.6` |
-| Fork code baseline | `b8fcd93`: **0 behind / 1,350 ahead** of `v0.9.6`; **1,581 changed files (+312,664/−5,070)**; **1,732 tracked files against 295**; **199 test modules**; **75 benchmark evidence READMEs**; **31 requirements**; **82 claims gates / 948 numbers** |
-| Current code tip | `c45fafc`: the streaming commit, one after the seven docs-only commits at `122c97c`; **0 behind / 1,358 ahead**; **1,583 changed files (+313,774/−5,011)**; **1,734 tracked files against 295**; **200 test modules**; this docs-only commit refreshes the table. |
+| Historical code baseline | `b8fcd93`: **0 behind / 1,350 ahead** of `v0.9.6`; **1,581 changed files (+312,664/−5,070)**; **1,732 tracked files against 295**; **199 test modules**; **75 benchmark evidence READMEs**; **31 requirements**; **82 claims gates / 948 numbers** |
+| Current code tip | `3dea128`: 26 commits after the streaming commit `c45fafc`; **0 behind / 1,384 ahead**; **1,600 changed files (+316,258/−5,017)**; **1,751 tracked files against 295**; **202 test modules**; **78 benchmark evidence READMEs**; **85 claims gates / 965 numbers**; this pass refreshes the table. |
 | Official merge | `860d55b`; all official 0.9.6 behavior merged; 47 commits before the `b8fcd93` code baseline |
-| PR inventory | 19 open PRs total; **14 authored by `atimelessrage`** (7 draft) |
-| Live heads | #87 `8726dd5`; #53 `e3994be`; #98 `cc51409`; #99 `b6db493` |
+| PR inventory (2026-12-07) | 19 open PRs total; **14 authored by `atimelessrage`** (7 draft) |
+| Live heads (2026-12-07) | #87 `8726dd5`; #53 `e3994be`; #98 `cc51409`; #99 `b6db493` |
 | GitHub state | #87/#53/#98/#99 clean; #55 `unknown`; held stack `unknown` except #67 `dirty` |
 | New PRs required | **None for 0.9.6 compatibility**; deferred candidates are in §6 |
 
@@ -283,7 +284,7 @@ If a new PR is authorized later:
 ## 7. Execution order
 
 1. **Verify the live state again** before editing anything (the code baseline is
-   `b8fcd93`; the code tip `c45fafc` is 0 behind / 1,358 ahead of `v0.9.6`):
+   `b8fcd93`; the code tip `3dea128` is 0 behind / 1,384 ahead of `v0.9.6`):
    ```sh
    git fetch origin --tags
    git rev-parse v0.9.6^{commit} origin/main
@@ -298,7 +299,8 @@ If a new PR is authorized later:
 4. **Do not open a new PR.** The only candidates are the deferred list in §6.2; open
    one only after an explicit maintainer request or a #87 review gives a natural
    follow-up slot.
-5. **Stop.** The queue is current; the next move belongs to the maintainer.
+5. **Stop.** The queue state below is the 2026-12-07 snapshot; re-query it before acting.
+   The next move belongs to the maintainer.
 
 ---
 
@@ -323,17 +325,18 @@ If a new PR is authorized later:
 
 ## 9. Evidence
 
-- Live PR/API audit: 2026-12-07; 19 open PRs total, 14 from `atimelessrage` (7 draft).
+- Live PR/API audit: 2026-12-07; 19 open PRs total, 14 from `atimelessrage` (7 draft). The
+  2026-12-08 comparison pass did not re-query the PR queue.
 - PR body updates: #87 refreshed at 2026-12-07 14:57Z (head unchanged `8726dd5`);
   #98/#99 0.9.6 merge notes updated; #53 and #55 unchanged. The three edited bodies
   contain no credentials or private paths.
 - Official release: `v0.9.6`, `93ac6b0` (tag and `origin/main`); two commits / 33 files
   (+1,345/−187) over 0.9.0.
-- Code tip: `c45fafc`, 0 behind / 1,358 ahead; 1,583 files (+313,774/−5,011); 1,734
-  tracked vs 295; 200 test modules; 75 evidence READMEs; 31 requirements; 82 claims
-  gates / 948 numbers; 9 CI jobs. The `b8fcd93` code baseline is seven docs-only commits
-  behind `122c97c`; `c45fafc` adds the streaming backend, and this docs-only commit
-  refreshes the table. See `UPSTREAM-COMPARISON.md` §0.
+- Code tip: `3dea128`, 0 behind / 1,384 ahead; 1,600 files (+316,258/−5,017); 1,751
+  tracked vs 295; 202 test modules; 78 evidence READMEs; 31 requirements; 85 claims
+  gates / 965 numbers; 9 CI jobs. The `b8fcd93` code baseline remains historical; `c45fafc`
+  added the streaming backend, and the 26 commits to `3dea128` add the Arc 5-trit server,
+  cache identity and parked-resume gate. See `UPSTREAM-COMPARISON.md` §0.
 - #87: live head `8726dd5`, base `93ac6b0`, 94 files, +24,482/−38;
   `310 passed, 8 skipped` at the head; config, compile and diff checks green; no fresh
   A770 run claimed. Earlier backend-choice evidence: synthetic packed-ternary GEMV at

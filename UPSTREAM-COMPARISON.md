@@ -1,38 +1,39 @@
 # This fork vs official Kindi 0.9.6
 
-- **Code tip:** `c45fafc` on `merge/upstream-0.8.0` (2026-12-07): the llama.cpp streaming commit,
-  one commit after the seven docs-only commits (`122c97c`, 10 files, +507/−278) on the `b8fcd93`
-  code baseline.
+- **Code tip:** `3dea128` on `merge/upstream-0.8.0` (2026-12-08): the current tree, 26 commits
+  after the llama.cpp streaming commit `c45fafc`, on the `b8fcd93` code baseline.
 - **Streaming backend:** REQ-0019 T4.6's llama.cpp streaming backend half
   (`kindi/backends/llamacpp.py`, its tests, and the related docs plus the 2026-11-25 probe) is in
-  `c45fafc`; it is not in any PR, and its live gate is still open.
-- **Official baseline:** `v0.9.6` = `93ac6b0`; `origin/main` is the same commit (rechecked
-  2026-12-07)
+  `c45fafc`; it is not in any PR, and its live gate is still open. No newer upstream merge is in
+  this tip; the post-`c45fafc` work is Arc server, cache, Qwen4 and evidence work.
+- **Official baseline:** `v0.9.6` = `93ac6b0`; `origin/main` is the same commit (remote rechecked
+  2026-12-08)
 - **Official merge:** `860d55b` ("Merge official Kindi v0.9.6 with Qwen4-35B-A3B support"),
-  55 commits before `c45fafc` (47 before `b8fcd93`)
+  81 commits before `3dea128` (47 before `b8fcd93`)
 - **Plan / PR ledger:** [`UPSTREAM-CONTRIBUTION-PLAN.md`](UPSTREAM-CONTRIBUTION-PLAN.md);
   maintainer summary: [`docs/development/UPSTREAM-PR-OVERVIEW-20261207.md`](docs/development/UPSTREAM-PR-OVERVIEW-20261207.md)
 
 ## 0. Current state on official 0.9.6
 
-`v0.9.6` is an ancestor of this tree: **0 commits behind**, **1,358 ahead** at `c45fafc`.
+`v0.9.6` is an ancestor of this tree: **0 commits behind**, **1,384 ahead** at `3dea128`.
 This page is git arithmetic plus the current claims gate, not a fresh engine A/B.
 
-| metric | this fork at `c45fafc` | official `v0.9.6` |
+| metric | this fork at `3dea128` | official `v0.9.6` |
 |---|---:|---:|
 | commits behind the tag | 0 | — |
-| commits ahead of the tag | 1,358 | — |
-| changed files vs the tag | **1,583 (+313,774/−5,011)** | — |
-| tracked files | **1,734** | **295** |
-| test modules under `tests/` | **200** | **0** (three DSV4.1 data files) |
-| benchmark evidence READMEs | **75** | one `RESULTS.md`, not this evidence set |
+| commits ahead of the tag | 1,384 | — |
+| changed files vs the tag | **1,600 (+316,258/−5,017)** | — |
+| tracked files | **1,751** | **295** |
+| test modules under `tests/` | **202** | **0** (three DSV4.1 data files) |
+| benchmark evidence READMEs | **78** | one `RESULTS.md`, not this evidence set |
 | numbered requirements | **31** | 0 |
 | CI jobs | **9** in `.github/workflows/ci.yml` (5 manual GPU jobs separate) | 0 (no `.github/` tree) |
-| claims registry | **82 gates / 948 re-derived numbers** | none |
+| claims registry at `3dea128` | **85 gates / 965 re-derived numbers** | none |
 
-The plan's §2 baseline row is pinned to `b8fcd93`; its code-tip row records `c45fafc` and the
-same counts; this page's table uses `c45fafc`. This docs-only commit refreshes both pages;
-commits after `c45fafc` only refresh generated history, the handoff, and these docs. The tree
+The plan's §2 baseline row is pinned to `b8fcd93`; its code-tip row records `3dea128` and the
+same counts; this page's table uses `3dea128`. This pass refreshes both pages. The 26 commits
+after `c45fafc` add the Arc 5-trit server and cache-identity work, the resident decode loop,
+Qwen4 GEMV synchronization, the parked-resume hardware gate, and their docs/evidence. The tree
 still carries the same three 0.9.0-era folded paths and one rename: `kindi/anthropic.py` and
 `kindi/apierr.py` are served by `kindi/api/anthropic.py` and `kindi/api/errors.py`,
 `kindi/reference-bonsai25-27b.json` lives in
@@ -46,8 +47,14 @@ The 2026-12-07 PR audit was made at the `b8fcd93` code baseline. Seven docs-only
 after it: `38f447c` records the post-0.9.6 contribution state, `b48d43a` rewrites the README on
 the official 0.9.6 text, `cb34457`/`ecd0fb1`/`224082a` refresh the PR queue and its knowledge
 entries, and `defd630`/`122c97c` close the knowledge-base audit findings. They change no engine,
-server or backend code. `c45fafc` then adds the streaming backend; this docs-only commit refreshes
-the comparison.
+server or backend code. `c45fafc` then added the streaming backend.
+
+Since `c45fafc`, 26 commits landed. They add the measured 5-trit 27B server path and its
+declarative gate, the resident-layer decode loop, a Qwen4 Arc GEMV `clFinish` cleanup and its
+A/B, and cache identity bound to the pack's trit layout; the remaining commits pin that identity,
+record the 914.93 s 5-trit parked-resume pass with its 14.53 s wrong-layout control, and refresh
+requirement history, config reference and handoff docs. No official 0.9.6 code changed, and no
+fresh upstream merge was made for this snapshot.
 
 REQ-0019 T4.6's llama.cpp proxy in `c45fafc` now streams `llama-server` SSE and probes
 `/props`/timings instead of one unary call. The live `llama-server` gate is still open, so this
@@ -55,7 +62,8 @@ is not a serving claim, and the work is in no PR.
 
 ### 0.2 Where to update or create a pull request
 
-**At a glance: no further PR body edit is needed today, and no new PR is required for 0.9.6.**
+**At a glance (last PR check 2026-12-07): no further PR body edit is needed, and no new PR is
+required for 0.9.6.**
 
 The live queue was re-read from the GitHub API on 2026-12-07: **19 open PRs**, **14 from
 `atimelessrage`** (7 draft). Every recorded head still matches and `origin/main` is still
@@ -63,7 +71,9 @@ The live queue was re-read from the GitHub API on 2026-12-07: **19 open PRs**, *
 #98/#99 are 0.9.0-based but merge cleanly; #55 is 0.7.1-based but local-merge-clean; #66–#79 are
 0.7.1-based and still conflict with 0.9.6. The plan's §2.1 remains the canonical full ledger; this
 table is the decision summary. Branch test counts are the last recorded results at those heads,
-not fresh branch runs in this docs pass.
+not fresh branch runs in this docs pass. This comparison pass did not re-query the PR queue;
+the heads, bases and counts below are the 2026-12-07 API snapshot, while `origin/main` was
+rechecked on 2026-12-08 and is still `93ac6b0`.
 
 | decision | PR | live head / base | on 0.9.6? | action |
 |---|---|---|---|---|
@@ -99,17 +109,19 @@ usable floor — are evidence only.
 
 ### 0.3 Verification and limits
 
-- Current claims gate: **82 gates / 948 numbers**, nine docs keep their quotes
-  (`python tools/check_claims.py`).
-- Focused backend gate: **72 passed / 5 skipped** (77 collected); the new streaming module
-  contributes 46 tests.
-- Live PR check: **19 open, 14 ours (7 draft)**; recorded heads and bases match the GitHub API.
-  #87/#53/#98/#99 are mergeable-clean at their live heads; #55 and the held stack's mergeability
-  was not re-queried in this docs pass.
-- Full CPU gate for the code in `c45fafc`: **2,748 passed / 65 skipped / 3 failed**; all three
-  failures are the `resident.json` path/history hits in the secret scans, not this change.
-- No fresh A770, model-pack, CUDA or Windows run was made for this page. The Arc, sampler and
-  server numbers above are the dated evidence pages, not a new A/B.
+- Current claims gate at `3dea128`: **85 gates / 965 numbers**, nine docs keep their quotes
+  (`python tools/check_claims.py`). The working tree adds the Qwen4 Vulkan evidence claim, which
+  is not part of that commit.
+- Focused docs/claims/handoff checks: **37 passed**.
+- 5-trit parked-resume hardware gate: **1 passed in 914.93 s** on the A770; the wrong-layout
+  control failed in **14.53 s** with `pack layout is 4, expected '5'`.
+- Live PR check (2026-12-07): **19 open, 14 ours (7 draft)**; recorded heads and bases match the
+  GitHub API. #87/#53/#98/#99 are mergeable-clean at their live heads; #55 and the held stack's
+  mergeability was not re-queried.
+- Full CPU gate on the `3dea128` code tree (last test change `1490268`; later commits docs-only):
+  **2,780 passed / 66 skipped / 0 failed**.
+- No fresh model-quality, CUDA or Windows run was made for this page; the A770 gate above is the
+  dated hardware evidence, not a new engine A/B.
 
 ## Historical: 0.9.0 snapshot (2026-12-03 and 2026-12-05)
 
@@ -117,7 +129,7 @@ The next five sections are the retained 0.9.0 comparison, kept because their cou
 measurements and merge history are registered claims. They are not the live gap; §0 is.
 
 Official Kindi **0.9.0** is the annotated tag `v0.9.0` (tag object `5c14d41`), peeled to commit
-**`c71b77a`**, which is also upstream `main`, released 2026-12-01. The fork is **0 commits behind**
+**`c71b77a`**, which was upstream `main` at that release, released 2026-12-01. The fork is **0 commits behind**
 it in both snapshots below.
 
 | snapshot | commit | comparison | changed files | tracked files | tests |
