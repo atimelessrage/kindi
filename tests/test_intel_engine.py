@@ -189,45 +189,96 @@ def test_the_arc_cache_fingerprint_identifies_the_pack_layout_and_source(tmp_pat
     assert len({four, five, other_source}) == 3
 
 
-def test_saved_arc_state_from_another_layout_is_invisible(tmp_path):
-    """The cache consumer, not only the hash, must reject a foreign pack layout."""
-    def engine(trit_pack):
+_ARC_BASE_MANIFEST = {
+    "model": "Ternary-Bonsai-2.5-27B",
+    "dimensions": {"width": 5120, "layers": 64},
+    "source_format": "PTQ1_0",
+    "source_sha256": SERVER_27B_SOURCE_SHA256,
+    "trit_pack": 4,
+}
+
+
+@pytest.mark.parametrize("change", [
+    {"model": "Other-Arc"},
+    {"dimensions": {"width": 5120, "layers": 63}},
+    {"dimensions": {"width": 5119, "layers": 64}},
+    {"source_format": "Q2_0"},
+    {"source_sha256": "0" * 64},
+    {"trit_pack": 5},
+], ids=["model", "layers", "width", "format", "source", "trit"])
+def test_a_different_arc_pack_identity_is_invisible_to_the_cache(tmp_path, change):
+    """Every identity field the requirement names must stop a saved state at the consumer."""
+    def engine(manifest):
         step = _FakeStep()
-        step.manifest = dict(step.manifest, model="Ternary-Bonsai-2.5-27B",
-                             trit_pack=trit_pack, source_sha256=SERVER_27B_SOURCE_SHA256)
+        step.manifest = dict(step.manifest, **manifest)
         eng = _engine(tmp_path, step)
         return eng, cache.engine_fingerprint(eng, {"head": "exact"})
 
     tokens = [1, 2, 3]
-    four, fp_four = engine(4)
-    five, fp_five = engine(5)
+    first, fp_first = engine(_ARC_BASE_MANIFEST)
+    second, fp_second = engine(dict(_ARC_BASE_MANIFEST, **change))
     try:
-        openings_four = cache.Openings(four, str(tmp_path / "openings"), 2, lambda *a: None,
-                                       fingerprint=fp_four)
+        openings_first = cache.Openings(first, str(tmp_path / "openings"), 2, lambda *a: None,
+                                        fingerprint=fp_first)
         for pos, tok in enumerate(tokens):
-            four.feed(tok, pos)
-        openings_four.save(tokens, [m.copy() for m in four.M], [c.copy() for c in four.conv])
-        assert openings_four.has(tokens)
+            first.feed(tok, pos)
+        openings_first.save(tokens, [m.copy() for m in first.M], [c.copy() for c in first.conv])
+        assert openings_first.has(tokens)
 
-        openings_five = cache.Openings(five, str(tmp_path / "openings"), 2, lambda *a: None,
-                                       fingerprint=fp_five)
-        assert not openings_five.has(tokens)
-        assert openings_four.key_of(tokens) not in openings_five.entries
+        openings_second = cache.Openings(second, str(tmp_path / "openings"), 2, lambda *a: None,
+                                         fingerprint=fp_second)
+        assert not openings_second.has(tokens)
+        assert openings_first.key_of(tokens) not in openings_second.entries
 
-        turns_four = cache.Turns(four, str(tmp_path / "turns"), keep=2, disk_mb=8,
-                                 log=lambda *a: None, fingerprint=fp_four)
-        assert turns_four.capture(tokens, ([m.copy() for m in four.M],
-                                           [c.copy() for c in four.conv])) is True
-        assert turns_four.wait(5)
-        key = turns_four.key_of(tokens)
-        assert key in turns_four.entries
+        turns_first = cache.Turns(first, str(tmp_path / "turns"), keep=2, disk_mb=8,
+                                  log=lambda *a: None, fingerprint=fp_first)
+        assert turns_first.capture(tokens, ([m.copy() for m in first.M],
+                                            [c.copy() for c in first.conv])) is True
+        assert turns_first.wait(5)
+        key = turns_first.key_of(tokens)
+        assert key in turns_first.entries
 
-        turns_five = cache.Turns(five, str(tmp_path / "turns"), keep=2, disk_mb=8,
-                                 log=lambda *a: None, fingerprint=fp_five)
-        assert key not in turns_five.entries
+        turns_second = cache.Turns(second, str(tmp_path / "turns"), keep=2, disk_mb=8,
+                                   log=lambda *a: None, fingerprint=fp_second)
+        assert key not in turns_second.entries
     finally:
-        four.close()
-        five.close()
+        first.close()
+        second.close()
+
+
+def test_the_same_arc_pack_identity_can_reuse_its_saved_state(tmp_path):
+    """The separation must not turn every cache into a miss for the same pack."""
+    def engine():
+        step = _FakeStep()
+        step.manifest = dict(step.manifest, **_ARC_BASE_MANIFEST)
+        eng = _engine(tmp_path, step)
+        return eng, cache.engine_fingerprint(eng, {"head": "exact"})
+
+    tokens = [1, 2, 3]
+    first, fp_first = engine()
+    second, fp_second = engine()
+    try:
+        openings_first = cache.Openings(first, str(tmp_path / "openings"), 2, lambda *a: None,
+                                        fingerprint=fp_first)
+        for pos, tok in enumerate(tokens):
+            first.feed(tok, pos)
+        openings_first.save(tokens, [m.copy() for m in first.M], [c.copy() for c in first.conv])
+        assert fp_first[0] == fp_second[0]
+        assert cache.Openings(second, str(tmp_path / "openings"), 2, lambda *a: None,
+                              fingerprint=fp_second).has(tokens)
+
+        turns_first = cache.Turns(first, str(tmp_path / "turns"), keep=2, disk_mb=8,
+                                  log=lambda *a: None, fingerprint=fp_first)
+        assert turns_first.capture(tokens, ([m.copy() for m in first.M],
+                                            [c.copy() for c in first.conv])) is True
+        assert turns_first.wait(5)
+        key = turns_first.key_of(tokens)
+        turns_second = cache.Turns(second, str(tmp_path / "turns"), keep=2, disk_mb=8,
+                                   log=lambda *a: None, fingerprint=fp_second)
+        assert key in turns_second.entries
+    finally:
+        first.close()
+        second.close()
 
 
 def test_a_runner_uses_the_pack_specific_cache_directory(tmp_path):
