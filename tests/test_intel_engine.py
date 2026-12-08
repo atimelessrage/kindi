@@ -344,7 +344,7 @@ def test_the_intel_gateway_dispatches_to_the_arc_engine(tmp_path, monkeypatch):
     pack = _write_27b_pack(tmp_path)
 
     class GatewayArcStep(object):
-        def __new__(cls, pack, ctx=4096, device=0, device_name=None):
+        def __new__(cls, pack, ctx=4096, device=0, device_name=None, resident=None):
             return _FakeStep(ctx=ctx, vocab=4)
 
     from kindi import intel_step
@@ -364,7 +364,7 @@ def test_the_intel_gateway_loads_a_27b_pack_through_the_bonsai_backend(tmp_path,
     pack = _write_27b_pack(tmp_path)
 
     class GatewayArcStep(object):
-        def __new__(cls, pack, ctx=4096, device=0, device_name=None):
+        def __new__(cls, pack, ctx=4096, device=0, device_name=None, resident=None):
             return _FakeStep(ctx=ctx, vocab=4)
 
     from kindi import intel_step
@@ -389,7 +389,7 @@ def test_the_intel_gateway_dispatches_the_measured_2b_pack(tmp_path, monkeypatch
     pack = _write_2b_pack(tmp_path)
 
     class GatewayArcStep(object):
-        def __new__(cls, pack, ctx=4096, device=0, device_name=None):
+        def __new__(cls, pack, ctx=4096, device=0, device_name=None, resident=None):
             return _FakeStep(ctx=ctx, vocab=4)
 
     from kindi import intel_step
@@ -467,19 +467,17 @@ def test_a_missing_vocabulary_closes_the_step(tmp_path):
     assert step.closed
 
 
-def test_the_server_adapter_refuses_a_quantized_or_device_attention_cache(tmp_path):
+def test_the_server_adapter_refuses_a_quantized_cache_and_accepts_attention_switches(tmp_path):
     step = _FakeStep()
     step.kv = "q8_0"
     with pytest.raises(SystemExit, match="f16 K/V only"):
         _engine(tmp_path, step)
 
-    # A fake step bypasses the construction-time mode check; the real ArcStep is
-    # where KINDI_INTEL_ATTN is refused. Keep this assertion on the env gate.
+    # Device attention is now the server default; the env gate no longer refuses it.
     old = os.environ.get("KINDI_INTEL_ATTN")
     os.environ["KINDI_INTEL_ATTN"] = "1"
     try:
-        with pytest.raises(SystemExit, match="host attention"):
-            intel_engine.ArcEngine(str(tmp_path), log=lambda *a: None)
+        intel_engine._server_modes()
     finally:
         if old is None:
             os.environ.pop("KINDI_INTEL_ATTN", None)
@@ -487,20 +485,63 @@ def test_the_server_adapter_refuses_a_quantized_or_device_attention_cache(tmp_pa
             os.environ["KINDI_INTEL_ATTN"] = old
 
 
-def test_the_server_refuses_the_resident_probe_mode(monkeypatch):
-    """The resident path keeps K/V on the card, so saved openings cannot restore it."""
+def test_the_server_accepts_the_resident_probe_mode(monkeypatch):
+    """The resident path now keeps a host mirror, so saved openings can restore it."""
     monkeypatch.setenv("KINDI_INTEL_RESIDENT", "1")
-    with pytest.raises(SystemExit, match="resident"):
-        intel_engine._server_modes()
+    intel_engine._server_modes()
 
 
 def test_the_server_refuses_an_injected_resident_step(tmp_path):
     """The constructor's test seam must not bypass the host-K/V rule."""
     step = _FakeStep()
     step.use_resident = True
-    with pytest.raises(SystemExit, match="resident step"):
+    with pytest.raises(SystemExit, match="host K/V mirror"):
         _engine(tmp_path, step)
     assert step.closed                     # the engine owns a step once passed
+
+
+def test_the_server_uses_the_resident_step_and_fills_the_host_kv_mirror(tmp_path):
+    class _MirrorStep(_FakeStep):
+        def __init__(self):
+            super().__init__()
+            self.use_resident = True
+            self.use_attn = True
+            self.mirror_reads = []
+            self.mirror_writes = 0
+
+        def read_kv_mirror(self, n):
+            self.mirror_reads.append(n)
+
+        def write_kv_mirror(self):
+            self.mirror_writes += 1
+
+    step = _MirrorStep()
+    eng = _engine(tmp_path, step)
+    assert eng._resident is True
+    eng.feed(1, 0)
+    assert step.mirror_reads == []          # no per-token drain
+    assert eng.Kc[0][0, 0, 0] == np.float16(2)
+    assert step.mirror_reads == [1]         # one lazy read for the checkpoint view
+    assert eng.Vc[0][0, 0, 0] == np.float16(3)
+    assert step.mirror_reads == [1]         # Kc/Vc share the dirty flag
+    eng.state_restored()
+    assert step.mirror_writes == 1
+
+    # A branch restore must capture the device K/V before the cache replaces
+    # the host state; otherwise state_restored uploads stale rows.
+    eng.feed(3, 1)
+    eng.begin_restore()
+    assert step.mirror_reads[-1] == 2
+
+
+def test_the_server_resident_default_can_be_disabled(monkeypatch):
+    monkeypatch.delenv("KINDI_INTEL_SERVER_RESIDENT", raising=False)
+    assert intel_engine._server_resident() is True
+    for raw in ("0", "false", "no", "off"):
+        monkeypatch.setenv("KINDI_INTEL_SERVER_RESIDENT", raw)
+        assert intel_engine._server_resident() is False
+    monkeypatch.setenv("KINDI_INTEL_SERVER_RESIDENT", "1")
+    assert intel_engine._server_resident() is True
 
 
 def test_an_owned_resident_step_is_closed_when_the_server_refuses_it(tmp_path, monkeypatch):
@@ -517,7 +558,7 @@ def test_an_owned_resident_step_is_closed_when_the_server_refuses_it(tmp_path, m
     from kindi import intel_gate, intel_step
     monkeypatch.setattr(intel_gate, "server_supported", lambda man: True)
     monkeypatch.setattr(intel_step, "ArcStep", _OwnedStep)
-    with pytest.raises(SystemExit, match="resident step"):
+    with pytest.raises(SystemExit, match="host K/V mirror"):
         intel_engine.ArcEngine(str(tmp_path), device=0, log=lambda *a: None)
     assert made and made[0].closed
 
@@ -536,6 +577,25 @@ def test_the_server_refuses_an_injected_device_attention_step(tmp_path):
     step.use_attn = True
     with pytest.raises(SystemExit, match="device-attention"):
         _engine(tmp_path, step)
+
+
+def test_the_server_refuses_device_attention_outside_the_resident_mode(tmp_path):
+    """A non-resident device-attention step would bypass the mirror lifecycle."""
+    class _MirrorStep(_FakeStep):
+        def __init__(self):
+            super().__init__()
+            self.use_attn = True
+
+        def read_kv_mirror(self, n):
+            pass
+
+        def write_kv_mirror(self):
+            pass
+
+    step = _MirrorStep()
+    with pytest.raises(SystemExit, match="KINDI_INTEL_SERVER_RESIDENT"):
+        _engine(tmp_path, step)
+    assert step.closed
 
 
 def test_the_server_treats_empty_and_false_attention_as_off(monkeypatch):

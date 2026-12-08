@@ -505,6 +505,33 @@ def test_shared_blocks_restore_the_same_rows():
     assert np.array_equal(Ks[0][:pos], np.full((pos, 2, 2), 3, dtype=np.float16))
 
 
+def test_unpark_restores_a_multi_block_conversation():
+    """The parked K/V is rebuilt before its block references are released."""
+    r = _share_runner(n_tok=2000, prefix=1536)
+    r._park()
+    r._unpark(0, 2000)
+    assert len(r.tokens) == 2000
+    assert np.array_equal(r.eng.Kc[0], np.full((2000, 2, 2), 3, dtype=np.float16))
+    assert np.array_equal(r.eng.Vc[0], np.full((2000, 2, 2), 4, dtype=np.float16))
+
+
+def test_failed_unpark_keeps_the_parked_entry_and_its_blocks():
+    """A device failure during resume must leave the conversation retryable."""
+    r = _share_runner(n_tok=2000, prefix=1536)
+    r._park()
+    blocks = dict(r._kv_blocks)
+
+    def fail():
+        raise RuntimeError("device upload failed")
+
+    r.eng.state_restored = fail
+    with pytest.raises(RuntimeError, match="device upload failed"):
+        r._unpark(0, 2000)
+    assert len(r.parked) == 1
+    assert set(r._kv_blocks) == set(blocks)
+    assert all(r._kv_blocks[k] is blocks[k] for k in blocks)
+
+
 def test_drop_releases_the_shared_blocks():
     r = _share_runner()
     r._park()

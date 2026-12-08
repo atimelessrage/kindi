@@ -9,7 +9,9 @@ the CPU engine (the oracle `kindi intel-step` uses); one is the server cache: a
 saved opening is written, the engine is reset, and the restored state must produce
 the CPU's next token.  One is `cache.Runner`: a branch that shares a prefix
 restores the boundary checkpoint, including the device-side recurrent state, and
-must agree with a fresh CPU read of the same branch.  The HTTP test boots the real
+must agree with a fresh CPU read of the same branch.  A parked conversation is
+resumed after an unrelated one and must agree with a fresh CPU read, full logits
+included; that pins the K/V mirror upload in `_unpark`.  The HTTP test boots the real
 app and checks that a streamed reply equals the non-stream reply and that
 `/health` and `/metrics` count the requests; it covers the M4 2B path.
 """
@@ -37,7 +39,7 @@ def arc_app(tmp_path_factory):
 
     clear = ["KINDI_SPEC", "KINDI_MTP_HEAD", "KINDI_SPEC_PACK", "KINDI_SPEC_DRAFT_HEAD",
              "KINDI_DSPINE", "KINDI_TANDEM", "KINDI_INTEL_RESIDENT", "KINDI_INTEL_ATTN",
-             "KINDI_KV"]
+             "KINDI_INTEL_SERVER_RESIDENT", "KINDI_KV"]
     saved = {name: os.environ.get(name) for name in ["KINDI_DEVICE"] + clear}
     os.environ["KINDI_DEVICE"] = "intel"
     for name in clear:
@@ -99,11 +101,12 @@ def test_the_arc_server_path_is_token_exact_and_resumes_a_saved_opening(tmp_path
     ctx = int(os.environ.get("KINDI_ARC_CTX", "2048"))
     prefix = [128, 2562, 2027, 31823]
     eng = intel_engine.ArcEngine(PACK, ctx=ctx, log=_quiet)
-    # The default server path keeps attention on the host, so the two full f16
-    # device K/V vectors must not be allocated in the first place (128 MiB at
-    # 27B/2K, 1.5 GiB at 24K).
-    assert eng.step_impl.Kdev is None and eng.step_impl.Vdev is None
-    assert eng.report["kv"]["device_bytes"] == 0
+    # The server now runs the resident layer loop with a host K/V mirror, so the
+    # device cache is allocated and the host view is filled lazily at saves.
+    assert eng.step_impl.use_resident is True
+    assert eng.step_impl.use_attn is True
+    assert eng.step_impl.Kdev is not None and eng.step_impl.Vdev is not None
+    assert eng.report["kv"]["device_bytes"] > 0
     ref = cpu.Engine(PACK, ctx=ctx, threads=2, log=None)
     try:
         for pos, tok in enumerate(prefix[:-1]):
@@ -162,6 +165,37 @@ def test_the_arc_server_branch_restores_the_boundary_checkpoint(tmp_path):
             ref.feed(tok, pos)
         want = ref.step(branch[-1], len(branch) - 1)
         assert nxt == want, (nxt, want)
+        np.testing.assert_allclose(eng.ylog, ref.logits, atol=2e-3, rtol=2e-3)
+    finally:
+        eng.close()
+        ref.close()
+
+
+def test_the_arc_server_park_resume_reuploads_the_parked_kv(tmp_path):
+    """A parked conversation resumed on the resident path must not use the next conversation's K/V."""
+    from kindi import cache, cpu, intel_engine
+
+    ctx = int(os.environ.get("KINDI_ARC_CTX", "2048"))
+    eng = intel_engine.ArcEngine(PACK, ctx=ctx, log=_quiet)
+    ref = cpu.Engine(PACK, ctx=ctx, threads=2, log=None)
+    cfg = {"checkpoint_every": 16, "park_max": 2, "prefix_max": 2, "prefix_min": 1,
+           "checkpoint_budget_mb": 0, "state_dir": str(tmp_path / "state"),
+           "turn_save": 0, "turn_keep": 0, "turn_disk_mb": 1, "turn_min": 64}
+    try:
+        runner = cache.Runner(eng, cfg, "arc-27b", _quiet)
+        first = [128, 2562, 2027, 31823]
+        boundary = len(first) - 1
+        runner.prepare(first, boundary, boundary)
+        other = [500, 600, 700, 800]
+        runner.prepare(other, len(other) - 1, len(other) - 1)   # parks first
+        branch = first[:-1] + [2028]
+        nxt, cached = runner.prepare(branch, boundary, boundary)
+        assert cached >= boundary, cached
+        for pos, tok in enumerate(branch[:-1]):
+            ref.feed(tok, pos)
+        want = ref.step(branch[-1], len(branch) - 1)
+        assert nxt == want, (nxt, want)
+        np.testing.assert_allclose(eng.ylog, ref.logits, atol=2e-3, rtol=2e-3)
     finally:
         eng.close()
         ref.close()

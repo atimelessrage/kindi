@@ -1556,12 +1556,37 @@ class _Device(object):
         self.enqueues += 1
         return np.frombuffer(out, dtype=np.float32).copy()
 
+    def read_bytes(self, buf, nbytes, key):
+        """Read raw bytes (the f16 K/V mirror is not float32)."""
+        nbytes = int(nbytes)
+        if nbytes % 4:
+            raise ValueError("kindi: raw reads must be a multiple of 4 bytes, not %d" % nbytes)
+        out = _read_back(self.lib, self.queue, buf, nbytes // 4, self.report, key)
+        self.enqueues += 1
+        return out
+
+    def write_bytes(self, buf, data, key, blocking=False):
+        """Enqueue raw bytes; unlike `write`, this keeps uint16/f16 payloads intact."""
+        array = np.ascontiguousarray(data)
+        queue = self.queue
+        if queue is None:
+            raise RuntimeError("kindi: this device was released")
+        code = int(self.lib.clEnqueueWriteBuffer(
+            ctypes.c_void_p(int(queue)), ctypes.c_void_p(int(buf)),
+            ctypes.c_uint(1 if blocking else 0),
+            ctypes.c_size_t(0), ctypes.c_size_t(int(array.nbytes)),
+            ctypes.cast(array.ctypes.data, ctypes.c_void_p), ctypes.c_uint(0), None, None))
+        self.enqueues += 1
+        self.report["returncodes"][key] = _hex(code)
+        if code != CL_SUCCESS:
+            raise ValueError("%s returned %s" % (key, _hex(code)))
+
 
 class ArcStep(object):
     """One decode token on the Arc: device folds + GEMVs + gates/conv, host or resident state."""
 
     def __init__(self, pack_dir, loader=None, opener=None, device=0, device_name=None, ctx=2048,
-                 kv=None):
+                 kv=None, resident=None):
         self.report = {"returncodes": {}, "warnings": [], "platforms": [], "pack": {"dir": pack_dir},
                        "loader": {"available": True}, "ok": False}
         profile_mode = os.environ.get("KINDI_INTEL_PROFILE", "").strip().lower()
@@ -1573,8 +1598,10 @@ class ArcStep(object):
         self.use_delta = self.use_gates and _env_on("KINDI_INTEL_DELTA", True)
         # Resident mode keeps the residual stream and the layer intermediates on the card:
         # it requires the f16 device-attention path, because the host attention path returns
-        # a vector that would have to be uploaded on every layer.  Opt-in while it is measured.
-        self.use_resident = _env_on("KINDI_INTEL_RESIDENT", False)
+        # a vector that would have to be uploaded on every layer.  It is opt-in for the
+        # `intel-step`/`intel-run` probes; the server passes its own resident default.
+        self.use_resident = (_env_on("KINDI_INTEL_RESIDENT", False) if resident is None
+                             else bool(resident))
         # The resident loop's four elementwise/fold pairs are fused by default; FUSE=0
         # keeps the old two-launch pair for an A/B (and is the only reason the split
         # kernels remain in this file).
@@ -1589,7 +1616,8 @@ class ArcStep(object):
         # path stays the default until an attention kernel measures faster.
         attn = _env_on("KINDI_INTEL_ATTN", False)
         self.use_attn = self.use_resident or attn
-        if self.use_resident and os.environ.get("KINDI_INTEL_ATTN") is not None and not attn:
+        attn_env = os.environ.get("KINDI_INTEL_ATTN")
+        if (self.use_resident and attn_env is not None and attn_env.strip() and not attn):
             raise ValueError(
                 "kindi: KINDI_INTEL_RESIDENT=1 needs the device attention path; "
                 "unset KINDI_INTEL_ATTN (host attention would upload every layer's output).")
@@ -2651,6 +2679,47 @@ class ArcStep(object):
             raise RuntimeError("device attention buffers are not allocated; "
                                "set KINDI_INTEL_ATTN=1 before constructing the step")
         return self.Kdev, self.Vdev
+
+    def read_kv_mirror(self, n):
+        """Copy positions ``[0:n)`` of the device f16 K/V cache into ``Kc``/``Vc``.
+
+        The device layout is ``[attention_layer, ctx, NKV, HD]`` in one buffer,
+        so a prefix cannot be read with an offset; the whole cache is read and
+        only the used prefix is copied into the host arrays.  The server calls
+        this lazily at checkpoints/openings, not per token.
+        """
+        if self.Kdev is None or self.Vdev is None:
+            return
+        n = max(0, min(int(n), int(self.ctx)))
+        if n == 0:
+            return
+        layers = len(self.attn_layers)
+        cells = layers * self.ctx * self.NKV * self.HD
+        shape = (layers, self.ctx, self.NKV, self.HD)
+        for name, buf, dsts in (("K", self.Kdev, self.Kc), ("V", self.Vdev, self.Vc)):
+            raw = self.dev.read_bytes(buf, cells * 2, "clEnqueueRead%sMirror" % name)
+            values = np.frombuffer(raw, dtype=np.uint16)[:cells].reshape(shape).view(np.float16)
+            for ai, il in enumerate(self.attn_layers):
+                np.copyto(dsts[il][:n], values[ai, :n])
+
+    def write_kv_mirror(self):
+        """Upload ``Kc``/``Vc`` back to the device f16 cache after a restore.
+
+        The whole interleaved cache is written because the device layout cannot
+        address one layer's prefix; this runs only on a saved-opening/turn
+        restore, not in the decode loop.
+        """
+        if self.Kdev is None or self.Vdev is None:
+            return
+        layers = len(self.attn_layers)
+        shape = (layers, self.ctx, self.NKV, self.HD)
+        for name, buf, srcs in (("K", self.Kdev, self.Kc), ("V", self.Vdev, self.Vc)):
+            values = np.empty(shape, dtype=np.uint16)
+            for ai, il in enumerate(self.attn_layers):
+                values[ai] = np.ascontiguousarray(srcs[il]).view(np.uint16)
+            # Blocking: `values` is local and must outlive the copy; the server
+            # only does this on a restore, not in the decode loop.
+            self.dev.write_bytes(buf, values, "clEnqueueWrite%sMirror" % name, blocking=True)
 
     def _attn_device(self, il, p, pos, NH, NKV, HD, rh, G, bufs, h):
         """ARC-1 on the device: head prep (K9) then decode (K10), no host read until o.

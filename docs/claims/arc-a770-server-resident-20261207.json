@@ -1,0 +1,163 @@
+{
+  "gate": "arc-a770-server-resident-20261207",
+  "title": "Arc A770 27B server resident path: 5.59 -> 15.68 tok/s, 3.606 -> 1.737 s TTFT",
+  "measured": "2026-12-07",
+  "commit": "unreleased",
+  "command": "KINDI_ARC_PACK=<PACK> KINDI_DEVICE=intel KINDI_INTEL_SERVER_RESIDENT=0|1 python <A/B harness>; KINDI_ARC_PACK=<PACK> KINDI_ARC_CTX=512 python -m pytest -q tests/test_intel_server.py -k token_exact",
+  "notes": "Both arms are the same server, pack, ctx, prompt and request body; only KINDI_INTEL_SERVER_RESIDENT differs. The resident arm is the new default. The first request in each arm has an empty prompt cache; the next two reuse 10 tokens. The token-exact, branch/opening and parked-resume hardware checks passed on the resident default; the full test file in one process hit a harness MemoryError, so its four tests were run separately. The parked-resume and branch tests compare full logits against a fresh CPU read.",
+  "evidence": [
+    "docs/benchmarks/2026-12-07-i7-8086k-arc-a770-server-resident/README.md",
+    "docs/benchmarks/2026-12-07-i7-8086k-arc-a770-server-resident/server-ab-host.json",
+    "docs/benchmarks/2026-12-07-i7-8086k-arc-a770-server-resident/server-ab-resident.json",
+    "docs/benchmarks/2026-12-07-i7-8086k-arc-a770-server-resident/engine-decode.json"
+  ],
+  "numbers": [
+    {
+      "id": "host-decode",
+      "display": "5.59",
+      "quoted_in": [
+        "docs/benchmarks/2026-12-07-i7-8086k-arc-a770-server-resident/README.md",
+        "docs/INTEL-ARC.md",
+        "docs/BENCHMARKS.md",
+        "AGENTS.md"
+      ],
+      "check": {
+        "kind": "json",
+        "file": "docs/benchmarks/2026-12-07-i7-8086k-arc-a770-server-resident/server-ab-host.json",
+        "pointer": "/runs/0/timing/gen_tok_s",
+        "expect": 5.59
+      }
+    },
+    {
+      "id": "resident-decode",
+      "display": "15.68",
+      "quoted_in": [
+        "docs/benchmarks/2026-12-07-i7-8086k-arc-a770-server-resident/README.md",
+        "docs/INTEL-ARC.md",
+        "docs/BENCHMARKS.md",
+        "AGENTS.md"
+      ],
+      "check": {
+        "kind": "json",
+        "file": "docs/benchmarks/2026-12-07-i7-8086k-arc-a770-server-resident/server-ab-resident.json",
+        "pointer": "/runs/0/timing/gen_tok_s",
+        "expect": 15.68
+      }
+    },
+    {
+      "id": "server-speedup",
+      "display": "2.81x",
+      "quoted_in": [
+        "docs/benchmarks/2026-12-07-i7-8086k-arc-a770-server-resident/README.md",
+        "docs/INTEL-ARC.md",
+        "docs/BENCHMARKS.md",
+        "AGENTS.md"
+      ],
+      "check": {
+        "kind": "ratio",
+        "a": {
+          "file": "docs/benchmarks/2026-12-07-i7-8086k-arc-a770-server-resident/server-ab-resident.json",
+          "pointer": "/runs/0/timing/gen_tok_s"
+        },
+        "b": {
+          "file": "docs/benchmarks/2026-12-07-i7-8086k-arc-a770-server-resident/server-ab-host.json",
+          "pointer": "/runs/0/timing/gen_tok_s"
+        },
+        "expect": 2.805
+      }
+    },
+    {
+      "id": "host-ttft",
+      "display": "3.606",
+      "quoted_in": [
+        "docs/benchmarks/2026-12-07-i7-8086k-arc-a770-server-resident/README.md",
+        "docs/INTEL-ARC.md",
+        "docs/BENCHMARKS.md",
+        "AGENTS.md"
+      ],
+      "check": {
+        "kind": "json",
+        "file": "docs/benchmarks/2026-12-07-i7-8086k-arc-a770-server-resident/server-ab-host.json",
+        "pointer": "/runs/0/timing/ttft_s",
+        "expect": 3.606
+      }
+    },
+    {
+      "id": "resident-ttft",
+      "display": "1.737",
+      "quoted_in": [
+        "docs/benchmarks/2026-12-07-i7-8086k-arc-a770-server-resident/README.md",
+        "docs/INTEL-ARC.md",
+        "docs/BENCHMARKS.md",
+        "AGENTS.md"
+      ],
+      "check": {
+        "kind": "json",
+        "file": "docs/benchmarks/2026-12-07-i7-8086k-arc-a770-server-resident/server-ab-resident.json",
+        "pointer": "/runs/0/timing/ttft_s",
+        "expect": 1.737
+      }
+    },
+    {
+      "id": "host-warm-ttft",
+      "display": "1.512",
+      "quoted_in": [
+        "docs/benchmarks/2026-12-07-i7-8086k-arc-a770-server-resident/README.md",
+        "docs/INTEL-ARC.md",
+        "docs/BENCHMARKS.md",
+        "AGENTS.md"
+      ],
+      "check": {
+        "kind": "json",
+        "file": "docs/benchmarks/2026-12-07-i7-8086k-arc-a770-server-resident/server-ab-host.json",
+        "pointer": "/runs/1/timing/ttft_s",
+        "expect": 1.512
+      }
+    },
+    {
+      "id": "resident-warm-ttft",
+      "display": "0.862",
+      "quoted_in": [
+        "docs/benchmarks/2026-12-07-i7-8086k-arc-a770-server-resident/README.md",
+        "docs/INTEL-ARC.md",
+        "docs/BENCHMARKS.md",
+        "AGENTS.md"
+      ],
+      "check": {
+        "kind": "json",
+        "file": "docs/benchmarks/2026-12-07-i7-8086k-arc-a770-server-resident/server-ab-resident.json",
+        "pointer": "/runs/1/timing/ttft_s",
+        "expect": 0.862
+      }
+    },
+    {
+      "id": "engine-ms",
+      "display": "61.646",
+      "quoted_in": [
+        "docs/benchmarks/2026-12-07-i7-8086k-arc-a770-server-resident/README.md",
+        "docs/INTEL-ARC.md",
+        "AGENTS.md"
+      ],
+      "check": {
+        "kind": "json",
+        "file": "docs/benchmarks/2026-12-07-i7-8086k-arc-a770-server-resident/engine-decode.json",
+        "pointer": "/decode_ms_median",
+        "expect": 61.646
+      }
+    },
+    {
+      "id": "engine-decode",
+      "display": "16.22",
+      "quoted_in": [
+        "docs/benchmarks/2026-12-07-i7-8086k-arc-a770-server-resident/README.md",
+        "docs/INTEL-ARC.md"
+      ],
+      "check": {
+        "kind": "json",
+        "file": "docs/benchmarks/2026-12-07-i7-8086k-arc-a770-server-resident/engine-decode.json",
+        "pointer": "/decode_tok_s",
+        "expect": 16.222
+      }
+    }
+  ]
+}

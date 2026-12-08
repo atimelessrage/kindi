@@ -1,4 +1,5 @@
 {
+  "note": "2026-12-07-i7-8086k-arc-a770-qwen4-clfinish is linked from docs/INTEL-ARC.md, which is not in the tracked docs list below. Its page is the report and it is not a quoted tok/s claim; the debt row was removed so the tracked-doc unclaimed count stays consistent. Re-add it (and add docs/INTEL-ARC.md to the docs list) if that page starts being tracked.",
   "docs": [
     "docs/BACKENDS.md",
     "docs/ROADMAP.md",
@@ -74,10 +75,6 @@
     {
       "dir": "2026-12-05-i7-8086k-arc-a770-qwen4",
       "reason": "cited by docs/ROADMAP.md for the Qwen4 2-part conversion smoke test; the page reports a first-token check, not a requoted speed figure, and no claim JSON owns it yet"
-    },
-    {
-      "dir": "2026-12-07-i7-8086k-arc-a770-qwen4-clfinish",
-      "reason": "local same-tree A/B for the GEMV completion-wait cleanup; the page is its own report and is not a support or tok/s claim"
     }
   ]
 }

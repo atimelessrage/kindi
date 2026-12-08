@@ -13,6 +13,24 @@ On an Intel Arc A770 running a MoE model, **less than 30 tokens/s is not usable*
 the target**. A result below 30 is labelled "not usable" rather than presented as a win. A sampler or
 component rate is not a model rating: say what it measures and keep the end-to-end model rate separate.
 
+## 2026-12-07: Arc A770 Bonsai 2.5 27B server, resident A/B
+
+The dense 2.5 27B server on the A770 now runs the resident layer loop with a host K/V mirror by
+default. Same host, pack, ctx 2048, prompt and request body; only `KINDI_INTEL_SERVER_RESIDENT`
+differs. Decode and TTFT are the server's own `timing` fields; the first request in each arm is cold.
+
+| arm | decode tok/s | TTFT s |
+|---|---:|---:|
+| host attention (`KINDI_INTEL_SERVER_RESIDENT=0`) | 5.59 | 3.606 |
+| **resident + mirror (default)** | **15.68** | **1.737** |
+| warm host (10 cached prompt tokens) | 5.27 | 1.512 |
+| **warm resident** | **15.69** | **0.862** |
+
+The cold arm is **2.81x** decode and **2.08x shorter TTFT**. The 30 tok/s floor and 150 tok/s target
+remain unmet. The cached branch/opening hardware check and the teacher-forced token check pass on the
+resident default; evidence
+[server-resident page](benchmarks/2026-12-07-i7-8086k-arc-a770-server-resident/README.md).
+
 Each table compares Kindi and llama.cpp on the same card, with the same model file and the same context. "Read" is
 the prompt reading speed: an N-token prompt divided by its read time. "Write" is the generation speed at that depth.
 All figures are tokens per second, from one stream, greedy, with Kindi's exact head. When only one engine runs at a

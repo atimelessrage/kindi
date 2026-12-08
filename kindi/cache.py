@@ -1526,12 +1526,12 @@ class Runner(object):
                 "evicted_bytes": self.evicted_bytes, "checkpoints_dropped": self.checkpoints_dropped,
                 "parked_dropped": self.parked_dropped}
 
-    def _restore(self, st):
+    def _restore(self, st, notify=True):
         if self.slot is not None and self.slot.restore(st):
             return
-        self._set_state(*st)
+        self._set_state(*st, notify=notify)
 
-    def _set_state(self, Ms, Cs):
+    def _set_state(self, Ms, Cs, notify=True):
         _restore_begin(self.eng)
         try:
             for a, h in zip(self.eng.M, Ms, strict=False):
@@ -1541,7 +1541,8 @@ class Runner(object):
         except BaseException:
             _restore_failed(self.eng)
             raise
-        _state_restored(self.eng)
+        if notify:
+            _state_restored(self.eng)
 
     def _park(self):
         n = len(self.tokens)
@@ -1597,14 +1598,22 @@ class Runner(object):
         (KINDI_PARK_SHARE=1, with branch parking; the radix-tree behaviour for shared prefixes)"""
         share = (pos < len(self.parked[i]["tokens"]) and os.environ.get("KINDI_PARK_BRANCH", _PARK_DEFAULT) == "1"
                  and os.environ.get("KINDI_PARK_SHARE", "1") == "1")
-        P = self.parked[i] if share else self.parked.pop(i)
-        if not share:
-            self._release_blocks(P)
-        self._restore(P["end"] if pos == len(P["tokens"]) else P["ckpt"][pos])
+        P = self.parked[i]
+        # Rebuild the parked K/V before dropping its shared block references.  Keep
+        # the entry (and its blocks) parked until the restore and upload succeed, so
+        # a device failure does not lose a conversation that could be retried.
         Ks, Vs = self._parked_kv(P)
+        self._restore(P["end"] if pos == len(P["tokens"]) else P["ckpt"][pos], notify=False)
         for l in range(len(self.eng.Kc)):
             _to_dev(self.eng.Kc[l], pos, Ks[l])
             _to_dev(self.eng.Vc[l], pos, Vs[l])
+        # On the Arc resident path the rows above are the host mirror; the device
+        # cache still holds the conversation that was active.  Upload the just
+        # restored K/V (and the M/conv state) before the next token.
+        _state_restored(self.eng)
+        if not share:
+            self.parked.pop(i)
+            self._release_blocks(P)
         self.tokens = P["tokens"][:pos]
         self.ckpt = {p: v for p, v in P["ckpt"].items() if p <= pos}
 

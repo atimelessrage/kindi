@@ -6,8 +6,9 @@ measured for the Bonsai 2 2B; support gate not passed** (planning and architectu
 `intel-step`/`intel-run` execute on the A770. M3 and M4 now pass for the Bonsai 2 2B pack: `kindi
 verify` is 4/4 exact against the bundled llama.cpp reference, and the server serves non-stream and
 stream replies from the same tokens with the prompt cache exercised. The installer path and the
-support claim remain open, and the 27B server path's live check is the 2026-12-04 hardware run
-below, not a support gate. The original SYCL/oneAPI plan is a
+support claim remain open. The 27B server path's live check is the 2026-12-04 hardware run below;
+on 2026-12-07 it moved to the resident layer loop with a host K/V mirror and measured 5.59 -> 15.68
+tok/s decode (2.81x), still below the 30 tok/s floor and not a support gate. The original SYCL/oneAPI plan is a
 candidate in the open backend decision, not the current implementation. The A770 16 GB is **installed in the Windows test rig**,
 and M1 hardware qualification has been measured there: the card is visible at 16 GiB, its display
 driver registers a Level Zero driver, and the loader enumerates one driver and one device
@@ -128,8 +129,9 @@ logits row (or argmax) leaves. Measured on the A770, eight greedy tokens per pac
 34.121 ms/token (1.73x, 29.31 tok/s)**, **4B 86.492 -> 48.223 (1.79x, 20.74)**, **9B 97.838 -> 59.276
 (1.65x, 16.87)** and **27B 218.517 -> 126.002 (1.73x, 7.94)**; 22% of the enqueues go away with the
 per-layer reads and uploads. The 27B teacher-forced oracle is token-exact for two steps, max
-|dlogit| 1.109e-04. This is still M2: the server path stays host-attention and refuses the resident
-mode, and no support claim moves. The 27B is at 22% of the P100's 36.0 tok/s, so the 80% row
+|dlogit| 1.109e-04. This is still M2. The server path stayed host-attention until 2026-12-07, when
+it moved to the resident loop with a host K/V mirror (see the 2026-12-07 server A/B below); no
+support claim moves. The 27B is at 22% of the P100's 36.0 tok/s, so the 80% row
 (~28.8-30.7 tok/s) needs the 4-launch/layer fusion, not a different arithmetic. The 5-trit pack is
 implemented (18.75% fewer code bytes and 17.65% fewer ternary bytes on its per-phase layout; 8-token
 median-of-run-means 223.632 vs 227.754 ms/token, teacher-forced 130.418 vs 124.642 ms/step) and is not
@@ -157,6 +159,18 @@ path is the one that reaches 2x. The 30.72 tok/s target is still 1.70x away. Eig
 identical (` Paris.<|im_end|>`); the 27B teacher-forced step is 1/1 token-exact, max |dlogit|
 1.69e-04, 645 enqueues. Evidence
 [speedup page](benchmarks/2026-12-07-i7-8086k-arc-a770-5trit-speedup/README.md).
+
+**2026-12-07 server resident A/B:** the server now uses these resident kernels by default, with a
+host f16 K/V mirror filled lazily at checkpoints/saves and uploaded on a restore. On the dense 4-trit
+27B, same host/pack/ctx 2048/prompt/request body, the old host-attention arm was **5.59 tok/s** and
+the resident arm **15.68 tok/s (2.81x)**; cold TTFT fell **3.606 -> 1.737 s**, and the first warm
+request **1.512 -> 0.862 s**. The engine-only decode is **61.646 ms/token (16.22 tok/s)**. The
+teacher-forced token check, saved-opening restore and branch/checkpoint restore pass on the resident
+default, and the parked-resume test compares full logits against a fresh CPU read (the branch test
+does too); a CPU cache test also resumes a 2,000-token parked conversation across multiple blocks.
+The full server test file in one process hit a 32 GiB harness MemoryError, so its four tests were run
+separately (with a `T:` basetemp after the C: temp drive filled). The 30/150 tok/s targets remain unmet, and this moves no support claim. Evidence
+[server-resident page](benchmarks/2026-12-07-i7-8086k-arc-a770-server-resident/README.md).
 
 ## Goal
 
@@ -260,8 +274,8 @@ record, not a support claim.
 | engine selection | `KINDI_DEVICE=intel` builds `kindi.intel_engine.ArcEngine` for dense Bonsai packs (2026-12-04); `KINDI_DEVICE=cpu` and the default CUDA/ROCm path are unchanged | the 27B and 2B server paths are hardware-checked; the installer path is still pending |
 | kernels | 22 `.cu` files with CUDA/HIP preambles; runtime compilation through CuPy/NVRTC or hipRTC | an OpenCL host launcher and kernels exist (`intel_step.py`, `intel_layer.py`, `intel_pack.py`); there is still no SYCL port |
 | plan engine | `kindi/spec.py`, `kindi/tp.py`, `kindi/tcf.cu` and `kindi/tc*.cu` use CUDA driver functions, CUDA graphs and tensor-core plans | the first Arc path must use the plain engine; graphs and TC plans come later |
-| prompt cache | `ArcEngine` presents CPU-shaped host `M`/`conv`/`Kc`/`Vc`; the default gates/delta path keeps `M`/conv on the device, so checkpoints read them back and restores upload them (`state_restored`). Saved openings/turns need host attention and f16 K/V | `Openings`/`Turns` work on the Arc; q8_0/k8v4 and device attention stay probe-only |
-| server | dense `kindi serve` routes `KINDI_DEVICE=intel` through `make_engine`/`BonsaiBackend` to `ArcEngine`; the server samples from the full NumPy logits row (K11 stays off) | 27B and 2B server/cache tested on the A770 (2 passed, 151.99 s / 3 passed, 16.46-21.14 s); the 2B HTTP test streams the same content and checks `/metrics` counters, a CPU server returns the same content/usage, and a repeat request reports a 10-token cache hit; device counts/fit reporting includes Arc (`cards`, `models`, `intel-support`) |
+| prompt cache | `ArcEngine` presents CPU-shaped host `M`/`conv`/`Kc`/`Vc`; resident/device attention keeps K/V on the card and fills the host mirror lazily for checkpoints/saves, uploading it after a restore. Saved openings/turns need f16 K/V | `Openings`/`Turns` work on the Arc; q8_0/k8v4 stay probe-only |
+| server | dense `kindi serve` routes `KINDI_DEVICE=intel` through `make_engine`/`BonsaiBackend` to `ArcEngine`; the resident layer loop is the default (`KINDI_INTEL_SERVER_RESIDENT=0` keeps the host-attention A/B) and the server samples from the full NumPy logits row (K11 stays off) | 27B and 2B server/cache tested on the A770 (2 passed, 151.99 s / 3 passed, 16.46-21.14 s); the 27B resident A/B is 5.59 -> 15.68 tok/s; the 2B HTTP test streams the same content and checks `/metrics` counters; device counts/fit reporting includes Arc (`cards`, `models`, `intel-support`) |
 | installer | `install.sh` detects NVIDIA with `nvidia-smi` and AMD through `/dev/kfd`; there is no Intel path | detection and a container image are release work, not the first correctness milestone |
 | CPU engine | whole-model C engine; verified for 2B/4B/9B, not 27B; per-layer `kc_embed`/`kc_layer`/`kc_head` entry point added 2026-11-11, but no placement or GPU handoff | CPU+Arc tandem now has the CPU primitive; it still needs layer placement, state ownership and an Arc backend |
 | CPU+GPU tandem | dense Bonsai `TandemEngine` exists (token-exact on 2B/9B); CPU+Arc still needs an Arc backend and layer placement/ownership — the NVIDIA tandem does not transfer | CPU+Arc tandem is the last milestone, not an offload flag |
@@ -667,9 +681,12 @@ boundary checkpoint including the device-side recurrent state. The actual `kindi
 (after `[kindi] kindi-arc ready` and `engine=ArcEngine`) answered `/v1/models` and a one-token
 `/v1/chat/completions` request (`content: "The"`, `finish_reason: "length"`).
 `kindi intel-step` on the same pack reports `match: true`, 240.569 ms for the measured step, 1,959 enqueues, and
-`kv.device_bytes: 0`. The default host-attention path no longer allocates the two full f16 device
-K/V vectors: that is 128 MiB not reserved at 2,048 context and 1.5 GiB at 24,576, with no kernel
-or token change (the opt-in device-attention path still allocates them). Evidence:
+`kv.device_bytes: 0`. That was the old host-attention default; since 2026-12-07 the server default is
+the resident/device-attention path with the f16 device K/V allocated and a host mirror, so
+`kv.device_bytes` is nonzero on the server path (the `intel-step` probe's own default is still host
+attention). The host-attention path itself no longer allocated the two device vectors: that was
+128 MiB not reserved at 2,048 context and 1.5 GiB at 24,576, with no kernel or token change (the
+opt-in device-attention path still allocates them). Evidence:
 [benchmarks/2026-12-04-i7-8086k-arc-a770-bonsai27b-server/README.md](benchmarks/2026-12-04-i7-8086k-arc-a770-bonsai27b-server/README.md).
 Both measured 27B source packs (base and `-mtp`) pass the same token-exact/saved-opening test;
 the `-mtp` pack took 87.27 s on 2026-12-07.
@@ -1058,17 +1075,19 @@ code runs with one optional `state_restored` hook rather than a copy of the cach
 The default measured path keeps the GDN `M` and conv state on the device (`KINDI_INTEL_GATES=1`,
 `DELTA=1`). A checkpoint reads those buffers into the host arrays the cache stores; loading an
 opening or a turn copies the host arrays and then uploads them through the optional
-`state_restored` hook before the next token. The K/V rows are the host f16 arrays the default
-host-attention path already writes, so they save and restore like the CPU engine's rows.
+`state_restored` hook before the next token. On the resident default the K/V rows are a lazy host
+mirror of the device f16 cache: `Kc`/`Vc` fill it at a checkpoint/save, and `state_restored` uploads
+it after a restore. The old host-attention path wrote those rows directly; both save and restore
+like the CPU engine's rows.
 
-Three limits are deliberate. The server forces **full logits** (K11 off) because sampling,
+Two limits are deliberate. The server forces **full logits** (K11 off) because sampling,
 penalties and JSON grammars need the row; the cost is the 993 KiB read at the 27B vocabulary.
-The server path requires **host attention** and **f16 K/V**: the q8_0/k8v4 caches keep scale rows
-that `Openings`/`Turns` do not store, and the device-attention path never writes the host K/V
-rows. Those modes remain available to `kindi intel-step`/`intel-run`, which are probes rather than
-serving paths. The installer still does not offer Arc; the recorded server runs are the 27B check
-above and the 2B M3/M4 check, and the latest measured 27B step remains 233.70 ms/step
-(2026-11-29).
+The server path requires **f16 K/V**: the q8_0/k8v4 caches keep scale rows that
+`Openings`/`Turns` do not store. Resident/device attention is now the server default and exposes
+the host mirror; the quantized caches remain available only to `kindi intel-step`/`intel-run`,
+which are probes rather than serving paths. The installer still does not offer Arc; the recorded
+server runs are the 27B check above and the 2B M3/M4 check, and the latest measured 27B resident
+engine decode is 61.646 ms/token (16.22 tok/s, 2026-12-07).
 
 Run the cache and token comparison on a host with the card and a 27B pack:
 

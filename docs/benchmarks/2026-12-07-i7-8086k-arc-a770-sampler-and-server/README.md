@@ -1,5 +1,10 @@
 # Arc A770 dense 27B: 5.59 tok/s server, 16.25 tok/s resident, 5.75 s cold TTFT (2026-12-07)
 
+> **Server default changed on 2026-12-07.** This page's 5.59 tok/s row is the old **host-attention**
+> server path, kept here as the control. The server now defaults to the resident layer loop with a
+> host K/V mirror and measures **15.68 tok/s** on the same pack/request (5.59 -> 15.68, 2.81x); see
+> [the server-resident page](../2026-12-07-i7-8086k-arc-a770-server-resident/README.md).
+
 This page measures the two paths that matter for the external performance review: the **server** path
 (default host attention, full logits for sampling) and the **resident** greedy path
 (`intel-run --resident`). Both are on the installed Arc A770 and the Bonsai 2.5 27B pack. Ratings are
