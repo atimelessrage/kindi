@@ -4,7 +4,7 @@
   "measured": "2026-12-07",
   "commit": "39c9a08",
   "command": "KINDI_ROWS_PREFETCH=0 python tools/qwen4_arc_finish_ab.py --model <QWEN4_GGUF> --device Arc --ids 760,6511,314,9338,369 --n-new 8 --hot-gb 10 --runs 3",
-  "notes": "Order-balanced same-tree warm A/B of the redundant clFinish removal; both arms load the same model once and produce the same eight ids. The stable medians are recorded in ab_summary.json from the six rows in ab.jsonl. This is a reference-path measurement, not a server or 20-25 tok/s claim.",
+  "notes": "Order-balanced same-tree warm A/B of the redundant clFinish removal; both arms load the same model once and produce the same eight ids. The stable medians are recorded in ab_summary.json from the six rows in ab.jsonl, and tests/test_claims.py re-derives that summary from the raw rows. This is a reference-path measurement, not a server or 20-25 tok/s claim.",
   "evidence": [
     "docs/benchmarks/2026-12-07-i7-8086k-arc-a770-qwen4-clfinish/README.md",
     "docs/benchmarks/2026-12-07-i7-8086k-arc-a770-qwen4-clfinish/ab.jsonl",

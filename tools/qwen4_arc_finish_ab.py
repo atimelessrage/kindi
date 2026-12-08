@@ -28,6 +28,27 @@ def parse_args(argv=None):
     return parser.parse_args(argv)
 
 
+def summarize(rows):
+    """The stable warm medians and reduction from the harness's JSONL rows.
+
+    The first legacy run is the post-warmup outlier the page calls out; the
+    current arm is stable from its first run.  Keeping this function here means
+    the tracked summary can be re-derived from ``ab.jsonl`` by a test instead of
+    being a second hand-maintained measurement.
+    """
+    legacy = [row["median"] for row in rows if row["legacy_finish"] and row["run"] != 0]
+    current = [row["median"] for row in rows if not row["legacy_finish"]]
+    if not legacy or not current:
+        raise ValueError("need at least one stable row from each arm")
+    legacy_s = round(statistics.median(legacy), 3)
+    current_s = round(statistics.median(current), 3)
+    return {
+        "stable_legacy_s": legacy_s,
+        "stable_current_s": current_s,
+        "improvement_pct": round((legacy_s - current_s) / legacy_s * 100.0, 3),
+    }
+
+
 def main(argv=None):
     args = parse_args(argv)
     # qwen4exp_ref reads this at import time; set it before importing it.

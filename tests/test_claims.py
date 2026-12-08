@@ -95,6 +95,24 @@ def test_repository_evidence_is_tracked():
             assert check_claims._tracked(ROOT, rel), "%s rests on untracked %s" % (claim["gate"], rel)
 
 
+def test_qwen4_finish_summary_matches_its_raw_rows():
+    """The Qwen4 claim's summary is derived from, not a second copy of, ab.jsonl."""
+    from qwen4_arc_finish_ab import summarize
+
+    directory = os.path.join(ROOT, "docs", "benchmarks",
+                             "2026-12-07-i7-8086k-arc-a770-qwen4-clfinish")
+    rows = []
+    with open(os.path.join(directory, "ab.jsonl"), encoding="utf-8") as handle:
+        for line in handle:
+            if line.strip():
+                rows.append(json.loads(line))
+    with open(os.path.join(directory, "ab_summary.json"), encoding="utf-8") as handle:
+        summary = json.load(handle)
+    derived = summarize(rows)
+    for key in ("stable_legacy_s", "stable_current_s", "improvement_pct"):
+        assert derived[key] == summary[key], (key, derived[key], summary[key])
+
+
 def test_repository_citations_are_accounted_for():
     claims = check_claims.load_claims(ROOT)
     problems, registry, outstanding, cites = check_claims.check_registry(claims, ROOT)

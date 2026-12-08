@@ -31,6 +31,8 @@ run with a legacy arm that calls `clFinish` immediately before the blocking read
 the current arm that does not. The model, hot set, prompt, ids and output were identical.
 The exact rows are in `ab.jsonl`; the reference command is the separate cold/fresh-process
 check, not the A/B table.
+`ab_summary.json` is the tracked stable-median summary derived from those rows; `tests/test_claims.py`
+recomputes it from `ab.jsonl` so the claim cannot outlive a raw rerun.
 
 ## Result
 
