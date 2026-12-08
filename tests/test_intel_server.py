@@ -29,6 +29,21 @@ def _quiet(*args, **kwargs):
     pass
 
 
+def _require_trit_pack(eng):
+    """Let a hardware run prove which pack layout it exercised, not only its command line.
+
+    The same test is useful on the 4-trit and 5-trit packs.  A run that has to prove a
+    particular layout sets KINDI_ARC_EXPECT_TRIT_PACK; the unset default keeps the
+    existing generic hardware invocation working.
+    """
+    expected = os.environ.get("KINDI_ARC_EXPECT_TRIT_PACK")
+    if expected is None:
+        return
+    got = (getattr(eng, "man", None) or {}).get("trit_pack")
+    got = 4 if got in (None, 0) else got
+    assert str(got) == str(expected), "pack layout is %r, expected %r" % (got, expected)
+
+
 @pytest.fixture(scope="module")
 def arc_app(tmp_path_factory):
     """The real HTTP app over the Arc engine, so M4's stream/metrics claims are pinned."""
@@ -177,6 +192,7 @@ def test_the_arc_server_park_resume_reuploads_the_parked_kv(tmp_path):
 
     ctx = int(os.environ.get("KINDI_ARC_CTX", "2048"))
     eng = intel_engine.ArcEngine(PACK, ctx=ctx, log=_quiet)
+    _require_trit_pack(eng)
     ref = cpu.Engine(PACK, ctx=ctx, threads=2, log=None)
     cfg = {"checkpoint_every": 16, "park_max": 2, "prefix_max": 2, "prefix_min": 1,
            "checkpoint_budget_mb": 0, "state_dir": str(tmp_path / "state"),
