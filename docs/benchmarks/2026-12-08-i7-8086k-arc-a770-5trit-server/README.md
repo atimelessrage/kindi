@@ -90,7 +90,7 @@ The branch/checkpoint test passed in 509.35 s. The parked-resume test passed in
 conversation parked the first one, resuming the branch restored at least the
 three-token boundary, produced the same next token as a fresh CPU read, and matched
 the full logits within 2e-3. The same assertion driven against the 4-trit base pack
-fails in 14.53 s with `pack layout is 4, expected 5`, so the layout proof is in the
+fails in 14.53 s with `pack layout is 4, expected '5'`, so the layout proof is in the
 test rather than only in the command path.
 
 `tests/test_intel_engine.py` pins the gate matrix: the 27B accepts the base 5-trit pack,

@@ -23,7 +23,7 @@
     "pack": "4-trit base",
     "expected_trit_pack": 5,
     "result": "1 failed in 14.53 s",
-    "reason": "AssertionError: pack layout is 4, expected 5"
+    "reason": "AssertionError: pack layout is 4, expected '5'"
   },
   "assertions": [
     "the resumed branch reports cached >= the three-token boundary",
