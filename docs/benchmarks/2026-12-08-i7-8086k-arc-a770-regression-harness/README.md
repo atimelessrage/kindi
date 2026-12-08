@@ -17,8 +17,11 @@ PTQ1_0 64-layer pack, source SHA-256
 | `qwen4` | raw text `The capital of France is` | recorded ids | 2 greedy ids equal to `[11751, 13]` (`" Paris."`) |
 
 For the Bonsai cases both engines receive the same input token at each position, so a mismatch
-is pinned to its position instead of cascading through the rest of the reply. The Qwen4 case is
-an ids check, not a token-exact comparison: the native Qwen4 reference has no llama.cpp golden.
+is pinned to its position instead of cascading through the rest of the reply. The labels are
+enforced before the engine opens: `2b` needs a 24-layer 2B pack and `27b` a 64-layer 27B pack,
+so a swapped path is a setup error (exit 2) instead of a self-consistent wrong-model pass. The
+Qwen4 case is an ids check, not a token-exact comparison: the native Qwen4 reference has no
+llama.cpp golden.
 
 ## Result (2026-12-08)
 
@@ -26,8 +29,8 @@ One run per Bonsai case:
 
 | case | ids | max absolute logit delta | prefill | first step | decode steps |
 |---|---|---:|---:|---:|---:|
-| `2b` | `9624, 198, 760` | 4.54e-4 | 0.049 s | 0.014 s | 0.013 / 0.013 s |
-| `27b` | `9624, 271, 2` | 1.10e-4 | 0.211 s | 0.063 s | 0.062 / 0.062 s |
+| `2b` | `9624, 198, 760` | 4.54e-4 | 0.049 s | 0.015 s | 0.014 / 0.014 s |
+| `27b` | `9624, 271, 2` | 1.10e-4 | 0.212 s | 0.066 s | 0.064 / 0.064 s |
 
 The CPU oracle produced the same ids in the same run. `report-2b.json` and `report-27b.json`
 hold the full ids, timings, pack identity and device fields. The device reports 15,932 MiB of
@@ -86,7 +89,7 @@ individual checks. It does not record an absolute model path.
 
 ## Checks run
 
-- `python -m pytest -q tests/test_arc_regression.py`: **13 passed, 1 skipped** (the hardware test
+- `python -m pytest -q tests/test_arc_regression.py`: **17 passed, 1 skipped** (the hardware test
   skips without a pack).
 - `KINDI_ARC_2B_PACK=... python -m pytest -q tests/test_arc_regression.py -k a770`: **1 passed**,
   and the test asserts the 24-layer 2B pack identity.
@@ -98,6 +101,7 @@ individual checks. It does not record an absolute model path.
   `-mtp` source, other cards and a listening server are not covered.
 - The Qwen4 case is an ids check and was not run here. It is not a token-exact or support claim.
 - The timings are diagnostic; one run per case is not a speed measurement and no tok/s claim is
-  made.
+  made. The in-process `2b`/`27b` cases have no wall-clock timeout; `--check all` bounds each child
+  with `--timeout` (default 1800 s).
 - The golden mode compares the Arc path's own greedy sequence with a recorded sequence. The CPU
   mode is teacher-forced along the CPU ids; the report names which oracle ran.

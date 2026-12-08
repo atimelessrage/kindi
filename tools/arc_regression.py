@@ -72,6 +72,7 @@ BONSAI_NEW = 3
 QWEN4_NEW = 2
 ATOL = 2e-3
 RTOL = 2e-3
+PACK_IDENTITY = {"2b": (24, "2b"), "27b": (64, "27b")}
 
 CLEAR_ENV = (
     "KINDI_DEVICE", "KINDI_TC", "KINDI_TP", "KINDI_SPEC", "KINDI_MTP_HEAD",
@@ -173,6 +174,17 @@ def manifest(pack):
     }
 
 
+def _require_pack(check, info):
+    """Refuse the other Bonsai pack before the CPU oracle can agree with it."""
+    layers, marker = PACK_IDENTITY[check]
+    model = str(info.get("model") or "")
+    if info.get("layers") != layers or marker not in model.lower():
+        raise SetupError(
+            "the %s case needs a %d-layer %s pack, but %s has %r layers and model %r"
+            % (check, layers, marker.upper(), info.get("pack"), info.get("layers"),
+               info.get("model")))
+
+
 def device_report(engine):
     report = getattr(engine, "report", None) or {}
     info = report.get("device") or {}
@@ -253,6 +265,8 @@ def _run_bonsai(check, pack, ctx, prefix, n_new, args):
 
     from kindi import cpu, intel_engine
 
+    info = manifest(pack)
+    _require_pack(check, info)
     expected = None
     oracle = "cpu"
     if args.golden:
@@ -337,7 +351,7 @@ def _run_bonsai(check, pack, ctx, prefix, n_new, args):
             "check": check,
             "ok": all(value is not False for value in checks.values()),
             "oracle": oracle,
-            "pack": manifest(pack),
+            "pack": info,
             "ctx": ctx,
             "prefix_ids": list(prefix),
             "prefix_len": len(prefix),
@@ -382,14 +396,16 @@ def _run_bonsai(check, pack, ctx, prefix, n_new, args):
         _env_restore(saved)
 
 
+def _qwen4_options(args):
+    return ["--device", args.device, "--prompt", args.prompt,
+            "--hot-gb", str(args.hot_gb)]
+
+
 def _qwen4_command(args, model, n_new):
     """The one place that builds the Qwen4 reference command."""
-    return [
-        sys.executable, str(ROOT / "tools" / "qwen4_arc_reference.py"),
-        "--model", str(model), "--device", args.device,
-        "--prompt", args.prompt, "--n-new", str(n_new),
-        "--hot-gb", str(args.hot_gb), "--json",
-    ]
+    return ([sys.executable, str(ROOT / "tools" / "qwen4_arc_reference.py"),
+             "--model", str(model)] + _qwen4_options(args)
+            + ["--n-new", str(n_new), "--json"])
 
 
 def _run_qwen4(args):
@@ -505,9 +521,8 @@ def _child_command(check, args, out):
     elif check == "27b":
         command += ["--pack-27b", args.pack_27b]
     else:
-        command += ["--qwen4-model", args.qwen4_model, "--device", args.device,
-                    "--prompt", args.prompt, "--hot-gb", str(args.hot_gb),
-                    "--timeout", str(args.timeout)]
+        command += (["--qwen4-model", args.qwen4_model] + _qwen4_options(args)
+                    + ["--timeout", str(args.timeout)])
     return command
 
 
@@ -522,14 +537,25 @@ def _run_all(args):
             raise SetupError("the %s pack %s is not a directory" % (check, path.name))
         if not is_dir and not path.is_file():
             raise SetupError("the Qwen4 model %s does not exist" % path.name)
+        if is_dir:
+            _require_pack(check, manifest(path))
     if args.expected_ids or args.golden or args.save_golden:
         raise SetupError("--expected-ids/--golden/--save-golden are per case; run one check")
     reports = []
     with tempfile.TemporaryDirectory(prefix="kindi-arc-regression-") as temp:
         for check in ("2b", "27b", "qwen4"):
             out = Path(temp) / ("%s.json" % check)
-            proc = subprocess.run(_child_command(check, args, out), cwd=str(ROOT),
-                                  capture_output=True, text=True)
+            try:
+                proc = subprocess.run(_child_command(check, args, out), cwd=str(ROOT),
+                                      capture_output=True, text=True,
+                                      timeout=args.timeout)
+            except subprocess.TimeoutExpired:
+                print("%s timed out after %d s" % (check, args.timeout), file=sys.stderr)
+                reports.append({"schema": SCHEMA, "measured": _today(), "check": check,
+                                "ok": False, "setup_error": True,
+                                "error": "the %s subprocess exceeded %d s"
+                                         % (check, args.timeout)})
+                continue
             if out.is_file():
                 try:
                     reports.append(json.loads(out.read_text(encoding="utf-8")))

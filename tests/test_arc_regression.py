@@ -20,6 +20,14 @@ H = importlib.util.module_from_spec(_spec)
 _spec.loader.exec_module(H)
 
 
+def _write_pack(path, model, layers):
+    path.mkdir()
+    (path / "kindi_pack.json").write_text(json.dumps({
+        "model": model, "dimensions": {"layers": layers},
+    }), encoding="utf-8")
+    return path
+
+
 def test_parse_ids_accepts_commas_and_rejects_bad_values():
     assert H.parse_ids("128, 2562,2027") == [128, 2562, 2027]
     assert H.parse_ids("5") == [5]
@@ -65,6 +73,17 @@ def test_manifest_reads_identity_without_the_path(tmp_path):
     (pack / "kindi_pack.json").unlink()
     with pytest.raises(H.SetupError):
         H.manifest(pack)
+
+
+def test_pack_guard_rejects_the_other_bonsai_pack(tmp_path):
+    p2 = _write_pack(tmp_path / "2b", "Ternary-Bonsai-2-2B", 24)
+    p27 = _write_pack(tmp_path / "27b", "Ternary-Bonsai-2.5-27B", 64)
+    H._require_pack("2b", H.manifest(p2))
+    H._require_pack("27b", H.manifest(p27))
+    with pytest.raises(H.SetupError, match="24-layer 2B"):
+        H._require_pack("2b", H.manifest(p27))
+    with pytest.raises(H.SetupError, match="64-layer 27B"):
+        H._require_pack("27b", H.manifest(p2))
 
 
 def test_golden_round_trip_and_prefix_guard(tmp_path):
@@ -182,6 +201,50 @@ def test_all_requires_all_three_paths():
     args = H.build_parser().parse_args(["--check", "all", "--pack-2b", "one"])
     with pytest.raises(H.SetupError):
         H._run_all(args)
+
+
+def test_all_preflights_pack_identity(tmp_path):
+    p2 = _write_pack(tmp_path / "2b", "Ternary-Bonsai-2-2B", 24)
+    p27 = _write_pack(tmp_path / "27b", "Ternary-Bonsai-2.5-27B", 64)
+    qwen = tmp_path / "qwen4.gguf"
+    qwen.write_bytes(b"GGUF")
+    args = H.build_parser().parse_args([
+        "--check", "all", "--pack-2b", str(p27), "--pack-27b", str(p2),
+        "--qwen4-model", str(qwen)])
+    with pytest.raises(H.SetupError, match="24-layer 2B"):
+        H._run_all(args)
+
+
+def test_all_records_a_child_timeout(monkeypatch, tmp_path):
+    p2 = _write_pack(tmp_path / "2b", "Ternary-Bonsai-2-2B", 24)
+    p27 = _write_pack(tmp_path / "27b", "Ternary-Bonsai-2.5-27B", 64)
+    qwen = tmp_path / "qwen4.gguf"
+    qwen.write_bytes(b"GGUF")
+
+    def boom(*args, **kwargs):
+        raise subprocess.TimeoutExpired(cmd="child", timeout=1)
+
+    monkeypatch.setattr(H.subprocess, "run", boom)
+    args = H.build_parser().parse_args([
+        "--check", "all", "--pack-2b", str(p2), "--pack-27b", str(p27),
+        "--qwen4-model", str(qwen)])
+    report = H._run_all(args)
+    assert report["ok"] is False
+    assert len(report["cases"]) == 3
+    assert all(row.get("setup_error") for row in report["cases"])
+    assert all("exceeded" in row["error"] for row in report["cases"])
+
+
+def test_child_command_forwards_the_qwen4_options():
+    args = H.build_parser().parse_args([
+        "--check", "qwen4", "--qwen4-model", "m.gguf", "--device", "GPU",
+        "--prompt", "hello", "--hot-gb", "8.5", "--timeout", "99"])
+    command = H._child_command("qwen4", args, "out.json")
+    assert command[command.index("--qwen4-model") + 1] == "m.gguf"
+    assert command[command.index("--device") + 1] == "GPU"
+    assert command[command.index("--prompt") + 1] == "hello"
+    assert command[command.index("--hot-gb") + 1] == "8.5"
+    assert command[command.index("--timeout") + 1] == "99"
 
 
 PACK = os.environ.get("KINDI_ARC_2B_PACK") or os.environ.get("KINDI_ARC_PACK")
