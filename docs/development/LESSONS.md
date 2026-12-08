@@ -270,7 +270,6 @@ or the weights, not only the code that runs them. When one engine serves several
 pack layouts, fingerprint the layout and source identity too; a mismatch is a safe
 cache miss, never a wrong resume.
 
-
 ## L-0017: A generated requirement history is only final after the requirement's first commit
 
 **Observation:** `python tools/project_memory.py --check` was green before the new
