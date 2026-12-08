@@ -1,0 +1,70 @@
+{
+  "check": "2b",
+  "checks": {
+    "generated_n": true,
+    "ids_exact": true,
+    "logits_within_tolerance": true
+  },
+  "ctx": 2048,
+  "device": {
+    "driver_version": "32.0.101.9175",
+    "global_mem_size": null,
+    "kv": "f16",
+    "max_compute_units": null,
+    "name": "Intel(R) Arc(TM) A770 Graphics",
+    "vocab": 248320
+  },
+  "expected_ids": [
+    128
+  ],
+  "first_diff": null,
+  "got_ids": [
+    128
+  ],
+  "ids_sha256": "2747b7c718564ba5f066f0523b03e17f6a496b06851333d2d59ab6d863225848",
+  "max_abs_dlogit": 0.000545501708984375,
+  "measured": "2026-12-08",
+  "n_new": 1,
+  "ok": true,
+  "oracle": "cpu",
+  "pack": {
+    "layers": 24,
+    "model": "Ternary-Bonsai-2-2B",
+    "pack": "bonsai-2b",
+    "source_format": null,
+    "source_sha256": "36061ad406df8a4903a6db005be350c50fabfaf717f9ef0acf4b76adcd9929fa",
+    "trit_pack": null,
+    "width": 2048
+  },
+  "platform": "Windows-10-10.0.19045-SP0",
+  "prefix_ids": [
+    128,
+    2562,
+    2027,
+    31823,
+    128,
+    2562,
+    2027,
+    31823,
+    128,
+    2562,
+    2027,
+    31823,
+    128,
+    2562,
+    2027,
+    31823
+  ],
+  "prefix_len": 16,
+  "schema": 1,
+  "timings": {
+    "cpu_prefill_s": 0.534708,
+    "cpu_step_s": [
+      0.046655
+    ],
+    "decode_s": [],
+    "first_step_s": 0.013789,
+    "prefill_s": 0.18756,
+    "wall_s": 0.786058
+  }
+}

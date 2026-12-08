@@ -1,0 +1,101 @@
+# Deterministic Arc A770 regression harness (2026-12-08)
+
+`tools/arc_regression.py` is one command for the fixed Arc checks that must not drift while the
+prefill and long-context work lands. It is a regression gate, not a speed or support claim.
+
+The host is the i7-8086K, 32 GB RAM, Windows, Arc A770 16 GB (driver 32.0.101.9175). Both
+Bonsai packs are the measured 4-trit layouts: the 2B is the PTQ1_0 24-layer pack, the 27B the
+PTQ1_0 64-layer pack, source SHA-256
+`929560ec9d37cf3cadd4b00cc87b51c570082a628dd830b4692dc0b2ed18dbbe`.
+
+## Cases
+
+| case | prompt | oracle | gate |
+|---|---|---|---|
+| `2b` | fixed ids `128, 2562, 2027, 31823` | CPU 2B engine, 2 threads | 3 greedy ids equal; full logits within `atol=rtol=2e-3` |
+| `27b` | the same fixed ids | CPU 27B engine, 2 threads | 3 greedy ids equal; full logits within `atol=rtol=2e-3` |
+| `qwen4` | raw text `The capital of France is` | recorded ids | 2 greedy ids equal to `[11751, 13]` (`" Paris."`) |
+
+For the Bonsai cases both engines receive the same input token at each position, so a mismatch
+is pinned to its position instead of cascading through the rest of the reply. The Qwen4 case is
+an ids check, not a token-exact comparison: the native Qwen4 reference has no llama.cpp golden.
+
+## Result (2026-12-08)
+
+One run per Bonsai case:
+
+| case | ids | max absolute logit delta | prefill | first step | decode steps |
+|---|---|---:|---:|---:|---:|
+| `2b` | `9624, 198, 760` | 4.54e-4 | 0.050 s | 0.014 s | 0.013 / 0.013 s |
+| `27b` | `9624, 271, 2` | 1.10e-4 | 0.214 s | 0.064 s | 0.062 / 0.062 s |
+
+The CPU oracle produced the same ids in the same run. `report-2b.json` and `report-27b.json`
+hold the full ids, timings, pack identity and device fields.
+
+The Qwen4 case was **not run on this host**: the 30.8 GiB Unsloth two-part shard is not present.
+The fixed prompt and expected ids come from the 2026-12-05 run
+([`qwen4`](../2026-12-05-i7-8086k-arc-a770-qwen4/README.md)); the harness's comparison and JSON
+parser are covered by a fake-output unit test. The real Qwen4 acceptance in
+[`REQ-0035`](../../development/requirements/REQ-0035.md) stays open until the shard is present.
+
+## Prefill and long-context mode
+
+`--prefix-ids` and `--fill-to` build a deterministic prompt of a chosen length by repeating the
+seed prefix. `--ctx` selects the context. Without an oracle override, the CPU engine is the
+oracle. For a long case, record it once with `--save-golden`, then check the Arc path with
+`--golden` and no CPU run.
+
+The 16-token 2B prefill check used the four-id prefix repeated four times. It generated `128`,
+with max absolute logit delta 5.46e-4. `report-2b-prefill16.json` is the CPU-oracle run;
+`golden-2b-prefill16.json` is the recorded golden; `report-2b-golden16-run.json` is the Arc-only
+check. The same flags validate a prefill change at a new length without a new harness.
+
+## Commands
+
+```bash
+python tools/arc_regression.py --check 2b \
+  --pack-2b "$HOME/.kindi/packs/bonsai-2b" --json-out 2b.json
+
+python tools/arc_regression.py --check 27b \
+  --pack-27b "$HOME/.kindi/packs/bonsai-2.5-27b" --json-out 27b.json
+
+python tools/arc_regression.py --check qwen4 \
+  --qwen4-model /path/Qwen4-35B-A3B-UD-IQ4_NL-00001-of-00002.gguf
+
+python tools/arc_regression.py --check all \
+  --pack-2b "$HOME/.kindi/packs/bonsai-2b" \
+  --pack-27b "$HOME/.kindi/packs/bonsai-2.5-27b" \
+  --qwen4-model /path/Qwen4-35B-A3B-UD-IQ4_NL-00001-of-00002.gguf \
+  --json-out all.json
+```
+
+`all` runs each case in its own process, so the 27B CPU oracle and the 30.8 GiB Qwen4 model do
+not share a heap. A missing pack or model is a setup error, not a skipped pass.
+
+## Report and exit codes
+
+The JSON report records `schema`, `measured`, `platform`, the case, `ok`, the oracle, the pack
+identity (name, model, source format/SHA, trit layout, size), `ctx`, the prompt and expected/got
+ids, the first diff, an ids SHA-256, the max absolute logit delta, timings, the device and the
+individual checks. It does not record an absolute model path.
+
+- `0`: every requested case passed.
+- `1`: a token mismatch or a failed logits tolerance.
+- `2`: a setup error (missing model, missing card, refused pack or failed subprocess).
+
+## Checks run
+
+- `python -m pytest -q tests/test_arc_regression.py`: **11 passed, 1 skipped** (the hardware test
+  skips without a pack).
+- `KINDI_ARC_PACK=... python -m pytest -q tests/test_arc_regression.py -k a770`: **1 passed**.
+- The 2B and 27B cases above; the 16-token prefill and golden round-trip.
+
+## Limits
+
+- One host, one driver, one A770, the measured 2B and 4-trit 27B packs. The 5-trit 27B, the
+  `-mtp` source, other cards and a listening server are not covered.
+- The Qwen4 case is an ids check and was not run here. It is not a token-exact or support claim.
+- The timings are diagnostic; one run per case is not a speed measurement and no tok/s claim is
+  made.
+- The golden mode compares the Arc path's own greedy sequence with a recorded sequence. The CPU
+  mode is teacher-forced along the CPU ids; the report names which oracle ran.

@@ -1,0 +1,169 @@
+"""The deterministic Arc A770 harness: parsing, golden files, exit codes and a real 2B run.
+
+The CPU tests never need a card. The last test runs the real harness on the 2B
+pack when ``KINDI_ARC_2B_PACK`` or ``KINDI_ARC_PACK`` is set, which is also the
+hardware gate for the harness itself.
+"""
+import importlib.util
+import json
+import os
+import subprocess
+import sys
+from pathlib import Path
+
+import pytest
+
+ROOT = Path(__file__).resolve().parents[1]
+TOOL = ROOT / "tools" / "arc_regression.py"
+_spec = importlib.util.spec_from_file_location("arc_regression_under_test", TOOL)
+H = importlib.util.module_from_spec(_spec)
+_spec.loader.exec_module(H)
+
+
+def test_parse_ids_accepts_commas_and_rejects_bad_values():
+    assert H.parse_ids("128, 2562,2027") == [128, 2562, 2027]
+    assert H.parse_ids("5") == [5]
+    with pytest.raises(H.SetupError):
+        H.parse_ids("")
+    with pytest.raises(H.SetupError):
+        H.parse_ids("1,two")
+    with pytest.raises(H.SetupError):
+        H.parse_ids("1,-2")
+
+
+def test_extend_ids_repeats_to_an_exact_length():
+    assert H.extend_ids([1, 2, 3]) == [1, 2, 3]
+    assert H.extend_ids([1, 2, 3], 3) == [1, 2, 3]
+    assert H.extend_ids([1, 2, 3], 7) == [1, 2, 3, 1, 2, 3, 1]
+    with pytest.raises(H.SetupError):
+        H.extend_ids([1, 2, 3], 2)
+    with pytest.raises(H.SetupError):
+        H.extend_ids([], 4)
+
+
+def test_compare_ids_reports_the_first_difference():
+    assert H.compare_ids([1, 2], [1, 2]) == {
+        "ok": True, "first_diff": None, "expected_len": 2, "got_len": 2}
+    assert H.compare_ids([1, 2], [1, 3])["first_diff"] == 1
+    assert not H.compare_ids([1, 2], [1, 2, 3])["ok"]
+    assert H.compare_ids([1, 2], [1, 2, 3])["first_diff"] == 2
+
+
+def test_manifest_reads_identity_without_the_path(tmp_path):
+    pack = tmp_path / "pack"
+    pack.mkdir()
+    (pack / "kindi_pack.json").write_text(json.dumps({
+        "model": "Ternary-Bonsai-2-2B", "source_format": "ptq1_0",
+        "source_sha256": "a" * 64, "trit_pack": 4,
+        "dimensions": {"layers": 24, "width": 2048},
+    }), encoding="utf-8")
+    got = H.manifest(pack)
+    assert got["pack"] == "pack"
+    assert got["model"] == "Ternary-Bonsai-2-2B"
+    assert got["layers"] == 24 and got["width"] == 2048
+    assert str(tmp_path) not in json.dumps(got)
+    (pack / "kindi_pack.json").unlink()
+    with pytest.raises(H.SetupError):
+        H.manifest(pack)
+
+
+def test_golden_round_trip_and_prefix_guard(tmp_path):
+    golden = tmp_path / "golden.json"
+    H.save_golden(golden, "2b", [1, 2, 3], 2, [10, 11])
+    assert H.load_golden(golden, "2b", [1, 2, 3], 2) == [10, 11]
+    with pytest.raises(H.SetupError):
+        H.load_golden(golden, "2b", [1, 2, 4], 2)
+    with pytest.raises(H.SetupError):
+        H.load_golden(golden, "27b", [1, 2, 3], 2)
+
+
+def test_extract_json_ignores_leading_log_lines():
+    assert H.extract_json('hot-set load\n{"tokens": [1, 2]}\n') == {"tokens": [1, 2]}
+    with pytest.raises(H.SetupError):
+        H.extract_json("no json here")
+
+
+def test_qwen4_case_compares_the_recorded_ids(monkeypatch, tmp_path):
+    model = tmp_path / "qwen4-00001-of-00002.gguf"
+    model.write_bytes(b"GGUF")
+    payload = {"tokens": [11751, 13], "prompt_ids": [760, 6511, 314, 9338, 369],
+               "layers": 40, "text": " Paris.", "load_s": 1.0, "prompt_s": 2.0,
+               "token_s": [0.1], "hot": {"hits": 1}}
+
+    class Proc:
+        returncode = 0
+        stdout = json.dumps(payload)
+        stderr = ""
+
+    monkeypatch.setattr(H.subprocess, "run", lambda *args, **kwargs: Proc())
+    args = H.build_parser().parse_args(["--check", "qwen4", "--qwen4-model", str(model)])
+    report = H._run_qwen4(args)
+    assert report["ok"] is True
+    assert report["got_ids"] == [11751, 13]
+    assert report["checks"] == {"generated_n": True, "ids_match": True}
+    payload["tokens"] = [11751, 14]
+    Proc.stdout = json.dumps(payload)
+    report = H._run_qwen4(args)
+    assert report["ok"] is False and report["first_diff"] == 1
+
+
+def test_main_writes_a_passing_report_and_returns_zero(monkeypatch, tmp_path):
+    out = tmp_path / "report.json"
+
+    def fake(check, args):
+        return {"schema": 1, "check": check, "ok": True, "got_ids": [1],
+                "checks": {"ids_exact": True}}
+
+    monkeypatch.setattr(H, "_run_case", fake)
+    assert H.main(["--check", "2b", "--pack-2b", str(tmp_path), "--json-out", str(out)]) == 0
+    assert json.loads(out.read_text(encoding="utf-8"))["ok"] is True
+
+
+def test_main_returns_one_for_a_mismatch_and_two_for_setup(monkeypatch, tmp_path):
+    out = tmp_path / "report.json"
+    monkeypatch.setattr(H, "_run_case", lambda check, args: {
+        "schema": 1, "check": check, "ok": False, "got_ids": [2],
+        "expected_ids": [1], "checks": {"ids_exact": False}})
+    assert H.main(["--check", "2b", "--json-out", str(out)]) == 1
+    assert json.loads(out.read_text(encoding="utf-8"))["ok"] is False
+
+    def broken(check, args):
+        raise H.SetupError("no card")
+
+    monkeypatch.setattr(H, "_run_case", broken)
+    assert H.main(["--check", "2b", "--json-out", str(out)]) == 2
+    report = json.loads(out.read_text(encoding="utf-8"))
+    assert report["setup_error"] is True and "no card" in report["error"]
+
+
+def test_aggregate_requires_every_case_to_pass():
+    passed = {"schema": 1, "check": "2b", "ok": True}
+    failed = {"schema": 1, "check": "qwen4", "ok": False}
+    report = H.aggregate([passed, failed])
+    assert report["ok"] is False
+    assert report["checks"] == {"2b": True, "qwen4": False}
+    assert H.aggregate([passed])["ok"] is True
+
+
+def test_all_requires_all_three_paths():
+    args = H.build_parser().parse_args(["--check", "all", "--pack-2b", "one"])
+    with pytest.raises(H.SetupError):
+        H._run_all(args)
+
+
+PACK = os.environ.get("KINDI_ARC_2B_PACK") or os.environ.get("KINDI_ARC_PACK")
+
+
+@pytest.mark.skipif(not PACK, reason="set KINDI_ARC_2B_PACK or KINDI_ARC_PACK to the 2B pack")
+def test_the_harness_runs_the_2b_case_on_the_a770(tmp_path):
+    out = tmp_path / "2b.json"
+    proc = subprocess.run(
+        [sys.executable, str(TOOL), "--check", "2b", "--pack-2b", PACK,
+         "--json-out", str(out), "--quiet"],
+        cwd=str(ROOT), capture_output=True, text=True, timeout=900)
+    assert proc.returncode == 0, proc.stderr[-4000:]
+    report = json.loads(out.read_text(encoding="utf-8"))
+    assert report["ok"] is True
+    assert report["checks"]["ids_exact"] is True
+    assert report["checks"]["logits_within_tolerance"] is True
+    assert report["got_ids"] == report["expected_ids"]
