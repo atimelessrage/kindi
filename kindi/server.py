@@ -90,6 +90,23 @@ class RequestError(ValueError):
 def _request_error(msg, param=None) -> NoReturn:
     raise RequestError(msg, param=param)
 
+def _mark_presence_seen(mask, prompt, reply, seen_count):
+    """Mark prompt and reply tokens not yet in ``mask``; return the new marked count.
+
+    The presence mask covers every token already in the prompt or the reply.  Rebuilding it from
+    ``prompt + reply`` on each generated token is O(n^2) in mask writes; this walks only the new
+    suffix and is idempotent when called again without new tokens.
+    """
+    if seen_count < len(prompt):
+        mask[np.asarray(prompt[seen_count:], dtype=np.int64)] = True
+        seen_count = len(prompt)
+    new = seen_count - len(prompt)
+    if new < len(reply):
+        mask[np.asarray(reply[new:], dtype=np.int64)] = True
+        seen_count = len(prompt) + len(reply)
+    return seen_count
+
+
 def _finite_number(value):
     """JSON numbers only; bool is an int in Python, and NaN/Infinity are not valid JSON numbers."""
     if isinstance(value, bool) or not isinstance(value, (int, float)):
@@ -1229,13 +1246,23 @@ class Kindi(GrammarPrewarm):
         # repeat_penalty: over the last repeat_last_n tokens of the prompt and the reply (-1: all of them)
         recent = lambda: (rp, set((T + gen)[-rlast:] if rlast > 0 else T + gen)) if pen else None  # noqa: E731
 
+        seen_mask = None
+        seen_count = 0                         # tokens already marked in seen_mask
+
         def presence():
-            """presence_penalty: once for every token already in the prompt or the reply (OpenAI's additive penalty)"""
+            """presence_penalty: once for every token already in the prompt or the reply (OpenAI's additive penalty).
+
+            The mask is created once and each new prompt/forced/generated token is marked as it
+            appears; rebuilding it from ``T + gen`` on every token made generation O(n^2) in mask
+            writes for the publisher profile.
+            """
+            nonlocal seen_mask, seen_count
             if not pp:
                 return None
-            mask = np.zeros(len(self.eng.vocab), dtype=bool)
-            mask[np.asarray(T + gen, dtype=np.int64)] = True
-            return pp, mask
+            if seen_mask is None:
+                seen_mask = np.zeros(len(self.eng.vocab), dtype=bool)
+            seen_count = _mark_presence_seen(seen_mask, T, gen, seen_count)
+            return pp, seen_mask
 
         allowed = None
         if name_grammar is not None:

@@ -4,8 +4,10 @@ Only candidate tokens are copied to the host: for top-k sampling, a single-block
 threshold that keeps at least k tokens (k_topk); without top-k, every token within 30 * temperature of the best
 (k_band - anything further has relative probability < e^-30). The candidates then go through the usual
 temperature / top-k / top-p steps on the host. The chosen token is the same as sampling from the full logits.
-With a repeat penalty (llama.cpp's repeat_penalty over the last repeat_last_n tokens), the full logits go to the
-host, because the penalty can move the best token and the band."""
+With a presence penalty alone, the raw top-k plus every token within the band widened by |presence| is enough;
+the additive penalty then runs on that small set.  With a repeat penalty (llama.cpp's repeat_penalty over the last
+repeat_last_n tokens), the full logits go to the host, because the multiplicative penalty can move the best token
+and the band."""
 import os
 
 import numpy as np
@@ -60,6 +62,42 @@ class Sampler(object):
         with cp.cuda.Device(self.dev):                   # K3: whatever card a chunked read or a restore left current
             return self._gpu_pick(temperature, top_p, kk, rng, min_p)
 
+    def _host_candidates(self, kk, margin, map_ids):
+        """Host candidates without a full-vocabulary f64/arange copy.
+
+        ``margin is None`` is the plain top-k path: the same ``argpartition(-z)`` selection
+        and order as before, with no band.  Otherwise every raw logit within ``margin`` of
+        the maximum is added before the top-k, which is the presence path's superset.  The
+        finite check stays over the whole row so a NaN in an unselected tail is still a
+        loud engine fault.  ``map_ids`` maps the selected positions through ``ylog_map``;
+        without it the positions are the ids (the CPU engine's layout).
+        """
+        e = self.eng
+        nl = int(e.ylog_n)
+        raw = np.asarray(e.ylog[:nl])
+        if not np.all(np.isfinite(raw)):
+            raise EngineFault("sampling distribution: logits contain NaN or Inf")
+        ymap = getattr(e, "ylog_map", None) if map_ids else None
+        if ymap is None:
+            ids, vals = None, raw
+        else:
+            ids = np.asarray(ymap[:nl]).astype(np.int64)
+            ok = ids >= 0
+            ids, vals = ids[ok], raw[ok]
+        if not vals.size:
+            return np.empty(0, dtype=np.int64), np.empty(0, dtype=np.float64)
+        if margin is None:
+            sel = (np.argpartition(-vals, kk - 1)[:kk] if 0 < kk < vals.size
+                   else np.arange(vals.size))
+            return (ids[sel] if ids is not None else sel).astype(np.int64, copy=False), \
+                vals[sel].astype(np.float64)
+        keep = vals >= vals.max() - margin
+        if 0 < kk < vals.size:
+            keep[np.argpartition(-vals, kk - 1)[:kk]] = True
+        pos = np.flatnonzero(keep)
+        return (ids[pos] if ids is not None else pos).astype(np.int64, copy=False), \
+            vals[pos].astype(np.float64)
+
     def _host_topk(self, kk):
         """The host top-k candidates without a full-vocabulary f64/arange copy.
 
@@ -67,16 +105,9 @@ class Sampler(object):
         float64 and let ``distribution`` select the top k.  The shipped profile has
         ``top_k=20``, so the full copies were pure overhead.  Keep the same
         ``argpartition(-z)`` selection and sort in ``distribution``; only the selected
-        rows leave the engine.  The finite check stays over the whole row so a NaN in
-        an unselected tail is still a loud engine fault.
+        rows leave the engine.
         """
-        e = self.eng
-        nl = int(e.ylog_n)
-        raw = np.asarray(e.ylog[:nl])
-        if not np.all(np.isfinite(raw)):
-            raise EngineFault("sampling distribution: logits contain NaN or Inf")
-        sel = np.argpartition(-raw, kk - 1)[:kk]
-        return sel.astype(np.int64, copy=False), raw[sel].astype(np.float64)
+        return self._host_candidates(kk, None, False)
 
     def _gpu_pick(self, temperature, top_p, kk, rng, min_p):
         assert cp is not None
@@ -156,10 +187,28 @@ class Sampler(object):
         band = z >= z.max() - BAND_T * temperature
         return self._pick(cand[band], z[band], temperature, top_p, int(top_k or 0), rng, min_p)
 
+    def _presence_candidates(self, temperature, top_k, pp):
+        """The ids that can survive a presence penalty, without copying the full row to float64.
+
+        Presence changes a seen logit by exactly ``pp`` and leaves every other logit unchanged.
+        A token outside the raw top-k can enter the final ``BAND_T * temperature`` band only if
+        the penalty, or the resulting drop of the maximum, moves it by at most ``|pp|``.  The
+        penalty is additive in logits, so the raw top-k plus every token within
+        ``BAND_T * temperature + |pp|`` of the raw maximum is a superset of the final band; the
+        exact penalty is then applied to that small set and the old final-band test runs
+        unchanged.  This path is for a presence penalty alone (the publisher profile);
+        repeat_penalty still uses the full row because it is multiplicative.
+        """
+        margin = abs(float(pp)) if temperature <= 0 else BAND_T * float(temperature) + abs(float(pp))
+        return self._host_candidates(int(top_k or 0), margin, True)
+
     def _penalized(self, temperature, top_p, top_k, rng, min_p, penalty=None, presence=None):
-        cand, z = self._logits()
-        if penalty is not None:
-            z = penalize(cand, z, penalty[0], penalty[1])
+        if not self.gpu and penalty is None and presence is not None and presence[0]:
+            cand, z = self._presence_candidates(temperature, top_k, presence[0])
+        else:
+            cand, z = self._logits()
+            if penalty is not None:
+                z = penalize(cand, z, penalty[0], penalty[1])
         if presence is not None and presence[0]:
             z = apply_presence(cand, z, presence[0], presence[1])
         if temperature <= 0:

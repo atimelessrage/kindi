@@ -176,6 +176,26 @@ class _CpuEngine(object):
         self.ylog_map = None
 
 
+class _LogitEngine(object):
+    """A host-logit engine with caller-supplied values, for candidate-path equivalence checks."""
+
+    def __init__(self, z):
+        self.ylog = np.asarray(z, dtype=np.float32)
+        self.ylog_n = self.ylog.size
+        self.ylog_map = None
+
+
+def _old_penalized(eng, temperature, top_p, top_k, rng, pp, seen):
+    """The pre-candidate-band presence path: full row, penalty, band, pick."""
+    s = Sampler(eng)
+    cand, z = s._logits()
+    z = apply_presence(cand, z, pp, seen)
+    if temperature <= 0:
+        return int(cand[int(np.argmax(z))])
+    band = z >= z.max() - sampling.BAND_T * temperature
+    return s._pick(cand[band], z[band], temperature, top_p, int(top_k or 0), rng, 0.0)
+
+
 def _old_constrained(allowed):
     """The generic path ``Sampler._constrained`` used before ``_masked_logits``."""
     eng = _CpuEngine(97)
@@ -237,6 +257,100 @@ def test_host_topk_still_refuses_a_nonfinite_tail():
     eng.ylog[-1] = np.nan
     with pytest.raises(sampling.EngineFault):
         Sampler(eng)(0, 0.7, 0.8, 20, RecordingRng())
+
+
+def test_presence_candidate_path_matches_the_full_row():
+    """The publisher presence-only path offers the same tokens and probabilities as the old
+    full-vocabulary path, greedy and sampled, for positive and negative presence."""
+    rng0 = np.random.default_rng(1234)
+    z = rng0.standard_normal(5003).astype(np.float32) * 20.0
+    eng = _LogitEngine(z)
+    seen = rng0.random(z.size) < 0.3
+    for temperature in (0.0, 0.7, 1.5):
+        for top_k in (0, 20):
+            for pp in (1.5, 2.0, -1.5, -2.0):
+                fast_rng = RecordingRng()
+                fast = Sampler(eng)(0, temperature, 0.8, top_k, fast_rng, presence=(pp, seen))
+                old_rng = RecordingRng()
+                old = _old_penalized(eng, temperature, 0.8, top_k, old_rng, pp, seen)
+                assert fast == old, (temperature, top_k, pp)
+                if temperature > 0:
+                    assert fast_rng.idx == old_rng.idx, (temperature, top_k, pp)
+                    assert fast_rng.p == pytest.approx(old_rng.p), (temperature, top_k, pp)
+
+
+def test_presence_candidate_path_keeps_a_token_promoted_by_the_penalty():
+    """Greedy with top_k=1: the raw runner-up is only reachable through the presence margin.
+
+    Positive presence drops the seen raw leader by 2, so the raw runner-up (1.5 below it)
+    wins; a negative presence raises the seen runner-up.  Both must be candidates even
+    though the raw top-k is one id.
+    """
+    z = np.array([10.0, 8.5, 0.0], dtype=np.float32)
+    assert Sampler(_LogitEngine(z))(0, 0.0, 1.0, 1, None,
+                                    presence=(2.0, np.array([True, False, False]))) == 1
+    z = np.array([10.0, 9.5, 0.0], dtype=np.float32)
+    assert Sampler(_LogitEngine(z))(0, 0.0, 1.0, 1, None,
+                                    presence=(-1.0, np.array([False, True, False]))) == 1
+
+
+def test_presence_candidate_margin_is_additive_in_logits():
+    """The presence margin scales with the band's temperature, not with presence itself.
+
+    At temperature 0.5 the final band is 15 logits wide, and a positive presence of 2 can
+    lower the leader by 2: a runner-up 16.5 below the raw leader is still inside the final
+    band.  A `(BAND_T + pp) * temperature` margin (16) would drop it; the correct margin is
+    `BAND_T * temperature + pp` (17).
+    """
+    z = np.array([10.0, -6.5, -20.0], dtype=np.float32)
+    seen = np.array([True, False, False])
+    fast_rng, old_rng = RecordingRng(), RecordingRng()
+    fast = Sampler(_LogitEngine(z))(0, 0.5, 1.0, 0, fast_rng, presence=(2.0, seen))
+    old = _old_penalized(_LogitEngine(z), 0.5, 1.0, 0, old_rng, 2.0, seen)
+    assert fast == old
+    assert fast_rng.idx == old_rng.idx
+    assert fast_rng.p == pytest.approx(old_rng.p)
+
+
+def test_presence_candidate_path_drops_the_cold_tail():
+    """The candidate set is bounded, not another full-vocabulary copy."""
+    z = np.zeros(10000, dtype=np.float32)
+    z[:20] = 100.0 + np.arange(20)
+    cand, _ = Sampler(_LogitEngine(z))._presence_candidates(0.7, 20, 1.5)
+    assert len(cand) == 20
+    assert cand.tolist() == list(range(20))
+
+
+def test_presence_candidate_path_maps_ids_like_the_full_row():
+    """A mapped logit row (negative ids, duplicates) keeps the old filtered id order."""
+    class _MappedEngine(_LogitEngine):
+        def __init__(self, z, ids):
+            super().__init__(z)
+            self.ylog_map = np.asarray(ids, dtype=np.int64)
+
+    z = np.array([10.0, 9.0, 8.0, 7.0, -5.0, 100.0], dtype=np.float32)
+    eng = _MappedEngine(z, [-1, 5, 2, 5, 9, -2])
+    seen = np.zeros(12, dtype=bool)
+    seen[[2, 5]] = True
+    for temperature in (0.0, 0.7):
+        for top_k in (0, 2):
+            for pp in (1.5, 2.0, -1.5, -2.0):
+                fast_rng, old_rng = RecordingRng(), RecordingRng()
+                fast = Sampler(eng)(0, temperature, 0.8, top_k, fast_rng, presence=(pp, seen))
+                old = _old_penalized(eng, temperature, 0.8, top_k, old_rng, pp, seen)
+                assert fast == old, (temperature, top_k, pp)
+                if temperature > 0:
+                    assert fast_rng.idx == old_rng.idx, (temperature, top_k, pp)
+                    assert fast_rng.p == pytest.approx(old_rng.p), (temperature, top_k, pp)
+
+
+def test_presence_candidate_path_refuses_a_nonfinite_tail():
+    """Selection is an optimisation, not a reduction in the finite-logit contract."""
+    z = np.zeros(128, dtype=np.float32)
+    z[-1] = np.nan
+    seen = np.zeros(128, dtype=bool)
+    with pytest.raises(sampling.EngineFault):
+        Sampler(_LogitEngine(z))(0, 0.7, 0.8, 20, RecordingRng(), presence=(1.5, seen))
 
 
 class _ScriptedRng(object):

@@ -19,6 +19,20 @@ from gbnf_fixtures import CANONICAL_JSON
 from kindi import sampling, server, token_classes
 
 
+def test_presence_mask_marks_only_new_prompt_and_reply_tokens():
+    mask = np.zeros(8, dtype=bool)
+    prompt, reply = [1, 2, 3], []
+    seen = server._mark_presence_seen(mask, prompt, reply, 0)
+    assert seen == 3 and mask.tolist() == [False, True, True, True, False, False, False, False]
+    assert server._mark_presence_seen(mask, prompt, reply, seen) == seen       # idempotent
+    reply.append(4)
+    seen = server._mark_presence_seen(mask, prompt, reply, seen)
+    assert seen == 4 and mask[4] and not mask[5]
+    reply.extend([5, 6])
+    seen = server._mark_presence_seen(mask, prompt, reply, seen)
+    assert seen == 6 and mask[[5, 6]].all() and not mask[7]
+
+
 def test_kindi_close_releases_the_engine_once():
     class Engine(object):
         def __init__(self):
@@ -295,6 +309,7 @@ class _StopEngine(object):
     ctx = 4096
     hsl = None
     shortlist = 0
+    vocab = list(range(256))
 
 
 class _StopRunner(object):
@@ -308,11 +323,12 @@ class _StopRunner(object):
         return None
 
 
-def _drive_stop(script, req_extra=None, think=False):
+def _drive_stop(script, req_extra=None, think=False, sample=None, eng=None, class_pick=False):
     """Run the real `Kindi.generate` loop with scripted tokens (characters as ords).
 
     The loop's per-token work (stop detection, think routing, truncation) is the code under
-    test; only token generation itself is scripted.
+    test; only token generation itself is scripted.  ``sample`` can wrap the sampler to
+    capture arguments; it must return the next scripted token.
     """
     K = object.__new__(server.Kindi)
     K.cfg = {"model_name": "fake", "temperature": 0.0, "top_p": 1.0, "top_k": 0,
@@ -321,7 +337,7 @@ def _drive_stop(script, req_extra=None, think=False):
     K.nanbeige = None
     K.variant = None
     K.tok = _StopTok()
-    K.eng = _StopEngine()
+    K.eng = eng if eng is not None else _StopEngine()
     K.runner = _StopRunner()
     K.busy = {"active": False, "phase": "", "prompt_tokens": 0, "cached": 0,
               "read": 0, "generated": 0, "started": 0.0}
@@ -329,8 +345,9 @@ def _drive_stop(script, req_extra=None, think=False):
                "gen_seconds": 0.0, "spec_passes": 0, "spec_drafted": 0, "spec_accepted": 0}
     K.log = lambda *a: None
     K.head_mode = lambda: "exact"
-    K.sample = lambda *a, **k: script.pop(0)
-    K._pick = lambda *a, **k: script.pop(0)
+    K.sample = sample or (lambda *a, **k: script.pop(0))
+    if not class_pick:
+        K._pick = sample or (lambda *a, **k: script.pop(0))
     req = {"messages": [{"role": "user", "content": "hi"}], "max_tokens": 30,
            "temperature": 0.0, "top_p": 1.0, "top_k": 0}
     if req_extra:
@@ -340,6 +357,50 @@ def _drive_stop(script, req_extra=None, think=False):
     items = list(K.generate(req))
     done = next(v for kind, v in items if kind == "done")
     return done, items
+
+
+def test_generate_reuses_and_grows_the_presence_mask():
+    """The real generation loop reuses one mask and marks the previous reply token."""
+    masks = []
+
+    def sample(*args, **kwargs):
+        presence = args[7]
+        masks.append((id(presence[1]), presence[1].copy()))
+        return script.pop(0)
+
+    script = [ord("Q"), ord("R")]
+    _drive_stop(script, req_extra={"max_tokens": 2, "presence_penalty": 1.5}, sample=sample)
+    assert len(masks) == 2
+    first_id, first = masks[0]
+    second_id, second = masks[1]
+    assert first_id == second_id                    # one mask, not a rebuild per token
+    assert first.sum() > 0                          # the prompt is marked
+    assert second.sum() >= first.sum()
+    assert second[ord("Q") % 256] and not first[ord("Q") % 256]
+
+
+def test_generate_passes_the_presence_mask_through_the_real_sampler():
+    """End to end: the loop's mask reaches Sampler and the additive penalty changes the pick."""
+    class _PresenceEngine(_StopEngine):
+        def __init__(self):
+            self.ylog = np.full(256, -100.0, dtype=np.float32)
+            self.ylog[104] = 10.0                   # "h", in the prompt: penalised to 8.5
+            self.ylog[1] = 9.0                      # not in the prompt: wins after the penalty
+            self.ylog_n = self.ylog.size
+            self.ylog_map = None
+
+    engine = _PresenceEngine()
+    sampler = sampling.Sampler(engine)
+    got = []
+
+    def record(*args, **kwargs):
+        tok = sampler(*args, **kwargs)
+        got.append(tok)
+        return tok
+
+    _drive_stop([], req_extra={"max_tokens": 1, "presence_penalty": 1.5}, sample=record,
+                eng=engine, class_pick=True)
+    assert got == [1]                                # greedy without presence would pick 104
 
 
 def test_stop_spans_token_pieces_and_truncates():

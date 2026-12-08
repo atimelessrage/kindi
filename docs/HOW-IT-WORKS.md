@@ -76,6 +76,10 @@ index: one byte, one shared-memory load, one add per 4 weights.
   Kindi scores the centroids and runs the GEMV only over the row groups of the best 256 clusters (~13 % of the rows).
 - **Sampling without a copy of the vocabulary**: Kindi finds the top-k threshold on the GPU by binary search. It copies
   only the candidates to the host.
+- **Presence penalty without a full host copy** (host-logit backends): the raw top-k plus every token inside the
+  sampler's 30-temperature band, widened by the penalty magnitude, is enough before the additive penalty is applied.
+  A token outside that raw margin cannot enter the final band, because presence moves a seen logit by exactly the
+  penalty. `repeat_penalty` keeps the full-row path: it is multiplicative, so the same bound does not apply.
 
 ### 5. Prompt reading and caching
 

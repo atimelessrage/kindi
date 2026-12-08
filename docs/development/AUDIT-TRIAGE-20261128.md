@@ -1482,3 +1482,56 @@ covered by the existing focused suites and hardware-gated tests.
   still reports 11 pre-existing findings in untouched files (`dsv41_server.py`, `intel_step.py`,
   `server.py`, `intel_layer.py`, `intel_ternary.py`, `jsonbody.py`); the changed files are clean.
 - No CUDA, Arc or MTP hardware run in this round; hardware paths were not changed.
+
+## 2026-12-08 review round (`AI_ReviewAudit_202612072113.txt`)
+
+The report was written against `b8fcd93` and scopes only the Intel Arc A770 path. Every row was
+re-checked against `6ea3c7b`; the resident-server and 5-trit gate changes it could not see are already
+in this tree. No Arc hardware run was performed in this round.
+
+### Fixed in this round
+
+| finding | change and pin |
+|---|---|
+| 6. publisher-profile `presence_penalty=1.5` took the full-vocabulary host sampler path | **fixed for the presence-only path**. `Sampler._presence_candidates` takes the raw top-k plus every token within `BAND_T * temperature + \|presence\|` of the raw maximum, then applies the additive penalty and the unchanged final band/pick. The margin is a superset proof: presence shifts a seen logit by exactly `pp`, so a token outside that raw margin cannot enter the final band unless a `\|pp\|` boost (negative presence) or a maximum drop of at most `\|pp\|` (positive presence) brings it there; top-k is included explicitly. `server._mark_presence_seen` creates the mask once and marks only new prompt/forced/reply tokens instead of rebuilding `T + gen` and the whole mask every token. Tests: randomized full-row equivalence at temperature 0/0.7/1.5, top-k 0/20 and presence +/-1.5/2.0; an additive-margin regression; a promoted-runner-up test; a mapped-id branch test; a cold-tail candidate-count test; a finite-tail test; and both the incremental mask helper and the real generation-loop closure, including a real Sampler end-to-end pick with the loop's mask. Reproducible synthetic 248,320-vocabulary A/B: `python tools/presence_sampler_bench.py` -> about **3.9 -> 1.4 ms (about 2.7x)** here (three 50-run medians); that is a host-sampler component number, not a server tok/s claim. `repeat_penalty` still uses the full row because its multiplicative bound is not `\|pp\|`; the publisher profile has `repeat_penalty=1.0`, so the reported profile no longer pays the full row. |
+
+### Already resolved or partly resolved before this round
+
+| finding | evidence in the current tree |
+|---|---|
+| 1. ~193 blocking reads/token; server 5.59 tok/s | **already fixed**: `intel_engine` defaults the server to the resident layer loop with device attention and a host K/V mirror (`KINDI_INTEL_SERVER_RESIDENT=1`). The tracked A/B in `docs/benchmarks/2026-12-07-i7-8086k-arc-a770-server-resident/README.md` records **5.59 -> 15.68 tok/s** cold, with warm TTFT 1.512 -> 0.862 s. |
+| 2. 5-trit pack refused by the Arc gate | **partly fixed before this round, 27B base only**: `intel_gate._LAYOUTS_27` admits the measured base-source 5-trit 27B while still refusing a 5-trit `-mtp` source and a 5-trit 2B (`_LAYOUTS_2B` has no 5). `docs/benchmarks/2026-12-08-i7-8086k-arc-a770-5trit-server/README.md` records **18.01 tok/s** median server decode vs 16.08 for the same-source 4-trit pack, with equal content; the 5-trit 2B remains an `intel-step` probe, not a served pack. |
+
+### Deferred or dismissed
+
+| finding | verdict |
+|---|---|
+| 3. Qwen4-35B-A3B has no native Arc serving engine | **deferred**: the non-expert work is still the reference/torch path; the separate Vulkan measurement (`2026-12-08-i7-8086k-arc-a770-qwen4-vulkan`) is external evidence, not a Kindi engine. A native router/expert loop is a new engine, not a review-pass patch. |
+| 4. no token-axis GEMM / batched prefill | **deferred**: a kernel-family change; it is prerequisite work for finding 8 and cannot be verified without the A770. |
+| 5a. fused `norm_fold` in the default path | **deferred**: the served resident path by default (`KINDI_INTEL_FUSE=1`) uses `_norm_fold_resident`, which calls the fused kernel. The non-resident probe's fused kernel is inside `#ifdef KINDI_FUSED`; `tests/test_intel_step.py::test_fused_kernels_are_only_compiled_under_the_fused_define` pins that the default build does not compile it. Calling it in the non-resident path would change the compile policy (or need a new kernel) and needs a device A/B; the report's "same arithmetic, no new kernel" premise does not hold for a build that does not compile the kernel. |
+| 5b. software-pipelined layer loop | **deferred**: needs double-buffered residual/K-V state and a measured queue-profile A/B on the card; a blind reorder could serialize less but add copies. |
+| 7. long context: `ATTN_WG_MAX=2048` fallback and host prefix recasts | **deferred**: the work-group kernel's `sc`/`pt` arrays are local-memory capacity, so raising the limit needs a per-device compile/occupancy check; the host prefix mirror is a separate cache-lifecycle change. The resident server path uses device attention; no token-exact long-context hardware run was available. |
+| 8. no `ArcEngine.feed_batch` | **deferred**: blocked on finding 4; a loop over the existing single-token kernels is not a measured prefill path. |
+| 9. Qwen4 expert prefetch / whole-expert LRU | **deferred**: applies to the reference expert cache; the external Vulkan path and a native Qwen4 engine are separate work. No Qwen4 pack or A770 run in this round. |
+
+No report row was dismissed as a false positive. Finding 1 is fully resolved at this HEAD; finding 2
+is resolved for the measured 27B base source; the 5-trit 2B and `-mtp` source remain deferred. The triage
+table records the tracked evidence rather than re-fixing them.
+
+### Verification for this round
+
+- `python -m pytest -q tests/test_sampling.py tests/test_server.py tests/test_property_sampling.py tests/test_bonsai_sampling.py` -> **187 passed** (workspace checkout at `6ea3c7b`); the focused `-k 'presence or sampling or host_topk'` run -> **44 passed**.
+- `python tools/presence_sampler_bench.py` (248,320 ids / top-k 20 / presence 1.5; three 50-run medians, same host): about **3.9 -> 1.4 ms**, about **2.7x** for the sampler stage; the tool asserts the final candidate sets match before timing.
+- `python tools/check_claims.py` -> **86 gates / 975 numbers**; `kindi.config_reference --check`, `compileall`, `tests/test_docs_links.py`, `tests/test_claims.py` and `git diff --check` are clean.
+- `python tools/check_python_quality.py` -> exit 1 with the same **11 pre-existing findings** already recorded in the prior round; no new finding is introduced by the changed lines (the two `server.py` rows predate this work).
+- No full suite, model pack, Arc/Qwen4 device run, or end-to-end tok/s measurement; the recommended full commands are in the final review report.
+
+### Cause versus symptom
+
+The sampler fix removes the cause of the publisher-profile full-row work (candidate selection before
+the additive penalty) and makes the server mask incremental, rather than caching a copy of the row
+that the penalty still walks. The candidate band is deliberately limited to the additive presence
+penalty; the multiplicative repeat penalty keeps the full-row path instead of claiming a bound it
+does not have. The deferred rows are kernel, engine, or cache-lifecycle work that need the card and
+a measured A/B; changing them without that evidence would repeat the tracked persistent-GEMV
+negative.

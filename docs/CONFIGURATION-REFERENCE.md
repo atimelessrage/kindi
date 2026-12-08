@@ -201,7 +201,7 @@ direct sites.
 | `KINDI_G4_PAD` | `1` | `kindi/gemma4.py:611` |
 | `KINDI_G4_PARK_MAX` | `4` | `kindi/gemma4_cache.py:33` |
 | `KINDI_G4_PLE_HOST` | `auto` | `kindi/gemma4.py:493` |
-| `KINDI_G4_PREFILL_BATCH` | `512` | `kindi/server.py:851` |
+| `KINDI_G4_PREFILL_BATCH` | `512` | `kindi/server.py:868` |
 | `KINDI_G4_PROMPT_CACHE` | `1` | `kindi/gemma4_cache.py:31` |
 | `KINDI_G4_Q5_DP4A` | `1` | `kindi/gemma4.py:85` |
 | `KINDI_G4_RESERVE_MB` | `1024` | `kindi/gemma4.py:555` |
@@ -364,7 +364,7 @@ direct sites.
 | `KINDI_PROMPT_CACHE` | `1` | `kindi/cache.py:1380` (+1 more) |
 | `KINDI_Q8X2` | `1` | `kindi/chunk.py:345` |
 | `KINDI_QD_CHUNK` | `512` | `kindi/qwen35dense.py:141` |
-| `KINDI_QUEUE_MAX` | `os.environ.get("KINDI_QUEUE_MAX", "8")` or `8` | `kindi/server.py:144` |
+| `KINDI_QUEUE_MAX` | `os.environ.get("KINDI_QUEUE_MAX", "8")` or `8` | `kindi/server.py:161` |
 | `KINDI_QWEN4_HOT_GB` | (unset) | `kindi/intel_support.py:328` (+1 more) |
 | `KINDI_QXG_ADAPT` | `0` | `kindi/qwen4exp_gpu.py:596` |
 | `KINDI_QXG_ADAPT_DECAY` | `0.9` | `kindi/qwen4exp_cache.py:320` |
@@ -456,7 +456,7 @@ direct sites.
 | `KINDI_QX_XS_GB` | `0` | `kindi/qx_cpu.py:216` |
 | `KINDI_RESPONSE_FORMAT` | (empty) | `kindi/oai.py:42` |
 | `KINDI_ROWS_PREFETCH` | `1` | `kindi/qwen4exp_ref.py:30` |
-| `KINDI_SAMPLER_ORDER` | `llama` | `kindi/sampling.py:20` |
+| `KINDI_SAMPLER_ORDER` | `llama` | `kindi/sampling.py:22` |
 | `KINDI_SLOTS` | `1` | `kindi/__main__.py:362` (+2 more) |
 | `KINDI_SLOTS_DEBUG` | (unset) | `kindi/slots.py:175` |
 | `KINDI_SLOTS_ROWS` | `1` | `kindi/spec.py:673` |
