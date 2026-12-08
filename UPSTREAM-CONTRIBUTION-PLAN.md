@@ -290,8 +290,8 @@ If a new PR is authorized later:
    Compare the results with the live ledger in §2.1. If any head or base has moved,
    stop and re-audit instead of applying this plan.
 2. **Done 2026-12-08:** #87 now carries the latest Arc speed path at `a3580cf`, its
-   body has the fresh A770 5-trit server numbers, and local `main`/`myfork/main` are at
-   `54c2abe`. **#108** is open as a draft with the external Qwen4 Vulkan evidence.
+   body has the fresh A770 5-trit server numbers, and local `main`/`myfork/main` carry
+   the `54c2abe` evidence commit. **#108** is open as a draft with the external Qwen4 Vulkan evidence.
 3. **Leave #53, #55 and #66–#79 untouched.** No rebases, no review pings, no “still
    interested?” comments. #98/#99 needed no code change.
 4. **Do not open another Arc PR.** #87 is the Arc PR and #108 is the external Vulkan
@@ -329,8 +329,8 @@ If a new PR is authorized later:
 - PR body updates: #87 replaced at 2026-12-08 with the five-commit scope and the
   resident/5-trit benchmark table; #108 created with the external Vulkan evidence and
   limits. Neither body contains credentials, private paths or model weights.
-- Local `main` and `myfork/main` are at `54c2abe`; `merge/upstream-0.8.0` is the same
-  commit. The 0.9.6 base remains `93ac6b0`.
+- Local `main` and `myfork/main` carry the `54c2abe` evidence commit plus this handoff;
+  `merge/upstream-0.8.0` is the same line. The 0.9.6 base remains `93ac6b0`.
 - Official release: `v0.9.6`, `93ac6b0` (tag and `origin/main`); two commits / 33 files
   (+1,345/−187) over 0.9.0.
 - Code tip: `54c2abe`, 0 behind / 1,385 ahead; 1,613 files (+317,085/−5,017); 1,764
