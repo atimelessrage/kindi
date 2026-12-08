@@ -110,11 +110,14 @@ guide. Keep commands copy-pasteable and avoid local machine paths and credential
   ```
 
   `ls-tree` counts tracked files only, so untracked evidence and scratch are excluded by design.
-  The CI job count is from `.github/workflows/ci.yml` at `<base>`; claims are
+  The CI job count is the 10 jobs in `.github/workflows/ci.yml` at `<base>`; the five manual GPU
+  jobs are separate in `gpu-smoke.yml` and `blackwell-fp8.yml`. Claims are
   `python tools/check_claims.py`.
-- The comparison and [`UPSTREAM-CONTRIBUTION-PLAN.md`](../../UPSTREAM-CONTRIBUTION-PLAN.md) §2/§9
-  repeat the same counts; the `AGENTS.md` worktree table repeats the tip hashes. Update all three
-  when the tip or the snapshot changes; a count or hash that is only in one place is drift.
+- [`UPSTREAM-COMPARISON.md`](../../UPSTREAM-COMPARISON.md) §0 is the canonical table.
+  [`UPSTREAM-CONTRIBUTION-PLAN.md`](../../UPSTREAM-CONTRIBUTION-PLAN.md) §2/§9 repeats its
+  headline counts, and the `AGENTS.md` worktree table repeats the tip hashes. Update the plan and
+  handoff from the comparison; a count or hash that is only in one place is drift.
+
 ## Main handoff (2026-12-08)
 
 - `main` is checked out in the **primary worktree**, not this worktree. Check it is clean, then
@@ -136,6 +139,9 @@ guide. Keep commands copy-pasteable and avoid local machine paths and credential
 - A log with a local path or other machine data stays untracked. Mark it as a local probe log in
   the evidence README and keep the measured fields in the tracked README/JSON. The 2026-12-08
   presence `identity.log` (it names local user directories) is that case.
+- The 2026-12-08 served presence-sampler A/B on the Arc A770 is
+  [`docs/benchmarks/2026-12-08-i7-8086k-arc-a770-presence-ab/`](../benchmarks/2026-12-08-i7-8086k-arc-a770-presence-ab/README.md).
+  It is the current evidence set that pairs tracked README/JSON files with the local `identity.log`.
 - Every file named in an evidence page's file list must be tracked or labelled local. A reader
   should not have to guess whether a named log exists in the record.
 
