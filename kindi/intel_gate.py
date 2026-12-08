@@ -33,19 +33,18 @@ SERVER_PACK_IDS = frozenset(("bonsai-2.5-27b", "bonsai-2.5-27b-mtp", "bonsai25-2
 # ``require``/``forbid`` match the normalized model tag, ``source_format`` is
 # the source quantization the measured artifact was converted from (None means
 # the gate does not read it).
-_TRIT_4 = (None, 0, 4)
-_TRIT_4_OR_BASE_5 = _TRIT_4 + (5,)
+_LAYOUTS_27 = {None: None, 0: None, 4: None, 5: SERVER_27B_SOURCE_SHA256}
+_LAYOUTS_2B = {None: None, 0: None, 4: None}
 _ARTIFACTS = (
     {"name": SERVER_MODEL, "width": SERVER_WIDTH, "layers": SERVER_LAYERS,
      "require": ("2.5", "27b"), "forbid": (), "source_format": "ptq1_0",
      "model": "ternary-bonsai-2.5-27b",
      "source_sha256": (SERVER_27B_SOURCE_SHA256, SERVER_27B_MTP_SOURCE_SHA256),
-     "trit_packs": _TRIT_4_OR_BASE_5,
-     "five_trit_source_sha256": SERVER_27B_SOURCE_SHA256},
+     "layouts": _LAYOUTS_27},
     {"name": SERVER_2B_MODEL, "width": SERVER_2B_WIDTH, "layers": SERVER_2B_LAYERS,
      "require": ("2b",), "forbid": ("2.5", "27b"), "source_format": "ptq1_0",
      "model": "ternary-bonsai-2-2b", "source_sha256": SERVER_2B_SOURCE_SHA256,
-     "trit_packs": _TRIT_4},
+     "layouts": _LAYOUTS_2B},
 )
 
 
@@ -80,15 +79,13 @@ def server_name(man):
         if want is not None and source_format not in ("", want):
             continue
         trit_pack = (man or {}).get("trit_pack")
-        if want is not None and trit_pack not in artifact.get("trit_packs", _TRIT_4):
+        layouts = artifact.get("layouts", _LAYOUTS_2B)
+        if want is not None and trit_pack not in layouts:
             continue
-        five_sha = artifact.get("five_trit_source_sha256")
-        if want is not None and trit_pack == 5 and five_sha:
-            allowed = (five_sha,) if isinstance(five_sha, str) else five_sha
-            if str((man or {}).get("source_sha256") or "").strip().lower() not in allowed:
-                # The five-trit layout was measured only from the base source,
-                # not from the -mtp source.
-                continue
+        required_source = layouts.get(trit_pack)
+        if required_source and str((man or {}).get("source_sha256") or "").strip().lower() != required_source:
+            # A layout measured from one source is not the other source's artifact.
+            continue
         return artifact["name"]
     return None
 
@@ -105,10 +102,14 @@ def server_refusal(man):
     def one(artifact):
         source = (" from %s" % artifact["source_format"].upper()
                   if artifact.get("source_format") else "")
+        layouts = artifact.get("layouts", _LAYOUTS_2B)
+        five_source = layouts.get(5)
         layouts = ("4-trit or base-source 5-trit"
-                   if 5 in artifact.get("trit_packs", _TRIT_4) else "4-trit")
-        return "%s (width %d, %d layers%s; %s layout)" % (
-            artifact["name"], artifact["width"], artifact["layers"], source, layouts)
+                   if five_source else "4-trit")
+        required = (" (5-trit requires the measured base-source SHA-256 %s)" % five_source
+                    if five_source else "")
+        return "%s (width %d, %d layers%s; %s layout%s)" % (
+            artifact["name"], artifact["width"], artifact["layers"], source, layouts, required)
     return ("kindi: the Arc server path is wired and measured for %s, not %r "
             "(width %s, %s layers); use `kindi intel-step`/`intel-run` for other packs"
             % (" and ".join(one(a) for a in _ARTIFACTS), model, width or "?",
