@@ -1,0 +1,9 @@
+{
+  "source": "ab.jsonl",
+  "method": "Stable warm medians from the order-balanced same-tree A/B; legacy excludes the first post-warmup outlier, current uses all three runs. improvement_pct = (stable_legacy_s - stable_current_s) / stable_legacy_s * 100.",
+  "stable_legacy_runs_s": [0.845, 0.841],
+  "stable_current_runs_s": [0.735, 0.722, 0.732],
+  "stable_legacy_s": 0.843,
+  "stable_current_s": 0.732,
+  "improvement_pct": 13.167
+}

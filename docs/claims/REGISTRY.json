@@ -1,5 +1,4 @@
 {
-  "note": "2026-12-07-i7-8086k-arc-a770-qwen4-clfinish is linked from docs/INTEL-ARC.md, which is not in the tracked docs list below. Its page is the report and it is not a quoted tok/s claim; the debt row was removed so the tracked-doc unclaimed count stays consistent. Re-add it (and add docs/INTEL-ARC.md to the docs list) if that page starts being tracked.",
   "docs": [
     "docs/BACKENDS.md",
     "docs/ROADMAP.md",
