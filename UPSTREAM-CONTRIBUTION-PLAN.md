@@ -291,7 +291,7 @@ If a new PR is authorized later:
    stop and re-audit instead of applying this plan.
 2. **Done 2026-12-08:** #87 now carries the latest Arc speed path at `789ce77`, its
    body has the fresh A770 5-trit server numbers, and `merge/upstream-0.8.0` carries the
-   `3808e0c` tip; the docs commit on top refreshes this plan, and local `main` is fast-forwarded
+   `3808e0c` tip; the docs commits on top refresh this plan, and local `main` is fast-forwarded
    to it (`myfork/main` remains at `6ea3c7b`). **#108** is open as a draft with the external Qwen4 Vulkan evidence.
 3. **Leave #53, #55 and #66–#79 untouched.** No rebases, no review pings, no “still
    interested?” comments. #98/#99 needed no code change.
@@ -331,7 +331,7 @@ If a new PR is authorized later:
   resident/5-trit benchmark table, then refreshed for `789ce77`; #108 created with the external Vulkan evidence and
   limits. Neither body contains credentials, private paths or model weights.
 - `merge/upstream-0.8.0` carries the `3808e0c` tip, local `main` is fast-forwarded to the docs
-  commit on top, and `myfork/main` remains at `6ea3c7b` (the comparison correction). The 0.9.6
+  commits on top, and `myfork/main` remains at `6ea3c7b` (the comparison correction). The 0.9.6
   base remains `93ac6b0`.
 - Official release: `v0.9.6`, `93ac6b0` (tag and `origin/main`); two commits / 33 files
   (+1,345/−187) over 0.9.0.

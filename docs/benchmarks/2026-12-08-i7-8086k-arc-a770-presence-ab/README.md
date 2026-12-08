@@ -110,7 +110,7 @@ it diverges and runs to the token cap, not because every prompt does.
   page. The engine is `kindi.intel_engine.ArcEngine` on
   `Intel(R) Arc(TM) A770 Graphics`, 15,932 MiB, driver `32.0.101.9175`, vocabulary
   248,320; `Sampler.gpu == False`, which is why the host presence path is the one being
-  measured. The `identity.log` file came from a 2-token probe with `max_tokens=4`; its
+  measured. The local (untracked) `identity.log` probe came from a 2-token request with `max_tokens=4`; its
   `sampling_defaults.max_tokens` field is that probe's value, not the A/B value. Its
   0.7/0.8/20/0.0 sampler parameters and presence values are the relevant ones.
 - The `old` arm is a temporary method swap in the harness. It returns
@@ -140,7 +140,8 @@ fails if the id count, path-call count, or `new == old` check does not hold.
 - `three-arm-5rep.json` - all 15 requests, full ids, presence masks/calls, sampler times,
   sampler arguments, summaries, and the sanity checks.
 - `synthetic-sampler.json` - the 50-run synthetic stage result.
-- `identity.log` - engine class/device/vocabulary, `Sampler.gpu`, profile values, and the
+- `identity.log` (local probe log, not tracked because it contains machine-specific paths) -
+  engine class/device/vocabulary, `Sampler.gpu`, profile values, and the
   actual per-arm sampler arguments.
 - `prompt-dependence.json` - the full 96-token ids for the repeat/count/word-list probe;
   repeat and count are identical in both arms, word-list first diverges at index 44, and
