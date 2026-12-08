@@ -63,6 +63,10 @@ KINDI_ARC_PACK=$PACK KINDI_ARC_CTX=512 python -m pytest -q tests/test_intel_serv
   -k 'branch'
 # 1 passed in 509.35 s
 
+KINDI_ARC_PACK=$PACK KINDI_ARC_CTX=2048 python -m pytest -q tests/test_intel_server.py \
+  -k 'park_resume'
+# 1 passed in 498.09 s
+
 python -m pytest -q tests/test_property_intel_gate.py tests/test_intel_engine.py tests/test_intel_support.py
 # 59 passed in 3.84 s
 
@@ -79,9 +83,12 @@ The token-exact test compares the next three tokens and full logits against a fr
 `cpu.Engine`, then resets and restores a saved opening and checks the next token and
 logits again. The HTTP test boots the real app and checks that streamed content equals
 the non-stream reply and that `/health` and `/metrics` report the request/token counters.
-All three ran with the 5-trit pack; the full server file was not run in one process
+All four ran with the 5-trit pack; the full server file was not run in one process
 because its four hardware tests together previously hit the 32 GiB harness `MemoryError`.
-The branch/checkpoint test passed in 509.35 s; the parked-resume test was not rerun.
+The branch/checkpoint test passed in 509.35 s. The parked-resume test passed in
+498.09 s at ctx 2048: after an unrelated conversation parked the first one, resuming
+the branch restored at least the three-token boundary, produced the same next token
+as a fresh CPU read, and matched the full logits within 2e-3.
 
 `tests/test_intel_engine.py` pins the gate matrix: the 27B accepts the base 5-trit pack,
 refuses the `-mtp`-source 5-trit pack, and the 2B still refuses 5-trit.
@@ -95,9 +102,9 @@ reported server/probe choice.
   multi-user or installer measurement. This is not M8 or a `kindi verify` support claim.
 - A short eight-token decode only. The 30 tok/s usable floor and 150 tok/s target remain
   unmet; this page does not claim a long-context or prompt-read rate.
-- The parked-resume cache test was not rerun on the 5-trit pack. The token-exact test
-  includes the saved-opening restore, and the branch/checkpoint test passed; the 4-trit
-  resident pass covered parked resume.
+- The parked-resume result is one short prompt at ctx 2048, not a long-context or
+  multi-turn parked-conversation sweep. It closes the cache-path gate that the 5-trit
+  server pass had left open; it does not add a speed claim.
 - The 4-trit control is the base-source pack, not the older `-mtp`-source server arm.
   The two server rows are therefore a layout comparison on the same base source.
 - A 5-trit 2B, a 5-trit `-mtp`-source 27B and same-shaped packs from other source
@@ -108,3 +115,5 @@ reported server/probe choice.
 - `server-ab.json` - both arms, all six runs, summaries, request body, host/device, the
   computed ratio, the hardware-check durations and the focused test count. The committed
   `tools/arc_server_ab.py` sends the same request body and writes the same per-run rows.
+- `parked-resume-20261208.json` - the follow-up command, pack identity, context, assertions
+  and **1 passed / 498.09 s** result.

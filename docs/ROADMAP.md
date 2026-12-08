@@ -247,7 +247,9 @@ q8_0 remains the default and its kernels and arithmetic are untouched.
   the 2B check and its evidence are in [INTEL-ARC.md](INTEL-ARC.md). Saved Arc openings/turns
   now fingerprint the pack's model, dimensions, trit layout, source format and source SHA, so a
   4-trit and 5-trit pack cannot resume each other's state; unit, integration and Hypothesis
-  properties pin it. The card stays `not measured` in the support matrix (no `verify_matrix` row)
+  properties pin it. The 5-trit 27B parked-resume gate also passes on this pack now
+  (**1 passed / 498.09 s** at ctx 2048), so the cache path is covered for that measured layout.
+  The card stays `not measured` in the support matrix (no `verify_matrix` row)
   and is not offered by the installer.
   - **Packed ternary GEMV, vectorized (2026-11-25):** `kindi intel-ternary --kernel rows4` loads four
     rows of a slot with one 4-byte `vload4` instead of four scalar loads and decodes trits with a
