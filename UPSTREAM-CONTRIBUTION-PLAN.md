@@ -14,7 +14,7 @@
 - **Fork PR author:** `atimelessrage`
 - **Supersedes:** [`docs/development/UPSTREAM-CONTRIBUTION-PLAN-20261205.md`](docs/development/UPSTREAM-CONTRIBUTION-PLAN-20261205.md)
 - **Status:** PR queue checked against live `v0.9.6` on 2026-12-08. #87 now carries the latest
-  Arc speed path at head `fe12ef6`, and its body has the fresh A770 5-trit server numbers. #108
+  Arc speed path at head `789ce77`, and its body has the fresh A770 5-trit server numbers. #108
   is the separate Qwen4 Vulkan evidence PR on `93ac6b0`. #53 needed no edit; #98/#99 record
   their clean 0.9.6 merge. No other branch was rebased or force-pushed.
 
@@ -40,7 +40,7 @@ The rest of the queue stays as it is:
 
 | Action | PRs | Why |
 |---|---|---|
-| **Code + body updated** | **#87** | Head `fe12ef6`; latest resident/5-trit speed path, carried 2026-12-07 evidence and fresh A770 5-trit server numbers. |
+| **Code + body updated** | **#87** | Head `789ce77`; latest resident/5-trit speed path, carried 2026-12-07 evidence and fresh A770 5-trit server numbers. |
 | **New draft evidence PR** | **#108** | External Qwen4 Vulkan path on `93ac6b0`; 12 files, +603, no Kindi runtime change. |
 | **No action** | **#53** | Head, base and body match the canonical ledger in §2.1; no change. |
 | **Body status updated** | **#98, #99** | Both merge cleanly with 0.9.6; their bodies now say so. #98 is ready; #99 is a draft with the Dory exactness gate still open. No code push. |
@@ -67,7 +67,7 @@ for a later review. Nothing in 0.9.6 changes that ordering.
 | Current code tip | `54c2abe`: 27 commits after the streaming commit `c45fafc`; **0 behind / 1,385 ahead**; **1,613 changed files (+317,085/−5,017)**; **1,764 tracked files against 295**; **195 test modules**; **79 benchmark evidence READMEs**; **86 claims gates / 975 numbers**. |
 | Official merge | `860d55b`; all official 0.9.6 behavior merged; 47 commits before the `b8fcd93` code baseline |
 | PR inventory (2026-12-07) | 19 open PRs total; **14 authored by `atimelessrage`** (7 draft) |
-| Live heads (2026-12-08) | #87 `fe12ef6`; #108 `4010960`; #53 `e3994be`; #98 `cc51409`; #99 `b6db493` |
+| Live heads (2026-12-08) | #87 `789ce77`; #108 `4010960`; #53 `e3994be`; #98 `cc51409`; #99 `b6db493` |
 | GitHub state | #87/#108/#53/#98/#99 clean; #55 `unknown`; held stack `unknown` except #67 `dirty` |
 | New PRs from this pass | **#108**, external Qwen4 Vulkan evidence; no new 0.9.6-compatibility PR |
 
@@ -98,7 +98,7 @@ stronger signal for the stack.
 | #77 | `pr/31-tandem-core` | open | 5 conflicts: above plus `cpu.py`, `kcpu.c`, `server.py` | **Hold.** |
 | #78 | `pr/32-tandem-placement` | open | 5 conflicts: same set | **Hold.** |
 | #79 | `pr/33-tandem-memory` | open | 7 conflicts: above plus `tp.py` and `config.py` | **Hold.** |
-| **#87** | `arc-a770-0.7.2` | open, draft | clean | **Code + body refreshed 2026-12-08.** Head `fe12ef6`. |
+| **#87** | `arc-a770-0.7.2` | open, draft | clean | **Code + body refreshed 2026-12-08.** Head `789ce77`. |
 | **#108** | `pr/qwen4-vulkan` | open, draft | clean (one commit on `93ac6b0`) | **Evidence only.** External llama.cpp path; no Kindi runtime. |
 | #98 | `dory-intake-090` | open | clean | **No code action; body notes 0.9.6 merge.** Ready. |
 | #99 | `dory-reference-090` | open, draft | clean | **Leave draft.** Body notes 0.9.6 merge; exactness gate is still open. |
@@ -152,16 +152,16 @@ A body edit on any of these only creates a notification for work that already sh
   converter compatible with 0.9.6's missing optional refusal modules.
 - `a3580cf` — record the fresh A770 5-trit server run and refresh the generated
   configuration reference.
-- `fe12ef6` — carry the 2026-12-07 resident 5-trit evidence page, label the six
+- `789ce77` — carry the 2026-12-07 resident 5-trit evidence page, label the six
   8-token server requests as one cold plus five warm, and correct the test count.
 
-The branch is **125 files, +38,506/−92** against `v0.9.6`. It contains the original Arc
+The branch is **125 files, +38,508/−92** against `v0.9.6`. It contains the original Arc
 reference plus the measured resident/5-trit paths. The Qwen4 Vulkan path is deliberately
 excluded; it is #108.
 
 ### 3.2 The description is current
 
-The body was refreshed on 2026-12-08 at head `fe12ef6`. It names all six commits, the
+The body was refreshed on 2026-12-08 at head `789ce77`. It names all six commits, the
 125-file scope, the resident/5-trit path and the fresh benchmark table. The live PR body
 is the source of truth; §4 is only a pointer.
 
@@ -173,7 +173,7 @@ The branch's `docs/INTEL-ARC.md` heading now says 0.9.6; it links both the carri
 
 | Check | Result |
 |---|---|
-| `python -m pytest -q` at `fe12ef6` | **370 passed, 13 skipped** |
+| `python -m pytest -q` at `789ce77` | **370 passed, 13 skipped** |
 | `python -m kindi.config_reference --check` | passed |
 | `python -m compileall -q kindi` | passed |
 | `git diff --check` | clean |
@@ -189,7 +189,7 @@ review ping.
 ## 4. Applied #87 description (2026-12-08)
 
 The live PR body is the source of truth: [#87](https://github.com/ahtx/kindi/pull/87).
-It was refreshed at head `fe12ef6` on 2026-12-08 with the six-commit scope, the included
+It was refreshed at head `789ce77` on 2026-12-08 with the six-commit scope, the included
 resident/5-trit path and the benchmark table in §3.3. Do not keep a second copy of the
 body here.
 
@@ -289,7 +289,7 @@ If a new PR is authorized later:
    ```
    Compare the results with the live ledger in §2.1. If any head or base has moved,
    stop and re-audit instead of applying this plan.
-2. **Done 2026-12-08:** #87 now carries the latest Arc speed path at `fe12ef6`, its
+2. **Done 2026-12-08:** #87 now carries the latest Arc speed path at `789ce77`, its
    body has the fresh A770 5-trit server numbers, and local `main`/`myfork/main` carry
    the `54c2abe` evidence commit. **#108** is open as a draft with the external Qwen4 Vulkan evidence.
 3. **Leave #53, #55 and #66–#79 untouched.** No rebases, no review pings, no “still
@@ -324,10 +324,10 @@ If a new PR is authorized later:
 
 ## 9. Evidence
 
-- Live PR/API audit: 2026-12-08; #87 head `fe12ef6`, base `93ac6b0`, **125 files,
-  +38,506/−92**, draft; #108 head `4010960`, base `93ac6b0`, **12 files, +603**, draft.
+- Live PR/API audit: 2026-12-08; #87 head `789ce77`, base `93ac6b0`, **125 files,
+  +38,508/−92**, draft; #108 head `4010960`, base `93ac6b0`, **12 files, +603**, draft.
 - PR body updates: #87 replaced at 2026-12-08 with the six-commit scope and the
-  resident/5-trit benchmark table, then refreshed for `fe12ef6`; #108 created with the external Vulkan evidence and
+  resident/5-trit benchmark table, then refreshed for `789ce77`; #108 created with the external Vulkan evidence and
   limits. Neither body contains credentials, private paths or model weights.
 - Local `main` and `myfork/main` carry the `54c2abe` evidence commit plus this handoff;
   `merge/upstream-0.8.0` is the same line. The 0.9.6 base remains `93ac6b0`.
@@ -335,7 +335,7 @@ If a new PR is authorized later:
   (+1,345/−187) over 0.9.0.
 - Code tip: `54c2abe`, 0 behind / 1,385 ahead; 1,613 files (+317,085/−5,017); 1,764
   tracked vs 295; 195 test modules; 79 evidence READMEs; 86 claims gates / 975 numbers.
-- #87: six commits on `93ac6b0`; `370 passed, 13 skipped` at `fe12ef6`; config, compile
+- #87: six commits on `93ac6b0`; `370 passed, 13 skipped` at `789ce77`; config, compile
   and diff checks green. Fresh A770 5-trit server at ctx 2048: 20.34 tok/s median over six
   8-token requests, one cold and five warm (20.19-20.39), 16.95 tok/s median over four 64-token requests,
   0.93-0.95 s warm prompt read, 2.18 s cold prompt read. The engine-only resident reference
