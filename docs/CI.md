@@ -6,6 +6,9 @@ The normal GitHub-hosted workflow is
 - `CPU tests`: the CPU-only pytest suite on Ubuntu, with line and branch coverage for `kindi` and a
   27% regression floor, plus the Python lint/type ratchet;
 - `CPU engine build and smoke`: compiles `kindi/kcpu.c` with AVX2/FMA/F16C and loads it;
+- `Runtime pins (Python 3.10)`: installs the CPU-only server subset of the documented runtime
+  pins and runs the shared-client server and session tests, so the FastAPI 0.79/Pydantic 1.9
+  installation is exercised behaviorally rather than only compile-imported;
 - `Windows CPU and config boundary`: the Windows-safe config, CPU, startup and tokenizer tests;
 - `Installer shell checks`: `bash -n` and ShellCheck on the committed LF installer.
 - `Secret scan`: detect-secrets 1.5.0 scans every tracked file against `.secrets.baseline`, and
@@ -20,9 +23,10 @@ These jobs do **not** run CUDA kernels, a model pack or `kindi verify` on a real
 ## Coverage floor
 
 The CPU job runs `pytest` with `--cov=kindi --cov-branch --cov-report=term --cov-fail-under=27`.
-The current local baseline is **27.17%** line-and-branch coverage on the CPU-only suite
-(2026-11-12); the floor is deliberately at that measured level so platform and dependency
-differences do not make the job noisy. New tests in `tests/test_requirement_coverage.py` are
+The 27% total floor was set from a historical **27.17%** line-and-branch baseline on the
+CPU-only suite (2026-11-12), not from the current suite; the clean 2026-12-08 run measures
+**44.77%**, and the per-module gate below is the actionable signal. The floor stays at its
+measured basis so platform and dependency differences do not make the job noisy. New tests in `tests/test_requirement_coverage.py` are
 written against requirement and user-visible contracts, not implementation internals. Coverage
 is an outcome of those tests, not a reason to test private code paths. This is an
 anti-regression floor, not a quality claim: most CUDA, CuPy, model-loading and vendor paths are
@@ -30,21 +34,27 @@ uncovered because hosted CI has no GPU or model pack. Raise the floor only with 
 and do not exclude hardware modules merely to make the number look better.
 
 On top of the total floor, the CPU job runs `tools/check_coverage.py` against
-`tests/coverage_floors.json` (audit M4): a per-module floor for **46** modules the measured
+`tests/coverage_floors.json` (audit M4): a per-module floor for **62** modules the measured
 CPU suite reaches (`engine.py`, `kindi/backends/*`, server, cache, bench, tandem, vram,
 expert_cache, tokenizer, config, hostram, catalog, sched, sampling, spm, lookup, profiles,
 gpudrv, the planner/MoE policy, grammar/chat parsers, CLIs and the cold/I/O/autotune modules).
 A total floor alone lets a CPU-exercised module rot while the total holds; the per-module
-floors pin the modules the requirement tests cover. The graph builders (`spec.py`, `dspine.py`,
-`mtp.py`, `tp.py`) are listed at their measured CPU-reachable coverage only; their CUDA paths
+floors pin the modules the requirement tests cover. The 2026-12-08 additions cover the session
+store, the standalone DSv4.1 server and the CPU-reachable Qwen4exp modules; Qwen4exp files the
+CPU suite never imports stay out rather than receiving a meaningless zero floor. The graph
+builders (`spec.py`, `dspine.py`, `mtp.py`, `tp.py`) are listed at their measured CPU-reachable
+coverage only; their CUDA paths
 are verified by `kindi verify` on hardware and need the GPU lane above for a higher floor.
-The new floors sit 10 points below the final `539a504` full-suite run (`coverage run --branch
+The original floors sit 10 points below the final `539a504` full-suite run (`coverage run --branch
 --source=kindi -m pytest`, **1,241 passed, 28 skipped, 0 failed, 46.36% total**). The run's
 revision, command and counts are tracked in
 [full-suite.json](benchmarks/2026-11-18-i7-8086k-windows-cpu/full-suite.json). `engine.py` moves from
 19% to 20% against its measured 24.3%, so platform variance does not make CI noisy; raise a
-floor only after a measured run. `moe_cpu.py` stays
-out until its C library is built in CI.
+floor only after a measured run. The 2026-12-08 additions were re-recorded from a clean
+full-suite run with the same margin (`coverage run --branch --source=kindi -m pytest`,
+**2,852 passed, 66 skipped, 0 failed, 44.77% total**), and `tests/test_check_coverage.py`
+protects the required set; all 62 floors pass. `moe_cpu.py` stays out until its C library is
+built in CI.
 
 The performance half of the roadmap gate is `tools/check_perf_baseline.py`: it compares the
 recorded `docs/benchmarks/CROSS-MODE.csv` against `docs/benchmarks/perf-baseline.json` and fails
@@ -111,6 +121,28 @@ confirm the closure is not intentional, and the two `B002` sites are arithmetic 
 not decrements. Burn one family down per session: fix it, run the focused tests, then lower the
 baseline with `python tools/check_python_quality.py --update --reason "fixed ..."`. Do not add
 `# noqa` or weaken the rule to make the number move.
+
+## Runtime compatibility lane
+
+The `runtime-compat` job runs on Python 3.10 and installs
+[`tests/requirements-runtime-server.txt`](../tests/requirements-runtime-server.txt), a deliberate
+server-only subset of `requirements-runtime.txt`. It excludes CuPy/CUDA (the runner has no GPU)
+and does not install `tests/requirements-test.txt`, which would replace the old web stack with the
+modern one. The lane installs the subset, runs `python -m pip check` to reject an incompatible resolved
+environment, then runs `tests/test_runtime_server_compat.py` and `tests/test_server_sessions.py`;
+those tests use only the request/response surface shared by the modern and pinned TestClient
+stacks.
+
+The subset includes the 2022-era server pins (`fastapi==0.79.1`, `pydantic==1.9.2`,
+`uvicorn==0.16.0`, `jinja2==3.0.3`), `requests` for Starlette 0.19's TestClient, and
+`anyio==3.7.1` because Starlette 0.19 calls the pre-4 `start_blocking_portal` API. A resolver
+without the anyio pin selects anyio 4 and the pinned TestClient fails before it reaches the
+server; the lane's `tests/test_runtime_compat.py` guards that boundary.
+
+`requirements-runtime.txt` remains the full legacy GPU install; this lane verifies its server half
+only. A green lane is not a CUDA/CuPy, model, installer or card claim. The dependency-audit job
+audits the modern test requirements and the full runtime file; it does not audit this subset
+separately because the pins are a drift-guarded subset of that file.
 
 ## Dependency audit
 

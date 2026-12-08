@@ -12,10 +12,12 @@ Bonsai's Gated-DeltaNet layers carry a recurrent state that cannot be rewound, s
   * saved openings: when two requests share >= `prefix_min` tokens and then differ, the full state at that checkpoint
     is written to disk (`prefix_max` kept, least recently used dropped), so the next session that starts the same way
     (same system prompt and tools) loads it in a fraction of a second, also after a restart;
-  * saved turns (0.6.0): after each request the state at the end of the turn is written to disk in the background
-    (`turn_keep` conversations, `turn_disk_mb` of disk), so that after a restart a conversation resumes where its last
-    turn ended. Writes go through a bounded queue (`Turns.MAX_QUEUED`), and `close()` waits for it, so the newest
-    turn is not the one a shutdown loses. K/V rows are stored in blocks shared by the turns of one conversation: a turn writes only its new rows.
+  * saved turns (0.6.0): on the dense Runner path, after each request the state at the end of the turn is written to
+    disk in the background (`turn_keep` conversations, `turn_disk_mb` of disk), so that after a restart a conversation
+    resumes where its last turn ended. Served backends keep their own in-memory prompt state but do not have a turns
+    snapshot yet. Writes go through a bounded queue (`Turns.MAX_QUEUED`), and `close()` drains queued captures and
+    waits for the writer, so the newest turn is not the one a shutdown loses. K/V rows are stored in blocks shared by
+    the turns of one conversation: a turn writes only its new rows.
 All of it is exact: resuming gives the same tokens as reading the prompt from scratch."""
 import collections
 import contextlib
@@ -858,11 +860,26 @@ class Turns(object):
             per_row = sum(int(a.nbytes) for a in list(eng.Kc) + list(eng.Vc)) // max(1, int(eng.ctx))
         except (AttributeError, TypeError):
             per_row = 0
-        need_bytes = rows * per_row
+        # The copy also holds the recurrent state, which was counted as zero: a short turn with a large
+        # state could pass the guard and then OOM in `_host_state`/`_iter_state`.
+        try:
+            if state is None:
+                state_bytes = sum(int(a.nbytes) for a in list(eng.M) + list(eng.conv))
+            else:
+                sizes = getattr(state, "sizes", None)
+                if sizes is not None:
+                    state_bytes = sum(int(n) for n in sizes)
+                else:
+                    ms, cs = _iter_state(state)
+                    state_bytes = sum(int(a.nbytes) for a in list(ms) + list(cs))
+        except (AttributeError, TypeError):
+            state_bytes = 0
+        need_bytes = rows * per_row + state_bytes
         from kindi import hostram
         free = hostram.available()
         if free is not None and need_bytes > free // 2:
-            self.log("saved turns: this turn is not saved: its K/V needs %.1f GB of host RAM and %.1f GB is free%s"
+            self.log("saved turns: this turn is not saved: its K/V and recurrent state need %.1f GB of host "
+                     "RAM and %.1f GB is free%s"
                      % (need_bytes / 2 ** 30, free / 2 ** 30,
                         " in the container" if hostram._cgroup_limit() else ""))
             return False

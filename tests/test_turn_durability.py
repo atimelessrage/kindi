@@ -128,6 +128,102 @@ def test_close_waits_for_the_saved_turn_writer():
     assert waited == [5.0]
 
 
+def test_close_drains_queued_turn_jobs_before_clearing_the_runner(monkeypatch):
+    """A scheduled after_turn job must capture before close() clears K.runner."""
+    events = []
+    monkeypatch.setattr(server.SCHED, "drain",
+                        lambda max_prio, timeout: events.append(("drain", max_prio, timeout)) or True)
+    turns = SimpleNamespace(wait=lambda timeout=None: events.append(("wait", timeout)) or True)
+    obj = SimpleNamespace(eng=None, runner=SimpleNamespace(turns=turns))
+    server.Kindi.close(obj)
+    assert events == [("drain", server.PRIO_TURN, 5.0), ("wait", 5.0)]
+    assert obj.runner is None
+
+
+def test_close_drains_a_queued_after_turn_behind_a_slow_job():
+    """The exact shutdown loss: close() clears runner before a queued after_turn gets its turn."""
+    started, release, captured = threading.Event(), threading.Event(), []
+    server.SCHED.submit(lambda: (started.set(), release.wait(5)), server.PRIO_CHAT)
+    assert started.wait(2)
+    turns = SimpleNamespace(wait=lambda timeout=None: True)
+    runner = SimpleNamespace(turns=turns, turn_end=lambda: captured.append("turn"))
+    obj = SimpleNamespace(runner=runner, lock=threading.Lock(), slot_views=None, eng=None)
+    server.SCHED.submit(lambda: server.Kindi.after_turn(obj), server.PRIO_TURN)
+    closer = threading.Thread(target=server.Kindi.close, args=(obj,))
+    closer.start()
+    release.set()
+    closer.join(5)
+    assert not closer.is_alive()
+    assert captured == ["turn"]
+    assert obj.runner is None
+
+
+def test_schedule_turn_is_tracked_and_close_waits_for_it():
+    obj = server.Kindi.__new__(server.Kindi)
+    obj._closed, obj._closing, obj._turn_saves = False, False, 0
+    obj._turn_saves_cv = threading.Condition()
+    obj.eng, obj.lock = None, threading.Lock()
+    events = []
+    obj.runner = SimpleNamespace(turns=SimpleNamespace(wait=lambda timeout=None: True),
+                                 turn_end=lambda: events.append("turn"))
+    assert server.Kindi.schedule_turn(obj) is True
+    server.Kindi.close(obj)
+    assert events == ["turn"]
+    assert obj._turn_saves == 0
+
+
+def test_close_waits_for_a_streaming_turn_until_turn_done():
+    obj = server.Kindi.__new__(server.Kindi)
+    obj._closed, obj._closing, obj._turn_saves = False, False, 0
+    obj._turn_saves_cv = threading.Condition()
+    obj.eng, obj.lock = None, threading.Lock()
+    obj.runner = SimpleNamespace(turns=SimpleNamespace(wait=lambda timeout=None: True))
+    assert server.Kindi.begin_turn(obj) is True
+    closer = threading.Thread(target=server.Kindi.close, args=(obj,))
+    closer.start()
+    time.sleep(0.05)
+    assert closer.is_alive(), "close cleared the runner while a stream was still registered"
+    server.Kindi.turn_done(obj)
+    closer.join(5)
+    assert not closer.is_alive()
+    assert obj.runner is None and obj._turn_saves == 0
+
+
+def test_an_inflight_request_can_save_after_close_starts():
+    obj = server.Kindi.__new__(server.Kindi)
+    obj._closing, obj._turn_saves = True, 1       # the request called begin_turn before close
+    obj._turn_saves_cv = threading.Condition()
+    obj.lock = threading.Lock()
+    saved = threading.Event()
+    obj.runner = SimpleNamespace(turns=SimpleNamespace(wait=lambda timeout=None: True),
+                                 turn_end=saved.set)
+    assert server.Kindi.schedule_turn(obj, force=True) is True
+    assert saved.wait(2)
+    assert obj._turn_saves == 1                  # its begin_turn registration is still held
+    server.Kindi.turn_done(obj)
+    assert obj._turn_saves == 0
+
+
+def test_a_closing_kindi_refuses_new_turn_saves():
+    obj = server.Kindi.__new__(server.Kindi)
+    obj._closing, obj._turn_saves = True, 0
+    obj._turn_saves_cv = threading.Condition()
+    assert server.Kindi.schedule_turn(obj) is False
+    assert obj._turn_saves == 0
+
+
+def test_scheduler_drain_runs_a_queued_turn_job_before_returning():
+    s = server.Scheduler()
+    started, release, ran = threading.Event(), threading.Event(), []
+    s.submit(lambda: (started.set(), release.wait(5)), server.PRIO_CHAT)
+    assert started.wait(2)
+    s.submit(lambda: ran.append("turn"), server.PRIO_TURN)
+    assert ran == []
+    release.set()
+    assert s.drain(server.PRIO_TURN, 5.0) is True
+    assert ran == ["turn"]
+
+
 def test_close_still_releases_the_engine_and_survives_a_missing_runner():
     closed = []
     obj = SimpleNamespace(eng=SimpleNamespace(close=lambda: closed.append(True)), runner=None)
@@ -185,6 +281,22 @@ def test_capture_copies_a_vram_slot_state(tmp_path):
     assert [float(m[0]) for m in ms] == [1.0]
     assert [float(c[0]) for c in cs] == [2.0]
     assert turns.wait(5.0) is True
+
+
+def test_capture_counts_recurrent_state_in_the_host_ram_guard(tmp_path, monkeypatch):
+    """A short turn with a large recurrent state was counted as K/V-only and could OOM the copy."""
+    from kindi import hostram
+    from kindi.cache import Turns
+
+    eng = SimpleNamespace(ctx=64,
+                          Kc=[np.zeros((64, 0), np.float32)], Vc=[np.zeros((64, 0), np.float32)],
+                          M=[np.zeros(1024 * 1024, np.float16)], conv=[])
+    logs = []
+    turns = Turns(eng, str(tmp_path / "turns"), keep=4, disk_mb=8, log=logs.append)
+    monkeypatch.setattr(hostram, "available", lambda: 1)
+    assert turns.capture([1, 2, 3]) is False
+    assert not turns.jobs
+    assert any("recurrent state" in line for line in logs)
 
 
 def test_a_failed_write_removes_its_temporary_directory(tmp_path, monkeypatch):

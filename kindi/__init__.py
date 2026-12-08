@@ -7,6 +7,20 @@ import os
 VERSION = "0.9.6-fork"
 
 
+def _distribution_version(version):
+    """The PEP 440 form of the display version: 0.9.6-fork -> 0.9.6+fork.
+
+    The fork suffix is part of the product identity and stays in VERSION/`kindi --version`;
+    PEP 440 local-version syntax is what package metadata requires. Keeping the conversion
+    here means the installer, CLI and wheel cannot drift to different numbers.
+    """
+    head, separator, suffix = str(version).partition("-")
+    return head + ("+" + suffix.replace("-", ".") if separator else "")
+
+
+PACKAGE_VERSION = _distribution_version(VERSION)
+
+
 def _commit():
     """the source commit (12 hex digits) or None: kindi/COMMIT, which git archive fills in (export-subst), else git"""
     here = os.path.dirname(os.path.abspath(__file__))
@@ -33,5 +47,7 @@ def _commit():
     except (OSError, subprocess.SubprocessError):
         return None
 COMMIT = _commit()
+# Runtime/display identity: packs, /health and `kindi --version` report this, and it may
+# carry the source commit. `PACKAGE_VERSION` above is the separate PEP 440 form for wheels.
 __version__ = VERSION + ("+" + COMMIT[:7] if COMMIT and "-" in VERSION else "")
 MODEL_ID = "bonsai2-2b"

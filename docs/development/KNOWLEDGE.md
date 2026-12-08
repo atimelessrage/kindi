@@ -46,6 +46,51 @@ guide. Keep commands copy-pasteable and avoid local machine paths and credential
   [ZERO-TILE-AUDIT.md](ZERO-TILE-AUDIT.md). Re-measure any new pack family
   before proposing a skip.
 
+## Packaging and installed entry point (2026-12-08)
+
+- `kindi.VERSION` is the display/installer identity (`0.9.6-fork`); `kindi.PACKAGE_VERSION`
+  derives the PEP 440 local version (`0.9.6+fork`) for distribution metadata. `pyproject.toml`
+  declares the version dynamically from that attribute, so a release bump changes one literal.
+- `python -m pip install -e .` is the developer install; it exposes `kindi` as a console
+  script and keeps `python -m kindi` working. Core dependencies are NumPy only; install
+  `.[server]` for the modern FastAPI/Pydantic/uvicorn stack, including Jinja2 for the Gemma 4,
+  Inkling 2 Mini and Lightning chat renderers. The legacy CUDA 10.2 / Python 3.10 pins in
+  `requirements-runtime.txt` are still separate and are not implied by the core install.
+- `kindi.__version__` is the runtime/display identity used by pack manifests, `/health` and
+  `kindi --version`; a checkout may append the commit. It deliberately keeps the `-fork`
+  display suffix and is **not** PEP 440. Only `kindi.PACKAGE_VERSION` is package metadata, so
+  never pass `__version__` to a packaging tool.
+- Package data includes `*.c`, `*.cu`, `*.cuh`, `*.h`, `*.json`, `*.jsonl` and `COMMIT` under
+  `kindi/`. The wheel has no model weights; those remain downloads/`kindi convert` output.
+  `tests/test_packaging.py` pins this boundary, builds a real wheel from a temporary source
+  copy, and installs that copy editable into a temporary venv to run the console script. Build
+  a wheel by hand with `python -m pip wheel . --no-deps --no-build-isolation`; the filename is
+  `kindi-0.9.6+fork-py3-none-any.whl`.
+
+## Runtime-pin lane (2026-12-08)
+
+- `requirements-runtime.txt` keeps the full legacy CUDA 10.2 / Python 3.10 install.
+  `tests/requirements-runtime-server.txt` is its CPU-only server subset for the `runtime-compat`
+  CI job; it is deliberately not the modern `tests/requirements-test.txt` stack.
+- Starlette 0.19's TestClient uses `requests` and the pre-4 anyio portal. Pin `anyio==3.7.1` as
+  well as `requests`; newer anyio removes `start_blocking_portal` and the pinned TestClient fails
+  before touching Kindi. Jinja2 is in the runtime server subset because the Gemma 4, Inkling 2
+  Mini and Lightning chat renderers import it.
+- Run the lane's actual command with a Python 3.10 interpreter, for example via `uv venv
+  --python 3.10`; a modern Python run cannot prove the old FastAPI/Pydantic stack.
+
+## Coverage floors (2026-12-08)
+
+- `tests/coverage_floors.json` now pins **62** CPU-reachable modules. The 2026-12-08 additions are
+  `sessions.py`, `dsv41_server.py`, and the CPU-reachable `qwen4exp_arc/cli/gen/meta/quant`
+  modules. The seven 2026-12-08 additions are each ten points below their measured full-suite
+  coverage value, not a target; older floors have their own recorded margins. The clean run was
+  **2,852 passed / 66 skipped / 5 warnings at 44.77% total**, and all 62 floors pass.
+- Qwen4exp cache/reference/MTP/GPU files stay out when the CPU run does not import them; a missing
+  module fails the gate, but a fake 0% floor would not protect anything.
+- `tests/test_check_coverage.py` protects the required set. `tools/check_coverage.py --coverage
+  <report>` is the gate; it reports missing modules and every module below its floor.
+
 ## Verification layers
 
 | layer | command | what it proves |
@@ -55,6 +100,9 @@ guide. Keep commands copy-pasteable and avoid local machine paths and credential
 | CPU exactness | `KINDI_CPU_PACK=<pack> python -m pytest tests/test_cpu_layers.py -q` | Per-layer CPU execution matches the reference. |
 | GPU exactness | `python -m kindi --pack <pack> --ctx 1024 verify` | Greedy output matches the reference for the selected engine. |
 | Generated docs | `python -m kindi.config_reference --check`, `python -m kindi.support_matrix --check`, `python docs/benchmarks/build_cross_mode.py --check` | Generated references match source. |
+| Packaging | `python -m pytest tests/test_packaging.py tests/test_version_consistency.py -q` | Distribution metadata, PEP 440 version, console script, package data and display-version consistency. |
+| Runtime pins | `python -m pytest tests/test_runtime_server_compat.py tests/test_server_sessions.py -q` on Python 3.10 with `tests/requirements-runtime-server.txt` | The documented FastAPI/Pydantic/TestClient stack still passes the shared server boundary. |
+| Coverage floors | `python tools/check_coverage.py --coverage <coverage-json>` | Every floored CPU-reachable module is present and at or above its measured floor. |
 | Project memory | `python tools/project_memory.py --check` | Requirement history is current. |
 | Docs links | `python -m pytest tests/test_docs_links.py -q` | Local Markdown links resolve. |
 

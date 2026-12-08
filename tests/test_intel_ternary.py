@@ -1,6 +1,7 @@
 # SPDX-License-Identifier: AGPL-3.0-only
 """CPU-only tests for the packed ternary GEMV probe (REQ-0020 M2 prototype)."""
 import numpy as np
+import pytest
 
 from kindi import intel_ternary
 from kindi.convert import phase_bytes
@@ -118,3 +119,35 @@ def test_the_shape_is_validated_before_any_device_work():
     assert "--device" in intel_ternary.run_probe(device=-1)["error"]
     assert "--parts" in intel_ternary.run_probe(parts=0)["error"]
     assert "--parts" in intel_ternary.run_probe(parts=intel_ternary.MAX_PARTS + 1)["error"]
+
+
+def test_the_launch_helpers_record_the_profile_and_name_a_failed_enqueue():
+    """The probe's profile path must not be a blind spot in the packed-ternary tests."""
+
+    class OkLib(object):
+        def clEnqueueNDRangeKernel(self, *args):
+            wait = args[-1]
+            if wait is not None:
+                wait[0] = 1          # OpenCL fills the event pointer on success
+            return 0
+
+        def clWaitForEvents(self, count, events):
+            return 0
+
+        def clGetEventProfilingInfo(self, event, param, size, out, out_size):
+            out._obj.value = 1000 if param == 0x1282 else 2000
+            return 0
+
+        def clReleaseEvent(self, event):
+            return 0
+
+    report = {"profile": {}, "returncodes": {}}
+    intel_ternary._launch_2d(OkLib(), object(), object(), 4, 2, report, "warmup")
+    assert report["profile"]["warmup"] == {"ms": 0.001, "calls": 1}
+
+    class BadLib(object):
+        def clEnqueueNDRangeKernel(self, *args):
+            return -1
+
+    with pytest.raises(ValueError, match="bad"):
+        intel_ternary._launch_1d(BadLib(), object(), object(), 4, report, "bad")

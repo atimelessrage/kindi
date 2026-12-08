@@ -332,7 +332,9 @@ pip install -r requirements-runtime.txt
 ```
 
 Then run Kindi from the repository root with `python3 -m kindi ...` (put the repository on `PYTHONPATH` to run it
-from elsewhere).
+from elsewhere). For development, `python -m pip install -e .` installs the same checkout as a
+package and exposes the `kindi` command; the legacy CUDA 10.2 stack still comes from
+`requirements-runtime.txt`.
 
 ## Get the model and convert it
 

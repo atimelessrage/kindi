@@ -11,12 +11,17 @@ pyright==1.1.414
 pylint==4.1.3
 pytest>=7,<10
 pytest-cov>=5,<8
+setuptools>=77,<81
 fastapi>=0.100,<1
+jinja2>=3.0,<4
 pydantic>=2,<3
 httpx>=0.23,<1
 numpy>=1.19,<3
 # The property harness (tests/test_property_*.py) shrinks counterexamples with Hypothesis.
 hypothesis>=6,<7
+# tests/test_packaging.py validates the distribution contract; tomli is the 3.10 TOML parser.
+packaging>=23,<27
+tomli>=2,<3; python_version < "3.11"
 # The Dory reference caps BLAS threads; pin it so the recorded host times are reproducible.
 threadpoolctl==3.7.0
 # tests/api drives the real app over HTTP with the official OpenAI client (T5.1).

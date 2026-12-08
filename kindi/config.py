@@ -43,7 +43,7 @@ DEFAULTS = {
     "prefix_min": "512",                # smallest opening worth saving (tokens)
     "park_max": "3",                    # other conversations kept in host RAM
     "checkpoint_budget_mb": "0",        # host RAM for checkpoints and parked conversations (0: 20% of the RAM)
-    "turn_save": "1",                   # 1: save the state at the end of each turn to disk, in the background
+    "turn_save": "1",                   # 1: save the state at the end of each turn to disk, in the background (dense Runner path)
     "turn_keep": "4",                   # saved turns: conversations kept on disk (the newest turn of each)
     "turn_disk_mb": "4096",             # saved turns: disk space they may use
     "turn_min": "64",                   # saved turns: shortest conversation worth saving (tokens)

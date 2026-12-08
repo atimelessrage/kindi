@@ -670,7 +670,8 @@ class FlashNextBackend(LightningBackend):
         return greedy, self.eng.dstats.get("reused", 0)
 
     def generate(self, K, req, cancel=None):
-        self.use_adapter(req)
+        if not req.get("_kindi_check"):
+            self.use_adapter(req)          # a check only renders the prompt: do not copy an adapter to the card
         # Qwen's sampling defaults for the request's thinking mode (MODEL_SAMPLING of the Lightning backend)
         kw = req.get("chat_template_kwargs") or {}
         thinking = kw.get("enable_thinking", req.get("enable_thinking", True)) is not False

@@ -304,11 +304,125 @@ def test_an_engine_error_is_counted_logged_and_drops_the_kept_state(monkeypatch,
     assert "RuntimeError: CUDA out of memory" in out
 
 
+def test_the_error_cleanup_mutates_the_engine_on_the_engine_thread(monkeypatch):
+    """A stream error is handled on the pump thread; the reset must run on GPU_THREAD instead."""
+    import threading
+
+    seen = []
+
+    class Engine(object):
+        def reset(self):
+            seen.append(threading.current_thread().name)
+
+    class Runner(object):
+        def __init__(self):
+            self.eng = Engine()
+            self.tokens = [1]
+            self.ckpt = {}
+
+    K = types.SimpleNamespace(stats={"errors": 0}, runner=Runner(), cp=None, nanbeige=None)
+    monkeypatch.setenv("KINDI_DEVICE", "cpu")
+    server._after_engine_error(K, RuntimeError("boom"))
+    assert len(seen) == 1 and seen[0].startswith("kindi-gpu")
+
+
+def test_error_cleanup_runs_before_a_queued_chat_job():
+    """Cleanup is PRIO_TURN: an already-queued chat request must not see half-updated engine state."""
+    import asyncio
+    import threading
+
+    started, release, chat_done = threading.Event(), threading.Event(), threading.Event()
+    order = []
+    server.SCHED.submit(lambda: (started.set(), release.wait(5)), server.PRIO_CHAT)
+    assert started.wait(2)
+    server.SCHED.submit(lambda: (order.append("chat"), chat_done.set()), server.PRIO_CHAT)
+
+    class Engine(object):
+        def reset(self):
+            order.append("cleanup")
+
+    class Runner(object):
+        def __init__(self):
+            self.eng = Engine()
+            self.tokens = [1]
+            self.ckpt = {}
+
+    K = types.SimpleNamespace(stats={"errors": 0}, runner=Runner(), cp=None, nanbeige=None)
+
+    async def main():
+        task = asyncio.ensure_future(server._after_engine_error_async(K, RuntimeError("boom")))
+        await asyncio.sleep(0.01)
+        release.set()
+        await asyncio.wait_for(task, 5)
+
+    asyncio.run(main())
+    assert chat_done.wait(5)
+    assert order[:2] == ["cleanup", "chat"]
+
+
+def test_the_async_error_path_does_not_block_the_event_loop():
+    """A slow engine must not freeze every async handler while its error cleanup waits."""
+    import asyncio
+    import threading
+
+    started, release = threading.Event(), threading.Event()
+    server.GPU_THREAD.submit(lambda: (started.set(), release.wait(5)))
+    assert started.wait(2)
+    resets = []
+
+    class Engine(object):
+        def reset(self):
+            resets.append(1)
+
+    class Runner(object):
+        def __init__(self):
+            self.eng = Engine()
+            self.tokens = [1]
+            self.ckpt = {}
+
+    K = types.SimpleNamespace(stats={"errors": 0}, runner=Runner(), cp=None, nanbeige=None)
+
+    async def main():
+        task = asyncio.ensure_future(server._after_engine_error_async(K, RuntimeError("boom")))
+        await asyncio.sleep(0.01)       # the loop must get control while GPU_THREAD is still busy
+        assert not task.done()
+        release.set()
+        await asyncio.wait_for(task, 5)
+
+    asyncio.run(main())
+    assert resets == [1]
+
+
 def test_a_non_oom_error_does_not_drop_the_flashnext_state(monkeypatch):
     K = types.SimpleNamespace(stats={"errors": 0}, runner=None, cp=None, nanbeige=types.SimpleNamespace())
     monkeypatch.setenv("KINDI_DEVICE", "cpu")
     server._after_engine_error(K, RuntimeError("a bad packing"))
     assert K.stats["errors"] == 1
+
+
+def test_a_qwen_prompt_check_does_not_activate_the_adapter(monkeypatch):
+    """check_prompt only renders the prompt; copying an adapter to the card there is wasted work."""
+    calls = []
+    fake = types.SimpleNamespace(
+        use_adapter=lambda req: calls.append(req),
+        eng=types.SimpleNamespace(draft_on=False, end_drafted=lambda: None, dstats={}),
+        _read=lambda *a, **k: None,
+        _prompt=[],
+    )
+
+    def inner(self, K, req, cancel=None):
+        return [1, 2]
+        yield  # pragma: no cover - keeps this a generator
+
+    monkeypatch.setattr(qwen4exp_gen.LightningBackend, "generate", inner)
+    gen = qwen4exp_gen.FlashNextBackend.generate(fake, None, {"_kindi_check": True})
+    with pytest.raises(StopIteration) as stop:
+        next(gen)
+    assert stop.value.value == [1, 2]
+    assert calls == []
+
+    list(qwen4exp_gen.FlashNextBackend.generate(fake, None, {"messages": []}))
+    assert calls and calls[-1] == {"messages": []}
 
 
 def test_the_intel_device_is_treated_as_having_no_cuda_context(monkeypatch):

@@ -24,7 +24,8 @@
 A prompt that does not fit is an HTTP 400 (code context_length_exceeded, OpenAI's wording) before the request waits
 for the engine. A stream gets an SSE comment ": kindi progress {...}" every KINDI_KEEPALIVE_S (10) seconds while
 nothing else goes out; kindi_keepalive=true gives a non-streaming request spaces before its JSON. After each answer
-the end-of-turn state is saved to disk in the background (turn_save, see cache.Turns).
+the end-of-turn state is saved to disk in the background on the dense Runner path (turn_save, see cache.Turns);
+served backends (Lightning, Flash-Next/Qwen, Nanbeige) do not persist turns yet.
 
 One request at a time (one engine on one GPU); up to KINDI_QUEUE_MAX requests wait behind it, and the next one gets
 HTTP 429 with Retry-After instead of waiting without a bound (the Ollama endpoints; /v1/chat/completions queues on
@@ -36,6 +37,7 @@ llama.cpp in the exact head mode). Request bodies are capped at 16 MiB (KINDI_MA
 is compared in constant time."""
 import asyncio
 import codecs
+import collections
 import concurrent.futures
 import contextvars
 import json
@@ -48,6 +50,7 @@ import uuid
 from typing import Any, NoReturn
 
 import numpy as np
+from starlette.background import BackgroundTask
 from starlette.concurrency import run_in_threadpool
 
 from . import COMMIT, __version__, chat, config
@@ -171,6 +174,17 @@ _CURRENT = contextvars.ContextVar("kindi_request", default=None)
 
 class QueueFull(Exception):
     """The bounded wait behind the active request is full: an HTTP 429 with Retry-After."""
+
+
+async def _bounded_async(semaphore, fn, req):
+    """Run a tokenizer/count task under a non-blocking bounded slot, or refuse instead of queueing."""
+    if not semaphore.acquire(blocking=False):
+        raise QueueFull("the server is busy: both bounded tokenization workers are in use")
+    try:
+        return await asyncio.get_event_loop().run_in_executor(None, fn, req)
+    finally:
+        semaphore.release()
+
 
 class Gate(object):
     """Admission for the single engine.
@@ -598,6 +612,40 @@ def served_backend(man):
         "KINDI_BACKEND_MODULES adapter can be resolved by the engine gateway, but its generation "
         "contract is not wired into kindi serve." % (family, ", ".join(SERVED_BACKENDS)))
 
+class _RepeatWindow(object):
+    """The repeat-penalty window over prompt+reply, updated incrementally instead of rebuilt per token."""
+
+    def __init__(self, prompt, rlast, rp):
+        self.rp, self.rlast, self.seen = rp, rlast, 0
+        if rlast > 0:
+            self.window = collections.deque(prompt[-rlast:], maxlen=rlast)
+            self.counts = collections.Counter(self.window)
+            self.codes = set(self.counts)
+        else:
+            self.window = self.counts = None
+            self.codes = set(prompt)
+
+    def update(self, gen):
+        while self.seen < len(gen):
+            tok = gen[self.seen]
+            self.seen += 1
+            if self.rlast > 0:
+                if len(self.window) == self.rlast:
+                    old = self.window[0]
+                    n = self.counts[old] - 1
+                    if n:
+                        self.counts[old] = n
+                    else:
+                        del self.counts[old]
+                        self.codes.discard(old)
+                self.window.append(tok)
+                self.counts[tok] = self.counts.get(tok, 0) + 1
+                self.codes.add(tok)
+            else:
+                self.codes.add(tok)
+        return self.rp, self.codes
+
+
 class Kindi(GrammarPrewarm):
     """Engine + tokenizer + cache + sampler, shared by the HTTP layer and `kindi chat`."""
 
@@ -630,6 +678,9 @@ class Kindi(GrammarPrewarm):
                      "started": 0.0}
         self.nanbeige = None
         self._closed = False
+        self._closing = False
+        self._turn_saves = 0
+        self._turn_saves_cv = threading.Condition()
         # four unrelated tokenizers fill this slot (SPM, Tok, LightningTokenizer, Inkling2Tokenizer):
         # the code uses the duck-typed contract, so the union is Any rather than one class's API
         self.tok: Any
@@ -698,6 +749,9 @@ class Kindi(GrammarPrewarm):
             self.sample = Sampler(self.eng)
         self.supports_logprobs = self.variant == "gemma4"
         self.supports_json_grammar = self.variant in ("qwen35", "bonsai27", "gemma4", "nanbeige", "lightning")   # these paths carry the JSON automaton
+        # The served and native backends set runner=None: they have no Turns snapshot yet, so advertise that
+        # rather than treating the documented save as a silent no-op (HIF-6).
+        self.supports_saved_turns = self.runner is not None
         self.lock = threading.RLock()        # reentrant: a background request runs waiting chat requests inside its own turn
         self.stats = {"requests": 0, "prompt_tokens": 0, "cached_tokens": 0, "completion_tokens": 0,
                       "spec_passes": 0, "spec_drafted": 0, "spec_accepted": 0,
@@ -712,6 +766,10 @@ class Kindi(GrammarPrewarm):
         The saved-turn writer is a daemon thread: without this wait a graceful stop (uvicorn's
         SIGINT path, `serve()`'s finally) killed it mid-write and the newest turn - the one a
         restart would resume - was lost. `Turns.wait` is bounded, so a stuck disk cannot hang exit.
+        Streaming responses register with `begin_turn` and release from their response background
+        task; non-stream handlers register before generation and schedule the save with `force`, so
+        a close that starts while a request is in flight waits for that save instead of clearing
+        `runner` underneath it.
         A served family owns its engine through `nanbeige`; closing that backend once also closes
         the engine, so `K.eng` is not closed a second time. The Gemma cache holds host copies only
         and is dropped with the engine reference.
@@ -719,22 +777,45 @@ class Kindi(GrammarPrewarm):
         if getattr(self, "_closed", False):
             return
         self._closed = True
+        cv = getattr(self, "_turn_saves_cv", None)
+        if cv is not None:
+            with cv:
+                self._closing = True          # no new turn saves may be registered from here on
         turns = getattr(getattr(self, "runner", None), "turns", None)
-        if turns is not None and hasattr(turns, "wait"):
-            if not turns.wait(5.0):
-                self.log("saved turns: the write queue did not drain in 5 s; the newest turn may not be on disk")
+        if turns is not None:
+            # A queued after_turn job is a scheduler job: let it capture before `runner` is cleared below.
+            # A close already on the engine thread cannot wait for that thread's queue (it would deadlock).
+            if not threading.current_thread().name.startswith("kindi-gpu") and hasattr(SCHED, "drain"):
+                if not SCHED.drain(PRIO_TURN, 5.0):
+                    getattr(self, "log", lambda *a: None)(
+                        "saved turns: queued end-of-turn jobs did not drain in 5 s; the newest turn may not be on disk")
+            if cv is not None:
+                deadline = time.time() + 5.0
+                with cv:
+                    while self._turn_saves and time.time() < deadline:
+                        cv.wait(deadline - time.time())
+                if self._turn_saves:
+                    getattr(self, "log", lambda *a: None)(
+                        "saved turns: a queued end-of-turn save is still running after 5 s")
+            if hasattr(turns, "wait") and not turns.wait(5.0):
+                getattr(self, "log", lambda *a: None)(
+                    "saved turns: the write queue did not drain in 5 s; the newest turn may not be on disk")
         backend = getattr(self, "nanbeige", None)
         eng = getattr(self, "eng", None)
-        closed = False
-        if backend is not None:
-            close_backend = getattr(backend, "close", None)
-            if close_backend is not None:
-                close_backend()
-                closed = True
-        if not closed and eng is not None:
-            getattr(eng, "close", lambda: None)()
-        if backend is not None and getattr(backend, "eng", None) is eng:
-            backend.eng = None                 # a backend without close() must not retain the engine
+
+        def release():
+            closed = False
+            if backend is not None:
+                close_backend = getattr(backend, "close", None)
+                if close_backend is not None:
+                    close_backend()
+                    closed = True
+            if not closed and eng is not None:
+                getattr(eng, "close", lambda: None)()
+            if backend is not None and getattr(backend, "eng", None) is eng:
+                backend.eng = None                 # a backend without close() must not retain the engine
+
+        _on_engine_thread(release)
         self.eng = None
         self.nanbeige = None
         self.g4cache = None
@@ -1043,15 +1124,50 @@ class Kindi(GrammarPrewarm):
 
     def after_turn(self, locked=False):
         """after a request has been answered, on the engine thread: queue the end-of-turn state for disk.
-        locked: the caller holds self.lock already (the stream generator)."""
+        locked: the caller holds self.lock already (the stream generator). Returns False when this backend
+        has no turn snapshot (served/native families), instead of pretending the turn was saved."""
         r = getattr(self, "runner", None)
         if r is None or not hasattr(r, "turn_end") or getattr(self, "slot_views", None):
-            return                                   # (decode slots: each slot saves its turn before it is freed)
+            return False                              # (decode slots: each slot saves its turn before it is freed)
         if locked:
             r.turn_end()
         else:
             with self.lock:
                 r.turn_end()
+        return True
+
+    def begin_turn(self):
+        """Register an in-flight turn (a streaming response) so close() waits for its save."""
+        with self._turn_saves_cv:
+            if self._closing:
+                return False
+            self._turn_saves += 1
+            return True
+
+    def turn_done(self):
+        """Release a registration made by begin_turn, from the response background task."""
+        with self._turn_saves_cv:
+            self._turn_saves = max(0, self._turn_saves - 1)
+            self._turn_saves_cv.notify_all()
+
+    def schedule_turn(self, force=False):
+        """Register a turn save before scheduling it, so close() cannot clear the runner underneath it.
+
+        force: this request already registered with begin_turn, so a close() that started while it was
+        generating must wait for the save instead of losing the turn.
+        """
+        with self._turn_saves_cv:
+            if self._closing and not force:
+                return False
+            self._turn_saves += 1
+        SCHED.submit(self._run_turn_save, PRIO_TURN)
+        return True
+
+    def _run_turn_save(self):
+        try:
+            self.after_turn()
+        finally:
+            self.turn_done()
 
     def _record_last_spec(self, sp):
         """Remember the last request's stats with the effective mode that produced them."""
@@ -1108,6 +1224,14 @@ class Kindi(GrammarPrewarm):
         return {"phase": b["phase"], "elapsed_s": round(time.time() - b["started"]),
                 "prompt_tokens": b["prompt_tokens"], "reused": b["cached"], "read": b["read"],
                 "to_read": max(0, b["prompt_tokens"] - b["cached"]), "generated": b["generated"]}
+
+    def _generation_cleanup(self):
+        """End a generation attempt, including one that failed before its decode loop started."""
+        sp = self.eng.spec_end() if hasattr(self.eng, "spec_end") else None
+        self.busy["active"] = False
+        if hasattr(self.runner, "idle"):
+            self.runner.idle()                            # (KINDI_CKPT_VRAM: checkpoint host copies now)
+        return sp
 
     def generate(self, req, cancel=None):
         """Yields ("text", piece) while generating, then ("done", info). cancel: a threading.Event set when the
@@ -1208,12 +1332,16 @@ class Kindi(GrammarPrewarm):
         self.log("prompt: %d reused, %d read in %.1fs" % (cached, len(T) - cached, t1 - t0))
         self.busy["phase"] = "generating"
         pen = rp != 1.0 and rlast != 0
-        if hasattr(self.eng, "spec_begin"):
-            if (pen or pp or grammar is not None or name_grammar is not None
-                    or (min_p > 0 and temperature > 0)):  # the speculative paths do not apply these: no drafts
-                self.eng.spec_begin(False)
-            else:                                              # speculative decoding (KINDI_SPEC), min-p included
-                self.eng.spec_begin(temperature <= 0, temperature, top_p, top_k, rng, min_p)
+        try:
+            if hasattr(self.eng, "spec_begin"):
+                if (pen or pp or grammar is not None or name_grammar is not None
+                        or (min_p > 0 and temperature > 0)):  # the speculative paths do not apply these: no drafts
+                    self.eng.spec_begin(False)
+                else:                                              # speculative decoding (KINDI_SPEC), min-p included
+                    self.eng.spec_begin(temperature <= 0, temperature, top_p, top_k, rng, min_p)
+        except BaseException:
+            self._generation_cleanup()
+            raise
         dec = codecs.getincrementaldecoder("utf-8")(errors="replace")
         text, gen, finish = forced, [], "length"
         if forced:
@@ -1243,8 +1371,13 @@ class Kindi(GrammarPrewarm):
                 st["sent"] = len(text) - 8
             return out
 
-        # repeat_penalty: over the last repeat_last_n tokens of the prompt and the reply (-1: all of them)
-        recent = lambda: (rp, set((T + gen)[-rlast:] if rlast > 0 else T + gen)) if pen else None  # noqa: E731
+        # repeat_penalty: over the last repeat_last_n tokens of the prompt and the reply (-1: all of them).
+        # Keep the window incrementally: rebuilding `set((T + gen)[-rlast:])` on every token was O(n^2) on a
+        # long prompt even though the window itself is fixed-size.
+        repeat_window = _RepeatWindow(T, rlast, rp) if pen else None
+
+        def recent():
+            return None if repeat_window is None else repeat_window.update(gen)
 
         seen_mask = None
         seen_count = 0                         # tokens already marked in seen_mask
@@ -1264,14 +1397,18 @@ class Kindi(GrammarPrewarm):
             seen_count = _mark_presence_seen(seen_mask, T, gen, seen_count)
             return pp, seen_mask
 
-        allowed = None
-        if name_grammar is not None:
-            allowed = name_grammar.vocab_allowed(name_state, self.grammar_texts())
-        if grammar is not None:
-            allowed = grammar.vocab_allowed(gstate, self.grammar_texts())
-            if grammar.done(gstate):
-                allowed = np.concatenate([allowed, np.array(EOS, dtype=np.int64)])
-        tok = self.sample(nxt, temperature, top_p, top_k, rng, min_p, recent(), presence(), allowed=allowed)
+        try:
+            allowed = None
+            if name_grammar is not None:
+                allowed = name_grammar.vocab_allowed(name_state, self.grammar_texts())
+            if grammar is not None:
+                allowed = grammar.vocab_allowed(gstate, self.grammar_texts())
+                if grammar.done(gstate):
+                    allowed = np.concatenate([allowed, np.array(EOS, dtype=np.int64)])
+            tok = self.sample(nxt, temperature, top_p, top_k, rng, min_p, recent(), presence(), allowed=allowed)
+        except BaseException:
+            self._generation_cleanup()
+            raise
         # Time to first token: prompt matching + prompt read + the first draw. It is a duration,
         # not a rate; benchmark ratings pair it with decode tokens per second.
         ttft = time.time() - t0
@@ -1355,10 +1492,7 @@ class Kindi(GrammarPrewarm):
                 tok = self._pick(nxt, temperature, top_p, top_k, rng, min_p, recent(), presence(),
                                  allowed=allowed)
         finally:
-            sp = self.eng.spec_end() if hasattr(self.eng, "spec_end") else None
-            self.busy["active"] = False
-            if hasattr(self.runner, "idle"):
-                self.runner.idle()                            # (KINDI_CKPT_VRAM: checkpoint host copies now)
+            sp = self._generation_cleanup()
         if sp:
             self._record_last_spec(sp)
         if sp and sp["passes"]:
@@ -1403,6 +1537,17 @@ class Kindi(GrammarPrewarm):
 # the parked conversations hold the memory. One thread makes one handle, at its first use, as one request did before.
 # (A handle made before the engine would load the cuBLAS code ahead of the context fit and cost small cards context.)
 GPU_THREAD = concurrent.futures.ThreadPoolExecutor(max_workers=1, thread_name_prefix="kindi-gpu")
+
+
+def _on_engine_thread(fn):
+    """Run engine mutations on GPU_THREAD, or directly when the caller already owns it.
+
+    A stream's error handler runs on the pump thread, while generation owns the engine thread:
+    resetting the engine cache there raced a later call. The server never waits for itself.
+    """
+    if threading.current_thread().name.startswith("kindi-gpu"):
+        return fn()
+    return GPU_THREAD.submit(fn).result()
 
 # priority classes (0.6.0): every request names a class with "kindi_priority" (or the header X-Kindi-Priority).
 # chat (the default) goes before background (cron jobs, batch work, agents' side work). A background request that
@@ -1462,6 +1607,20 @@ class Scheduler(object):
             return {"chat": sum(1 for j in self.heap if j[0] == PRIO_CHAT),
                     "background": sum(1 for j in self.heap if j[0] == PRIO_BACKGROUND)}
 
+    def drain(self, max_prio=PRIO_TURN, timeout=5.0):
+        """Run queued jobs at this priority or better, in order, before returning.
+
+        `Kindi.close` clears `runner` after this barrier, so a queued end-of-turn capture cannot
+        wake up to a closed engine. A timeout is reported as False; shutdown then continues.
+        """
+        f = self.submit(lambda: None, max_prio)
+        try:
+            f.result(timeout)
+            return True
+        except concurrent.futures.TimeoutError:
+            f.cancel()
+            return False
+
     def run_waiting(self, max_prio=PRIO_CHAT):
         """run the waiting jobs of this priority or better now, on this thread (a background request yields)"""
         n = 0
@@ -1473,6 +1632,26 @@ class Scheduler(object):
             n += 1
 
 SCHED = Scheduler()
+
+
+def _schedule_turn(K, force=False):
+    """Schedule the end-of-turn save through the tracked path when the backend provides one."""
+    schedule = getattr(K, "schedule_turn", None)
+    if schedule is not None:
+        return schedule(force=force)
+    return SCHED.submit(K.after_turn, PRIO_TURN)     # test doubles and older kinds
+
+
+def _begin_turn(K):
+    """Register a streaming response with the backend's close() quiescence counter, if it has one."""
+    begin = getattr(K, "begin_turn", None)
+    return bool(begin()) if begin is not None else False
+
+
+def _end_turn(K):
+    end = getattr(K, "turn_done", None)
+    if end is not None:
+        end()
 
 class _Yield(object):
     """the cancel event of a background request: also set while it reads its prompt and a chat request waits"""
@@ -1540,10 +1719,8 @@ def run_generate(K, req, cancel, prio):
         K.log("a background request yields to %d chat request(s) while it reads its prompt" % SCHED.waiting(PRIO_CHAT))
         SCHED.run_waiting(PRIO_CHAT)
 
-def _after_engine_error(K, e):
-    """An engine error other than a bad request. Drop the cache state (it may be half updated), and if the GPU
-    context is broken (an illegal memory access is sticky in CUDA: every later call fails too), exit so that the
-    container's restart policy brings the server back, in place of answering every request with an error."""
+def _engine_error_plan(K, e):
+    """Log/count an engine error once and return the engine mutation that must run on GPU_THREAD."""
     stats = getattr(K, "stats", None)
     if isinstance(stats, dict):
         stats["errors"] = stats.get("errors", 0) + 1
@@ -1553,28 +1730,55 @@ def _after_engine_error(K, e):
     print("[kindi] engine error%s: %s: %s" % (" (CUDA out of memory)" if oom else "", type(e).__name__, e), flush=True)
     print("".join(traceback.format_exception(type(e), e, e.__traceback__)[-6:]), flush=True)
     r = getattr(K, "runner", None)
-    if r is not None:
+
+    def cleanup():
+        """Engine mutations happen on the engine thread, never on a stream pump thread."""
+        if r is not None:
+            try:
+                r.eng.reset(); r.tokens = []; r.ckpt.clear()
+            except Exception:  # noqa: BLE001 - reset is best-effort; the engine is being discarded anyway
+                pass
+        fb = getattr(K, "nanbeige", None)        # the Flash-Next / Qwen backend keeps its prompt state on the card
+        if oom and fb is not None and hasattr(fb, "drop_state"):
+            try:
+                fb.drop_state()
+            except Exception:
+                pass
+        if getattr(K, "cp", None) is None or os.environ.get("KINDI_DEVICE", "gpu").strip().lower() in ("cpu", "intel"):
+            return                               # the CPU and Arc engines have no CUDA context to lose
+        broken = "IllegalAddress" in str(e) or "illegal memory access" in str(e)
         try:
-            r.eng.reset(); r.tokens = []; r.ckpt.clear()
-        except Exception:  # noqa: BLE001 - reset is best-effort; the engine is being discarded anyway
-            pass
-    fb = getattr(K, "nanbeige", None)            # the Flash-Next / Qwen backend keeps its prompt state on the card
-    if oom and fb is not None and hasattr(fb, "drop_state"):
-        try:
-            fb.drop_state()
-        except Exception:
-            pass
-    if getattr(K, "cp", None) is None or os.environ.get("KINDI_DEVICE", "gpu").strip().lower() in ("cpu", "intel"):
-        return                                   # the CPU and Arc engines have no CUDA context to lose
-    broken = "IllegalAddress" in str(e) or "illegal memory access" in str(e)
-    try:
-        K.cp.cuda.runtime.deviceSynchronize()
-        K.cp.cuda.runtime.memGetInfo()
-    except Exception:  # noqa: BLE001 - the probe itself failing proves the context is broken
-        broken = True
-    if broken:
-        print("[kindi] the GPU context is broken (%s): exiting so that the server restarts" % e, flush=True)
-        threading.Timer(1.0, os._exit, (70,)).start()
+            K.cp.cuda.runtime.deviceSynchronize()
+            K.cp.cuda.runtime.memGetInfo()
+        except Exception:  # noqa: BLE001 - the probe itself failing proves the context is broken
+            broken = True
+        if broken:
+            print("[kindi] the GPU context is broken (%s): exiting so that the server restarts" % e, flush=True)
+            threading.Timer(1.0, os._exit, (70,)).start()
+
+    return cleanup
+
+
+def _after_engine_error(K, e):
+    """The synchronous (pump-thread) form: run the engine mutation ahead of queued chat jobs, and wait."""
+    cleanup = _engine_error_plan(K, e)
+    if threading.current_thread().name.startswith("kindi-gpu"):
+        cleanup()
+        return
+    SCHED.submit(cleanup, PRIO_TURN).result()
+
+
+async def _after_engine_error_async(K, e):
+    """The async-handler form: keep the event loop responsive while the engine thread cleans up.
+
+    The cleanup is a PRIO_TURN scheduler job, not a raw GPU_THREAD task: a chat request already queued
+    behind the failed one must not touch the engine before its half-updated state is dropped.
+    """
+    cleanup = _engine_error_plan(K, e)
+    if threading.current_thread().name.startswith("kindi-gpu"):
+        cleanup()
+        return
+    await asyncio.wrap_future(SCHED.submit(cleanup, PRIO_TURN))
 
 def _make_engine(cfg, log):
     return Kindi(cfg, log)
@@ -1709,9 +1913,9 @@ def create_app(cfg, log=print):
     # fast 400/413 path, but bound the expensive counts to the queue budget's size.
     preflight = threading.BoundedSemaphore(2)
 
-    def preflight_check(req):
-        with preflight:
-            return K.check_prompt(req)
+    async def preflight_async(req):
+        """Count a prompt in the bounded worker set, or reject before an unbounded executor queue forms."""
+        return await _bounded_async(preflight, K.check_prompt, req)
 
     if getattr(K, "variant", None) == "bonsai27":
         log("[kindi] reasoning_effort: low (unsupported by the 2.5 card) and high both render the xhigh "
@@ -1727,6 +1931,22 @@ def create_app(cfg, log=print):
     image_error = _image_error(cfg.get("pack"))
     app = FastAPI(title="Kindi", version=__version__)
     app.state.kindi = K                # so the serve() teardown can close the cold reader
+    # A burst must not buffer an unbounded number of 16 MiB bodies before `Gate` sees it. This is a short,
+    # body-read-only slot (not the generation queue): a rejected body gets the same 429 + Retry-After.
+    body_slots = threading.BoundedSemaphore(max(2, min(4, int(cfg.get("queue_max", 8)) + 1)))
+    app.state.body_slots = body_slots       # observability and a real admission test; not a public API
+
+    async def _read_body(request):
+        if not body_slots.acquire(blocking=False):
+            raise QueueFull("the server is busy: too many request bodies are being read")
+        try:
+            return await _read_json_body(request)
+        finally:
+            body_slots.release()
+
+    @app.exception_handler(QueueFull)
+    async def _queue_full(request, exc):
+        return _busy(exc)
 
     @app.exception_handler(Exception)
     async def _unhandled(request, exc):
@@ -1998,7 +2218,7 @@ def create_app(cfg, log=print):
         if busy is not None:
             return _busy(QueueFull(busy))
         try:
-            body = await _read_json_body(request)
+            body = await _read_body(request)
         except RequestTooLarge as e:
             return _err(413, str(e), "request_too_large")
         except RequestError as e:
@@ -2017,6 +2237,8 @@ def create_app(cfg, log=print):
         meta["stream"] = bool(stream)
         prio = priority_of(req, request.headers)
         if stream:
+            tracked = _begin_turn(K)
+
             def events():
                 try:
                     t_wait = time.time()
@@ -2037,13 +2259,21 @@ def create_app(cfg, log=print):
                             else:
                                 yield json.dumps(_ollama_line(val, created, prompt_mode, final=True),
                                                  ensure_ascii=False) + "\n"
+                        if not cancel.is_set():
+                            try:
+                                K.after_turn(locked=True)     # the Ollama paths used to skip the end-of-turn save
+                            except Exception as e:  # noqa: BLE001 - a failed save must not turn the answer into an error
+                                _log_internal(e, meta)
                 except (OverflowError, ValueError) as e:
                     yield json.dumps({"error": str(e)}, ensure_ascii=False) + "\n"
                 except Exception as e:  # noqa: BLE001 - report it on the stream, as the SSE path does
                     _log_internal(e, meta)
                     yield json.dumps({"error": _internal_message(e)}, ensure_ascii=False) + "\n"
                     _after_engine_error(K, e)
-            return StreamingResponse(_relay_ndjson(events(), cancel, gate, prio, meta), media_type="application/x-ndjson")
+            return StreamingResponse(_relay_ndjson(events(), cancel, gate, prio, meta), media_type="application/x-ndjson",
+                                     background=BackgroundTask(_end_turn, K) if tracked else None)
+
+        tracked = _begin_turn(K)
 
         def run():
             t_wait = time.time()
@@ -2063,6 +2293,8 @@ def create_app(cfg, log=print):
             info = fut.result()
             if info is None:
                 return _err(499, "request cancelled", "cancelled")
+            if not cancel.is_set():                # a client that went away does not get its turn saved
+                _schedule_turn(K, force=tracked)        # after this answer, before the next request, as OpenAI does
             return _ollama_line(info, created, prompt_mode)
         except OverflowError as e:
             return _err(400, str(e), "context_length_exceeded")
@@ -2070,9 +2302,11 @@ def create_app(cfg, log=print):
             return _err(400, str(e))
         except Exception as e:  # noqa: BLE001 - an engine failure, not a bad request
             _log_internal(e, meta)
-            _after_engine_error(K, e)
+            await _after_engine_error_async(K, e)
             return _err(500, _internal_message(e), "server_error")
         finally:
+            if tracked:
+                _end_turn(K)
             gate.release()
 
     on_gpu = K.cp is not None and os.environ.get("KINDI_DEVICE", "gpu") != "cpu"
@@ -2139,7 +2373,10 @@ def create_app(cfg, log=print):
         # with LoRA adapters, one alias per adapter (<model>+<adapter>, and <model>+base for none)
         return {"object": "list", "data": [{"id": i, "object": "model", "created": int(K.t0),
                                             "owned_by": "kindi", "context_length": ctx, "max_model_len": ctx,
-                                            "max_context_length": ctx, "meta": {"n_ctx": ctx}} for i in ids]}
+                                            "max_context_length": ctx,
+                                            "meta": {"n_ctx": ctx,
+                                                     "saved_turns": bool(getattr(K, "supports_saved_turns", False))}}
+                                    for i in ids]}
 
     async def _tokenize(request: Request):
         if not _auth(request):
@@ -2148,7 +2385,7 @@ def create_app(cfg, log=print):
         if limited is not None:
             return limited
         try:
-            req = await _read_json_body(request)      # the same 16 MiB cap as the chat routes
+            req = await _read_body(request)      # the same 16 MiB cap as the chat routes
         except RequestTooLarge as e:
             return _err(413, str(e), "request_too_large")
         except RequestError as e:
@@ -2166,7 +2403,7 @@ def create_app(cfg, log=print):
             return _err(400, "return_tokens must be a boolean", "invalid_request_error", param="return_tokens")
         try:
             if req.get("messages") is not None:   # a chat request: the whole prompt, as the chat endpoint builds it
-                ids = await asyncio.get_event_loop().run_in_executor(None, preflight_check, dict(req, stream=False))
+                ids = await preflight_async(dict(req, stream=False))
             else:
                 text = req.get("content", req.get("prompt"))
                 if not isinstance(text, str):
@@ -2177,7 +2414,9 @@ def create_app(cfg, log=print):
                 if not isinstance(special, bool) and special not in (0, 1):
                     return _err(400, "add_special_tokens must be a boolean", "invalid_request_error",
                                 param="add_special_tokens")
-                ids = await asyncio.get_event_loop().run_in_executor(None, K.encode_text, text, bool(special))
+                ids = await _bounded_async(preflight, lambda _req: K.encode_text(text, bool(special)), {})
+        except QueueFull as e:
+            return _err(429, str(e), "server_busy", {"Retry-After": "1"})
         except ContextOverflow as e:              # counting still works: report the count and that it does not fit
             return {"count": e.n, "max_model_len": ctx, "fits": False, "tokens": []}
         except ValueError as e:
@@ -2194,7 +2433,7 @@ def create_app(cfg, log=print):
         if limited is not None:
             return limited
         try:
-            req = await _read_json_body(request)      # the same 16 MiB cap as the chat routes
+            req = await _read_body(request)      # the same 16 MiB cap as the chat routes
         except RequestTooLarge as e:
             return _err(413, str(e), "request_too_large")
         except RequestError as e:
@@ -2216,7 +2455,7 @@ def create_app(cfg, log=print):
             if n and any(i < 0 or i >= n for i in ids):
                 return _err(400, "token id outside the vocabulary", param="tokens")
         try:
-            text = await asyncio.get_event_loop().run_in_executor(None, K.decode_ids, ids)
+            text = await _bounded_async(preflight, lambda _req: K.decode_ids(ids), {})
         except (IndexError, KeyError, OverflowError, TypeError, ValueError):
             return _err(400, "send decodable token ids", param="tokens")
         return {"prompt": text, "content": text}
@@ -2373,7 +2612,7 @@ def create_app(cfg, log=print):
         if busy is not None:
             return _busy(QueueFull(busy))
         try:
-            req = await _read_json_body(request)
+            req = await _read_body(request)
         except RequestTooLarge as e:
             return _err(413, str(e), "request_too_large")
         except RequestError as e:
@@ -2394,7 +2633,9 @@ def create_app(cfg, log=print):
         # once (a queued request used to wait for the request ahead of it, then fail), and a dry run ends here
         dry = bool(req.get("dry_run") or req.get("kindi_dry_run"))
         try:
-            ids = await asyncio.get_event_loop().run_in_executor(None, preflight_check, req)
+            ids = await preflight_async(req)
+        except QueueFull as e:
+            return _busy(e)
         except ContextOverflow as e:
             if dry:
                 return {"object": "kindi.prompt_count", "model": model_id, "fits": False, "max_model_len": K.eng.ctx,
@@ -2440,6 +2681,7 @@ def create_app(cfg, log=print):
                 gate.enter()
             except QueueFull as e:
                 return _busy(e)
+            tracked = _begin_turn(K)
 
             def stream_chat():
                 for item in _chat_events(K):
@@ -2504,12 +2746,14 @@ def create_app(cfg, log=print):
             # the generator runs in a worker thread; on a client disconnect the relay's finally sets
             # `cancel` and the engine stops at its next token
             return StreamingResponse(_relay(stream_chat, prio, progress_note, cancel),
-                                     media_type="text/event-stream")
+                                     media_type="text/event-stream",
+                                     background=BackgroundTask(_end_turn, K) if tracked else None)
 
         try:
             gate.enter()
         except QueueFull as e:
             return _busy(e)
+        tracked = _begin_turn(K)
 
         def run():
             t_wait = time.time()
@@ -2535,14 +2779,14 @@ def create_app(cfg, log=print):
             return {"id": cid, "object": "chat.completion", "created": created, "model": model_id,
                     "choices": [choice], "usage": info["usage"], "timing": info["timing"]}
 
-        def failed(e):
+        async def failed(e):
             """(status, body) of a request that raised"""
             if isinstance(e, OverflowError):
                 return 400, api_errors.error_body(str(e), code="context_length_exceeded", param="messages")
             if isinstance(e, ValueError):
                 return 400, api_errors.error_body(str(e))
             _log_internal(e, meta)
-            _after_engine_error(K, e)
+            await _after_engine_error_async(K, e)
             return 500, api_errors.error_body(_internal_message(e), "server_error")
 
         # kindi_keepalive (or the header X-Kindi-Keepalive: 1): a non-streaming client behind a proxy with an idle
@@ -2563,14 +2807,15 @@ def create_app(cfg, log=print):
                         out = answer(info) if info is not None else api_errors.error_body("request cancelled",
                                                                                         "cancelled")
                     except Exception as e:  # noqa: BLE001
-                        out = failed(e)[1]
+                        out = (await failed(e))[1]
                     yield json.dumps(out, ensure_ascii=False)
                     if not cancel.is_set():
-                        SCHED.submit(K.after_turn, PRIO_TURN)
+                        _schedule_turn(K, force=tracked)
                 finally:
                     cancel.set()
                     gate.release()
-            return StreamingResponse(body(), media_type="application/json")
+            return StreamingResponse(body(), media_type="application/json",
+                                     background=BackgroundTask(_end_turn, K) if tracked else None)
         try:
             fut = asyncio.wrap_future(SCHED.submit(run, prio))
             while not fut.done():
@@ -2580,13 +2825,15 @@ def create_app(cfg, log=print):
             info = fut.result()
             if info is None:
                 return _err(499, "request cancelled", "cancelled")
+            # the save of the turn's end state runs on the engine thread after this answer is sent, before the next request
+            _schedule_turn(K, force=tracked)
         except Exception as e:  # noqa: BLE001
-            code, out = failed(e)
+            code, out = await failed(e)
             return JSONResponse(out, status_code=code)
         finally:
+            if tracked:
+                _end_turn(K)
             gate.release()
-        # the save of the turn's end state runs on the engine thread after this answer is sent, before the next request
-        SCHED.submit(K.after_turn, PRIO_TURN)
         return answer(info)
 
     # --- Anthropic Messages (REQ-0028): the same engine path, Anthropic's dialect -------------------
@@ -2619,11 +2866,13 @@ def create_app(cfg, log=print):
         if limited is not None:
             return limited
         try:
-            body = await _read_json_body(request)
+            body = await _read_body(request)
         except RequestTooLarge as e:
             return _anthropic_error(413, str(e), "request_too_large")
         except RequestError as e:
             return _anthropic_error(400, str(e))
+        except QueueFull as e:
+            return _anthropic_error(429, str(e), "overloaded_error", {"Retry-After": "1"})
         if isinstance(body, dict):
             body = dict(body, max_tokens=body.get("max_tokens") or 1)   # count needs no reply length
         try:
@@ -2631,7 +2880,9 @@ def create_app(cfg, log=print):
         except ValueError as e:
             return _anthropic_error(400, str(e))
         try:
-            ids = await asyncio.get_event_loop().run_in_executor(None, preflight_check, req)
+            ids = await preflight_async(req)
+        except QueueFull as e:
+            return _anthropic_error(429, str(e), "overloaded_error", {"Retry-After": "1"})
         except Exception as e:  # noqa: BLE001 - a prompt the engine cannot tokenize is a request error
             return _anthropic_error(400, str(e))
         return {"input_tokens": len(ids or [])}
@@ -2647,11 +2898,13 @@ def create_app(cfg, log=print):
         if busy is not None:
             return _anthropic_error(429, busy, "overloaded_error", {"Retry-After": "1"})
         try:
-            body = await _read_json_body(request)
+            body = await _read_body(request)
         except RequestTooLarge as e:
             return _anthropic_error(413, str(e), "request_too_large")
         except RequestError as e:
             return _anthropic_error(400, str(e))
+        except QueueFull as e:
+            return _anthropic_error(429, str(e), "overloaded_error", {"Retry-After": "1"})
         try:
             req = anthropic.to_chat(body)
         except ValueError as e:
@@ -2667,8 +2920,10 @@ def create_app(cfg, log=print):
         # fails (a stub engine, a prompt the engine cannot tokenize) reports 0 there and the real usage later.
         input_tokens = 0
         try:
-            ids = await asyncio.get_event_loop().run_in_executor(None, preflight_check, req)
+            ids = await preflight_async(req)
             input_tokens = len(ids or [])
+        except QueueFull as e:
+            return _anthropic_error(429, str(e), "overloaded_error", {"Retry-After": "1"})
         except OverflowError as e:
             return _anthropic_error(400, str(e))
         except Exception:  # noqa: BLE001 - the answer itself reports a real failure
@@ -2689,6 +2944,7 @@ def create_app(cfg, log=print):
                 gate.enter()
             except QueueFull as e:
                 return _anthropic_error(429, str(e), "overloaded_error", {"Retry-After": "1"})
+            tracked = _begin_turn(K)
 
             def stream_anthropic():
                 with K.lock:
@@ -2709,12 +2965,14 @@ def create_app(cfg, log=print):
                     if not cancel.is_set():
                         K.after_turn(locked=True)
             return StreamingResponse(_relay(stream_anthropic, prio, progress_note, cancel),
-                                     media_type="text/event-stream")
+                                     media_type="text/event-stream",
+                                     background=BackgroundTask(_end_turn, K) if tracked else None)
 
         try:
             gate.enter()
         except QueueFull as e:
             return _anthropic_error(429, str(e), "overloaded_error", {"Retry-After": "1"})
+        tracked = _begin_turn(K)
 
         def run():
             with K.lock:
@@ -2734,17 +2992,19 @@ def create_app(cfg, log=print):
             info = fut.result()
             if info is None:
                 return _anthropic_error(400, "request cancelled")
+            _schedule_turn(K, force=tracked)
         except OverflowError as e:
             return _anthropic_error(400, str(e))
         except ValueError as e:
             return _anthropic_error(400, str(e))
         except Exception as e:  # noqa: BLE001
             _log_internal(e, meta)
-            _after_engine_error(K, e)
+            await _after_engine_error_async(K, e)
             return _anthropic_error(500, _internal_message(e), "api_error")
         finally:
+            if tracked:
+                _end_turn(K)
             gate.release()
-        SCHED.submit(K.after_turn, PRIO_TURN)
         return anthropic.message(info, model_id, msg_id)
 
     # ------------------------------------------------------------------ the OpenAI Responses API (PR #62)
@@ -2779,7 +3039,7 @@ def create_app(cfg, log=print):
         if not _auth(request):
             return _err(401, "invalid API key", "authentication_error")
         try:
-            body = await _read_json_body(request)
+            body = await _read_body(request)
         except RequestTooLarge as e:
             return _err(413, str(e), "request_too_large")
         except RequestError as e:
@@ -2888,7 +3148,7 @@ def create_app(cfg, log=print):
         if not _auth(request):
             return _err(401, "invalid API key", "authentication_error")
         try:
-            body = await _read_json_body(request)
+            body = await _read_body(request)
         except RequestTooLarge as e:
             return _err(413, str(e), "request_too_large")
         except RequestError as e:
@@ -2961,7 +3221,7 @@ def create_app(cfg, log=print):
                 return _session_summary(_session_store().mark_read(rec["id"]))
             return await _session_call(read)
         try:
-            body = await _read_json_body(request)
+            body = await _read_body(request)
         except RequestTooLarge as e:
             return _err(413, str(e), "request_too_large")
         except RequestError as e:

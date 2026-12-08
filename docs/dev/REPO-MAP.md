@@ -105,7 +105,8 @@ In `kindi/server.py`:
    the Bonsai path (`chat.render` + `Runner.prepare` + decode loop +
    `chat.parse_tool_calls`).
 9. The done info is assembled into the OpenAI completion (or Ollama) response;
-   the end-of-turn state is saved to disk in the background.
+   on the dense Runner path the end-of-turn state is saved to disk in the
+   background (served backends do not persist turns yet).
 
 ## How an engine is chosen today
 

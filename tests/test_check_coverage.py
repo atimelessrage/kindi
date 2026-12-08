@@ -5,8 +5,6 @@ these tests are fast and independent of how much of the suite actually ran.
 """
 import json
 
-import pytest
-
 from tools.check_coverage import check, read_coverage, read_floors
 
 
@@ -59,4 +57,40 @@ def test_floors_file_is_well_formed_and_names_real_modules(tmp_path):
         assert 0 < floor <= 100, module
         assert (root / module).is_file(), "floored module does not exist: %s" % module
         assert module.startswith("kindi/"), module
+
+
+def test_floors_cover_the_deferred_session_dsv41_and_qwen4exp_modules():
+    """SU-1: these modules have focused CPU tests but were left out of the floor ratchet."""
+    import pathlib
+    floors_path = pathlib.Path(__file__).resolve().parents[1] / "tests" / "coverage_floors.json"
+    floors = set(read_floors(floors_path))
+    required = {
+        "kindi/sessions.py",
+        "kindi/dsv41_server.py",
+        "kindi/qwen4exp_arc.py",
+        "kindi/qwen4exp_cli.py",
+        "kindi/qwen4exp_gen.py",
+        "kindi/qwen4exp_meta.py",
+        "kindi/qwen4exp_quant.py",
+    }
+    assert required <= floors, "missing coverage floors: %s" % sorted(required - floors)
+
+
+def test_the_deferred_floors_cannot_be_lowered_below_their_measured_values():
+    """A later edit may raise a floor after a measured run; it may not weaken this ratchet."""
+    import pathlib
+    floors_path = pathlib.Path(__file__).resolve().parents[1] / "tests" / "coverage_floors.json"
+    floors = read_floors(floors_path)
+    measured_minimums = {
+        "kindi/sessions.py": 78,
+        "kindi/dsv41_server.py": 34,
+        "kindi/qwen4exp_arc.py": 78,
+        "kindi/qwen4exp_cli.py": 7,
+        "kindi/qwen4exp_gen.py": 11,
+        "kindi/qwen4exp_meta.py": 78,
+        "kindi/qwen4exp_quant.py": 47,
+    }
+    lowered = {module: (floors.get(module), floor) for module, floor in measured_minimums.items()
+               if floors.get(module, 0) < floor}
+    assert not lowered, "floors below their measured values: %s" % lowered
 

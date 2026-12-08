@@ -55,7 +55,10 @@ number can move silently. Running `pytest -s tests/test_kernel_arity.py` prints 
 split.
 
 `tests/requirements-test.txt` lists the test dependencies. The same commands run in the CPU job of
-`.github/workflows/ci.yml`. A separate `cpu-engine-smoke` job compiles `kindi/kcpu.c` with gcc for
+`.github/workflows/ci.yml`. A separate `runtime-compat` job on Python 3.10 installs
+`tests/requirements-runtime-server.txt` (the CPU-only server subset of the documented legacy
+pins), checks the resolved environment with `pip check`, and runs `test_runtime_server_compat.py`
+and `test_server_sessions.py`; it is not part of this local CPU gate. A separate `cpu-engine-smoke` job compiles `kindi/kcpu.c` with gcc for
 the AVX2/FMA/F16C tier and runs `test_cpu_build.py`, `test_cpu_threads.py` and `test_cpu_smoke.py`;
 `test_cpu_build.py` also builds and loads the AVX2/F16C no-FMA and AVX-only fallbacks. The smoke
 test loads the library and checks the ctypes ABI without a model pack. The manual
@@ -191,14 +194,16 @@ counts in [full-suite.json](../docs/benchmarks/2026-11-18-i7-8086k-windows-cpu/f
 
 The final `539a504` coverage figures round to these same twelve module values; only the overall
 totals changed. The 27% total floor is the noisy-gate guard. On top of it, `tests/coverage_floors.json`
-pins a per-module floor for **46** modules the CPU suite reaches (audit M4), including the
-planner, MoE policy, grammar/chat parsers, CLIs and the new cold/I/O/autotune modules.
+pins a per-module floor for **62** modules the CPU suite reaches (audit M4), including the
+planner, MoE policy, grammar/chat parsers, CLIs, the cold/I/O/autotune modules, and the
+2026-12-08 session, DSv4.1 server and CPU-reachable Qwen4exp additions. Hardware-only Qwen4exp
+modules the CPU run never imports stay out rather than receiving a zero floor.
 `tools/check_coverage.py` fails when one of those modules drops below its floor, so a
 CPU-exercised module cannot rot while the total holds. The new floors sit 10 points below the
 measured value; the graph builders (`spec.py`, `dspine.py`, `mtp.py`, `tp.py`) get only a low
 CPU-reachable floor, because their CUDA paths are `kindi verify`'s job on hardware. A GPU run
 should raise those floors, not a hand edit. `moe_cpu.py` stays out until its C library is built
-in CI. Do not read "46%" as "the engine is half-tested"; read the table.
+in CI. Do not read the total percentage as "the engine is half-tested"; read the table.
 
 ## Turing reference suite (optional)
 

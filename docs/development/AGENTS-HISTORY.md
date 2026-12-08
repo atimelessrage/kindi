@@ -2045,3 +2045,11 @@ is what makes it trip.
 ## 2026-12-03 upstream v0.9.0 (moved from AGENTS.md 2026-12-07)
 
 - **2026-12-03 upstream v0.9.0:** merged `c71b77a` (tag `v0.9.0`) at `282a7f1`, then wired KQ (MiniCPM5/LFM3) and qwen4exp (Qwen3.6 A3B/Qwen3.8) serving, `kindi plan FILE` fingerprint + verify recording, `serve --lora`, and 0.9.0-fork; the fork wins all 45 overlapping files, and the SSE2 CPU tier is deferred because its kernel rewrite conflicts with the fork's batched CPU engine.
+
+## 2026-12-04 review resolution (moved from AGENTS.md 2026-12-08)
+
+- **2026-12-04 review resolution:** `SeaglassAlphaFree_ReviewAudit_202612042042.txt`'s five quick wins and the three audit passes' actionable defects are resolved: `_kindi_check` returns ids on Lightning/Inkling and propagates through FlashNext, strict/non-finite/depth-capped JSON and schemas, a shared relay pump/`_relay_next` with worker-failure and cancellation cleanup, `Kindi.close` ownership, atomic cache backup recovery that preserves an unrecovered `.old`, and a single Python 3.10 native/CuPy 10.5 runtime pin. New `tests/test_kindi_check_contract.py` and `tests/test_cache_atomic.py`; focused server/relay/cache/backend/JSON/turn/config green; full CPU gate **2,383 passed / 57 skipped / 0 failed in 389.03 s**, quality **182/53/798/243**, `config_reference --check` green; no GPU/pack/legacy-container run; the legacy Python 3.6 CUDA image stays documented as unusable.
+
+## 2026-12-08 -- Dory p2 trace + Q6 V (moved from the live handoff)
+
+- **2026-12-04 Dory p2 trace + Q6 V:** `tools/dory_reference.py` now has `--trace-compare` (host-vs-device per-layer trace) and opt-in `--device-q6v`. On the released file at k=1 the p2 12-token prefix first separates at `l_out-0` (3.35e-07, first non-zero) and first amplifies at `l_out-2` (2.56e-04), the same boundary as the p4 trace. Q6 V on the device narrows p2's gap from 0.1082 to 0.0128 but breaks p3 at token 8 (`return` vs `else`, 0.3389), so the gate is **2/4 vs the default host-V 3/4**; host V remains the default. Evidence `docs/benchmarks/2026-12-04-i7-8086k-arc-a770-dory-p2-q6v/`; focused Dory/Q5/Q6 tests 86 passed; p2 k=2 moves from 0 to 1 matched token under device V but still misses (host 0/32 at token 0, device 1/32 at token 1); no p2 binary node dump (the available `llama-eval-callback.exe` rejects Dory).

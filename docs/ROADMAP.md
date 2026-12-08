@@ -51,6 +51,25 @@ q8_0 remains the default and its kernels and arithmetic are untouched.
 
 ## Live work
 
+- **Python 3.10 runtime lane ([REQ-0033](development/requirements/REQ-0033.md), done 2026-12-08):**
+  a CPU-only `runtime-compat` CI job installs the server subset of the documented legacy pins
+  (`fastapi==0.79.1`, `pydantic==1.9.2`, `uvicorn==0.16.0`, `jinja2==3.0.3`) on Python 3.10 and
+  runs the shared-client server/session tests. It excludes CuPy/CUDA and the modern test stack;
+  the lane was reproduced locally on CPython 3.10.22 with **16 passed**. The modern Python 3.11
+  job remains the full fast-feedback lane. No GPU, model, installer or support claim.
+- **Measured coverage floors ([REQ-0034](development/requirements/REQ-0034.md), done 2026-12-08):**
+  seven previously omitted CPU-reachable modules now have per-module floors: the session store,
+  the standalone DSv4.1 server and five Qwen4exp modules. The floors use measured full-suite
+  values with the existing 10-point margin; `tools/check_coverage.py` reports **62 modules at or
+  above their floor**. Qwen4exp modules the CPU suite never imports remain deliberately excluded.
+- **Developer packaging ([REQ-0032](development/requirements/REQ-0032.md), done 2026-12-08):**
+  `pyproject.toml` makes the checkout a PEP 440 distribution (`kindi-0.9.6+fork`) with a
+  `kindi` console entry point and an optional `server` extra. The display version
+  `VERSION = 0.9.6-fork` stays the installer/release identity; `PACKAGE_VERSION` derives the
+  PEP 440 `0.9.6+fork` form in one place. The wheel carries the C/CUDA sources and bundled
+  JSON references; a real wheel was built, inspected and installed in a temporary venv, where
+  `kindi --version` printed `kindi 0.9.6-fork`. No PyPI publication, hardware claim or model
+  pack is part of this. Remaining: a tagged release archive can adopt the wheel later.
 - **Formats:** `PQ2_0`/`Q2_0` import (2B done, byte-identical packs); 4B PTQ1_0 conversion
   provenance-verified 2026-11-15 (reconvert from the downloaded GGUF → byte-identical weights,
   converted pack verifies 3+tie exactly like the existing pack; `bench-logs/convert-4b-verify/RESULTS.md`);

@@ -41,6 +41,9 @@ the state at that commit.
 | [REQ-0029](requirements/REQ-0029.md) | Self-hosted n8n can call a local Kindi server | proposed | `7e675235290d` | `7e675235290d` |
 | [REQ-0030](requirements/REQ-0030.md) | Selectable native accelerators for measured hot Python paths | proposed | `1dd8c2aa9086` | `dc0c017b6c56` |
 | [REQ-0031](requirements/REQ-0031.md) | Looped-transformer model family (Dory1.0-4B, SenseNova-Loop-9B, Inkling 2 Mini) | active | `cbdda08305d3` | `e11221103c2c` |
+| [REQ-0032](requirements/REQ-0032.md) | Installable distribution metadata and console entry point | active | uncommitted | uncommitted |
+| [REQ-0033](requirements/REQ-0033.md) | Behavioral CI for the documented Python 3.10 runtime pins | active | uncommitted | uncommitted |
+| [REQ-0034](requirements/REQ-0034.md) | Measured per-module coverage floors for session and alternate-server paths | active | uncommitted | uncommitted |
 
 `uncommitted` means the requirement file is not in `HEAD` yet. Commit the requirement
 and run the generator again to record its real added/last-modified hashes.

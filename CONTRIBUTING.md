@@ -3,6 +3,27 @@
 Bug reports, questions, test results and ideas are welcome. You do not need to sign a contributor agreement to
 open an issue or use Kindi. For security reports, use the private process in [SECURITY.md](SECURITY.md).
 
+## Install the checkout
+
+For development, install the package itself instead of only its test requirements:
+
+```sh
+python -m pip install -e .
+python -m pip install -r tests/requirements-test.txt
+kindi --version
+```
+
+The editable install exposes the same `kindi` entry point as a wheel and leaves the native
+C/CUDA sources in the checkout. The legacy CUDA 10.2 / Python 3.10 pins in
+`requirements-runtime.txt` remain the runtime-compatibility install and are not replaced by
+this command; the modern server stack is the optional `server` extra (`pip install -e ".[server]"`).
+`python -m kindi` remains supported. The packaging contract is
+[REQ-0032](docs/development/requirements/REQ-0032.md).
+
+If you change request parsing, streaming or the server's HTTP boundary, also consider the
+Python 3.10 `runtime-compat` lane in [docs/CI.md](docs/CI.md): it runs the shared-client server
+and session tests against the FastAPI 0.79/Pydantic 1.9 pins. It is separate from this CPU gate.
+
 ## Before you open a pull request
 
 Run the CPU-only gate from the repository root; it needs no GPU, model pack or Docker:
@@ -10,6 +31,7 @@ Run the CPU-only gate from the repository root; it needs no GPU, model pack or D
 ```sh
 python -m compileall -q kindi
 python -m pytest tests/ -q
+python -m pytest tests/test_packaging.py tests/test_version_consistency.py -q
 bash -n install.sh
 ```
 

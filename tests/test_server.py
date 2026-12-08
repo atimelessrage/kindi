@@ -177,6 +177,7 @@ class _FakeRunner(object):
 class _FakeKindi(object):
     cp = None
     supports_logprobs = False
+    supports_saved_turns = True
 
     def __init__(self):
         self.cfg = {"model_name": "bonsai2-2b", "api_key": ""}
@@ -189,9 +190,21 @@ class _FakeKindi(object):
                      "read": 0, "generated": 0, "started": 0.0}
         self.stats = {"requests": 0, "prompt_tokens": 0, "cached_tokens": 0, "completion_tokens": 0}
         self.calls = 0
+        self.after_turns = []
+        self.after_turn_saved = threading.Event()
         self.t0 = 0.0
         self.reply = "ok"
         self.tool_calls = []
+        self.turns_begun = self.turns_ended = 0
+        self.turns_done = threading.Event()
+
+    def begin_turn(self):
+        self.turns_begun += 1
+        return True
+
+    def turn_done(self):
+        self.turns_ended += 1
+        self.turns_done.set()
 
     def head_active(self):
         return "exact"
@@ -203,7 +216,8 @@ class _FakeKindi(object):
         return "x" * len(ids)
 
     def after_turn(self, locked=False):
-        return None
+        self.after_turns.append(locked)
+        self.after_turn_saved.set()
 
     def drafting(self):
         return {"enabled": False, "method": None, "drafter": None, "last": None}
@@ -313,6 +327,9 @@ class _StopEngine(object):
 
 
 class _StopRunner(object):
+    def __init__(self):
+        self.idles = 0
+
     def prepare(self, *a, **k):
         return None, 0
 
@@ -320,10 +337,11 @@ class _StopRunner(object):
         return None
 
     def idle(self):
-        return None
+        self.idles += 1
 
 
-def _drive_stop(script, req_extra=None, think=False, sample=None, eng=None, class_pick=False):
+def _drive_stop(script, req_extra=None, think=False, sample=None, eng=None, class_pick=False,
+                runner=None, seen=None):
     """Run the real `Kindi.generate` loop with scripted tokens (characters as ords).
 
     The loop's per-token work (stop detection, think routing, truncation) is the code under
@@ -338,7 +356,7 @@ def _drive_stop(script, req_extra=None, think=False, sample=None, eng=None, clas
     K.variant = None
     K.tok = _StopTok()
     K.eng = eng if eng is not None else _StopEngine()
-    K.runner = _StopRunner()
+    K.runner = runner if runner is not None else _StopRunner()
     K.busy = {"active": False, "phase": "", "prompt_tokens": 0, "cached": 0,
               "read": 0, "generated": 0, "started": 0.0}
     K.stats = {"requests": 0, "prompt_tokens": 0, "cached_tokens": 0, "completion_tokens": 0,
@@ -348,6 +366,8 @@ def _drive_stop(script, req_extra=None, think=False, sample=None, eng=None, clas
     K.sample = sample or (lambda *a, **k: script.pop(0))
     if not class_pick:
         K._pick = sample or (lambda *a, **k: script.pop(0))
+    if seen is not None:
+        seen["K"] = K
     req = {"messages": [{"role": "user", "content": "hi"}], "max_tokens": 30,
            "temperature": 0.0, "top_p": 1.0, "top_k": 0}
     if req_extra:
@@ -1500,6 +1520,25 @@ def test_ollama_chat_streams_ndjson(app_client):
     assert events[-1]["message"]["content"] == ""
 
 
+def test_a_streaming_response_releases_its_turn_registration(app_client):
+    client, K = app_client
+    r = client.post("/api/chat", json={"model": "bonsai2-2b",
+                                       "messages": [{"role": "user", "content": "hi"}],
+                                       "stream": True})
+    assert r.status_code == 200, r.text
+    assert K.turns_begun == 1
+    assert K.turns_done.wait(2) and K.turns_ended == 1
+
+
+def test_the_keepalive_response_releases_its_turn_registration(app_client):
+    client, K = app_client
+    r = client.post("/v1/chat/completions", json={"messages": [{"role": "user", "content": "hi"}],
+                                                      "kindi_keepalive": True})
+    assert r.status_code == 200, r.text
+    assert K.turns_begun == 1
+    assert K.turns_done.wait(2) and K.turns_ended == 1
+
+
 def test_ollama_generate_maps_prompt_and_options(app_client):
     client, K = app_client
     r = client.post("/api/generate", json={"prompt": "hello", "stream": False,
@@ -1510,6 +1549,210 @@ def test_ollama_generate_maps_prompt_and_options(app_client):
     assert body["prompt_eval_count"] == 3 and body["eval_count"] == 1
     assert K.last_req["messages"] == [{"role": "user", "content": "hello"}]
     assert K.last_req["temperature"] == 0 and K.last_req["max_tokens"] == 7
+
+
+def test_a_full_body_admission_is_a_429(app_client, monkeypatch):
+    client, _ = app_client
+
+    async def busy(request):
+        raise server.QueueFull("the server is busy: too many request bodies are being read")
+
+    monkeypatch.setattr(server, "_read_json_body", busy)
+    r = client.post("/v1/chat/completions", json={"messages": [{"role": "user", "content": "hi"}]})
+    assert r.status_code == 429, r.text
+    assert "Retry-After" in r.headers
+
+
+def test_the_real_body_semaphore_returns_429_when_full(app_client):
+    client, _ = app_client
+    slots = client.app.state.body_slots
+    held = 0
+    while slots.acquire(blocking=False):
+        held += 1
+    assert held >= 1
+    try:
+        r = client.post("/v1/chat/completions", json={"messages": [{"role": "user", "content": "hi"}]})
+    finally:
+        for _ in range(held):
+            slots.release()
+    assert r.status_code == 429, r.text
+    assert "Retry-After" in r.headers
+
+
+def test_anthropic_body_admission_uses_the_anthropic_error_envelope(app_client, monkeypatch):
+    client, _ = app_client
+
+    async def busy(request):
+        raise server.QueueFull("the server is busy: too many request bodies are being read")
+
+    monkeypatch.setattr(server, "_read_json_body", busy)
+    r = client.post("/v1/messages", json={"model": "x", "max_tokens": 1,
+                                          "messages": [{"role": "user", "content": "hi"}]})
+    assert r.status_code == 429, r.text
+    assert r.json()["type"] == "error"
+    assert r.json()["error"]["type"] == "overloaded_error"
+
+
+def test_models_reports_whether_turns_can_be_saved(app_client):
+    client, K = app_client
+    assert client.get("/v1/models").json()["data"][0]["meta"]["saved_turns"] is True
+    K.supports_saved_turns = False
+    assert client.get("/v1/models").json()["data"][0]["meta"]["saved_turns"] is False
+
+
+def test_prompt_preflight_refuses_when_its_bounded_workers_are_full():
+    import asyncio
+
+    sem = threading.BoundedSemaphore(1)
+    assert sem.acquire(blocking=False)
+
+    async def run():
+        with pytest.raises(server.QueueFull, match="bounded tokenization workers"):
+            await server._bounded_async(sem, lambda req: [1], {})
+
+    asyncio.run(run())
+    sem.release()
+
+
+def test_prompt_preflight_counts_inside_and_releases_its_slot():
+    import asyncio
+
+    sem = threading.BoundedSemaphore(1)
+    seen = []
+
+    async def run():
+        assert await server._bounded_async(sem, lambda req: seen.append(req) or [1, 2], {"x": 1}) == [1, 2]
+        assert await server._bounded_async(sem, lambda req: [3], {"x": 2}) == [3]
+
+    asyncio.run(run())
+    assert seen == [{"x": 1}]
+
+
+@pytest.mark.parametrize("stream", (False, True))
+def test_ollama_saves_the_turn_after_a_successful_answer(app_client, stream):
+    """Both Ollama success paths used to return without queueing the end-of-turn save."""
+    client, K = app_client
+    body = {"model": "bonsai2-2b", "messages": [{"role": "user", "content": "hi"}]}
+    if stream:
+        body["stream"] = True
+    r = client.post("/api/chat", json=body)
+    assert r.status_code == 200, r.text
+    assert K.after_turn_saved.wait(2)            # the non-stream path schedules the save after the answer
+    assert K.after_turns == [True]
+
+
+@pytest.mark.parametrize("stream", (False, True))
+def test_ollama_generate_saves_the_turn_after_a_successful_answer(app_client, stream):
+    client, K = app_client
+    body = {"prompt": "hello"}
+    if stream:
+        body["stream"] = True
+    r = client.post("/api/generate", json=body)
+    assert r.status_code == 200, r.text
+    assert K.after_turn_saved.wait(2)
+    assert K.after_turns == [True]
+
+
+def test_ollama_cancelled_answer_does_not_save_the_turn(app_client):
+    client, K = app_client
+    original = K.generate
+
+    def cancelled(req, cancel=None):
+        cancel.set()                    # a client that disconnected during generation
+        yield from original(req, cancel)
+
+    K.generate = cancelled
+    r = client.post("/api/chat", json={"model": "bonsai2-2b", "stream": False,
+                                       "messages": [{"role": "user", "content": "hi"}]})
+    assert r.status_code == 200, r.text
+    assert not K.after_turn_saved.is_set()
+
+
+def test_a_failed_spec_begin_still_clears_the_busy_state():
+    class _SpecFail(_StopEngine):
+        def __init__(self):
+            self.ends = 0
+
+        def spec_begin(self, *args):
+            raise RuntimeError("spec begin failed")
+
+        def spec_end(self):
+            self.ends += 1
+
+    seen = {}
+    with pytest.raises(RuntimeError, match="spec begin"):
+        _drive_stop([], eng=_SpecFail(), seen=seen)
+    K = seen["K"]
+    assert K.busy["active"] is False
+    assert K.runner.idles == 1
+    assert K.eng.ends == 1
+
+
+def test_a_failed_first_sample_still_clears_the_busy_state():
+    class _SampleFail(_StopEngine):
+        def __init__(self):
+            self.ends = 0
+
+        def spec_begin(self, *args):
+            return None
+
+        def spec_end(self):
+            self.ends += 1
+
+    seen = {}
+
+    def fail(*args, **kwargs):
+        raise RuntimeError("sample failed")
+
+    with pytest.raises(RuntimeError, match="sample"):
+        _drive_stop([], sample=fail, eng=_SampleFail(), seen=seen)
+    K = seen["K"]
+    assert K.busy["active"] is False
+    assert K.runner.idles == 1
+    assert K.eng.ends == 1
+
+
+def test_repeat_window_matches_the_old_prompt_plus_reply_slices():
+    rng = np.random.RandomState(7)
+    for rlast in (1, 2, 5, 64, -1):
+        prompt = [int(x) for x in rng.randint(0, 8, size=40)]
+        for n in (0, 1, 3, 70):
+            gen = [int(x) for x in rng.randint(0, 8, size=n)]
+            got = server._RepeatWindow(prompt, rlast, 1.5).update(gen)[1]
+            want = set((prompt + gen)[-rlast:] if rlast > 0 else prompt + gen)
+            assert got == want, (rlast, n)
+
+
+def test_repeat_penalty_reuses_one_window_instead_of_rebuilding_it():
+    seen, ids, picks = [], [], []
+
+    def sample(*args, **kwargs):
+        recent = args[6][1]
+        seen.append(set(recent))
+        ids.append(id(recent))
+        tok = next(i for i in range(256) if i not in recent)
+        picks.append(tok)
+        return tok
+
+    _drive_stop([], req_extra={"max_tokens": 2, "repeat_penalty": 1.5, "repeat_last_n": 1}, sample=sample)
+    assert len(seen) == 2
+    assert ids[0] == ids[1]                    # one set, not a rebuild per token
+    assert seen[1] == {picks[0]}               # repeat_last_n=1: only the token just generated
+
+
+def test_repeat_penalty_window_stays_bounded_on_a_long_prompt():
+    seen = []
+
+    def sample(*args, **kwargs):
+        recent = args[6][1]
+        seen.append((set(recent), id(recent)))
+        return next(i for i in range(256) if i not in recent)
+
+    long_prompt = "the quick brown fox " * 100
+    _drive_stop([], req_extra={"max_tokens": 2, "repeat_penalty": 1.5, "repeat_last_n": 64,
+                               "messages": [{"role": "user", "content": long_prompt}]}, sample=sample)
+    assert 0 < len(seen[0][0]) <= 64 and 0 < len(seen[1][0]) <= 64
+    assert seen[0][1] == seen[1][1]       # the same window set is updated, never rebuilt
 
 
 def test_presence_penalty_is_accepted_and_forwarded(app_client):

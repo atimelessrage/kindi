@@ -22,6 +22,7 @@ supported.
 | Chat session store | `kindi/sessions.py` | One JSON file per session under `state_dir/sessions`; triage, tags, import/export, retention pruning and optional count/byte budgets. |
 | Looped-model gate | `kindi/looped.py` | Recognizes `sensenova_loop` and `inkling2`, maps their logical layers to the stored blocks, and refuses them with REQ-0031 (no loader yet). |
 | Installer | `install.sh` | Hardware classification, safe host edits, model download, service setup. |
+| Packaging and entry point | `pyproject.toml`, `kindi/__init__.py`, `kindi/__main__.py` | PEP 440 distribution metadata, the derived `PACKAGE_VERSION`, package data for native sources/references, and the `kindi` console script. |
 | Generated references | `kindi/config_reference.py`, `kindi/support_matrix.py`, `docs/benchmarks/build_cross_mode.py` | Render docs from code or measured tables and fail on drift. |
 | Project memory | `tools/project_memory.py`, `docs/development/` | Requirements, architecture, decisions, lessons, knowledge and git history. |
 
@@ -68,6 +69,14 @@ Configuration precedence is built-in default < config file < environment < CLI f
   regenerating the file; `--check` must pass before handoff.
 - **No credentials or local home paths in tracked files.** `tests/test_no_secrets.py`
   enforces the common cases.
+- **Release identity has one source.** `VERSION` is the display/installer identity;
+  `PACKAGE_VERSION` derives its PEP 440 form for distribution metadata. Do not add a static
+  version to `pyproject.toml`, and keep native sources and bundled references in the wheel's
+  package data.
+- **Runtime pins are tested behaviorally.** The modern test stack and the documented Python 3.10
+  server pins are separate CI lanes. Do not make the runtime lane install the modern test
+  requirements; keep its pins matched to `requirements-runtime.txt` and its tests on the shared
+  TestClient surface.
 
 ## Requirement map
 
@@ -86,6 +95,9 @@ Configuration precedence is built-in default < config file < environment < CLI f
 | [REQ-0011](requirements/REQ-0011.md) | tracked-file secret scan and server auth |
 | [REQ-0012](requirements/REQ-0012.md) | `KINDI_KV=k8v4` opt-in path |
 | [REQ-0016](requirements/REQ-0016.md) | `kindi/sessions.py`, `kindi/__main__.py`, `kindi/server.py` |
+| [REQ-0032](requirements/REQ-0032.md) | `pyproject.toml`, `kindi/__init__.py`, `kindi/__main__.py`, packaging tests |
+| [REQ-0033](requirements/REQ-0033.md) | `.github/workflows/ci.yml`, `tests/requirements-runtime-server.txt`, shared-client server tests |
+| [REQ-0034](requirements/REQ-0034.md) | `tests/coverage_floors.json`, `tools/check_coverage.py`, coverage requirement tests |
 
 ## Changing the architecture
 
