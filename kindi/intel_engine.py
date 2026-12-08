@@ -88,7 +88,9 @@ def _pack_identity(man):
         ("format", man.get("source_format")),
         ("source", man.get("source_sha256")),
     )
-    return ",".join("%s=%s" % (name, "" if value is None else value) for name, value in fields)
+    # A tuple keeps values with commas or equals signs unambiguous in the
+    # fingerprint; it is a cache key, not a user-facing message.
+    return tuple("" if value is None else str(value) for _, value in fields)
 
 
 class ArcEngine(object):

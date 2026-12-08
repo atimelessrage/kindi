@@ -236,7 +236,7 @@ direct sites.
 | `KINDI_INTEL_ATTN_FUSED` | `0` | `kindi/intel_step.py:1628` |
 | `KINDI_INTEL_DELTA` | `1` | `kindi/intel_step.py:1598` |
 | `KINDI_INTEL_DEVICES` | (empty) | `kindi/intel_engine.py:40` |
-| `KINDI_INTEL_DEVICE_NAME` | (unset) | `kindi/intel_engine.py:119` |
+| `KINDI_INTEL_DEVICE_NAME` | (unset) | `kindi/intel_engine.py:121` |
 | `KINDI_INTEL_FUSE` | `1` | `kindi/intel_step.py:1608` |
 | `KINDI_INTEL_GATES` | `1` | `kindi/intel_step.py:1597` |
 | `KINDI_INTEL_PARTS` | (unset) | `kindi/intel_step.py:2219` |

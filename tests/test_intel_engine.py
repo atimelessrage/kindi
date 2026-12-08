@@ -189,6 +189,47 @@ def test_the_arc_cache_fingerprint_identifies_the_pack_layout_and_source(tmp_pat
     assert len({four, five, other_source}) == 3
 
 
+def test_saved_arc_state_from_another_layout_is_invisible(tmp_path):
+    """The cache consumer, not only the hash, must reject a foreign pack layout."""
+    def engine(trit_pack):
+        step = _FakeStep()
+        step.manifest = dict(step.manifest, model="Ternary-Bonsai-2.5-27B",
+                             trit_pack=trit_pack, source_sha256=SERVER_27B_SOURCE_SHA256)
+        eng = _engine(tmp_path, step)
+        return eng, cache.engine_fingerprint(eng, {"head": "exact"})
+
+    tokens = [1, 2, 3]
+    four, fp_four = engine(4)
+    five, fp_five = engine(5)
+    try:
+        openings_four = cache.Openings(four, str(tmp_path / "openings"), 2, lambda *a: None,
+                                       fingerprint=fp_four)
+        for pos, tok in enumerate(tokens):
+            four.feed(tok, pos)
+        openings_four.save(tokens, [m.copy() for m in four.M], [c.copy() for c in four.conv])
+        assert openings_four.has(tokens)
+
+        openings_five = cache.Openings(five, str(tmp_path / "openings"), 2, lambda *a: None,
+                                       fingerprint=fp_five)
+        assert not openings_five.has(tokens)
+        assert openings_four.key_of(tokens) not in openings_five.entries
+
+        turns_four = cache.Turns(four, str(tmp_path / "turns"), keep=2, disk_mb=8,
+                                 log=lambda *a: None, fingerprint=fp_four)
+        assert turns_four.capture(tokens, ([m.copy() for m in four.M],
+                                           [c.copy() for c in four.conv])) is True
+        assert turns_four.wait(5)
+        key = turns_four.key_of(tokens)
+        assert key in turns_four.entries
+
+        turns_five = cache.Turns(five, str(tmp_path / "turns"), keep=2, disk_mb=8,
+                                 log=lambda *a: None, fingerprint=fp_five)
+        assert key not in turns_five.entries
+    finally:
+        four.close()
+        five.close()
+
+
 def test_the_cache_engine_fingerprint_separates_arc_pack_layouts(tmp_path):
     """`cache.Runner` saves under `engine_fingerprint`, not the raw Arc string."""
     fingerprints = []
