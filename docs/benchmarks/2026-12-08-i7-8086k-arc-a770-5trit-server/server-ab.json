@@ -416,7 +416,7 @@
   ],
   "notes": [
     "The server file was run one test at a time; the full file in one process previously hit the harness 32 GiB MemoryError.",
-    "The branch/checkpoint test passes on the 5-trit pack; the parked-resume test was not rerun. The token-exact test includes the saved-opening restore.",
+    "This is the 2026-12-08 speed run. The branch/checkpoint test passed on the 5-trit pack; the later parked-resume follow-up is recorded separately in parked-resume-20261208.json. The token-exact test includes the saved-opening restore.",
     "The A/B harness tools/arc_server_ab.py sends the same body; the recorded runs are the evidence for the medians."
   ]
 }

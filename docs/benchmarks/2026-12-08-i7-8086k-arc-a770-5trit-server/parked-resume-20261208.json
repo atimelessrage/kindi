@@ -12,6 +12,8 @@
     }
   },
   "device": "Intel Arc A770 16 GB, OpenCL, Windows test rig",
+  "tested_commit": "12d9115b2f6a8b5e2fb0ab28337c55143670b744",
+  "test_file_sha256": "e8330944235e9b703dc416cd76bac1a8c8e7bc62476cb6c8e6b0bbe4230d5b46",
   "context": 2048,
   "command": "KINDI_ARC_PACK=$PACK KINDI_ARC_CTX=2048 python -m pytest -q tests/test_intel_server.py::test_the_arc_server_park_resume_reuploads_the_parked_kv",
   "result": "1 passed",
