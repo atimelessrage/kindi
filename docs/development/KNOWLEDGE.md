@@ -91,6 +91,52 @@ guide. Keep commands copy-pasteable and avoid local machine paths and credential
 - `tests/test_check_coverage.py` protects the required set. `tools/check_coverage.py --coverage
   <report>` is the gate; it reports missing modules and every module below its floor.
 
+## Upstream comparison and main fast-forward (2026-12-08)
+
+- The live gap is [`UPSTREAM-COMPARISON.md`](../../UPSTREAM-COMPARISON.md) §0. Its table belongs to
+  one **snapshot base** commit, not to the moving tip. The header names that commit and says which
+  commits are docs on top; do not re-measure a row from the working tree or from the tip after a
+  docs commit.
+- Re-derive a row at the base commit:
+
+  ```sh
+  git rev-list --count v0.9.6..<base>          # commits ahead
+  git rev-list --count <base>..v0.9.6          # commits behind (0)
+  git diff --shortstat v0.9.6 <base>           # changed files, insertions, deletions
+  git ls-tree -r --name-only <base> | wc -l    # tracked files
+  git ls-tree -r --name-only <base> -- tests | grep -c '/test_.*\.py$'
+  git ls-tree -r --name-only <base> -- docs/benchmarks | grep -c 'README\.md$'
+  git ls-tree -r --name-only <base> -- docs/development/requirements | grep -c 'REQ-'
+  ```
+
+  `ls-tree` counts tracked files only, so untracked evidence and scratch are excluded by design.
+  The CI job count is from `.github/workflows/ci.yml` at `<base>`; claims are
+  `python tools/check_claims.py`.
+- The comparison, [`UPSTREAM-CONTRIBUTION-PLAN.md`](../../UPSTREAM-CONTRIBUTION-PLAN.md) §2/§9 and
+  the `AGENTS.md` worktree table repeat the same snapshot. Update them together; a count in one
+  document that is not in the others is drift.
+- `main` is checked out in the **primary worktree**, not this worktree. Check it is clean, then
+  fast-forward:
+
+  ```sh
+  git worktree list
+  git -C <primary-worktree> status --short
+  git -C <primary-worktree> merge --ff-only <tip>
+  ```
+
+  `git branch -f main <tip>` fails while `main` is checked out there. Do not push unless asked;
+  `origin/main` and `myfork/main` stay behind until a push.
+
+## Benchmark evidence logs (2026-12-08)
+
+- `.gitignore` ignores `*.log`, but benchmark evidence logs can be tracked (the 2026-11 pages
+  are). Add one with `git add -f` only after scanning it for credentials and local paths.
+- A log with a local path or other machine data stays untracked. Mark it as a local probe log in
+  the evidence README and keep the measured fields in the tracked README/JSON. The 2026-12-08
+  presence `identity.log` (`C:\Users\...`) is that case.
+- Every file named in an evidence page's file list must be tracked or labelled local. A reader
+  should not have to guess whether a named log exists in the record.
+
 ## Verification layers
 
 | layer | command | what it proves |

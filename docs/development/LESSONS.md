@@ -269,3 +269,48 @@ manifest identity.
 or the weights, not only the code that runs them. When one engine serves several
 pack layouts, fingerprint the layout and source identity too; a mismatch is a safe
 cache miss, never a wrong resume.
+
+
+## L-0017: A generated requirement history is only final after the requirement's first commit
+
+**Observation:** `python tools/project_memory.py --check` was green before the new
+`REQ-0032`-`REQ-0034` files were committed and failed immediately after: the generated
+`REQUIREMENTS-HISTORY.md` still said `uncommitted` for rows now in `HEAD`. Rerunning the
+generator after the commit fixed it; no hand edit was needed.
+
+**Evidence:** Commit `e69126d` adds the three requirement files; the failure was
+`tests/test_project_memory.py::test_generated_requirement_history_is_current` with
+`uncommitted` versus `e69126db8e8e`; the regenerated file passes.
+
+**Practice:** Run the generator **after** the requirement commit, then commit the generated
+file. A check before the first commit does not cover the committed state.
+
+## L-0018: Snapshot counts are commit-bound, not tree-bound
+
+**Observation:** The upstream comparison's live rows moved from 1,394 to 1,396 ahead, 1,615 to
+1,628 changed files and 1,765 to 1,778 tracked files as pending work and its evidence were
+committed, and the docs commit that records them sits on top of the measured base. A table that
+does not name its base invites a comparison between different trees.
+
+**Evidence:** `UPSTREAM-COMPARISON.md` §0 at `3808e0c`; commits `3cacca1` and `c49759c` are
+docs-only on top; `git rev-list --count v0.9.6..3808e0c` and `git diff --shortstat v0.9.6
+3808e0c` re-derive the rows. `tests/test_docs_links.py` and `tools/check_claims.py` stay green.
+
+**Practice:** Name the snapshot base commit in the table header, say which commits are docs on
+top, and re-measure every row at that base. Do not compute a row from the working tree or from
+the tip after a docs commit.
+
+## L-0019: The handoff worktree table moves with HEAD, not just the HEAD line
+
+**Observation:** Bumping only the `HEAD:` line in `AGENTS.md` left the worktree table on
+`bc16d96`; `tests/test_agents_handoff.py::test_agents_worktree_table_names_current_head` failed
+at `3808e0c` until both the `main` row and the `<worktree>` row were set to the parent of the
+next commit. A docs commit on top may name its parent, but a cell older than that parent fails.
+
+**Evidence:** The failure at `3808e0c` named the table cell `bc16d96`; commit `c49759c` sets both
+cells to `3cacca1` (its parent) and the test passes; the `HEAD:` line is bumped in the same
+commit.
+
+**Practice:** When `AGENTS.md` changes, bump the `HEAD:` line **and** every worktree table cell
+to `HEAD` or its parent in that commit. Run `tests/test_agents_handoff.py` after the commit, not
+only before it.
