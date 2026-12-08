@@ -1,5 +1,9 @@
 # Upstream PR overview — 2026-12-07
 
+> **Superseded 2026-12-08.** #87 is now at `789ce77` (125 files) and #108 was opened; the live
+> queue is [`UPSTREAM-CONTRIBUTION-PLAN.md`](../../UPSTREAM-CONTRIBUTION-PLAN.md) §2.1. This page
+> is the dated 2026-12-07 summary, and its #87 content is historical.
+
 - **Baseline:** official Kindi `v0.9.6` (`93ac6b0`)
 - **Fork author:** `atimelessrage`
 - **Scope:** all 14 open PRs from this author; no new PR opened

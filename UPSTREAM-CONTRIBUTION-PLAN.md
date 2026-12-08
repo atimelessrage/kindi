@@ -3,9 +3,9 @@
 - **Date:** 2026-12-08
 - **Upstream:** [`ahtx/kindi`](https://github.com/ahtx/kindi)
 - **Official baseline:** `v0.9.6` = `93ac6b0` (released 2026-12-05)
-- **Code baseline:** `b8fcd93` on `merge/upstream-0.8.0`; the current code tip is `54c2abe`,
-  27 commits after the streaming commit `c45fafc`: 0 behind / 1,385 ahead of `v0.9.6`, 1,613
-  changed files (+317,085/−5,017), 1,764 tracked files against 295, 203 test modules and 79
+- **Code baseline:** `b8fcd93` on `merge/upstream-0.8.0`; the current tip is `3808e0c`,
+  38 commits after the streaming commit `c45fafc`: 0 behind / 1,396 ahead of `v0.9.6`, 1,628
+  changed files (+335,282/−5,071), 1,778 tracked files against 295, 206 test modules and 80
   benchmark evidence READMEs. This pass records the two PR updates below.
 - **Official merge:** `860d55b` — v0.9.6 plus the fork's Qwen4/A3B work; 81 commits
   before `3dea128` (47 before the `b8fcd93` code baseline)
@@ -64,7 +64,7 @@ for a later review. Nothing in 0.9.6 changes that ordering.
 | Official release | `v0.9.6`, tag object peels to `93ac6b0` (2026-12-05) |
 | `origin/main` | `93ac6b0` — same commit as `v0.9.6` |
 | Historical code baseline | `b8fcd93`: **0 behind / 1,350 ahead** of `v0.9.6`; **1,581 changed files (+312,664/−5,070)**; **1,732 tracked files against 295**; **199 test modules**; **75 benchmark evidence READMEs**; **31 requirements**; **82 claims gates / 948 numbers** |
-| Current code tip | `54c2abe`: 27 commits after the streaming commit `c45fafc`; **0 behind / 1,385 ahead**; **1,613 changed files (+317,085/−5,017)**; **1,764 tracked files against 295**; **203 test modules**; **79 benchmark evidence READMEs**; **86 claims gates / 975 numbers**. |
+| Current code tip | `3808e0c`: 38 commits after the streaming commit `c45fafc`; **0 behind / 1,396 ahead**; **1,628 changed files (+335,282/−5,071)**; **1,778 tracked files against 295**; **206 test modules**; **80 benchmark evidence READMEs**; **86 claims gates / 975 numbers**. |
 | Official merge | `860d55b`; all official 0.9.6 behavior merged; 47 commits before the `b8fcd93` code baseline |
 | PR inventory (2026-12-07) | 19 open PRs total; **14 authored by `atimelessrage`** (7 draft) |
 | Live heads (2026-12-08) | #87 `789ce77`; #108 `4010960`; #53 `e3994be`; #98 `cc51409`; #99 `b6db493` |
@@ -81,7 +81,7 @@ separate hashes.
 
 “0.9.6 merge” is a local `git merge-tree --write-tree` against `93ac6b0` using the
 **live GitHub head**, not the older local branch. GitHub reports **mergeable: true** and
-**mergeable_state: clean** for #87, #53, #98 and #99; #55 and several held branches
+**mergeable_state: clean** for #87, #108, #53, #98 and #99; #55 and several held branches
 still return `unknown` until it computes mergeability. The local merge remains the
 stronger signal for the stack.
 
@@ -280,8 +280,8 @@ If a new PR is authorized later:
 
 ## 7. Execution order
 
-1. **Verify the live state again** before editing anything (the code tip is `54c2abe`,
-   0 behind / 1,385 ahead of `v0.9.6`):
+1. **Verify the live state again** before editing anything (the tip is `3808e0c`,
+   0 behind / 1,396 ahead of `v0.9.6`):
    ```sh
    git fetch origin --tags
    git rev-parse v0.9.6^{commit} origin/main
@@ -290,8 +290,9 @@ If a new PR is authorized later:
    Compare the results with the live ledger in §2.1. If any head or base has moved,
    stop and re-audit instead of applying this plan.
 2. **Done 2026-12-08:** #87 now carries the latest Arc speed path at `789ce77`, its
-   body has the fresh A770 5-trit server numbers, and local `main`/`myfork/main` carry
-   the `54c2abe` evidence commit. **#108** is open as a draft with the external Qwen4 Vulkan evidence.
+   body has the fresh A770 5-trit server numbers, and `merge/upstream-0.8.0` carries the
+   `3808e0c` tip; the docs commit on top refreshes this plan, and local `main` is fast-forwarded
+   to it (`myfork/main` remains at `6ea3c7b`). **#108** is open as a draft with the external Qwen4 Vulkan evidence.
 3. **Leave #53, #55 and #66–#79 untouched.** No rebases, no review pings, no “still
    interested?” comments. #98/#99 needed no code change.
 4. **Do not open another Arc PR.** #87 is the Arc PR and #108 is the external Vulkan
@@ -329,12 +330,13 @@ If a new PR is authorized later:
 - PR body updates: #87 replaced at 2026-12-08 with the six-commit scope and the
   resident/5-trit benchmark table, then refreshed for `789ce77`; #108 created with the external Vulkan evidence and
   limits. Neither body contains credentials, private paths or model weights.
-- Local `main` and `myfork/main` carry the `54c2abe` evidence commit plus this handoff;
-  `merge/upstream-0.8.0` is the same line. The 0.9.6 base remains `93ac6b0`.
+- `merge/upstream-0.8.0` carries the `3808e0c` tip, local `main` is fast-forwarded to the docs
+  commit on top, and `myfork/main` remains at `6ea3c7b` (the comparison correction). The 0.9.6
+  base remains `93ac6b0`.
 - Official release: `v0.9.6`, `93ac6b0` (tag and `origin/main`); two commits / 33 files
   (+1,345/−187) over 0.9.0.
-- Code tip: `54c2abe`, 0 behind / 1,385 ahead; 1,613 files (+317,085/−5,017); 1,764
-  tracked vs 295; 203 test modules; 79 evidence READMEs; 86 claims gates / 975 numbers.
+- Code tip: `3808e0c`, 0 behind / 1,396 ahead; 1,628 files (+335,282/−5,071); 1,778
+  tracked vs 295; 206 test modules; 80 evidence READMEs; 86 claims gates / 975 numbers.
 - #87: six commits on `93ac6b0`; `370 passed, 13 skipped` at `789ce77`; config, compile
   and diff checks green. Fresh A770 5-trit server at ctx 2048: 20.34 tok/s median over six
   8-token requests, one cold and five warm (20.19-20.39), 16.95 tok/s median over four 64-token requests,

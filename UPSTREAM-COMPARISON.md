@@ -1,52 +1,59 @@
 # This fork vs official Kindi 0.9.6
 
-**Snapshot 2026-12-08.** Public git arithmetic and the current claims gate; no fresh engine A/B.
+**Snapshot 2026-12-08 (refreshed).** Public git arithmetic and the current claims gate; no fresh engine A/B.
 
-- **Snapshot base:** `6c286ee` on `merge/upstream-0.8.0` (2026-12-08): **0 behind / 1,389
-  ahead** of `v0.9.6`. The comparison edits are docs-only commits on top of that base.
-- **Code/evidence tip:** `54c2abe`, 1,385 ahead; the four commits to `6c286ee` are docs/handoff
-  only.
+- **Snapshot base:** `3808e0c` on `merge/upstream-0.8.0` (2026-12-08): **0 behind / 1,396
+  ahead** of `v0.9.6`. This refresh edits only docs on top of that base.
+- **Code/evidence tip:** `3808e0c`, the same commit; it carries the pending-work and
+  presence-evidence batch, and this refresh adds docs edits on top.
 - **Streaming backend:** REQ-0019 T4.6's llama.cpp streaming backend half
   (`kindi/backends/llamacpp.py`, its tests, and the related docs plus the 2026-11-25 probe) is in
   `c45fafc`; it is not in any PR, and its live gate is still open. No newer upstream merge is in
-  this tip; the post-`c45fafc` work is Arc server, cache, Qwen4 and evidence work.
+  this tip; the post-`c45fafc` work is Arc server, cache, Qwen4, presence-sampler and evidence work.
 - **Official baseline:** `v0.9.6` = `93ac6b0` (annotated tag `ca74bb8`, released 2026-12-05);
   `upstream/main` and `origin/main` are the same commit (remotes rechecked 2026-12-08).
 - **Official merge:** `860d55b` ("Merge official Kindi v0.9.6 with Qwen4-35B-A3B support"),
-  81 commits before `3dea128` (47 before `b8fcd93`); the snapshot base is four docs commits after
-  `54c2abe`, and this comparison adds docs commits on top.
+  81 commits before `3dea128` (47 before `b8fcd93`); the snapshot base is eleven commits after
+  `54c2abe` (the presence-sampler code, the pending-work batch, the presence evidence and
+  docs/handoff), and this refresh adds docs edits on top.
 - **Plan / PR ledger:** [`UPSTREAM-CONTRIBUTION-PLAN.md`](UPSTREAM-CONTRIBUTION-PLAN.md);
   maintainer summary: [`docs/development/UPSTREAM-PR-OVERVIEW-20261207.md`](docs/development/UPSTREAM-PR-OVERVIEW-20261207.md)
+  (dated 2026-12-07; the plan's §2.1 is the live ledger)
 
 ## 0. Current state on official 0.9.6
 
-`v0.9.6` is an ancestor of this tree: **0 commits behind**, **1,389 ahead** at the snapshot
-base `6c286ee` (**1,385 ahead** at the code/evidence tip `54c2abe`). This page is git arithmetic
+`v0.9.6` is an ancestor of this tree: **0 commits behind**, **1,396 ahead** at the snapshot
+base `3808e0c` (the code/evidence tip is the same commit). This page is git arithmetic
 plus the current claims gate, not a fresh engine A/B; the comparison edits themselves are docs-only.
 
-| metric | this fork at `6c286ee` | official `v0.9.6` |
+| metric | this fork at `3808e0c` | official `v0.9.6` |
 |---|---:|---:|
 | commits behind the tag | 0 | — |
-| commits ahead of the tag | **1,389** (1,385 at `54c2abe`) | — |
-| changed files vs the tag | **1,613 (+317,081/−5,017)** | — |
-| tracked files | **1,764** | **295** |
-| test modules under `tests/` | **203** (195 top-level + 8 under `tests/api`/`tests/backends`) | **0** (three DSV4.1 data files) |
-| benchmark evidence READMEs | **79** | one `RESULTS.md`, not this evidence set |
-| numbered requirements | **31** | 0 |
-| CI jobs | **9** in `.github/workflows/ci.yml` (5 manual GPU jobs separate) | 0 (no `.github/` tree) |
-| claims registry at `6c286ee` | **86 gates / 975 re-derived numbers** | none |
+| commits ahead of the tag | **1,396** | — |
+| changed files vs the tag | **1,628 (+335,282/−5,071)** | — |
+| tracked files | **1,778** | **295** |
+| test modules under `tests/` | **206** (198 top-level + 8 under `tests/api`/`tests/backends`) | **0** (three DSV4.1 data files) |
+| benchmark evidence READMEs | **80** | one `RESULTS.md`, not this evidence set |
+| numbered requirements | **34** | 0 |
+| CI jobs | **10** in `.github/workflows/ci.yml` (5 manual GPU jobs separate) | 0 (no `.github/` tree) |
+| claims registry at `3808e0c` | **86 gates / 975 re-derived numbers** | none |
 
-The plan's §2 baseline row is pinned to `b8fcd93`; its code-tip row records `54c2abe` and the
-same counts. This page's table uses the snapshot base `6c286ee`. The 27 code/evidence commits
-after `c45fafc` add the Arc 5-trit server and cache-identity work, the resident decode loop,
-Qwen4 GEMV synchronization, the parked-resume hardware gate, and their docs/evidence; the four
-docs-only commits after `54c2abe` refresh the plan, this comparison and the handoff. The tree
+The plan's §2 baseline row is pinned to `b8fcd93`; its current-tip row records `3808e0c` and the
+same counts. This page's table uses the snapshot base `3808e0c`. The 38 commits after `c45fafc`
+add the Arc 5-trit server and cache-identity work, the resident decode loop, Qwen4 GEMV
+synchronization, the presence-sampler bound, the parked-resume hardware gate, the pending
+packaging/runtime/coverage/server batch and the presence evidence; eleven commits after `54c2abe`
+add the presence-sampler bound, the pending-work batch, the presence evidence, and the plan,
+comparison and handoff updates. The tree
 still carries the same three 0.9.0-era folded paths and one rename: `kindi/anthropic.py` and
 `kindi/apierr.py` are served by `kindi/api/anthropic.py` and `kindi/api/errors.py`,
 `kindi/reference-bonsai25-27b.json` lives in
 the pack sidecar, and the root-level Inkling script is `tools/verify_inkling2.py`.
 `tests/test_bonsai25_mtp.py` pins the sidecar choice; the rename is `R098`. No **new** 0.9.6 path
 was dropped.
+
+The untracked scratch plans, external audit reports and a generated preview in the working tree
+are not in this table's git counts.
 
 ### 0.1 What moved since the last 0.9.6 snapshot
 
@@ -56,15 +63,17 @@ the official 0.9.6 text, `cb34457`/`ecd0fb1`/`224082a` refresh the PR queue and 
 entries, and `defd630`/`122c97c` close the knowledge-base audit findings. They change no engine,
 server or backend code. `c45fafc` then added the streaming backend.
 
-Since `c45fafc`, 27 code/evidence commits landed. They add the measured 5-trit 27B server path
-and its declarative gate, the resident-layer decode loop, a Qwen4 Arc GEMV `clFinish` cleanup and
-its A/B, and cache identity bound to the pack's trit layout; the remaining commits pin that
-identity, record the 914.93 s 5-trit parked-resume pass with its 14.53 s wrong-layout control,
-and refresh requirement history, config reference and handoff docs. Four docs-only commits then
-landed on `main` (`34caeec`, `e383831`, `1230b83`, `6c286ee`) to record #87 at `789ce77` and
-#108, and to close the documentation audit. The comparison update and its correction are two more
-docs commits. No official 0.9.6 code changed, and no fresh upstream merge was made for this
-snapshot.
+Since `c45fafc`, 38 commits landed, 27 of them through `54c2abe`. The first 27 add the measured
+5-trit 27B server path and its declarative gate, the resident-layer decode loop, a Qwen4 Arc GEMV
+`clFinish` cleanup and its A/B, and cache identity bound to the pack's trit layout; the next four
+(`34caeec`, `e383831`, `1230b83`, `6c286ee`) are docs commits that record #87 at `789ce77` and
+#108 and close the documentation audit. Since that snapshot, seven commits landed: `6406472`/`6ea3c7b`
+refresh and correct this comparison; `784bf3f` bounds the publisher sampler to the raw top-k plus a
+`BAND_T * temperature + |presence|` band before the additive penalty and marks only new
+prompt/reply tokens in one reusable mask; `bc16d96`/`b50aff7` record the review commit, the clean
+full suite and the CPU presence verification; `e69126d` lands the pending packaging, Python 3.10
+lane, coverage-floor and served-path work; and `3808e0c` records the presence A/B evidence. No
+official 0.9.6 code changed, and no fresh upstream merge was made for this snapshot.
 
 REQ-0019 T4.6's llama.cpp proxy in `c45fafc` now streams `llama-server` SSE and probes
 `/props`/timings instead of one unary call. The live `llama-server` gate is still open, so this
@@ -73,12 +82,14 @@ is not a serving claim, and the work is in no PR.
 ### 0.2 Where to update or create a pull request
 
 **At a glance (2026-12-08): #87 is updated and #108 is the one new PR from this pass. No other
-queue action was taken.**
+queue action was taken.** A live GitHub API re-check at this refresh returns the same five heads
+(#87 `789ce77`, #108 `4010960`, #53 `e3994be`, #98 `cc51409`, #99 `b6db493`), and all five are
+mergeable-clean.
 
 #87 now carries the six-commit Arc speed path at head `789ce77` and a body with the fresh A770
 5-trit server numbers. #108 is a new draft evidence PR for the external Qwen4 Vulkan path on
-`93ac6b0`; it adds no Kindi runtime. #53/#98/#99 were not re-queried in this pass and keep the
-2026-12-07 API snapshot; their recorded heads and bases still match the previous audit.
+`93ac6b0`; it adds no Kindi runtime. All five heads and bases were re-queried at this refresh and
+still match the previous audit.
 
 | decision | PR | live head / base | on 0.9.6? | action |
 |---|---|---|---|---|
@@ -115,16 +126,18 @@ usable floor — are evidence only.
 
 ### 0.3 Verification and limits
 
-- Claims gate at the snapshot base `6c286ee`: **86 gates / 975 numbers**, including the Qwen4 Vulkan
+- Claims gate at the snapshot base `3808e0c`: **86 gates / 975 numbers**, including the Qwen4 Vulkan
   evidence claim in that commit (`python tools/check_claims.py`).
-- Focused docs/claims/handoff checks: **pass** (32 in the 2026-12-08 run).
+- Focused docs/claims/handoff checks: **37 passed** (2026-12-08 refresh run).
 - 5-trit parked-resume hardware gate: **1 passed in 914.93 s** on the A770; the wrong-layout
   control failed in **14.53 s** with `pack layout is 4, expected '5'`.
-- Live PR check (2026-12-08): #87 now at `789ce77` (125 files) and #108 opened as a draft
-  (12 files); #53/#98/#99 are unchanged and mergeable-clean. #55 and the held stack's
-  mergeability was not re-queried.
-- Full CPU gate on the `3dea128` code tree: **2,780 passed / 66 skipped / 0 failed**. The PR
-  head `789ce77` has its own **370 passed / 13 skipped** full 0.9.6 branch suite.
+- Live PR check (2026-12-08): #87 at `789ce77` (125 files, +38,508/−92) and #108 as a draft
+  (12 files, +603); #53/#98/#99 unchanged; all five are clean.
+- Full CPU gate: **2,852 passed / 66 skipped / 5 warnings in 570.80 s**, including the
+  coverage-floor tests; the last full run before that work was
+  **2,849 passed / 66 skipped / 5 warnings**. The PR head `789ce77` has its own **370 passed /
+  13 skipped** full 0.9.6 branch suite.
+- Coverage: **44.77%** line+branch on that run, with **62** per-module floors green.
 - No fresh model-quality, CUDA or Windows run was made for this page; the A770 gate above is the
   dated hardware evidence, not a new engine A/B.
 
