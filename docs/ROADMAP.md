@@ -248,7 +248,8 @@ q8_0 remains the default and its kernels and arithmetic are untouched.
   now fingerprint the pack's model, dimensions, trit layout, source format and source SHA, so a
   4-trit and 5-trit pack cannot resume each other's state; unit, integration and Hypothesis
   properties pin it. The 5-trit 27B parked-resume gate also passes on this pack now
-  (**1 passed / 498.09 s** at ctx 2048), so the cache path is covered for that measured layout.
+  (**1 passed / 914.93 s** at ctx 2048 with an expected-layout assertion), so the cache
+  path is covered for that measured layout; the same assertion fails on the 4-trit pack.
   The card stays `not measured` in the support matrix (no `verify_matrix` row)
   and is not offered by the installer.
   - **Packed ternary GEMV, vectorized (2026-11-25):** `kindi intel-ternary --kernel rows4` loads four

@@ -63,9 +63,9 @@ KINDI_ARC_PACK=$PACK KINDI_ARC_CTX=512 python -m pytest -q tests/test_intel_serv
   -k 'branch'
 # 1 passed in 509.35 s
 
-KINDI_ARC_PACK=$PACK KINDI_ARC_CTX=2048 python -m pytest -q tests/test_intel_server.py \
-  -k 'park_resume'
-# 1 passed in 498.09 s
+KINDI_ARC_PACK=$PACK KINDI_ARC_EXPECT_TRIT_PACK=5 KINDI_ARC_CTX=2048 \
+  python -m pytest -q tests/test_intel_server.py -k 'park_resume'
+# 1 passed in 914.93 s
 
 python -m pytest -q tests/test_property_intel_gate.py tests/test_intel_engine.py tests/test_intel_support.py
 # 59 passed in 3.84 s
@@ -86,9 +86,12 @@ the non-stream reply and that `/health` and `/metrics` report the request/token 
 All four ran with the 5-trit pack; the full server file was not run in one process
 because its four hardware tests together previously hit the 32 GiB harness `MemoryError`.
 The branch/checkpoint test passed in 509.35 s. The parked-resume test passed in
-498.09 s at ctx 2048: after an unrelated conversation parked the first one, resuming
-the branch restored at least the three-token boundary, produced the same next token
-as a fresh CPU read, and matched the full logits within 2e-3.
+914.93 s at ctx 2048 with `KINDI_ARC_EXPECT_TRIT_PACK=5`: after an unrelated
+conversation parked the first one, resuming the branch restored at least the
+three-token boundary, produced the same next token as a fresh CPU read, and matched
+the full logits within 2e-3. The same assertion driven against the 4-trit base pack
+fails in 14.53 s with `pack layout is 4, expected 5`, so the layout proof is in the
+test rather than only in the command path.
 
 `tests/test_intel_engine.py` pins the gate matrix: the 27B accepts the base 5-trit pack,
 refuses the `-mtp`-source 5-trit pack, and the 2B still refuses 5-trit.
@@ -116,4 +119,4 @@ reported server/probe choice.
   computed ratio, the hardware-check durations and the focused test count. The committed
   `tools/arc_server_ab.py` sends the same request body and writes the same per-run rows.
 - `parked-resume-20261208.json` - the follow-up command, pack identity, context, assertions
-  and **1 passed / 498.09 s** result.
+  and **1 passed / 914.93 s** result.

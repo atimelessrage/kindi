@@ -12,12 +12,19 @@
     }
   },
   "device": "Intel Arc A770 16 GB, OpenCL, Windows test rig",
-  "tested_commit": "12d9115b2f6a8b5e2fb0ab28337c55143670b744",
-  "test_file_sha256": "e8330944235e9b703dc416cd76bac1a8c8e7bc62476cb6c8e6b0bbe4230d5b46",
+  "tested_commit": "1490268",
+  "test_file_sha256": "be7d3d2ade2eb10f0236a3e87428534fc99a40e77af2dfdd2096afe98ebbe3ad",
   "context": 2048,
-  "command": "KINDI_ARC_PACK=$PACK KINDI_ARC_CTX=2048 python -m pytest -q tests/test_intel_server.py::test_the_arc_server_park_resume_reuploads_the_parked_kv",
+  "expected_trit_pack": 5,
+  "command": "KINDI_ARC_PACK=$PACK KINDI_ARC_EXPECT_TRIT_PACK=5 KINDI_ARC_CTX=2048 python -m pytest -q tests/test_intel_server.py::test_the_arc_server_park_resume_reuploads_the_parked_kv",
   "result": "1 passed",
-  "duration_s": 498.09,
+  "duration_s": 914.93,
+  "wrong_pack_check": {
+    "pack": "4-trit base",
+    "expected_trit_pack": 5,
+    "result": "1 failed in 14.53 s",
+    "reason": "AssertionError: pack layout is 4, expected 5"
+  },
   "assertions": [
     "the resumed branch reports cached >= the three-token boundary",
     "the next token equals a fresh cpu.Engine read",

@@ -727,9 +727,11 @@ headroom at ctx 2048). The token-exact/saved-opening hardware test passes in 491
 generated tokens, on the default resident server path: **18.01 tok/s** for 5-trit against
 **16.08 tok/s** for the base-source 4-trit control (**1.12x**), with warm TTFT **0.821 s**
 against **0.891 s**; both arms emitted the same eight-token content (token ids were not
-recorded). The parked-resume cache test now passes on this pack too: **1 passed / 498.09 s**
-at ctx 2048, after the fix that re-uploads parked K/V rows; it checks the restored boundary,
-the next token and the full logits against a fresh CPU read. Evidence:
+recorded). The parked-resume cache test now passes on this pack too: **1 passed / 914.93 s**
+at ctx 2048 with `KINDI_ARC_EXPECT_TRIT_PACK=5`, after the fix that re-uploads parked
+K/V rows; it checks the restored boundary, the next token and the full logits against
+a fresh CPU read. The same assertion against the 4-trit pack fails in 14.53 s, so the
+layout proof is in the test. Evidence:
 [benchmarks/2026-12-08-i7-8086k-arc-a770-5trit-server/](benchmarks/2026-12-08-i7-8086k-arc-a770-5trit-server/README.md).
 This is still not M8, `kindi verify`, the installer or a support claim.
 
