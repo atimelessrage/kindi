@@ -429,7 +429,7 @@ def test_generate_walks_every_prompt_token_and_the_requested_steps(tmp_path):
     assert got == [3, 3, 3, 3]      # _FakeStep's argmax is the token it was fed
 
 
-def test_the_27b_gate_requires_a_measured_source_and_four_trit_layout():
+def test_the_27b_gate_requires_a_measured_source_and_layout():
     from kindi import intel_gate
 
     man = {"model": "Ternary-Bonsai-2.5-27B", "source_format": "PTQ1_0",
@@ -439,7 +439,11 @@ def test_the_27b_gate_requires_a_measured_source_and_four_trit_layout():
     assert intel_gate.server_name(dict(man, source_sha256=intel_gate.SERVER_27B_MTP_SOURCE_SHA256)) \
         == intel_gate.SERVER_MODEL
     assert not intel_gate.server_supported(dict(man, source_sha256="0" * 64))
-    assert not intel_gate.server_supported(dict(man, trit_pack=5))
+    five_trit = dict(man, trit_pack=5)
+    assert intel_gate.server_name(five_trit) == intel_gate.SERVER_MODEL
+    refused = dict(five_trit, source_sha256=intel_gate.SERVER_27B_MTP_SOURCE_SHA256)
+    assert not intel_gate.server_supported(refused)
+    assert "base-source 5-trit" in intel_gate.server_refusal(refused)
 
 
 def test_a_failed_upload_blocks_decode_until_reset(tmp_path):

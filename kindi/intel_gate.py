@@ -1,12 +1,13 @@
 # SPDX-License-Identifier: AGPL-3.0-only
 """The one Arc server gate, shared by the engine and the dry-run reports.
 
-The server/cache path has been measured on the Bonsai 2.5 27B and Bonsai 2 2B
-packs.  A same-shaped Bonsai 2 27B pack is not the same artifact, and neither is
-a 2B pack with a different source quantization: no such pack was run on the card
-here, so accepting it by geometry alone would turn an untested shape into a
-support claim.  Keeping the model tag, dimensions, source format and source SHA
-in one place
+The server/cache path has been measured on the Bonsai 2.5 27B in both the
+4-trit layout and the base-source 5-trit layout, and on the Bonsai 2 2B in the
+4-trit layout.  A same-shaped Bonsai 2 27B pack is not the same artifact, and
+neither is a pack with a different source quantization or a 5-trit conversion
+from the `-mtp` source: no such pack was run as a server here, so accepting it
+by geometry alone would turn an untested shape into a support claim.  Keeping
+the model tag, dimensions, source format, layout and source SHA in one place
 stops the engine, ``kindi plan --device intel`` and ``kindi intel-support`` from
 disagreeing about which pack gets a server command.
 """
@@ -32,14 +33,19 @@ SERVER_PACK_IDS = frozenset(("bonsai-2.5-27b", "bonsai-2.5-27b-mtp", "bonsai25-2
 # ``require``/``forbid`` match the normalized model tag, ``source_format`` is
 # the source quantization the measured artifact was converted from (None means
 # the gate does not read it).
+_TRIT_4 = (None, 0, 4)
+_TRIT_4_OR_BASE_5 = _TRIT_4 + (5,)
 _ARTIFACTS = (
     {"name": SERVER_MODEL, "width": SERVER_WIDTH, "layers": SERVER_LAYERS,
      "require": ("2.5", "27b"), "forbid": (), "source_format": "ptq1_0",
      "model": "ternary-bonsai-2.5-27b",
-     "source_sha256": (SERVER_27B_SOURCE_SHA256, SERVER_27B_MTP_SOURCE_SHA256)},
+     "source_sha256": (SERVER_27B_SOURCE_SHA256, SERVER_27B_MTP_SOURCE_SHA256),
+     "trit_packs": _TRIT_4_OR_BASE_5,
+     "five_trit_source_sha256": SERVER_27B_SOURCE_SHA256},
     {"name": SERVER_2B_MODEL, "width": SERVER_2B_WIDTH, "layers": SERVER_2B_LAYERS,
      "require": ("2b",), "forbid": ("2.5", "27b"), "source_format": "ptq1_0",
-     "model": "ternary-bonsai-2-2b", "source_sha256": SERVER_2B_SOURCE_SHA256},
+     "model": "ternary-bonsai-2-2b", "source_sha256": SERVER_2B_SOURCE_SHA256,
+     "trit_packs": _TRIT_4},
 )
 
 
@@ -73,10 +79,16 @@ def server_name(man):
         want = artifact["source_format"]
         if want is not None and source_format not in ("", want):
             continue
-        if want is not None and (man or {}).get("trit_pack") not in (None, 0, 4):
-            # The measured packs are the four-trit layout; a five-trit conversion
-            # is a different artifact even though its model tag and shape match.
+        trit_pack = (man or {}).get("trit_pack")
+        if want is not None and trit_pack not in artifact.get("trit_packs", _TRIT_4):
             continue
+        five_sha = artifact.get("five_trit_source_sha256")
+        if want is not None and trit_pack == 5 and five_sha:
+            allowed = (five_sha,) if isinstance(five_sha, str) else five_sha
+            if str((man or {}).get("source_sha256") or "").strip().lower() not in allowed:
+                # The five-trit layout was measured only from the base source,
+                # not from the -mtp source.
+                continue
         return artifact["name"]
     return None
 
@@ -93,8 +105,10 @@ def server_refusal(man):
     def one(artifact):
         source = (" from %s" % artifact["source_format"].upper()
                   if artifact.get("source_format") else "")
-        return "%s (width %d, %d layers%s)" % (artifact["name"], artifact["width"],
-                                               artifact["layers"], source)
+        layouts = ("4-trit or base-source 5-trit"
+                   if 5 in artifact.get("trit_packs", _TRIT_4) else "4-trit")
+        return "%s (width %d, %d layers%s; %s layout)" % (
+            artifact["name"], artifact["width"], artifact["layers"], source, layouts)
     return ("kindi: the Arc server path is wired and measured for %s, not %r "
             "(width %s, %s layers); use `kindi intel-step`/`intel-run` for other packs"
             % (" and ".join(one(a) for a in _ARTIFACTS), model, width or "?",

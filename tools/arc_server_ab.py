@@ -1,0 +1,156 @@
+#!/usr/bin/env python3
+# SPDX-License-Identifier: AGPL-3.0-only
+"""Measure the in-process Arc server with a fixed greedy request body.
+
+This is the harness behind the 2026-12-08 5-trit server A/B. It builds the real
+``kindi.server`` app over ``TestClient``, sends the same request a configurable
+number of times, and records each run's usage/timing/content plus a summary. The
+first request is cold; later requests use the server's prompt cache when it is on.
+
+Run one arm per process:
+
+    KINDI_DEVICE=intel python tools/arc_server_ab.py \\
+      --pack "$PACK" --out server-ab-trit5.json --runs 6
+
+The output contains no pack path or state directory, so it can be tracked as
+evidence after the host/device fields are recorded in the benchmark page.
+"""
+
+import argparse
+import hashlib
+import json
+import os
+import platform
+import shutil
+import statistics
+import tempfile
+from pathlib import Path
+
+from fastapi.testclient import TestClient
+
+from kindi import server
+from kindi.config import DEFAULTS
+
+CLEAR_ENV = (
+    "KINDI_SPEC", "KINDI_MTP_HEAD", "KINDI_SPEC_PACK", "KINDI_SPEC_DRAFT_HEAD",
+    "KINDI_DSPINE", "KINDI_TANDEM", "KINDI_INTEL_RESIDENT", "KINDI_INTEL_ATTN",
+    "KINDI_INTEL_SERVER_RESIDENT", "KINDI_KV",
+)
+
+
+def _manifest(pack):
+    path = Path(pack) / "kindi_pack.json"
+    if not path.is_file():
+        return {"pack": Path(pack).name}
+    data = json.loads(path.read_text(encoding="utf-8"))
+    dims = data.get("dimensions") or {}
+    return {
+        "pack": Path(pack).name,
+        "model": data.get("model"),
+        "source_format": data.get("source_format"),
+        "source_sha256": data.get("source_sha256"),
+        "trit_pack": data.get("trit_pack"),
+        "layers": dims.get("layers"),
+        "width": dims.get("width"),
+    }
+
+
+def _summary(runs):
+    timings = [run["timing"] for run in runs if run.get("timing")]
+    values = [timing["gen_tok_s"] for timing in timings]
+    warm = [timing["ttft_s"] for timing in timings[1:]]
+    tokens = [run["usage"]["completion_tokens"] for run in runs if run.get("usage")]
+    return {
+        "requests": len(runs),
+        "completion_tokens_per_request": tokens,
+        "decode_tok_s_values": values,
+        "median_decode_tok_s": round(statistics.median(values), 6) if values else None,
+        "mean_decode_tok_s": round(statistics.mean(values), 6) if values else None,
+        "cold_ttft_s": timings[0]["ttft_s"] if timings else None,
+        "warm_ttft_s_values": warm,
+        "median_warm_ttft_s": round(statistics.median(warm), 6) if warm else None,
+        "content_sha256": sorted({run["content_sha256"] for run in runs}),
+    }
+
+
+def _run(pack, out, runs, ctx, max_tokens, temperature, top_p, top_k, prompt, state_dir):
+    import time
+
+    saved = {name: os.environ.get(name) for name in ("KINDI_DEVICE",) + CLEAR_ENV}
+    os.environ["KINDI_DEVICE"] = "intel"
+    for name in CLEAR_ENV:
+        os.environ.pop(name, None)
+    state = state_dir or tempfile.mkdtemp(prefix="kindi-arc-server-ab-")
+    body = {
+        "messages": [{"role": "user", "content": prompt}],
+        "max_tokens": max_tokens,
+        "temperature": temperature,
+        "top_p": top_p,
+        "top_k": top_k,
+    }
+    try:
+        cfg = dict(DEFAULTS)
+        cfg.update(pack=pack, model_name="bonsai2-2b", ctx=ctx, host="127.0.0.1",
+                   port="0", api_key="", state_dir=state, head="exact")
+        app = server.create_app(cfg, log=lambda *args, **kwargs: None)
+        rows = []
+        with TestClient(app) as client:
+            for number in range(runs):
+                started = time.time()
+                response = client.post("/v1/chat/completions", json=body)
+                wall = round(time.time() - started, 3)
+                data = response.json()
+                content = data["choices"][0]["message"]["content"]
+                rows.append({
+                    "run": number,
+                    "status": response.status_code,
+                    "wall_s": wall,
+                    "usage": data.get("usage"),
+                    "timing": data.get("timing"),
+                    "content": content,
+                    "content_sha256": hashlib.sha256(content.encode("utf-8")).hexdigest(),
+                })
+        result = {
+            "measured": time.strftime("%Y-%m-%d"),
+            "platform": platform.platform(),
+            "pack": _manifest(pack),
+            "ctx": ctx,
+            "request": body,
+            "runs": rows,
+            "summary": _summary(rows),
+        }
+        out = Path(out)
+        out.parent.mkdir(parents=True, exist_ok=True)
+        out.write_text(json.dumps(result, indent=2) + "\n", encoding="utf-8")
+        return result
+    finally:
+        for name, value in saved.items():
+            if value is None:
+                os.environ.pop(name, None)
+            else:
+                os.environ[name] = value
+        if state_dir is None:
+            shutil.rmtree(state, ignore_errors=True)
+
+
+def main(argv=None):
+    parser = argparse.ArgumentParser(description="Measure the in-process Kindi server.")
+    parser.add_argument("--pack", required=True, help="pack directory with kindi_pack.json")
+    parser.add_argument("--out", required=True, help="JSON report to write")
+    parser.add_argument("--runs", type=int, default=6)
+    parser.add_argument("--ctx", type=int, default=2048)
+    parser.add_argument("--max-tokens", type=int, default=16)
+    parser.add_argument("--temperature", type=float, default=0.0)
+    parser.add_argument("--top-p", type=float, default=1.0)
+    parser.add_argument("--top-k", type=int, default=0)
+    parser.add_argument("--prompt", default="The capital of France is")
+    parser.add_argument("--state-dir", default=None)
+    args = parser.parse_args(argv)
+    result = _run(args.pack, args.out, args.runs, args.ctx, args.max_tokens,
+                  args.temperature, args.top_p, args.top_k, args.prompt,
+                  args.state_dir)
+    print(json.dumps(result["summary"], indent=2))
+
+
+if __name__ == "__main__":
+    main()

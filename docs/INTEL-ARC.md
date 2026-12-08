@@ -157,7 +157,8 @@ work-group, while `attn_decode_wg` runs one 256-lane work-group per head for up 
 positions (the longer-context path keeps `attn_decode`). The 4-trit pack moves 123.380 -> 62.379 ms/token (1.979x) on the same prompt; the 5-trit
 path is the one that reaches 2x. The 30.72 tok/s target is still 1.70x away. Eight greedy tokens are
 identical (` Paris.<|im_end|>`); the 27B teacher-forced step is 1/1 token-exact, max |dlogit|
-1.69e-04, 645 enqueues. Evidence
+1.69e-04, 645 enqueues. The server path was re-measured on this base-source 5-trit pack on
+2026-12-08 (below). Evidence
 [speedup page](benchmarks/2026-12-07-i7-8086k-arc-a770-5trit-speedup/README.md).
 
 **2026-12-07 server resident A/B:** the server now uses these resident kernels by default, with a
@@ -654,10 +655,11 @@ Three families now have one read-only answer for "what will the A770 do with thi
 prints the family, the path Kindi actually has, resident bytes, the host K/V sizes at `--ctx`,
 the fit against the probed card (with a 512 MiB reserve), and the exact command:
 
-- **Bonsai 2.5 27B** - `server` only for the measured 2.5 27B pack (model tag plus
-  `width=5120`, 64 layers); the report prices `bcodes`/`dpm`/`f32` separately, says whether the
-  6.26 GiB code blob must be chunked against the card's per-allocation cap, and gives
-  f16/q8_0/k8v4 host K/V at the chosen context. Smaller Bonsai packs and a same-shaped
+- **Bonsai 2.5 27B** - `server` for the measured 2.5 27B pack (model tag plus
+  `width=5120`, 64 layers) in the 4-trit layout or the measured base-source 5-trit layout;
+  the 5-trit path is refused for the `-mtp` source. The report prices `bcodes`/`dpm`/`f32`
+  separately, says whether the code blob must be chunked against the card's per-allocation
+  cap, and gives f16/q8_0/k8v4 host K/V at the chosen context. Smaller Bonsai packs and a same-shaped
   Bonsai 2 27B are reported as `probe` (`intel-step`), not as a server path: no Bonsai 2 27B
   pack was run on the card here. `kindi/intel_gate.py` owns that gate for the engine, plan and
   report, so they cannot drift.
@@ -710,9 +712,25 @@ CPU server comparison returned the same content and usage; CPU equality is not a
 A 2B pack
 from another source quantization (`PQ2_0`/`Q2_0`) or the five-trit layout, and a same-shaped
 Bonsai 2 27B, remain `intel-step` probes: the server gate names the measured 27B base/`-mtp` and
-2B PTQ1_0 source SHAs by model tag, dimensions and source format. This is M3 and
-M4 for the 2B, not M8: the installer, the Linux target and the support claim remain open. Evidence:
+2B PTQ1_0 source SHAs by model tag, dimensions and source format. The **27B five-trit base-source**
+pack is now a server path too (2026-12-08, below); a five-trit 2B and a five-trit 27B converted
+from the `-mtp` source remain probes. This is M3 and M4 for the 2B, not M8: the installer, the
+Linux target and the support claim remain open. Evidence:
 [benchmarks/2026-12-07-i7-8086k-arc-a770-2b-server/](benchmarks/2026-12-07-i7-8086k-arc-a770-2b-server/RESULTS.md).
+
+**Bonsai 2.5 27B 5-trit server (2026-12-08).** `kindi/intel_gate.py` now carries the accepted
+layouts per artifact: the 27B accepts `None`/`0`/`4`/`5`, and layout `5` additionally requires
+the measured **base-source** SHA-256; the 2B still accepts only the 4-trit layout. On the A770,
+`kindi intel-support` reports `Ternary-Bonsai-2.5-27B [server]` (5.57 GiB of weights, 9.49 GiB
+headroom at ctx 2048). The token-exact/saved-opening hardware test passes in 491.32 s, the HTTP stream/metrics test in
+14.31 s and the branch/checkpoint test in 509.35 s. Six real-app requests per arm, greedy, eight
+generated tokens, on the default resident server path: **18.01 tok/s** for 5-trit against
+**16.08 tok/s** for the base-source 4-trit control (**1.12x**), with warm TTFT **0.821 s**
+against **0.891 s**; both arms emitted the same eight-token content (token ids were not
+recorded). The parked-resume cache test was not rerun on this pack; the token-exact test
+covers the saved-opening restore. Evidence:
+[benchmarks/2026-12-08-i7-8086k-arc-a770-5trit-server/](benchmarks/2026-12-08-i7-8086k-arc-a770-5trit-server/README.md).
+This is still not M8, `kindi verify`, the installer or a support claim.
 
 ### The work list on a real pack (2026-11-25)
 

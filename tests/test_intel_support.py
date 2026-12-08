@@ -11,7 +11,7 @@ import os
 import pytest
 
 from kindi import cards, intel_support
-from kindi.intel_gate import SERVER_2B_SOURCE_SHA256, SERVER_27B_SOURCE_SHA256
+from kindi.intel_gate import SERVER_2B_SOURCE_SHA256, SERVER_27B_MTP_SOURCE_SHA256, SERVER_27B_SOURCE_SHA256
 
 DEVICE = {"result": "pass", "device_index": 0, "device": {
     "name": "Intel(R) Arc(TM) A770 Graphics", "driver_version": "32.0.101.9175",
@@ -113,6 +113,34 @@ def test_a_2b_pack_from_another_source_quantization_stays_a_probe(tmp_path):
     manifest["source_sha256"] = SERVER_2B_SOURCE_SHA256
     manifest["dimensions"].update(width=2048, layers=24)
     manifest["source_format"] = "PQ2_0"
+    (tmp_path / "kindi_pack.json").write_text(json.dumps(manifest), encoding="utf-8")
+    model = intel_support.inspect_path(tmp_path, caps=DEVICE)["model"]
+    assert model["path_kind"] == "probe"
+    assert "intel-step" in model["command"]
+
+
+def test_a_five_trit_2b_pack_stays_a_probe(tmp_path):
+    manifest = json.loads((_pack(tmp_path) / "kindi_pack.json").read_text(encoding="utf-8"))
+    manifest["model"] = "Ternary-Bonsai-2-2B"
+    manifest["source_sha256"] = SERVER_2B_SOURCE_SHA256
+    manifest["dimensions"].update(width=2048, layers=24)
+    manifest["trit_pack"] = 5
+    (tmp_path / "kindi_pack.json").write_text(json.dumps(manifest), encoding="utf-8")
+    model = intel_support.inspect_path(tmp_path, caps=DEVICE)["model"]
+    assert model["path_kind"] == "probe"
+    assert "intel-step" in model["command"]
+
+
+def test_the_measured_five_trit_27b_is_a_server_path(tmp_path):
+    """REQ-0020 M3/M4: only the measured 5-trit base artifact is a server path."""
+    manifest = json.loads((_pack(tmp_path) / "kindi_pack.json").read_text(encoding="utf-8"))
+    manifest["trit_pack"] = 5
+    (tmp_path / "kindi_pack.json").write_text(json.dumps(manifest), encoding="utf-8")
+    model = intel_support.inspect_path(tmp_path, caps=DEVICE)["model"]
+    assert model["path_kind"] == "server"
+    assert "serve" in model["command"]
+
+    manifest["source_sha256"] = SERVER_27B_MTP_SOURCE_SHA256
     (tmp_path / "kindi_pack.json").write_text(json.dumps(manifest), encoding="utf-8")
     model = intel_support.inspect_path(tmp_path, caps=DEVICE)["model"]
     assert model["path_kind"] == "probe"

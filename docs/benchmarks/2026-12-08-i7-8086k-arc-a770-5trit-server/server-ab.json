@@ -1,0 +1,422 @@
+{
+  "measured": "2026-12-08",
+  "host": "i7-8086K, 32 GiB RAM, Windows",
+  "device": "Intel(R) Arc(TM) A770 Graphics, 16 GiB, driver 32.0.101.9175, OpenCL C 1.2",
+  "ctx": 2048,
+  "server_path": "resident loop + host f16 K/V mirror (default)",
+  "request": {
+    "messages": [
+      {
+        "role": "user",
+        "content": "The capital of France is"
+      }
+    ],
+    "max_tokens": 16,
+    "temperature": 0,
+    "top_p": 1.0,
+    "top_k": 0
+  },
+  "method": "Six requests in one server process per arm; the first is cold and the next five are warm/cached. Every run generated the same eight-token content (the returned text and its hash match; token ids were not recorded). Decode and TTFT are the server's own timing fields.",
+  "arms": {
+    "4trit": {
+      "pack": "bonsai-2.5-27b-trit4",
+      "manifest": {
+        "model": "Ternary-Bonsai-2.5-27B",
+        "source_format": "PTQ1_0",
+        "source_sha256": "929560ec9d37cf3cadd4b00cc87b51c570082a628dd830b4692dc0b2ed18dbbe",
+        "trit_pack": 4,
+        "layers": 64,
+        "width": 5120
+      },
+      "runs": [
+        {
+          "run": 0,
+          "status": 200,
+          "wall_s": 2.33,
+          "usage": {
+            "prompt_tokens": 17,
+            "completion_tokens": 8,
+            "total_tokens": 25,
+            "prompt_tokens_details": {
+              "cached_tokens": 0
+            }
+          },
+          "timing": {
+            "prompt_s": 1.78,
+            "ttft_s": 1.775,
+            "prompt_new_tokens": 17,
+            "gen_s": 0.5,
+            "gen_tok_s": 15.91
+          },
+          "content": "The capital of France is **Paris**.",
+          "content_sha256": "359ff4337837754ee62aea2866914b51b18145ea8f24630dcb551f22751bb6ef"
+        },
+        {
+          "run": 1,
+          "status": 200,
+          "wall_s": 1.394,
+          "usage": {
+            "prompt_tokens": 17,
+            "completion_tokens": 8,
+            "total_tokens": 25,
+            "prompt_tokens_details": {
+              "cached_tokens": 10
+            }
+          },
+          "timing": {
+            "prompt_s": 0.89,
+            "ttft_s": 0.891,
+            "prompt_new_tokens": 7,
+            "gen_s": 0.5,
+            "gen_tok_s": 16.08
+          },
+          "content": "The capital of France is **Paris**.",
+          "content_sha256": "359ff4337837754ee62aea2866914b51b18145ea8f24630dcb551f22751bb6ef"
+        },
+        {
+          "run": 2,
+          "status": 200,
+          "wall_s": 1.409,
+          "usage": {
+            "prompt_tokens": 17,
+            "completion_tokens": 8,
+            "total_tokens": 25,
+            "prompt_tokens_details": {
+              "cached_tokens": 10
+            }
+          },
+          "timing": {
+            "prompt_s": 0.91,
+            "ttft_s": 0.907,
+            "prompt_new_tokens": 7,
+            "gen_s": 0.5,
+            "gen_tok_s": 16.07
+          },
+          "content": "The capital of France is **Paris**.",
+          "content_sha256": "359ff4337837754ee62aea2866914b51b18145ea8f24630dcb551f22751bb6ef"
+        },
+        {
+          "run": 3,
+          "status": 200,
+          "wall_s": 1.358,
+          "usage": {
+            "prompt_tokens": 17,
+            "completion_tokens": 8,
+            "total_tokens": 25,
+            "prompt_tokens_details": {
+              "cached_tokens": 10
+            }
+          },
+          "timing": {
+            "prompt_s": 0.85,
+            "ttft_s": 0.855,
+            "prompt_new_tokens": 7,
+            "gen_s": 0.5,
+            "gen_tok_s": 16.04
+          },
+          "content": "The capital of France is **Paris**.",
+          "content_sha256": "359ff4337837754ee62aea2866914b51b18145ea8f24630dcb551f22751bb6ef"
+        },
+        {
+          "run": 4,
+          "status": 200,
+          "wall_s": 1.358,
+          "usage": {
+            "prompt_tokens": 17,
+            "completion_tokens": 8,
+            "total_tokens": 25,
+            "prompt_tokens_details": {
+              "cached_tokens": 10
+            }
+          },
+          "timing": {
+            "prompt_s": 0.86,
+            "ttft_s": 0.857,
+            "prompt_new_tokens": 7,
+            "gen_s": 0.5,
+            "gen_tok_s": 16.11
+          },
+          "content": "The capital of France is **Paris**.",
+          "content_sha256": "359ff4337837754ee62aea2866914b51b18145ea8f24630dcb551f22751bb6ef"
+        },
+        {
+          "run": 5,
+          "status": 200,
+          "wall_s": 1.394,
+          "usage": {
+            "prompt_tokens": 17,
+            "completion_tokens": 8,
+            "total_tokens": 25,
+            "prompt_tokens_details": {
+              "cached_tokens": 10
+            }
+          },
+          "timing": {
+            "prompt_s": 0.89,
+            "ttft_s": 0.893,
+            "prompt_new_tokens": 7,
+            "gen_s": 0.5,
+            "gen_tok_s": 16.11
+          },
+          "content": "The capital of France is **Paris**.",
+          "content_sha256": "359ff4337837754ee62aea2866914b51b18145ea8f24630dcb551f22751bb6ef"
+        }
+      ],
+      "summary": {
+        "requests": 6,
+        "completion_tokens_per_request": [
+          8,
+          8,
+          8,
+          8,
+          8,
+          8
+        ],
+        "decode_tok_s_values": [
+          15.91,
+          16.08,
+          16.07,
+          16.04,
+          16.11,
+          16.11
+        ],
+        "median_decode_tok_s": 16.075,
+        "mean_decode_tok_s": 16.053333,
+        "cold_ttft_s": 1.775,
+        "warm_ttft_s_values": [
+          0.891,
+          0.907,
+          0.855,
+          0.857,
+          0.893
+        ],
+        "median_warm_ttft_s": 0.891,
+        "content_sha256": [
+          "359ff4337837754ee62aea2866914b51b18145ea8f24630dcb551f22751bb6ef"
+        ]
+      }
+    },
+    "5trit": {
+      "pack": "bonsai-2.5-27b-trit5",
+      "manifest": {
+        "model": "Ternary-Bonsai-2.5-27B",
+        "source_format": "PTQ1_0",
+        "source_sha256": "929560ec9d37cf3cadd4b00cc87b51c570082a628dd830b4692dc0b2ed18dbbe",
+        "trit_pack": 5,
+        "layers": 64,
+        "width": 5120
+      },
+      "runs": [
+        {
+          "run": 0,
+          "status": 200,
+          "wall_s": 2.109,
+          "usage": {
+            "prompt_tokens": 17,
+            "completion_tokens": 8,
+            "total_tokens": 25,
+            "prompt_tokens_details": {
+              "cached_tokens": 0
+            }
+          },
+          "timing": {
+            "prompt_s": 1.62,
+            "ttft_s": 1.617,
+            "prompt_new_tokens": 17,
+            "gen_s": 0.44,
+            "gen_tok_s": 18.1
+          },
+          "content": "The capital of France is **Paris**.",
+          "content_sha256": "359ff4337837754ee62aea2866914b51b18145ea8f24630dcb551f22751bb6ef"
+        },
+        {
+          "run": 1,
+          "status": 200,
+          "wall_s": 1.269,
+          "usage": {
+            "prompt_tokens": 17,
+            "completion_tokens": 8,
+            "total_tokens": 25,
+            "prompt_tokens_details": {
+              "cached_tokens": 10
+            }
+          },
+          "timing": {
+            "prompt_s": 0.82,
+            "ttft_s": 0.82,
+            "prompt_new_tokens": 7,
+            "gen_s": 0.44,
+            "gen_tok_s": 17.98
+          },
+          "content": "The capital of France is **Paris**.",
+          "content_sha256": "359ff4337837754ee62aea2866914b51b18145ea8f24630dcb551f22751bb6ef"
+        },
+        {
+          "run": 2,
+          "status": 200,
+          "wall_s": 1.339,
+          "usage": {
+            "prompt_tokens": 17,
+            "completion_tokens": 8,
+            "total_tokens": 25,
+            "prompt_tokens_details": {
+              "cached_tokens": 10
+            }
+          },
+          "timing": {
+            "prompt_s": 0.89,
+            "ttft_s": 0.888,
+            "prompt_new_tokens": 7,
+            "gen_s": 0.45,
+            "gen_tok_s": 17.92
+          },
+          "content": "The capital of France is **Paris**.",
+          "content_sha256": "359ff4337837754ee62aea2866914b51b18145ea8f24630dcb551f22751bb6ef"
+        },
+        {
+          "run": 3,
+          "status": 200,
+          "wall_s": 1.273,
+          "usage": {
+            "prompt_tokens": 17,
+            "completion_tokens": 8,
+            "total_tokens": 25,
+            "prompt_tokens_details": {
+              "cached_tokens": 10
+            }
+          },
+          "timing": {
+            "prompt_s": 0.82,
+            "ttft_s": 0.821,
+            "prompt_new_tokens": 7,
+            "gen_s": 0.45,
+            "gen_tok_s": 17.88
+          },
+          "content": "The capital of France is **Paris**.",
+          "content_sha256": "359ff4337837754ee62aea2866914b51b18145ea8f24630dcb551f22751bb6ef"
+        },
+        {
+          "run": 4,
+          "status": 200,
+          "wall_s": 1.261,
+          "usage": {
+            "prompt_tokens": 17,
+            "completion_tokens": 8,
+            "total_tokens": 25,
+            "prompt_tokens_details": {
+              "cached_tokens": 10
+            }
+          },
+          "timing": {
+            "prompt_s": 0.81,
+            "ttft_s": 0.814,
+            "prompt_new_tokens": 7,
+            "gen_s": 0.44,
+            "gen_tok_s": 18.1
+          },
+          "content": "The capital of France is **Paris**.",
+          "content_sha256": "359ff4337837754ee62aea2866914b51b18145ea8f24630dcb551f22751bb6ef"
+        },
+        {
+          "run": 5,
+          "status": 200,
+          "wall_s": 1.277,
+          "usage": {
+            "prompt_tokens": 17,
+            "completion_tokens": 8,
+            "total_tokens": 25,
+            "prompt_tokens_details": {
+              "cached_tokens": 10
+            }
+          },
+          "timing": {
+            "prompt_s": 0.83,
+            "ttft_s": 0.829,
+            "prompt_new_tokens": 7,
+            "gen_s": 0.44,
+            "gen_tok_s": 18.03
+          },
+          "content": "The capital of France is **Paris**.",
+          "content_sha256": "359ff4337837754ee62aea2866914b51b18145ea8f24630dcb551f22751bb6ef"
+        }
+      ],
+      "summary": {
+        "requests": 6,
+        "completion_tokens_per_request": [
+          8,
+          8,
+          8,
+          8,
+          8,
+          8
+        ],
+        "decode_tok_s_values": [
+          18.1,
+          17.98,
+          17.92,
+          17.88,
+          18.1,
+          18.03
+        ],
+        "median_decode_tok_s": 18.005,
+        "mean_decode_tok_s": 18.001667,
+        "cold_ttft_s": 1.617,
+        "warm_ttft_s_values": [
+          0.82,
+          0.888,
+          0.821,
+          0.814,
+          0.829
+        ],
+        "median_warm_ttft_s": 0.821,
+        "content_sha256": [
+          "359ff4337837754ee62aea2866914b51b18145ea8f24630dcb551f22751bb6ef"
+        ]
+      }
+    }
+  },
+  "summary": {
+    "speedup_5trit_vs_4trit": 1.120062,
+    "warm_ttft_reduction_factor": 1.085262,
+    "same_content": true
+  },
+  "checks": {
+    "gate": "kindi.intel_gate.server_name -> Bonsai 2.5 27B for the measured trit_pack=5 base-source manifest",
+    "intel_support": "Ternary-Bonsai-2.5-27B [server], 5.57 GiB weights, 9.49 GiB headroom at ctx 2048",
+    "token_exact_and_saved_opening": {
+      "test": "test_the_arc_server_path_is_token_exact_and_resumes_a_saved_opening",
+      "result": "1 passed",
+      "duration_s": 491.32,
+      "ctx": 512
+    },
+    "http_stream_metrics": {
+      "test": "test_the_arc_http_route_streams_the_same_reply_and_counts_metrics",
+      "result": "1 passed",
+      "duration_s": 14.31,
+      "ctx": 512
+    },
+    "branch_checkpoint": {
+      "test": "test_the_arc_server_branch_restores_the_boundary_checkpoint",
+      "result": "1 passed",
+      "duration_s": 509.35,
+      "ctx": 512
+    },
+    "unit_tests": {
+      "tests/test_property_intel_gate.py + tests/test_intel_engine.py + tests/test_intel_support.py": {
+        "result": "59 passed",
+        "duration_s": 3.84
+      }
+    }
+  },
+  "limitations": [
+    "One A770, one Windows host, one driver, one prompt; no Linux/oneAPI or multi-user run.",
+    "The server generated only eight tokens before EOS; this is a short decode sample, not a long-generation or prompt-read claim.",
+    "The 4-trit control is the base-source pack on the same host and body, not the older -mtp-source server arm.",
+    "The 5-trit pack is a local conversion from the measured base GGUF; its source SHA and 64x5120 geometry are recorded above."
+  ],
+  "notes": [
+    "The server file was run one test at a time; the full file in one process previously hit the harness 32 GiB MemoryError.",
+    "The branch/checkpoint test passes on the 5-trit pack; the parked-resume test was not rerun. The token-exact test includes the saved-opening restore.",
+    "The A/B harness tools/arc_server_ab.py sends the same body; the recorded runs are the evidence for the medians."
+  ]
+}

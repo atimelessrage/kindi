@@ -1,0 +1,96 @@
+{
+  "gate": "arc-a770-5trit-server-20261208",
+  "title": "Bonsai 2.5 27B 5-trit Arc A770 server: 18.01 tok/s against 16.08 at 4-trit",
+  "measured": "2026-12-08",
+  "commit": "unreleased",
+  "command": "KINDI_ARC_PACK=$PACK KINDI_ARC_CTX=512 python -m pytest -q tests/test_intel_server.py -k 'token_exact'; KINDI_ARC_PACK=$PACK KINDI_ARC_CTX=512 python -m pytest -q tests/test_intel_server.py -k 'http'; KINDI_ARC_PACK=$PACK KINDI_ARC_CTX=512 python -m pytest -q tests/test_intel_server.py -k 'branch'; python -m pytest -q tests/test_property_intel_gate.py tests/test_intel_engine.py tests/test_intel_support.py; python tools/arc_server_ab.py --pack $PACK --out $OUT --runs 6 (one process per arm, on the default resident server path)",
+  "notes": "The gate now admits the measured 5-trit 27B only when its source SHA is the measured base file. The 4-trit control is the base-source pack on the same host, body and server path, not the older -mtp-source arm. Six requests per arm; the first is cold and every request generated the same eight-token content (token ids were not recorded). The full server test file was not run in one process because four hardware tests together previously hit the harness 32 GiB MemoryError; token-exact and HTTP were run separately. The branch/checkpoint cache test passed on the 5-trit pack; parked-resume was not rerun.",
+  "evidence": [
+    "docs/benchmarks/2026-12-08-i7-8086k-arc-a770-5trit-server/README.md",
+    "docs/benchmarks/2026-12-08-i7-8086k-arc-a770-5trit-server/server-ab.json",
+    "tools/arc_server_ab.py"
+  ],
+  "numbers": [
+    {
+      "id": "4trit-server-decode",
+      "display": "16.08",
+      "quoted_in": [
+        "docs/benchmarks/2026-12-08-i7-8086k-arc-a770-5trit-server/README.md",
+        "docs/INTEL-ARC.md",
+        "AGENTS.md"
+      ],
+      "check": {
+        "kind": "json",
+        "file": "docs/benchmarks/2026-12-08-i7-8086k-arc-a770-5trit-server/server-ab.json",
+        "pointer": "/arms/4trit/summary/median_decode_tok_s",
+        "expect": 16.075
+      }
+    },
+    {
+      "id": "5trit-server-decode",
+      "display": "18.01",
+      "quoted_in": [
+        "docs/benchmarks/2026-12-08-i7-8086k-arc-a770-5trit-server/README.md",
+        "docs/INTEL-ARC.md",
+        "AGENTS.md"
+      ],
+      "check": {
+        "kind": "json",
+        "file": "docs/benchmarks/2026-12-08-i7-8086k-arc-a770-5trit-server/server-ab.json",
+        "pointer": "/arms/5trit/summary/median_decode_tok_s",
+        "expect": 18.005
+      }
+    },
+    {
+      "id": "5trit-vs-4trit-server-speedup",
+      "display": "1.12x",
+      "quoted_in": [
+        "docs/benchmarks/2026-12-08-i7-8086k-arc-a770-5trit-server/README.md",
+        "docs/INTEL-ARC.md",
+        "AGENTS.md"
+      ],
+      "check": {
+        "kind": "ratio",
+        "a": {
+          "file": "docs/benchmarks/2026-12-08-i7-8086k-arc-a770-5trit-server/server-ab.json",
+          "pointer": "/arms/5trit/summary/median_decode_tok_s"
+        },
+        "b": {
+          "file": "docs/benchmarks/2026-12-08-i7-8086k-arc-a770-5trit-server/server-ab.json",
+          "pointer": "/arms/4trit/summary/median_decode_tok_s"
+        },
+        "expect": 1.120062
+      }
+    },
+    {
+      "id": "4trit-server-warm-ttft",
+      "display": "0.891",
+      "quoted_in": [
+        "docs/benchmarks/2026-12-08-i7-8086k-arc-a770-5trit-server/README.md",
+        "docs/INTEL-ARC.md",
+        "AGENTS.md"
+      ],
+      "check": {
+        "kind": "json",
+        "file": "docs/benchmarks/2026-12-08-i7-8086k-arc-a770-5trit-server/server-ab.json",
+        "pointer": "/arms/4trit/summary/median_warm_ttft_s",
+        "expect": 0.891
+      }
+    },
+    {
+      "id": "5trit-server-warm-ttft",
+      "display": "0.821",
+      "quoted_in": [
+        "docs/benchmarks/2026-12-08-i7-8086k-arc-a770-5trit-server/README.md",
+        "docs/INTEL-ARC.md",
+        "AGENTS.md"
+      ],
+      "check": {
+        "kind": "json",
+        "file": "docs/benchmarks/2026-12-08-i7-8086k-arc-a770-5trit-server/server-ab.json",
+        "pointer": "/arms/5trit/summary/median_warm_ttft_s",
+        "expect": 0.821
+      }
+    }
+  ]
+}
