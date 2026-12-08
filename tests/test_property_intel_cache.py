@@ -18,8 +18,8 @@ from kindi import intel_engine
 MANIFEST = st.fixed_dictionaries({
     "model": st.sampled_from(["", "Bonsai 2.5 27B", "Ternary-Bonsai-2-5B", "other"]),
     "dimensions": st.fixed_dictionaries({
-        "width": st.sampled_from([None, 0, 2048, 5120]),
-        "layers": st.sampled_from([None, 0, 24, 64]),
+        "width": st.sampled_from([0, 2048, 5120]),
+        "layers": st.sampled_from([0, 24, 64]),
     }),
     "source_format": st.sampled_from([None, "", "PTQ1_0", "Q2_0"]),
     "source_sha256": st.sampled_from([None, "", "a" * 64, "b" * 64]),

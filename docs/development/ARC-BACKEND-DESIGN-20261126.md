@@ -332,11 +332,12 @@ model id. `supports_speculation` stays false until MTP-on-Arc is measured
 it admits the 27B in the 4-trit layout or the measured base-source 5-trit layout, and the 2B
 only in 4-trit. `kindi plan --device intel` now points at the server command, not a no-backend probe.
 
-**Saved-cache identity (2026-12-08):** `ArcEngine.cache_fingerprint()` includes the
-manifest's model, dimensions, `trit_pack`, source format and source SHA. `cache.Runner`
-feeds that into `engine_fingerprint`, so saved openings and turns made by one Arc pack
-are ignored by another pack even when both use the same `state_dir`; this closes the
-4-trit/5-trit and source-SHA collision. The decision is pinned by literal-fingerprint
+**Saved-cache identity (2026-12-08):** `intel_gate.pack_identity()` owns the manifest
+identity (model, dimensions, `trit_pack`, source format and source SHA), and
+`ArcEngine.cache_fingerprint()` includes it. `cache.Runner` feeds that into
+`engine_fingerprint`, so saved openings and turns made by one Arc pack are ignored by
+another pack even when both use the same `state_dir`; this closes the 4-trit/5-trit and
+source-SHA collision. The decision is pinned by literal-fingerprint
 unit tests, the `engine_fingerprint` integration test and a Hypothesis property over
 distinct manifest identities. Changing the pack identity is a cache miss, never a
 resume with the wrong weights.

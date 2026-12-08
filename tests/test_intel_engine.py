@@ -230,6 +230,27 @@ def test_saved_arc_state_from_another_layout_is_invisible(tmp_path):
         five.close()
 
 
+def test_a_runner_uses_the_pack_specific_cache_directory(tmp_path):
+    """The production Runner must wire the pack set into its openings/turns roots."""
+    cfg = _cfg(tmp_path)
+    cfg.update(prefix_max=2, prefix_min=0, turn_save=0)
+    runners = []
+    try:
+        for trit_pack in (4, 5):
+            step = _FakeStep()
+            step.manifest = dict(step.manifest, model="Ternary-Bonsai-2.5-27B",
+                                 trit_pack=trit_pack, source_sha256=SERVER_27B_SOURCE_SHA256)
+            eng = _engine(tmp_path, step)
+            runners.append(cache.Runner(eng, cfg, "arc-27b", lambda *a: None))
+
+        assert runners[0].fingerprint[0] != runners[1].fingerprint[0]
+        assert runners[0].openings.root != runners[1].openings.root
+        assert runners[0].turns.root != runners[1].turns.root
+    finally:
+        for runner in runners:
+            runner.eng.close()
+
+
 def test_the_cache_engine_fingerprint_separates_arc_pack_layouts(tmp_path):
     """`cache.Runner` saves under `engine_fingerprint`, not the raw Arc string."""
     fingerprints = []

@@ -56,6 +56,23 @@ def _dims(man):
         return 0, 0
 
 
+def pack_identity(man):
+    """The manifest facts that make two Arc caches interchangeable.
+
+    This is the cache-key counterpart of the gate: the same model, dimensions,
+    trit layout, source format and source SHA mean the same decoded weights.
+    A future field that changes the weights belongs here as well as in the
+    admission rules. The tuple is positional on purpose; labels would only add
+    noise to a hash input.
+    """
+    if not isinstance(man, dict):
+        man = {}
+    width, layers = _dims(man)
+    fields = (man.get("model"), width, layers, man.get("trit_pack"),
+              man.get("source_format"), man.get("source_sha256"))
+    return tuple("" if value is None else str(value) for value in fields)
+
+
 def server_name(man):
     """The measured Arc server artifact this manifest names, or None."""
     model = str((man or {}).get("model") or "").lower().replace("_", "-")

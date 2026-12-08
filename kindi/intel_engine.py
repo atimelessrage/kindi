@@ -32,6 +32,7 @@ from typing import Any
 
 import numpy as np
 
+from .intel_gate import pack_identity
 from .jsonio import load_json
 
 
@@ -65,32 +66,6 @@ def _server_resident():
     """The server defaults to the resident layer loop now that it keeps a host mirror."""
     raw = os.environ.get("KINDI_INTEL_SERVER_RESIDENT", "1").strip().lower()
     return raw not in ("", "0", "false", "no", "off")
-
-
-def _pack_identity(man):
-    """The pack facts a saved Arc state is only valid for.
-
-    Saved openings and turns are keyed by their token prefix; the fingerprint is
-    what keeps two different packs sharing a state directory apart.  The Arc
-    arithmetic is the same for a 4-trit and a 5-trit conversion, but the decoded
-    weights are not, so layout and source identity belong in the fingerprint.
-    """
-    if not isinstance(man, dict):
-        man = {}
-    dims = man.get("dimensions")
-    if not isinstance(dims, dict):
-        dims = {}
-    fields = (
-        ("model", man.get("model")),
-        ("width", dims.get("width")),
-        ("layers", dims.get("layers")),
-        ("trit", man.get("trit_pack")),
-        ("format", man.get("source_format")),
-        ("source", man.get("source_sha256")),
-    )
-    # A tuple keeps values with commas or equals signs unambiguous in the
-    # fingerprint; it is a cache key, not a user-facing message.
-    return tuple("" if value is None else str(value) for _, value in fields)
 
 
 class ArcEngine(object):
@@ -153,6 +128,8 @@ class ArcEngine(object):
             raise SystemExit("kindi: the Arc server path supports f16 K/V only (got %r); "
                              "use `kindi intel-step` for the quantized cache modes" % self.kv)
         self.man = step.manifest
+        self.g5 = bool(str((self.man or {}).get("trit_pack")) == "5")
+
         try:
             self.vocab = load_json(os.path.join(pack, "vocab.json"))
         except BaseException:
@@ -384,7 +361,7 @@ class ArcEngine(object):
         return "arc-%s gates=%d delta=%d attn=%d resident=%d kv=%s pack[%s]" % (
             h.hexdigest()[:12], int(getattr(step, "use_gates", False)),
             int(getattr(step, "use_delta", False)), int(getattr(step, "use_attn", False)),
-            int(self._mirror), self.kv, _pack_identity(self.man))
+            int(self._mirror), self.kv, pack_identity(self.man))
 
     def close(self):
         if self._closed:
