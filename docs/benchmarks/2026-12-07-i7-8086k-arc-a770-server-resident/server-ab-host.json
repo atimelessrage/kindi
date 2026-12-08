@@ -1,7 +1,7 @@
 {
   "arm": "host",
   "KINDI_INTEL_SERVER_RESIDENT": "0",
-  "pack": "T:/kindi-models/packs/bonsai25-27b",
+  "pack": "<PACK>",
   "ctx": 2048,
   "body": {
     "messages": [

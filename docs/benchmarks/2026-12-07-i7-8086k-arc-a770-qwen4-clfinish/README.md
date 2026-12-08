@@ -17,11 +17,11 @@ the `clFinish` was a second host round trip on every Q4_K/IQ4_XS/Q5_K/Q6_K matve
 
 ```bash
 KINDI_ROWS_PREFETCH=0 python tools/qwen4_arc_reference.py \
-  --model T:/qwen4-models/Qwen4-35B-A3B-UD-IQ4_NL-00001-of-00002.gguf \
+  --model "$QWEN4_GGUF" \
   --device Arc --ids 760,6511,314,9338,369 --n-new 2 --hot-gb 10 --json
 
 KINDI_ROWS_PREFETCH=0 python tools/qwen4_arc_finish_ab.py \
-  --model T:/qwen4-models/Qwen4-35B-A3B-UD-IQ4_NL-00001-of-00002.gguf \
+  --model "$QWEN4_GGUF" \
   --device Arc --ids 760,6511,314,9338,369 --n-new 8 --hot-gb 10 --runs 3
 ```
 
