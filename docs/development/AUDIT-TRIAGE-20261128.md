@@ -1524,7 +1524,9 @@ table records the tracked evidence rather than re-fixing them.
 - `python tools/presence_sampler_bench.py` (248,320 ids / top-k 20 / presence 1.5; three 50-run medians, same host): about **3.9 -> 1.4 ms**, about **2.7x** for the sampler stage; the tool asserts the final candidate sets match before timing.
 - `python tools/check_claims.py` -> **86 gates / 975 numbers**; `kindi.config_reference --check`, `compileall`, `tests/test_docs_links.py`, `tests/test_claims.py` and `git diff --check` are clean.
 - `python tools/check_python_quality.py` -> exit 1 with the same **11 pre-existing findings** already recorded in the prior round; no new finding is introduced by the changed lines (the two `server.py` rows predate this work).
-- No full suite, model pack, Arc/Qwen4 device run, or end-to-end tok/s measurement; the recommended full commands are in the final review report.
+- Full CPU suite at `bc16d96` (source/tests identical to code commit `784bf3f`; the later commits are docs-only): `python -m pytest -q tests/` -> **2,792 passed / 66 skipped / 0 failed in 488.60 s** (exit 0). The skips are environment/hardware gates; no presence or sampler test was skipped.
+- Real CPU-pack presence path: booted `server.create_app` with `KINDI_DEVICE=cpu` on `~/.kindi/packs/bonsai-2b` and sent plain, `presence_penalty=1.5` and `presence_penalty=-1.5` greedy requests -> **3/3 HTTP 200**, same 8-token reply, `/health` 3 requests / 0 errors.
+- No Arc/Qwen4 device run or end-to-end tok/s measurement; the recommended commands are in the final review report.
 
 ### Cause versus symptom
 
