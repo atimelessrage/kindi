@@ -65,7 +65,8 @@ mtp_head =
 # 27B template: xhigh, medium or low (empty: the template default, xhigh)
 reasoning_effort =
 # saved turns: the state at the end of each turn is written to disk in the background on the dense Runner path,
-# so that a restart resumes a conversation where it ended (served backends report saved_turns=false; turn_save = 0: off)
+# so that a restart resumes a conversation where it ended (served backends report saved_turns=false; turn_save = 0: off;
+# saved_turns is a backend capability and can be true while this key is 0)
 turn_save = 1
 turn_keep = 4
 turn_disk_mb = 4096

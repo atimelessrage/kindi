@@ -1537,3 +1537,34 @@ penalty; the multiplicative repeat penalty keeps the full-row path instead of cl
 does not have. The deferred rows are kernel, engine, or cache-lifecycle work that need the card and
 a measured A/B; changing them without that evidence would repeat the tracked persistent-GEMV
 negative.
+
+## 2026-12-09: `Buffy_ReviewAudit_202612081402.txt` (HIF-5/HIF-6)
+
+Requested scope: the HIF-5 shutdown turn-loss path and the HIF-6 per-backend persistence
+capability. The report's other rows are not re-triaged in this round.
+
+| finding | evidence in the current tree |
+|---|---|
+| HIF-5. close() drains the writer but not PRIO_TURN, so the newest turn can be lost | **fixed** (code `3dfb32e`, owner release `f3f4ebd`). `Kindi.close` resolves the turn owner, drains `PRIO_TURN` through `Scheduler.drain(5 s)` before clearing `runner`, and uses `Scheduler.run_waiting(PRIO_TURN)` when close is already on the `kindi-gpu` thread (the old code skipped the drain there and would have lost the same turn). It then waits `_turn_saves` and `Turns.wait(5 s)`. `test_close_drains_a_queued_after_turn_behind_a_slow_job`, `test_close_on_the_engine_thread_runs_a_queued_turn_job`, and `test_close_persists_the_newest_queued_turn` pin the slow-job, engine-thread and disk paths; the last one now calls `Turns.load()` and gets the 3 saved tokens. The existing normal-drain test stays green. |
+| HIF-6. turn persistence is silently unavailable for every non-dense backend | **fixed as the report's explicit unsupported fallback** (code `3dfb32e`, owner release `f3f4ebd`). A single `_turn_owner` contract accepts the dense `Runner` or a served backend with an optional `turn_end` hook. `supports_saved_turns` is reported as `saved_turns` in detailed `/health` and `meta.saved_turns` in `/v1/models`; no owner returns `False` from `after_turn`, increments `saved_turns_unsupported`, and logs once instead of claiming a save. `test_after_turn_uses_a_served_backend_turn_hook`, `test_a_served_backend_turn_hook_saves_a_resumable_turn` (hook capture, `Turns.wait`, restart `Turns.load`), `test_after_turn_reports_an_unsupported_backend`, `test_turn_owner_prefers_the_runner_then_the_backend_hook`, and `test_health_reports_whether_turns_can_be_saved` pin the contract. `saved_turns` is a backend capability, not the `turn_save` setting; `docs/CONFIGURATION.md` and `kindi.conf.example` now say so. |
+
+### Accepted scope and deferral
+
+The report also asks to implement the highest-used served backend first and add a contract test per
+served family. No served/native backend in this tree has a turn snapshot (`turn_end` exists only on
+the dense `Runner`), so this round takes the report's allowed fallback: stop claiming saved turns,
+report `saved_turns=false`, and return an explicit unsupported result. It does not fake a hook or a
+store. A real served-backend snapshot plus restart resume remains a backend change, not a server
+capability change; the fake-hook restart test fixes the contract shape for that follow-up. This is a
+recorded scope decision, not a claim that served models persist turns.
+
+### Verification for this round
+
+- Focused durability/server selection at `f3f4ebd`: **61 passed** (turn, close, health and models
+  cases); the focused owner/close selection after the audit fix: **14 passed**.
+- `python -m pytest -q tests/test_config_reference.py` -> **9 passed** after regenerating the
+  reference for the shifted `KINDI_*` source lines.
+- Full CPU suite on the final working tree: `python -m pytest -q tests/` -> **2,877 passed / 67
+  skipped / 5 warnings in 493.16 s** (exit 0); `tests/test_agents_handoff.py` plus
+  `tests/test_config_reference.py` -> **13 passed**. No model, GPU or real served-backend run was
+  made, so the real teardown path and actual served persistence stay unverified.
