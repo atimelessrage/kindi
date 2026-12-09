@@ -95,6 +95,10 @@ the 1.5 arm made 96 presence-path calls; the word-list prompt diverged first at 
 44, and the forest prompt here diverged at index 3. The forest prompt was chosen because
 it diverges and runs to the token cap, not because every prompt does.
 
+A 2026-12-09 sweep on ten prompts and three seeds puts the rate at **14/30 pairs
+(46.7%)**, with **5/10 prompts** changing at least once. All 21 cap-length pairs changed
+14 times, and all 9 early-stop pairs were identical. See [the sweep page](../2026-12-09-i7-8086k-arc-a770-presence-prompts/).
+
 ## Method and limits
 
 - `KINDI_DEVICE=intel`, `KINDI_INTEL_SERVER_RESIDENT=1`, `KINDI_PROMPT_CACHE=0`,
