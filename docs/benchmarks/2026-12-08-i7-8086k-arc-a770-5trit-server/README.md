@@ -176,9 +176,10 @@ reported server/probe choice.
   computed ratio, the hardware-check durations and the focused test count. The committed
   `tools/arc_server_ab.py` sends the same request body and writes the same per-run rows.
 - `server-ab-testclient-4trit.json`, `server-ab-uvicorn-4trit.json`,
-  `server-ab-testclient-5trit.json`, `server-ab-uvicorn-5trit.json` - the 2026-12-09 transport
-  check, one raw file per arm and transport. `server-ab-transport.json` holds the four summaries
-  and the computed deltas.
+  `server-ab-testclient-5trit.json`, `server-ab-uvicorn-5trit.json` and the four `-run2.json`
+  files - the 2026-12-09 transport check, one raw file per arm, transport and batch.
+  `server-ab-transport.json` holds the pooled summaries and computed deltas for all four
+  arm/transport combinations.
 - `parked-resume-20261208.json` - the follow-up command, pack identity, context, assertions
   and **1 passed / 914.93 s** result.
 - `parked-resume-20261209.json` - the 2026-12-09 re-run with the same pack and test

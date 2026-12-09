@@ -4,8 +4,8 @@
       "delta_percent": {
         "decode_mean": -3.7,
         "decode_median": -2.14,
-        "warm_ttft_mean": 3.53,
-        "warm_ttft_median": 1.15
+        "warm_ttft_mean": 3.51,
+        "warm_ttft_median": 1.21
       },
       "pack": "bonsai-2.5-27b (4-trit layout)",
       "testclient": {
@@ -89,7 +89,7 @@
       "delta_percent": {
         "decode_mean": 1.31,
         "decode_median": 0.14,
-        "warm_ttft_mean": -4.63,
+        "warm_ttft_mean": -4.67,
         "warm_ttft_median": -1.86
       },
       "pack": "bonsai-2.5-27b-trit5 (5-trit layout)",
