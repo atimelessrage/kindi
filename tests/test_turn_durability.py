@@ -702,6 +702,7 @@ def test_close_on_the_engine_thread_runs_a_queued_turn_job():
     assert done.wait(5)
     assert events == ["turn"]
     assert obj.runner is None
+    assert obj.turn_owner is None and obj.supports_saved_turns is False
 
 
 def test_close_persists_the_newest_queued_turn(tmp_path):
@@ -731,3 +732,4 @@ def test_close_persists_the_newest_queued_turn(tmp_path):
     assert not closer.is_alive()
     assert turns.entries, "close returned before the queued turn reached the store"
     assert os.listdir(str(tmp_path / "turns" / "turns"))
+    assert turns.load(Turns.key_of([1, 2, 3]))[0] == 3      # the write is resumable, not only a directory

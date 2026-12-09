@@ -26,7 +26,7 @@ for the engine. A stream gets an SSE comment ": kindi progress {...}" every KIND
 nothing else goes out; kindi_keepalive=true gives a non-streaming request spaces before its JSON. After each answer
 the end-of-turn state is saved to disk in the background on the dense Runner path (turn_save, see cache.Turns).
 A served backend can implement the optional `turn_end` hook; until it does, /health and /v1/models report
-`saved_turns=false` and the answer is not saved (Lightning, Flash-Next/Qwen and Nanbeige today).
+`saved_turns=false` and the answer is not saved (Nanbeige, Lightning, Flash-Next/Qwen, KQ, Inkling and native Gemma today).
 
 One request at a time (one engine on one GPU); up to KINDI_QUEUE_MAX requests wait behind it, and the next one gets
 HTTP 429 with Retry-After instead of waiting without a bound (the Ollama endpoints; /v1/chat/completions queues on
@@ -752,9 +752,9 @@ class Kindi(GrammarPrewarm):
         self.supports_json_grammar = self.variant in ("qwen35", "bonsai27", "gemma4", "nanbeige", "lightning")   # these paths carry the JSON automaton
         # The dense Runner or a served backend that implements the optional turn_end hook owns saved turns.
         # Every other backend advertises unsupported instead of treating the documented save as a silent
-        # no-op (HIF-6).
-        self.turn_owner = self._turn_owner()
-        self.supports_saved_turns = self.turn_owner is not None
+        # no-op (HIF-6). Do not cache the owner: close() clears the engine side, and a retained owner would
+        # keep the runner and its cache alive after shutdown.
+        self.supports_saved_turns = self._turn_owner() is not None
         self.turn_saves_unsupported = 0
         if not self.supports_saved_turns:
             log("saved turns: this backend has no turn snapshot; /v1/models reports saved_turns=false")
@@ -837,6 +837,8 @@ class Kindi(GrammarPrewarm):
         self.runner = None
         self.sample = None
         self.tok = None
+        self.turn_owner = None
+        self.supports_saved_turns = False
         self._grammar_texts = None
 
     def grammar_token_texts(self):
