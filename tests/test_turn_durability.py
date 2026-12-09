@@ -624,3 +624,110 @@ def test_a_turn_with_the_wrong_state_keys_or_past_its_context_is_refused(tmp_pat
     turns.entries[key]["p"] = 0
     with pytest.raises(ValueError, match="invalid length"):
         turns.load(key)
+
+
+def test_after_turn_uses_a_served_backend_turn_hook():
+    """HIF-6: a served backend can own the turn snapshot through the optional hook."""
+    called = []
+    K = server.Kindi.__new__(server.Kindi)
+    K.runner, K.lock = None, threading.Lock()
+    K.nanbeige = SimpleNamespace(turn_end=lambda: called.append("turn"))
+    K.slot_views, K.turn_saves_unsupported = None, 0
+    assert server.Kindi._turn_owner(K) is K.nanbeige
+    assert server.Kindi.after_turn(K) is True
+    assert called == ["turn"]
+
+
+def test_a_served_backend_turn_hook_saves_a_resumable_turn(tmp_path):
+    """HIF-6 contract: the hook runs on answer and its saved turn survives a restart."""
+    import numpy as np
+
+    from kindi.cache import Turns
+
+    eng = SimpleNamespace(ctx=64,
+                          Kc=[np.zeros((64, 2), np.float32)], Vc=[np.zeros((64, 2), np.float32)],
+                          M=[np.zeros(2, np.float32)], conv=[np.zeros(2, np.float32)])
+    root = str(tmp_path / "turns")
+    turns = Turns(eng, root, keep=4, disk_mb=8, log=lambda *a, **k: None)
+    backend = SimpleNamespace(turn_end=lambda: turns.capture([1, 2, 3]))
+    K = server.Kindi.__new__(server.Kindi)
+    K.runner, K.nanbeige, K.lock, K.slot_views = None, backend, threading.Lock(), None
+    K.turn_saves_unsupported = 0
+    assert server.Kindi.after_turn(K) is True
+    assert turns.wait(5.0) is True
+    restarted = Turns(eng, root, keep=4, disk_mb=8, log=lambda *a, **k: None)
+    assert restarted.load(Turns.key_of([1, 2, 3]))[0] == 3
+
+
+def test_after_turn_reports_an_unsupported_backend():
+    """HIF-6: no owner must be visible as unsupported, not a silent successful save."""
+    logs = []
+    K = server.Kindi.__new__(server.Kindi)
+    K.runner, K.nanbeige, K.lock, K.slot_views = None, None, threading.Lock(), None
+    K.turn_saves_unsupported, K.log = 0, logs.append
+    assert server.Kindi.after_turn(K) is False
+    assert K.turn_saves_unsupported == 1
+    assert any("no turn snapshot" in line for line in logs)
+
+
+def test_turn_owner_prefers_the_runner_then_the_backend_hook():
+    runner = SimpleNamespace(turn_end=lambda: None)
+    backend = SimpleNamespace(turn_end=lambda: None)
+    K = SimpleNamespace(runner=runner, nanbeige=backend)
+    assert server.Kindi._turn_owner(K) is runner
+    K.runner = None
+    assert server.Kindi._turn_owner(K) is backend
+    K.nanbeige = SimpleNamespace()
+    assert server.Kindi._turn_owner(K) is None
+
+
+def test_close_on_the_engine_thread_runs_a_queued_turn_job():
+    """HIF-5: close() called on the engine thread must run queued turn jobs, not skip them."""
+    events = []
+    turns = SimpleNamespace(wait=lambda timeout=None: True)
+    runner = SimpleNamespace(turns=turns, turn_end=lambda: events.append("turn"))
+    obj = SimpleNamespace(eng=None, runner=runner, lock=threading.Lock(), log=lambda *a: None)
+    started, release, done = threading.Event(), threading.Event(), threading.Event()
+
+    def close_job():
+        started.set()
+        release.wait(5)
+        server.Kindi.close(obj)
+        done.set()
+
+    server.SCHED.submit(close_job, server.PRIO_TURN)
+    assert started.wait(2)
+    server.SCHED.submit(lambda: server.Kindi.after_turn(obj), server.PRIO_TURN)
+    release.set()
+    assert done.wait(5)
+    assert events == ["turn"]
+    assert obj.runner is None
+
+
+def test_close_persists_the_newest_queued_turn(tmp_path):
+    """HIF-5 end to end: a turn queued behind a slow job is on disk before close returns."""
+    import numpy as np
+
+    from kindi.cache import Turns
+
+    eng = SimpleNamespace(ctx=64,
+                          Kc=[np.zeros((64, 2), np.float32)], Vc=[np.zeros((64, 2), np.float32)],
+                          M=[np.zeros(2, np.float32)], conv=[np.zeros(2, np.float32)])
+    turns = Turns(eng, str(tmp_path / "turns"), keep=4, disk_mb=8, log=lambda *a, **k: None)
+
+    def turn_end():
+        turns.capture([1, 2, 3])
+
+    runner = SimpleNamespace(turns=turns, turn_end=turn_end)
+    obj = SimpleNamespace(eng=None, runner=runner, lock=threading.Lock(), log=lambda *a: None)
+    started, release = threading.Event(), threading.Event()
+    server.SCHED.submit(lambda: (started.set(), release.wait(5)), server.PRIO_CHAT)
+    assert started.wait(2)
+    server.SCHED.submit(lambda: server.Kindi.after_turn(obj), server.PRIO_TURN)
+    closer = threading.Thread(target=server.Kindi.close, args=(obj,))
+    closer.start()
+    release.set()
+    closer.join(5)
+    assert not closer.is_alive()
+    assert turns.entries, "close returned before the queued turn reached the store"
+    assert os.listdir(str(tmp_path / "turns" / "turns"))

@@ -24,8 +24,9 @@
 A prompt that does not fit is an HTTP 400 (code context_length_exceeded, OpenAI's wording) before the request waits
 for the engine. A stream gets an SSE comment ": kindi progress {...}" every KINDI_KEEPALIVE_S (10) seconds while
 nothing else goes out; kindi_keepalive=true gives a non-streaming request spaces before its JSON. After each answer
-the end-of-turn state is saved to disk in the background on the dense Runner path (turn_save, see cache.Turns);
-served backends (Lightning, Flash-Next/Qwen, Nanbeige) do not persist turns yet.
+the end-of-turn state is saved to disk in the background on the dense Runner path (turn_save, see cache.Turns).
+A served backend can implement the optional `turn_end` hook; until it does, /health and /v1/models report
+`saved_turns=false` and the answer is not saved (Lightning, Flash-Next/Qwen and Nanbeige today).
 
 One request at a time (one engine on one GPU); up to KINDI_QUEUE_MAX requests wait behind it, and the next one gets
 HTTP 429 with Retry-After instead of waiting without a bound (the Ollama endpoints; /v1/chat/completions queues on
@@ -749,9 +750,14 @@ class Kindi(GrammarPrewarm):
             self.sample = Sampler(self.eng)
         self.supports_logprobs = self.variant == "gemma4"
         self.supports_json_grammar = self.variant in ("qwen35", "bonsai27", "gemma4", "nanbeige", "lightning")   # these paths carry the JSON automaton
-        # The served and native backends set runner=None: they have no Turns snapshot yet, so advertise that
-        # rather than treating the documented save as a silent no-op (HIF-6).
-        self.supports_saved_turns = self.runner is not None
+        # The dense Runner or a served backend that implements the optional turn_end hook owns saved turns.
+        # Every other backend advertises unsupported instead of treating the documented save as a silent
+        # no-op (HIF-6).
+        self.turn_owner = self._turn_owner()
+        self.supports_saved_turns = self.turn_owner is not None
+        self.turn_saves_unsupported = 0
+        if not self.supports_saved_turns:
+            log("saved turns: this backend has no turn snapshot; /v1/models reports saved_turns=false")
         self.lock = threading.RLock()        # reentrant: a background request runs waiting chat requests inside its own turn
         self.stats = {"requests": 0, "prompt_tokens": 0, "cached_tokens": 0, "completion_tokens": 0,
                       "spec_passes": 0, "spec_drafted": 0, "spec_accepted": 0,
@@ -781,11 +787,20 @@ class Kindi(GrammarPrewarm):
         if cv is not None:
             with cv:
                 self._closing = True          # no new turn saves may be registered from here on
-        turns = getattr(getattr(self, "runner", None), "turns", None)
-        if turns is not None:
+        owner = Kindi._turn_owner(self)
+        if owner is None:
+            runner = getattr(self, "runner", None)
+            if getattr(runner, "turns", None) is not None:
+                owner = runner                 # a runner without the hook still owns its write queue
+        turns = getattr(owner, "turns", None)
+        if owner is not None:
             # A queued after_turn job is a scheduler job: let it capture before `runner` is cleared below.
-            # A close already on the engine thread cannot wait for that thread's queue (it would deadlock).
-            if not threading.current_thread().name.startswith("kindi-gpu") and hasattr(SCHED, "drain"):
+            # A close already on the engine thread cannot wait for that thread's queue: run the jobs here
+            # instead (a deadlock would lose the same turn).
+            if threading.current_thread().name.startswith("kindi-gpu"):
+                if hasattr(SCHED, "run_waiting"):
+                    SCHED.run_waiting(PRIO_TURN)
+            elif hasattr(SCHED, "drain"):
                 if not SCHED.drain(PRIO_TURN, 5.0):
                     getattr(self, "log", lambda *a: None)(
                         "saved turns: queued end-of-turn jobs did not drain in 5 s; the newest turn may not be on disk")
@@ -1122,18 +1137,39 @@ class Kindi(GrammarPrewarm):
             return dec([int(i) for i in ids])
         return b"".join(self.tok.decode_bytes(int(i)) for i in ids).decode("utf-8", "replace")
 
+    def _turn_owner(self):
+        """The object that owns saved turns: the dense Runner, or a served backend with the optional hook.
+        Keeping this in one place makes the capability flag and after_turn agree."""
+        owner = getattr(self, "turn_owner", None)
+        if owner is not None:
+            return owner
+        runner = getattr(self, "runner", None)
+        if runner is not None and callable(getattr(runner, "turn_end", None)):
+            return runner
+        backend = getattr(self, "nanbeige", None)
+        if backend is not None and callable(getattr(backend, "turn_end", None)):
+            return backend
+        return None
+
     def after_turn(self, locked=False):
         """after a request has been answered, on the engine thread: queue the end-of-turn state for disk.
-        locked: the caller holds self.lock already (the stream generator). Returns False when this backend
-        has no turn snapshot (served/native families), instead of pretending the turn was saved."""
-        r = getattr(self, "runner", None)
-        if r is None or not hasattr(r, "turn_end") or getattr(self, "slot_views", None):
+        locked: the caller holds self.lock already (the stream generator). A served backend may implement
+        the optional turn_end hook; when no owner exists, return False and report the capability as false
+        instead of pretending the turn was saved."""
+        owner = Kindi._turn_owner(self)
+        if owner is None or getattr(self, "slot_views", None):
+            if owner is None:
+                self.turn_saves_unsupported = getattr(self, "turn_saves_unsupported", 0) + 1
+                if not getattr(self, "_turn_save_warned", False):
+                    self._turn_save_warned = True
+                    getattr(self, "log", lambda *a: None)(
+                        "saved turns: this backend has no turn snapshot; the answer is not saved")
             return False                              # (decode slots: each slot saves its turn before it is freed)
         if locked:
-            r.turn_end()
+            owner.turn_end()
         else:
             with self.lock:
-                r.turn_end()
+                owner.turn_end()
         return True
 
     def begin_turn(self):
@@ -2348,6 +2384,8 @@ def create_app(cfg, log=print):
         body.update({"head": rt["head"], "lora": getattr(K.eng, "lora_hash", None),
                      "uptime_s": round(time.time() - K.t0), "busy": busy, "stats": K.stats,
                      "drafting": rt["spec"],
+                     "saved_turns": bool(getattr(K, "supports_saved_turns", False)),
+                     "saved_turns_unsupported": int(getattr(K, "turn_saves_unsupported", 0)),
                      "runtime": rt,
                      "queue": {"waiting": gate.waiting, "max": gate.max_queue, "rejected": gate.rejected,
                                "scheduler": dict(SCHED.counts(), yields=getattr(K, "yields", 0))},

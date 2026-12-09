@@ -1600,6 +1600,16 @@ def test_models_reports_whether_turns_can_be_saved(app_client):
     assert client.get("/v1/models").json()["data"][0]["meta"]["saved_turns"] is False
 
 
+def test_health_reports_whether_turns_can_be_saved(app_client):
+    client, K = app_client
+    assert client.get("/health").json()["saved_turns"] is True
+    K.supports_saved_turns = False
+    K.turn_saves_unsupported = 2
+    body = client.get("/health").json()
+    assert body["saved_turns"] is False
+    assert body["saved_turns_unsupported"] == 2
+
+
 def test_prompt_preflight_refuses_when_its_bounded_workers_are_full():
     import asyncio
 
