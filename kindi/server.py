@@ -794,11 +794,7 @@ class Kindi(GrammarPrewarm):
         if cv is not None:
             with cv:
                 self._closing = True          # no new turn saves may be registered from here on
-        owner = Kindi._turn_owner(self)
-        if owner is None:
-            runner = getattr(self, "runner", None)
-            if getattr(runner, "turns", None) is not None:
-                owner = runner                 # a runner without the hook still owns its write queue
+        owner = Kindi._turn_owner(self, writer=True)   # a runner without the hook still owns its write queue
         turns = getattr(owner, "turns", None)
         if owner is not None:
             # A queued after_turn job is a scheduler job: let it capture before `runner` is cleared below.
@@ -844,7 +840,6 @@ class Kindi(GrammarPrewarm):
         self.runner = None
         self.sample = None
         self.tok = None
-        self.turn_owner = None
         self.supports_saved_turns = False
         self._grammar_texts = None
 
@@ -1146,14 +1141,15 @@ class Kindi(GrammarPrewarm):
             return dec([int(i) for i in ids])
         return b"".join(self.tok.decode_bytes(int(i)) for i in ids).decode("utf-8", "replace")
 
-    def _turn_owner(self):
+    def _turn_owner(self, writer=False):
         """The object that owns saved turns: the dense Runner, or a served backend with the optional hook.
-        Keeping this in one place makes the capability flag and after_turn agree."""
-        owner = getattr(self, "turn_owner", None)
-        if owner is not None:
-            return owner
+
+        ``writer`` also accepts a runner with only a turn queue (no hook): close() must drain that queue,
+        while after_turn() must not call a missing turn_end. This is the one resolution used by both.
+        """
         runner = getattr(self, "runner", None)
-        if runner is not None and callable(getattr(runner, "turn_end", None)):
+        if runner is not None and (callable(getattr(runner, "turn_end", None))
+                                   or (writer and getattr(runner, "turns", None) is not None)):
             return runner
         backend = getattr(self, "nanbeige", None)
         if backend is not None and callable(getattr(backend, "turn_end", None)):

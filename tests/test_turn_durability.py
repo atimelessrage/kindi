@@ -671,6 +671,14 @@ def test_after_turn_reports_an_unsupported_backend():
     assert any("no turn snapshot" in line for line in logs)
 
 
+def test_turn_owner_writer_mode_accepts_a_runner_with_only_a_queue():
+    """close() drains the queue; after_turn() needs the hook and must not claim this runner."""
+    runner = SimpleNamespace(turns=SimpleNamespace(wait=lambda _timeout: True))
+    K = SimpleNamespace(runner=runner, nanbeige=None)
+    assert server.Kindi._turn_owner(K, writer=True) is runner
+    assert server.Kindi._turn_owner(K) is None
+
+
 def test_turn_owner_prefers_the_runner_then_the_backend_hook():
     runner = SimpleNamespace(turn_end=lambda: None)
     backend = SimpleNamespace(turn_end=lambda: None)
@@ -703,7 +711,7 @@ def test_close_on_the_engine_thread_runs_a_queued_turn_job():
     assert done.wait(5)
     assert events == ["turn"]
     assert obj.runner is None
-    assert obj.turn_owner is None and obj.supports_saved_turns is False
+    assert obj.supports_saved_turns is False
 
 
 def test_close_persists_the_newest_queued_turn(tmp_path):

@@ -1,16 +1,17 @@
 #!/usr/bin/env python3
 # SPDX-License-Identifier: AGPL-3.0-only
-"""Measure the in-process Arc server with a fixed greedy request body.
+"""Measure the Arc server with a fixed greedy request body.
 
 This is the harness behind the 2026-12-08 5-trit server A/B. It builds the real
-``kindi.server`` app over ``TestClient``, sends the same request a configurable
-number of times, and records each run's usage/timing/content plus a summary. The
-first request is cold; later requests use the server's prompt cache when it is on.
+``kindi.server`` app and sends the same request a configurable number of times,
+either through ``TestClient`` (in-process ASGI) or through a real uvicorn server on
+127.0.0.1. It records each run's usage/timing/content plus a summary. The first
+request is cold; later requests use the server's prompt cache when it is on.
 
 Run one arm per process:
 
     KINDI_DEVICE=intel python tools/arc_server_ab.py \\
-      --pack "$PACK" --out server-ab-trit5.json --runs 6
+      --pack "$PACK" --out server-ab-trit5.json --runs 6 --transport uvicorn
 
 The output contains no pack path or state directory, so it can be tracked as
 evidence after the host/device fields are recorded in the benchmark page.
@@ -18,17 +19,25 @@ evidence after the host/device fields are recorded in the benchmark page.
 
 import argparse
 import hashlib
+import http.client
 import json
 import os
 import platform
 import shutil
 import statistics
+import sys
 import tempfile
+import threading
+import time
 from pathlib import Path
 
 from fastapi.testclient import TestClient
 
-from kindi import server
+ROOT = Path(__file__).resolve().parents[1]
+if str(ROOT) not in sys.path:
+    sys.path.insert(0, str(ROOT))
+
+from kindi import server  # noqa: E402
 from kindi.config import DEFAULTS
 
 CLEAR_ENV = (
@@ -73,9 +82,80 @@ def _summary(runs):
     }
 
 
-def _run(pack, out, runs, ctx, max_tokens, temperature, top_p, top_k, prompt, state_dir):
-    import time
+def _row(number, status, wall, data):
+    content = data["choices"][0]["message"]["content"]
+    return {
+        "run": number,
+        "status": status,
+        "wall_s": wall,
+        "usage": data.get("usage"),
+        "timing": data.get("timing"),
+        "content": content,
+        "content_sha256": hashlib.sha256(content.encode("utf-8")).hexdigest(),
+    }
 
+
+def _rows_testclient(app, body, runs):
+    rows = []
+    with TestClient(app) as client:
+        for number in range(runs):
+            started = time.perf_counter()
+            response = client.post("/v1/chat/completions", json=body)
+            wall = round(time.perf_counter() - started, 3)
+            rows.append(_row(number, response.status_code, wall, response.json()))
+    return rows
+
+
+def _rows_uvicorn(app, body, runs):
+    """Serve the same app on a real loopback socket and keep one HTTP connection."""
+    import uvicorn
+
+    config = uvicorn.Config(app, host="127.0.0.1", port=0, log_level="error", lifespan="on")
+    server = uvicorn.Server(config)
+    thread = threading.Thread(target=server.run, name="kindi-ab-uvicorn", daemon=True)
+    thread.start()
+    deadline = time.monotonic() + 120.0
+    while not server.started and thread.is_alive() and time.monotonic() < deadline:
+        time.sleep(0.05)
+    if not server.started:
+        raise RuntimeError("the loopback uvicorn server did not start")
+    port = server.servers[0].sockets[0].getsockname()[1]
+    conn = http.client.HTTPConnection("127.0.0.1", port, timeout=300)
+    rows = []
+    try:
+        for number in range(runs):
+            payload = json.dumps(body).encode("utf-8")
+            started = time.perf_counter()
+            try:
+                conn.request("POST", "/v1/chat/completions", body=payload,
+                             headers={"Content-Type": "application/json"})
+                response = conn.getresponse()
+                raw = response.read()
+            except (ConnectionError, http.client.RemoteDisconnected):
+                conn.close()
+                conn = http.client.HTTPConnection("127.0.0.1", port, timeout=300)
+                conn.request("POST", "/v1/chat/completions", body=payload,
+                             headers={"Content-Type": "application/json"})
+                response = conn.getresponse()
+                raw = response.read()
+            wall = round(time.perf_counter() - started, 3)
+            if response.status != 200:
+                raise RuntimeError("HTTP %s: %s" % (response.status, raw[:2000]))
+            rows.append(_row(number, response.status, wall, json.loads(raw)))
+    finally:
+        conn.close()
+        server.should_exit = True
+        thread.join(10.0)
+        if thread.is_alive():
+            raise RuntimeError("the loopback uvicorn server did not stop")
+        kindi = getattr(getattr(app, "state", None), "kindi", None)
+        if kindi is not None:
+            kindi.close()
+    return rows
+
+
+def _run(pack, out, runs, ctx, max_tokens, temperature, top_p, top_k, prompt, state_dir,
+         transport="testclient"):
     saved = {name: os.environ.get(name) for name in ("KINDI_DEVICE",) + CLEAR_ENV}
     os.environ["KINDI_DEVICE"] = "intel"
     for name in CLEAR_ENV:
@@ -93,26 +173,12 @@ def _run(pack, out, runs, ctx, max_tokens, temperature, top_p, top_k, prompt, st
         cfg.update(pack=pack, model_name="bonsai2-2b", ctx=ctx, host="127.0.0.1",
                    port="0", api_key="", state_dir=state, head="exact")
         app = server.create_app(cfg, log=lambda *args, **kwargs: None)
-        rows = []
-        with TestClient(app) as client:
-            for number in range(runs):
-                started = time.time()
-                response = client.post("/v1/chat/completions", json=body)
-                wall = round(time.time() - started, 3)
-                data = response.json()
-                content = data["choices"][0]["message"]["content"]
-                rows.append({
-                    "run": number,
-                    "status": response.status_code,
-                    "wall_s": wall,
-                    "usage": data.get("usage"),
-                    "timing": data.get("timing"),
-                    "content": content,
-                    "content_sha256": hashlib.sha256(content.encode("utf-8")).hexdigest(),
-                })
+        rows = (_rows_uvicorn(app, body, runs) if transport == "uvicorn"
+                else _rows_testclient(app, body, runs))
         result = {
             "measured": time.strftime("%Y-%m-%d"),
             "platform": platform.platform(),
+            "transport": transport,
             "pack": _manifest(pack),
             "ctx": ctx,
             "request": body,
@@ -144,11 +210,13 @@ def main(argv=None):
     parser.add_argument("--top-p", type=float, default=1.0)
     parser.add_argument("--top-k", type=int, default=0)
     parser.add_argument("--prompt", default="The capital of France is")
+    parser.add_argument("--transport", choices=("testclient", "uvicorn"), default="testclient",
+                        help="in-process ASGI or a real loopback uvicorn server")
     parser.add_argument("--state-dir", default=None)
     args = parser.parse_args(argv)
     result = _run(args.pack, args.out, args.runs, args.ctx, args.max_tokens,
                   args.temperature, args.top_p, args.top_k, args.prompt,
-                  args.state_dir)
+                  args.state_dir, args.transport)
     print(json.dumps(result["summary"], indent=2))
 
 

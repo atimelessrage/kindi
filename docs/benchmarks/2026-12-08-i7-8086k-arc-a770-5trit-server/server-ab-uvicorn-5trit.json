@@ -1,0 +1,544 @@
+{
+  "measured": "2026-12-09",
+  "platform": "Windows-10-10.0.19045-SP0",
+  "transport": "uvicorn",
+  "pack": {
+    "pack": "bonsai-2.5-27b-trit5",
+    "model": "Ternary-Bonsai-2.5-27B",
+    "source_format": "PTQ1_0",
+    "source_sha256": "929560ec9d37cf3cadd4b00cc87b51c570082a628dd830b4692dc0b2ed18dbbe",
+    "trit_pack": 5,
+    "layers": 64,
+    "width": 5120
+  },
+  "ctx": 2048,
+  "request": {
+    "messages": [
+      {
+        "role": "user",
+        "content": "The capital of France is"
+      }
+    ],
+    "max_tokens": 16,
+    "temperature": 0.0,
+    "top_p": 1.0,
+    "top_k": 0
+  },
+  "runs": [
+    {
+      "run": 0,
+      "status": 200,
+      "wall_s": 2.152,
+      "usage": {
+        "prompt_tokens": 17,
+        "completion_tokens": 8,
+        "total_tokens": 25,
+        "prompt_tokens_details": {
+          "cached_tokens": 0
+        }
+      },
+      "timing": {
+        "prompt_s": 1.6,
+        "ttft_s": 1.596,
+        "prompt_new_tokens": 17,
+        "gen_s": 0.45,
+        "gen_tok_s": 17.9
+      },
+      "content": "The capital of France is **Paris**.",
+      "content_sha256": "359ff4337837754ee62aea2866914b51b18145ea8f24630dcb551f22751bb6ef"
+    },
+    {
+      "run": 1,
+      "status": 200,
+      "wall_s": 1.262,
+      "usage": {
+        "prompt_tokens": 17,
+        "completion_tokens": 8,
+        "total_tokens": 25,
+        "prompt_tokens_details": {
+          "cached_tokens": 10
+        }
+      },
+      "timing": {
+        "prompt_s": 0.72,
+        "ttft_s": 0.722,
+        "prompt_new_tokens": 7,
+        "gen_s": 0.54,
+        "gen_tok_s": 14.9
+      },
+      "content": "The capital of France is **Paris**.",
+      "content_sha256": "359ff4337837754ee62aea2866914b51b18145ea8f24630dcb551f22751bb6ef"
+    },
+    {
+      "run": 2,
+      "status": 200,
+      "wall_s": 1.303,
+      "usage": {
+        "prompt_tokens": 17,
+        "completion_tokens": 8,
+        "total_tokens": 25,
+        "prompt_tokens_details": {
+          "cached_tokens": 10
+        }
+      },
+      "timing": {
+        "prompt_s": 0.81,
+        "ttft_s": 0.81,
+        "prompt_new_tokens": 7,
+        "gen_s": 0.49,
+        "gen_tok_s": 16.34
+      },
+      "content": "The capital of France is **Paris**.",
+      "content_sha256": "359ff4337837754ee62aea2866914b51b18145ea8f24630dcb551f22751bb6ef"
+    },
+    {
+      "run": 3,
+      "status": 200,
+      "wall_s": 1.199,
+      "usage": {
+        "prompt_tokens": 17,
+        "completion_tokens": 8,
+        "total_tokens": 25,
+        "prompt_tokens_details": {
+          "cached_tokens": 10
+        }
+      },
+      "timing": {
+        "prompt_s": 0.74,
+        "ttft_s": 0.74,
+        "prompt_new_tokens": 7,
+        "gen_s": 0.46,
+        "gen_tok_s": 17.53
+      },
+      "content": "The capital of France is **Paris**.",
+      "content_sha256": "359ff4337837754ee62aea2866914b51b18145ea8f24630dcb551f22751bb6ef"
+    },
+    {
+      "run": 4,
+      "status": 200,
+      "wall_s": 1.207,
+      "usage": {
+        "prompt_tokens": 17,
+        "completion_tokens": 8,
+        "total_tokens": 25,
+        "prompt_tokens_details": {
+          "cached_tokens": 10
+        }
+      },
+      "timing": {
+        "prompt_s": 0.75,
+        "ttft_s": 0.747,
+        "prompt_new_tokens": 7,
+        "gen_s": 0.46,
+        "gen_tok_s": 17.52
+      },
+      "content": "The capital of France is **Paris**.",
+      "content_sha256": "359ff4337837754ee62aea2866914b51b18145ea8f24630dcb551f22751bb6ef"
+    },
+    {
+      "run": 5,
+      "status": 200,
+      "wall_s": 1.284,
+      "usage": {
+        "prompt_tokens": 17,
+        "completion_tokens": 8,
+        "total_tokens": 25,
+        "prompt_tokens_details": {
+          "cached_tokens": 10
+        }
+      },
+      "timing": {
+        "prompt_s": 0.76,
+        "ttft_s": 0.76,
+        "prompt_new_tokens": 7,
+        "gen_s": 0.52,
+        "gen_tok_s": 15.39
+      },
+      "content": "The capital of France is **Paris**.",
+      "content_sha256": "359ff4337837754ee62aea2866914b51b18145ea8f24630dcb551f22751bb6ef"
+    },
+    {
+      "run": 6,
+      "status": 200,
+      "wall_s": 1.224,
+      "usage": {
+        "prompt_tokens": 17,
+        "completion_tokens": 8,
+        "total_tokens": 25,
+        "prompt_tokens_details": {
+          "cached_tokens": 10
+        }
+      },
+      "timing": {
+        "prompt_s": 0.77,
+        "ttft_s": 0.765,
+        "prompt_new_tokens": 7,
+        "gen_s": 0.46,
+        "gen_tok_s": 17.56
+      },
+      "content": "The capital of France is **Paris**.",
+      "content_sha256": "359ff4337837754ee62aea2866914b51b18145ea8f24630dcb551f22751bb6ef"
+    },
+    {
+      "run": 7,
+      "status": 200,
+      "wall_s": 1.188,
+      "usage": {
+        "prompt_tokens": 17,
+        "completion_tokens": 8,
+        "total_tokens": 25,
+        "prompt_tokens_details": {
+          "cached_tokens": 10
+        }
+      },
+      "timing": {
+        "prompt_s": 0.73,
+        "ttft_s": 0.729,
+        "prompt_new_tokens": 7,
+        "gen_s": 0.46,
+        "gen_tok_s": 17.54
+      },
+      "content": "The capital of France is **Paris**.",
+      "content_sha256": "359ff4337837754ee62aea2866914b51b18145ea8f24630dcb551f22751bb6ef"
+    },
+    {
+      "run": 8,
+      "status": 200,
+      "wall_s": 1.188,
+      "usage": {
+        "prompt_tokens": 17,
+        "completion_tokens": 8,
+        "total_tokens": 25,
+        "prompt_tokens_details": {
+          "cached_tokens": 10
+        }
+      },
+      "timing": {
+        "prompt_s": 0.73,
+        "ttft_s": 0.728,
+        "prompt_new_tokens": 7,
+        "gen_s": 0.46,
+        "gen_tok_s": 17.51
+      },
+      "content": "The capital of France is **Paris**.",
+      "content_sha256": "359ff4337837754ee62aea2866914b51b18145ea8f24630dcb551f22751bb6ef"
+    },
+    {
+      "run": 9,
+      "status": 200,
+      "wall_s": 1.208,
+      "usage": {
+        "prompt_tokens": 17,
+        "completion_tokens": 8,
+        "total_tokens": 25,
+        "prompt_tokens_details": {
+          "cached_tokens": 10
+        }
+      },
+      "timing": {
+        "prompt_s": 0.75,
+        "ttft_s": 0.748,
+        "prompt_new_tokens": 7,
+        "gen_s": 0.46,
+        "gen_tok_s": 17.5
+      },
+      "content": "The capital of France is **Paris**.",
+      "content_sha256": "359ff4337837754ee62aea2866914b51b18145ea8f24630dcb551f22751bb6ef"
+    },
+    {
+      "run": 10,
+      "status": 200,
+      "wall_s": 1.225,
+      "usage": {
+        "prompt_tokens": 17,
+        "completion_tokens": 8,
+        "total_tokens": 25,
+        "prompt_tokens_details": {
+          "cached_tokens": 10
+        }
+      },
+      "timing": {
+        "prompt_s": 0.77,
+        "ttft_s": 0.766,
+        "prompt_new_tokens": 7,
+        "gen_s": 0.46,
+        "gen_tok_s": 17.55
+      },
+      "content": "The capital of France is **Paris**.",
+      "content_sha256": "359ff4337837754ee62aea2866914b51b18145ea8f24630dcb551f22751bb6ef"
+    },
+    {
+      "run": 11,
+      "status": 200,
+      "wall_s": 1.221,
+      "usage": {
+        "prompt_tokens": 17,
+        "completion_tokens": 8,
+        "total_tokens": 25,
+        "prompt_tokens_details": {
+          "cached_tokens": 10
+        }
+      },
+      "timing": {
+        "prompt_s": 0.76,
+        "ttft_s": 0.763,
+        "prompt_new_tokens": 7,
+        "gen_s": 0.46,
+        "gen_tok_s": 17.57
+      },
+      "content": "The capital of France is **Paris**.",
+      "content_sha256": "359ff4337837754ee62aea2866914b51b18145ea8f24630dcb551f22751bb6ef"
+    },
+    {
+      "run": 12,
+      "status": 200,
+      "wall_s": 1.292,
+      "usage": {
+        "prompt_tokens": 17,
+        "completion_tokens": 8,
+        "total_tokens": 25,
+        "prompt_tokens_details": {
+          "cached_tokens": 10
+        }
+      },
+      "timing": {
+        "prompt_s": 0.83,
+        "ttft_s": 0.833,
+        "prompt_new_tokens": 7,
+        "gen_s": 0.46,
+        "gen_tok_s": 17.55
+      },
+      "content": "The capital of France is **Paris**.",
+      "content_sha256": "359ff4337837754ee62aea2866914b51b18145ea8f24630dcb551f22751bb6ef"
+    },
+    {
+      "run": 13,
+      "status": 200,
+      "wall_s": 1.193,
+      "usage": {
+        "prompt_tokens": 17,
+        "completion_tokens": 8,
+        "total_tokens": 25,
+        "prompt_tokens_details": {
+          "cached_tokens": 10
+        }
+      },
+      "timing": {
+        "prompt_s": 0.73,
+        "ttft_s": 0.735,
+        "prompt_new_tokens": 7,
+        "gen_s": 0.46,
+        "gen_tok_s": 17.56
+      },
+      "content": "The capital of France is **Paris**.",
+      "content_sha256": "359ff4337837754ee62aea2866914b51b18145ea8f24630dcb551f22751bb6ef"
+    },
+    {
+      "run": 14,
+      "status": 200,
+      "wall_s": 1.189,
+      "usage": {
+        "prompt_tokens": 17,
+        "completion_tokens": 8,
+        "total_tokens": 25,
+        "prompt_tokens_details": {
+          "cached_tokens": 10
+        }
+      },
+      "timing": {
+        "prompt_s": 0.73,
+        "ttft_s": 0.731,
+        "prompt_new_tokens": 7,
+        "gen_s": 0.46,
+        "gen_tok_s": 17.57
+      },
+      "content": "The capital of France is **Paris**.",
+      "content_sha256": "359ff4337837754ee62aea2866914b51b18145ea8f24630dcb551f22751bb6ef"
+    },
+    {
+      "run": 15,
+      "status": 200,
+      "wall_s": 1.206,
+      "usage": {
+        "prompt_tokens": 17,
+        "completion_tokens": 8,
+        "total_tokens": 25,
+        "prompt_tokens_details": {
+          "cached_tokens": 10
+        }
+      },
+      "timing": {
+        "prompt_s": 0.73,
+        "ttft_s": 0.731,
+        "prompt_new_tokens": 7,
+        "gen_s": 0.47,
+        "gen_tok_s": 16.94
+      },
+      "content": "The capital of France is **Paris**.",
+      "content_sha256": "359ff4337837754ee62aea2866914b51b18145ea8f24630dcb551f22751bb6ef"
+    },
+    {
+      "run": 16,
+      "status": 200,
+      "wall_s": 1.165,
+      "usage": {
+        "prompt_tokens": 17,
+        "completion_tokens": 8,
+        "total_tokens": 25,
+        "prompt_tokens_details": {
+          "cached_tokens": 10
+        }
+      },
+      "timing": {
+        "prompt_s": 0.72,
+        "ttft_s": 0.716,
+        "prompt_new_tokens": 7,
+        "gen_s": 0.45,
+        "gen_tok_s": 17.97
+      },
+      "content": "The capital of France is **Paris**.",
+      "content_sha256": "359ff4337837754ee62aea2866914b51b18145ea8f24630dcb551f22751bb6ef"
+    },
+    {
+      "run": 17,
+      "status": 200,
+      "wall_s": 1.219,
+      "usage": {
+        "prompt_tokens": 17,
+        "completion_tokens": 8,
+        "total_tokens": 25,
+        "prompt_tokens_details": {
+          "cached_tokens": 10
+        }
+      },
+      "timing": {
+        "prompt_s": 0.74,
+        "ttft_s": 0.737,
+        "prompt_new_tokens": 7,
+        "gen_s": 0.48,
+        "gen_tok_s": 16.7
+      },
+      "content": "The capital of France is **Paris**.",
+      "content_sha256": "359ff4337837754ee62aea2866914b51b18145ea8f24630dcb551f22751bb6ef"
+    },
+    {
+      "run": 18,
+      "status": 200,
+      "wall_s": 1.206,
+      "usage": {
+        "prompt_tokens": 17,
+        "completion_tokens": 8,
+        "total_tokens": 25,
+        "prompt_tokens_details": {
+          "cached_tokens": 10
+        }
+      },
+      "timing": {
+        "prompt_s": 0.76,
+        "ttft_s": 0.755,
+        "prompt_new_tokens": 7,
+        "gen_s": 0.45,
+        "gen_tok_s": 17.85
+      },
+      "content": "The capital of France is **Paris**.",
+      "content_sha256": "359ff4337837754ee62aea2866914b51b18145ea8f24630dcb551f22751bb6ef"
+    },
+    {
+      "run": 19,
+      "status": 200,
+      "wall_s": 1.193,
+      "usage": {
+        "prompt_tokens": 17,
+        "completion_tokens": 8,
+        "total_tokens": 25,
+        "prompt_tokens_details": {
+          "cached_tokens": 10
+        }
+      },
+      "timing": {
+        "prompt_s": 0.74,
+        "ttft_s": 0.744,
+        "prompt_new_tokens": 7,
+        "gen_s": 0.45,
+        "gen_tok_s": 17.94
+      },
+      "content": "The capital of France is **Paris**.",
+      "content_sha256": "359ff4337837754ee62aea2866914b51b18145ea8f24630dcb551f22751bb6ef"
+    }
+  ],
+  "summary": {
+    "requests": 20,
+    "completion_tokens_per_request": [
+      8,
+      8,
+      8,
+      8,
+      8,
+      8,
+      8,
+      8,
+      8,
+      8,
+      8,
+      8,
+      8,
+      8,
+      8,
+      8,
+      8,
+      8,
+      8,
+      8
+    ],
+    "decode_tok_s_values": [
+      17.9,
+      14.9,
+      16.34,
+      17.53,
+      17.52,
+      15.39,
+      17.56,
+      17.54,
+      17.51,
+      17.5,
+      17.55,
+      17.57,
+      17.55,
+      17.56,
+      17.57,
+      16.94,
+      17.97,
+      16.7,
+      17.85,
+      17.94
+    ],
+    "median_decode_tok_s": 17.545,
+    "mean_decode_tok_s": 17.2445,
+    "cold_ttft_s": 1.596,
+    "warm_ttft_s_values": [
+      0.722,
+      0.81,
+      0.74,
+      0.747,
+      0.76,
+      0.765,
+      0.729,
+      0.728,
+      0.748,
+      0.766,
+      0.763,
+      0.833,
+      0.735,
+      0.731,
+      0.731,
+      0.716,
+      0.737,
+      0.755,
+      0.744
+    ],
+    "median_warm_ttft_s": 0.744,
+    "content_sha256": [
+      "359ff4337837754ee62aea2866914b51b18145ea8f24630dcb551f22751bb6ef"
+    ]
+  }
+}

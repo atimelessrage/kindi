@@ -1,0 +1,193 @@
+{
+  "arms": {
+    "4trit": {
+      "delta_percent": {
+        "decode_mean": -3.7,
+        "decode_median": -2.14,
+        "warm_ttft_mean": 3.53,
+        "warm_ttft_median": 1.15
+      },
+      "pack": "bonsai-2.5-27b (4-trit layout)",
+      "testclient": {
+        "batch_medians": [
+          {
+            "decode": 15.855,
+            "warm_ttft": 0.806
+          },
+          {
+            "decode": 16.0,
+            "warm_ttft": 0.769
+          }
+        ],
+        "cold_ttft_s": [
+          1.789,
+          1.782
+        ],
+        "content_sha256": [
+          "359ff4337837754ee62aea2866914b51b18145ea8f24630dcb551f22751bb6ef"
+        ],
+        "decode_tok_s": {
+          "max": 16.12,
+          "mean": 15.783,
+          "median": 15.92,
+          "min": 14.03,
+          "p95": 16.06
+        },
+        "files": [
+          "server-ab-testclient-4trit.json",
+          "server-ab-testclient-4trit-run2.json"
+        ],
+        "runs": 40,
+        "warm_ttft_s": {
+          "max": 1.089,
+          "mean": 0.794,
+          "median": 0.784,
+          "min": 0.751,
+          "p95": 0.826
+        }
+      },
+      "uvicorn": {
+        "batch_medians": [
+          {
+            "decode": 15.39,
+            "warm_ttft": 0.823
+          },
+          {
+            "decode": 15.72,
+            "warm_ttft": 0.781
+          }
+        ],
+        "cold_ttft_s": [
+          1.714,
+          1.766
+        ],
+        "content_sha256": [
+          "359ff4337837754ee62aea2866914b51b18145ea8f24630dcb551f22751bb6ef"
+        ],
+        "decode_tok_s": {
+          "max": 16.04,
+          "mean": 15.199,
+          "median": 15.58,
+          "min": 10.37,
+          "p95": 15.96
+        },
+        "files": [
+          "server-ab-uvicorn-4trit.json",
+          "server-ab-uvicorn-4trit-run2.json"
+        ],
+        "runs": 40,
+        "warm_ttft_s": {
+          "max": 1.054,
+          "mean": 0.822,
+          "median": 0.793,
+          "min": 0.758,
+          "p95": 0.951
+        }
+      }
+    },
+    "5trit": {
+      "delta_percent": {
+        "decode_mean": 1.31,
+        "decode_median": 0.14,
+        "warm_ttft_mean": -4.63,
+        "warm_ttft_median": -1.86
+      },
+      "pack": "bonsai-2.5-27b-trit5 (5-trit layout)",
+      "testclient": {
+        "batch_medians": [
+          {
+            "decode": 17.32,
+            "warm_ttft": 0.753
+          },
+          {
+            "decode": 17.545,
+            "warm_ttft": 0.747
+          }
+        ],
+        "cold_ttft_s": [
+          1.749,
+          1.641
+        ],
+        "content_sha256": [
+          "359ff4337837754ee62aea2866914b51b18145ea8f24630dcb551f22751bb6ef"
+        ],
+        "decode_tok_s": {
+          "max": 17.99,
+          "mean": 17.016,
+          "median": 17.52,
+          "min": 10.8,
+          "p95": 17.76
+        },
+        "files": [
+          "server-ab-testclient-5trit.json",
+          "server-ab-testclient-5trit-run2.json"
+        ],
+        "runs": 40,
+        "warm_ttft_s": {
+          "max": 1.106,
+          "mean": 0.778,
+          "median": 0.751,
+          "min": 0.712,
+          "p95": 0.95
+        }
+      },
+      "uvicorn": {
+        "batch_medians": [
+          {
+            "decode": 17.545,
+            "warm_ttft": 0.744
+          },
+          {
+            "decode": 17.515,
+            "warm_ttft": 0.735
+          }
+        ],
+        "cold_ttft_s": [
+          1.596,
+          1.603
+        ],
+        "content_sha256": [
+          "359ff4337837754ee62aea2866914b51b18145ea8f24630dcb551f22751bb6ef"
+        ],
+        "decode_tok_s": {
+          "max": 17.97,
+          "mean": 17.239,
+          "median": 17.545,
+          "min": 14.9,
+          "p95": 17.94
+        },
+        "files": [
+          "server-ab-uvicorn-5trit.json",
+          "server-ab-uvicorn-5trit-run2.json"
+        ],
+        "runs": 40,
+        "warm_ttft_s": {
+          "max": 0.833,
+          "mean": 0.742,
+          "median": 0.737,
+          "min": 0.711,
+          "p95": 0.768
+        }
+      }
+    }
+  },
+  "batches": [
+    {
+      "files": "no suffix",
+      "order": [
+        "testclient",
+        "uvicorn"
+      ]
+    },
+    {
+      "files": "-run2 suffix",
+      "order": [
+        "uvicorn",
+        "testclient"
+      ]
+    }
+  ],
+  "measured": "2026-12-09",
+  "method": "same app, pack, body and 20-request sequence; one reused http.client connection on the loopback arm (reconnect on close allowed); two opposite-order batches pooled to 40 runs per arm and transport",
+  "transport": "testclient vs real uvicorn 0.54.0 on 127.0.0.1"
+}

@@ -29,7 +29,7 @@ the state at that commit.
 | [REQ-0017](requirements/REQ-0017.md) | Uneven tensor splits for unequal-capacity GPUs | experimental | `74ee40d79aa7` | `74ee40d79aa7` |
 | [REQ-0018](requirements/REQ-0018.md) | Agent-grade API: structured output, tool-call conformance, concurrency | proposed | `f9eff6db05f0` | `101f771645df` |
 | [REQ-0019](requirements/REQ-0019.md) | Backend plugin interface (contract, registry, adapters) | experimental | `a40269e2ce91` | `c45fafcd5ca2` |
-| [REQ-0020](requirements/REQ-0020.md) | Intel Arc A770 (Alchemist/DG2) support via a SYCL/oneAPI backend | proposed | `147e3dc61f78` | `b7148bc89564` |
+| [REQ-0020](requirements/REQ-0020.md) | Intel Arc A770 (Alchemist/DG2) support via a SYCL/oneAPI backend | proposed | `147e3dc61f78` | `6f333fc7a3b9` |
 | [REQ-0021](requirements/REQ-0021.md) | CPU + Intel integrated-graphics tandem (SYCL/Level Zero) | proposed | `ac0c767005ba` | `eec5bc790a66` |
 | [REQ-0022](requirements/REQ-0022.md) | Hardware identification and per-machine autotuning | experimental | `9e6405f223c0` | `82a72bff163d` |
 | [REQ-0023](requirements/REQ-0023.md) | A kernel launch contract checked for every call site | proposed | `3ececca68d4a` | `86ef541f70ec` |
@@ -44,7 +44,7 @@ the state at that commit.
 | [REQ-0032](requirements/REQ-0032.md) | Installable distribution metadata and console entry point | active | `e69126db8e8e` | `e69126db8e8e` |
 | [REQ-0033](requirements/REQ-0033.md) | Behavioral CI for the documented Python 3.10 runtime pins | active | `e69126db8e8e` | `e69126db8e8e` |
 | [REQ-0034](requirements/REQ-0034.md) | Measured per-module coverage floors for session and alternate-server paths | active | `e69126db8e8e` | `e69126db8e8e` |
-| [REQ-0035](requirements/REQ-0035.md) | Deterministic Arc A770 regression harness | active | `dbd17c546d98` | `92ca3dbcf53f` |
+| [REQ-0035](requirements/REQ-0035.md) | Deterministic Arc A770 regression harness | active | `dbd17c546d98` | `6f333fc7a3b9` |
 
 `uncommitted` means the requirement file is not in `HEAD` yet. Commit the requirement
 and run the generator again to record its real added/last-modified hashes.

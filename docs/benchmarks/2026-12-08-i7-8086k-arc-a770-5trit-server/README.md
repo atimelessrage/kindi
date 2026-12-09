@@ -35,6 +35,49 @@ The first request is cold; the later five are warm and report `cached_tokens: 10
 server stopped each request at EOS after eight tokens; this is a short decode sample,
 not a long-generation or prompt-read measurement.
 
+## Loopback transport check (2026-12-09)
+
+The 2026-12-08 A/B used `fastapi.testclient.TestClient`, which runs the ASGI app in the test
+process and never opens a socket. The same two arms were re-run through a real `uvicorn` 0.54.0
+server on `127.0.0.1`. The server used one reused `http.client` connection (a reconnect on close
+is allowed), the same body and 20 requests per arm. Two batches per arm ran in opposite order
+(TestClient then uvicorn, then uvicorn then TestClient) and are pooled below, so a slow first
+batch or host drift cannot favor one transport. The host state differed from 2026-12-08, so the
+TestClient controls are same-day runs.
+
+| arm | transport | decode median | decode mean | decode p95 | warm TTFT median | warm TTFT mean | warm TTFT p95 |
+|---|---|---:|---:|---:|---:|---:|---:|
+| 4-trit base | TestClient | 15.920 tok/s | 15.783 tok/s | 16.060 tok/s | 0.784 s | 0.794 s | 0.826 s |
+| 4-trit base | uvicorn loopback | 15.580 tok/s | 15.199 tok/s | 15.960 tok/s | 0.793 s | 0.822 s | 0.951 s |
+| 5-trit base | TestClient | 17.520 tok/s | 17.016 tok/s | 17.760 tok/s | 0.751 s | 0.778 s | 0.950 s |
+| 5-trit base | uvicorn loopback | 17.545 tok/s | 17.239 tok/s | 17.940 tok/s | 0.737 s | 0.742 s | 0.768 s |
+
+Loopback against TestClient: 4-trit decode **-2.14% median, -3.70% mean**, warm TTFT **+1.21%
+median, +3.51% mean**; 5-trit decode **+0.14%, +1.31%**, warm TTFT **-1.86%, -4.67%**. The
+4-trit decode deficit repeats in both batch orders (batch medians 15.855 against 15.390 and
+16.000 against 15.720), so a socket has a small cost there. The 5-trit arm does not repeat it
+(17.320 against 17.545 and 17.545 against 17.515) and is unchanged. The warm-TTFT p95 moves
++15% and -19%, but each tail is one slow run, so those p95 values are not a stable transport
+effect. Cold TTFT was lower through uvicorn in both batches (4-trit 1.71/1.77 against
+1.79/1.78 s; 5-trit 1.60/1.60 against 1.75/1.64 s), but it is one sample per batch.
+
+The 5-trit/4-trit median decode ratio is **1.10** on TestClient and **1.13** on loopback; the
+5-trit advantage stays, and the exact ratio depends on the 4-trit transport cost. All 160 runs
+returned the same eight-token content and SHA-256. The central decode and TTFT changes are at
+most a few percent, smaller than the observed per-run spread (10.37-17.99 tok/s across all arms).
+
+These same-day controls differ from the 2026-12-08 table (15.920 against 16.075, 0.784 against
+0.891, 17.520 against 18.005, 0.751 against 0.821) because the host state differed; the
+transport check uses within-day pairs and does not replace the 2026-12-08 result. The 4-trit
+control is the existing `bonsai-2.5-27b` pack (`trit_pack: null`, the 4-trit layout), not the
+deleted `bonsai-2.5-27b-trit4` copy; the model and base-source SHA match the 2026-12-08 control.
+
+The 5-trit pack was rebuilt from `~/.kindi/models/Ternary-Bonsai-2.5-27B-PTQ1_0.gguf` with
+`kindi convert --trit-pack 5` (5,983 MB, 321 s); its manifest keeps `trit_pack: 5` and the measured
+base-source SHA. Raw rows: `server-ab-testclient-4trit.json`, `server-ab-uvicorn-4trit.json`,
+`server-ab-testclient-5trit.json`, `server-ab-uvicorn-5trit.json` (batch 1) and the same names with
+`-run2` (batch 2); pooled summaries and deltas are in `server-ab-transport.json`.
+
 ## What changed
 
 `kindi/intel_gate.py` had one global rule: only `trit_pack` `None`, `0` or `4` could be a
@@ -76,6 +119,9 @@ python -m pytest -q tests/test_property_intel_gate.py tests/test_intel_engine.py
 
 python tools/arc_server_ab.py --pack "$PACK" --out "$OUT" --runs 6
 # six measured requests; first cold, later warm/cached
+
+python tools/arc_server_ab.py --pack "$PACK" --out "$OUT" --runs 6 --transport uvicorn
+# the same requests through a real loopback uvicorn server
 
 python -m kindi intel-support $PACK --ctx 2048
 # Ternary-Bonsai-2.5-27B [server]: ArcEngine serves the measured Bonsai 2.5 27B pack
@@ -129,6 +175,10 @@ reported server/probe choice.
 - `server-ab.json` - both arms, all six runs, summaries, request body, host/device, the
   computed ratio, the hardware-check durations and the focused test count. The committed
   `tools/arc_server_ab.py` sends the same request body and writes the same per-run rows.
+- `server-ab-testclient-4trit.json`, `server-ab-uvicorn-4trit.json`,
+  `server-ab-testclient-5trit.json`, `server-ab-uvicorn-5trit.json` - the 2026-12-09 transport
+  check, one raw file per arm and transport. `server-ab-transport.json` holds the four summaries
+  and the computed deltas.
 - `parked-resume-20261208.json` - the follow-up command, pack identity, context, assertions
   and **1 passed / 914.93 s** result.
 - `parked-resume-20261209.json` - the 2026-12-09 re-run with the same pack and test
