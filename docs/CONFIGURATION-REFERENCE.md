@@ -231,16 +231,17 @@ direct sites.
 | `KINDI_INKLING_SELFCHECK` | `1` | `kindi/inkling2_gen.py:164` |
 | `KINDI_INKLING_SPEC` | `1` | `kindi/inkling2_gen.py:158` |
 | `KINDI_INKLING_SPEC_K` | `3` | `kindi/inkling2_gen.py:156` |
-| `KINDI_INTEL_ARGMAX` | `1` | `kindi/intel_step.py:1634` |
-| `KINDI_INTEL_ATTN` | `0` | `kindi/intel_step.py:1620` (+1 more) |
-| `KINDI_INTEL_ATTN_FUSED` | `0` | `kindi/intel_step.py:1631` |
-| `KINDI_INTEL_DELTA` | `1` | `kindi/intel_step.py:1601` |
+| `KINDI_INTEL_ARGMAX` | `1` | `kindi/intel_step.py:1639` |
+| `KINDI_INTEL_ATTN` | `0` | `kindi/intel_step.py:1625` (+1 more) |
+| `KINDI_INTEL_ATTN_FUSED` | `0` | `kindi/intel_step.py:1636` |
+| `KINDI_INTEL_DELTA` | `1` | `kindi/intel_step.py:1606` |
 | `KINDI_INTEL_DEVICES` | (empty) | `kindi/intel_engine.py:41` |
 | `KINDI_INTEL_DEVICE_NAME` | (unset) | `kindi/intel_engine.py:96` |
-| `KINDI_INTEL_FUSE` | `1` | `kindi/intel_step.py:1611` |
-| `KINDI_INTEL_GATES` | `1` | `kindi/intel_step.py:1600` |
-| `KINDI_INTEL_PARTS` | (unset) | `kindi/intel_step.py:2222` |
-| `KINDI_INTEL_PROFILE` | (empty) | `kindi/intel_step.py:1595` |
+| `KINDI_INTEL_FUSE` | `1` | `kindi/intel_step.py:1616` |
+| `KINDI_INTEL_GATES` | `1` | `kindi/intel_step.py:1605` |
+| `KINDI_INTEL_PARTS` | (unset) | `kindi/intel_step.py:2238` |
+| `KINDI_INTEL_PREFILL` | (empty) | `kindi/intel_engine.py:136` |
+| `KINDI_INTEL_PROFILE` | (empty) | `kindi/intel_step.py:1600` |
 | `KINDI_INTEL_RESIDENT` | `0` | `kindi/__main__.py:614` (+2 more) |
 | `KINDI_INTEL_SERVER_RESIDENT` | `1` | `kindi/intel_engine.py:67` |
 | `KINDI_IO_REPORT` | (unset) | `kindi/autotune.py:40` (+1 more) |

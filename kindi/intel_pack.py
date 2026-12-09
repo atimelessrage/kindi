@@ -198,6 +198,261 @@ __kernel void pack_gemv5(__global const uchar *codes,
     if (r0 + 3u < rows) { partial[pb + 3u] = t3; }
 }
 
+/* Token-axis form: T input rows, T output rows.  This is the prefill kernel the decode
+   path did not have: one work-item owns four rows and walks the phases once per token,
+   with the same phase-major sum as `pack_gemv4` at parts=1.  `x[t*cols + c]` and
+   `out[t*rows + r]` make a chunk of prompt tokens one launch per matrix instead of one
+   launch (and one full weight read) per token. */
+__kernel void pack_gemv4_T(__global const uchar *codes,
+                           __global const float *scales,
+                           __global const float *x,
+                           __global float *out,
+                           uint rows, uint cols, uint T, ulong coff, ulong soff) {
+    uint r0 = get_global_id(0) << 2;
+    if (r0 >= rows) {
+        return;
+    }
+    uint phases = cols >> 7;
+    int full = (r0 + 3u) < rows;
+    __global const float *base_x = x;
+    for (uint t = 0; t < T; ++t) {
+        x = base_x + (ulong)t * cols;
+        float t0 = 0.0f, t1 = 0.0f, t2 = 0.0f, t3 = 0.0f;
+        for (uint ph = 0; ph < phases; ++ph) {
+            float d0 = 0.0f, d1 = 0.0f, d2 = 0.0f, d3 = 0.0f;
+            ulong base = coff + ((ulong)(ph << 5) * rows) + r0;
+            uint col = ph << 7;
+            for (uint s = 0; s < 32; ++s) {
+                ulong off = base + (ulong)s * rows;
+                uint c = col + (s << 2);
+                if (full) {
+                    uchar4 q = vload4(0, codes + off);
+                    TRI_DOT(d0, q.s0, c);
+                    TRI_DOT(d1, q.s1, c);
+                    TRI_DOT(d2, q.s2, c);
+                    TRI_DOT(d3, q.s3, c);
+                } else {
+                    TRI_DOT(d0, codes[off], c);
+                    if (r0 + 1u < rows) { TRI_DOT(d1, codes[off + 1u], c); }
+                    if (r0 + 2u < rows) { TRI_DOT(d2, codes[off + 2u], c); }
+                    if (r0 + 3u < rows) { TRI_DOT(d3, codes[off + 3u], c); }
+                }
+            }
+            ulong sb = soff + (ulong)ph * rows + r0;
+            t0 += d0 * scales[sb];
+            if (r0 + 1u < rows) { t1 += d1 * scales[sb + 1u]; }
+            if (r0 + 2u < rows) { t2 += d2 * scales[sb + 2u]; }
+            if (r0 + 3u < rows) { t3 += d3 * scales[sb + 3u]; }
+        }
+        ulong ob = (ulong)t * rows + r0;
+        out[ob] = t0;
+        if (r0 + 1u < rows) { out[ob + 1u] = t1; }
+        if (r0 + 2u < rows) { out[ob + 2u] = t2; }
+        if (r0 + 3u < rows) { out[ob + 3u] = t3; }
+    }
+}
+
+__kernel void pack_gemv5_T(__global const uchar *codes,
+                           __global const float *scales,
+                           __global const float *x,
+                           __global float *out,
+                           uint rows, uint cols, uint T, ulong coff, ulong soff) {
+    uint r0 = get_global_id(0) << 2;
+    if (r0 >= rows) {
+        return;
+    }
+    uint phases = cols >> 7;
+    int full = (r0 + 3u) < rows;
+    __global const float *base_x = x;
+    for (uint t = 0; t < T; ++t) {
+        x = base_x + (ulong)t * cols;
+        float t0 = 0.0f, t1 = 0.0f, t2 = 0.0f, t3 = 0.0f;
+        for (uint ph = 0; ph < phases; ++ph) {
+            float d0 = 0.0f, d1 = 0.0f, d2 = 0.0f, d3 = 0.0f;
+            ulong base = coff + ((ulong)(ph * __TRIT5_BYTES__u) * rows) + r0;
+            uint col = ph << 7;
+            for (uint s = 0; s < __TRIT5_FIVE__u; ++s) {
+                ulong off = base + (ulong)s * rows;
+                uint c = col + s * 5u;
+                if (full) {
+                    uchar4 q = vload4(0, codes + off);
+                    TRI_DOT5(d0, q.s0, c);
+                    TRI_DOT5(d1, q.s1, c);
+                    TRI_DOT5(d2, q.s2, c);
+                    TRI_DOT5(d3, q.s3, c);
+                } else {
+                    TRI_DOT5(d0, codes[off], c);
+                    if (r0 + 1u < rows) { TRI_DOT5(d1, codes[off + 1u], c); }
+                    if (r0 + 2u < rows) { TRI_DOT5(d2, codes[off + 2u], c); }
+                    if (r0 + 3u < rows) { TRI_DOT5(d3, codes[off + 3u], c); }
+                }
+            }
+            for (uint s = 0; s < 2; ++s) {
+                ulong off = base + (ulong)(__TRIT5_FIVE__u + s) * rows;
+                uint c = col + 120u + s * 4u;
+                if (full) {
+                    uchar4 q = vload4(0, codes + off);
+                    TRI_DOT(d0, q.s0, c);
+                    TRI_DOT(d1, q.s1, c);
+                    TRI_DOT(d2, q.s2, c);
+                    TRI_DOT(d3, q.s3, c);
+                } else {
+                    TRI_DOT(d0, codes[off], c);
+                    if (r0 + 1u < rows) { TRI_DOT(d1, codes[off + 1u], c); }
+                    if (r0 + 2u < rows) { TRI_DOT(d2, codes[off + 2u], c); }
+                    if (r0 + 3u < rows) { TRI_DOT(d3, codes[off + 3u], c); }
+                }
+            }
+            ulong sb = soff + (ulong)ph * rows + r0;
+            t0 += d0 * scales[sb];
+            if (r0 + 1u < rows) { t1 += d1 * scales[sb + 1u]; }
+            if (r0 + 2u < rows) { t2 += d2 * scales[sb + 2u]; }
+            if (r0 + 3u < rows) { t3 += d3 * scales[sb + 3u]; }
+        }
+        ulong ob = (ulong)t * rows + r0;
+        out[ob] = t0;
+        if (r0 + 1u < rows) { out[ob + 1u] = t1; }
+        if (r0 + 2u < rows) { out[ob + 2u] = t2; }
+        if (r0 + 3u < rows) { out[ob + 3u] = t3; }
+    }
+}
+
+/* Split form of the token-axis kernel: work-item (row block, phase part) walks all T
+   tokens and writes one partial per token, so the pack bytes are read once per part (not
+   once per token) while the card still gets `parts` times the row-block parallelism. */
+__kernel void pack_gemv4_T_split(__global const uchar *codes,
+                                 __global const float *scales,
+                                 __global const float *x,
+                                 __global float *partial,
+                                 uint rows, uint cols, uint T, uint parts,
+                                 ulong coff, ulong soff) {
+    uint r0 = get_global_id(0) << 2;
+    uint part = get_global_id(1);
+    if (r0 >= rows || part >= parts) {
+        return;
+    }
+    uint phases = cols >> 7;
+    int full = (r0 + 3u) < rows;
+    __global const float *base_x = x;
+    for (uint t = 0; t < T; ++t) {
+        x = base_x + (ulong)t * cols;
+        float t0 = 0.0f, t1 = 0.0f, t2 = 0.0f, t3 = 0.0f;
+        for (uint ph = part; ph < phases; ph += parts) {
+            float d0 = 0.0f, d1 = 0.0f, d2 = 0.0f, d3 = 0.0f;
+            ulong base = coff + ((ulong)(ph << 5) * rows) + r0;
+            uint col = ph << 7;
+            for (uint s = 0; s < 32; ++s) {
+                ulong off = base + (ulong)s * rows;
+                uint c = col + (s << 2);
+                if (full) {
+                    uchar4 q = vload4(0, codes + off);
+                    TRI_DOT(d0, q.s0, c);
+                    TRI_DOT(d1, q.s1, c);
+                    TRI_DOT(d2, q.s2, c);
+                    TRI_DOT(d3, q.s3, c);
+                } else {
+                    TRI_DOT(d0, codes[off], c);
+                    if (r0 + 1u < rows) { TRI_DOT(d1, codes[off + 1u], c); }
+                    if (r0 + 2u < rows) { TRI_DOT(d2, codes[off + 2u], c); }
+                    if (r0 + 3u < rows) { TRI_DOT(d3, codes[off + 3u], c); }
+                }
+            }
+            ulong sb = soff + (ulong)ph * rows + r0;
+            t0 += d0 * scales[sb];
+            if (r0 + 1u < rows) { t1 += d1 * scales[sb + 1u]; }
+            if (r0 + 2u < rows) { t2 += d2 * scales[sb + 2u]; }
+            if (r0 + 3u < rows) { t3 += d3 * scales[sb + 3u]; }
+        }
+        ulong pb = ((ulong)t * parts + part) * rows + r0;
+        partial[pb] = t0;
+        if (r0 + 1u < rows) { partial[pb + 1u] = t1; }
+        if (r0 + 2u < rows) { partial[pb + 2u] = t2; }
+        if (r0 + 3u < rows) { partial[pb + 3u] = t3; }
+    }
+}
+
+__kernel void pack_gemv5_T_split(__global const uchar *codes,
+                                 __global const float *scales,
+                                 __global const float *x,
+                                 __global float *partial,
+                                 uint rows, uint cols, uint T, uint parts,
+                                 ulong coff, ulong soff) {
+    uint r0 = get_global_id(0) << 2;
+    uint part = get_global_id(1);
+    if (r0 >= rows || part >= parts) {
+        return;
+    }
+    uint phases = cols >> 7;
+    int full = (r0 + 3u) < rows;
+    __global const float *base_x = x;
+    for (uint t = 0; t < T; ++t) {
+        x = base_x + (ulong)t * cols;
+        float t0 = 0.0f, t1 = 0.0f, t2 = 0.0f, t3 = 0.0f;
+        for (uint ph = part; ph < phases; ph += parts) {
+            float d0 = 0.0f, d1 = 0.0f, d2 = 0.0f, d3 = 0.0f;
+            ulong base = coff + ((ulong)(ph * __TRIT5_BYTES__u) * rows) + r0;
+            uint col = ph << 7;
+            for (uint s = 0; s < __TRIT5_FIVE__u; ++s) {
+                ulong off = base + (ulong)s * rows;
+                uint c = col + s * 5u;
+                if (full) {
+                    uchar4 q = vload4(0, codes + off);
+                    TRI_DOT5(d0, q.s0, c);
+                    TRI_DOT5(d1, q.s1, c);
+                    TRI_DOT5(d2, q.s2, c);
+                    TRI_DOT5(d3, q.s3, c);
+                } else {
+                    TRI_DOT5(d0, codes[off], c);
+                    if (r0 + 1u < rows) { TRI_DOT5(d1, codes[off + 1u], c); }
+                    if (r0 + 2u < rows) { TRI_DOT5(d2, codes[off + 2u], c); }
+                    if (r0 + 3u < rows) { TRI_DOT5(d3, codes[off + 3u], c); }
+                }
+            }
+            for (uint s = 0; s < 2; ++s) {
+                ulong off = base + (ulong)(__TRIT5_FIVE__u + s) * rows;
+                uint c = col + 120u + s * 4u;
+                if (full) {
+                    uchar4 q = vload4(0, codes + off);
+                    TRI_DOT(d0, q.s0, c);
+                    TRI_DOT(d1, q.s1, c);
+                    TRI_DOT(d2, q.s2, c);
+                    TRI_DOT(d3, q.s3, c);
+                } else {
+                    TRI_DOT(d0, codes[off], c);
+                    if (r0 + 1u < rows) { TRI_DOT(d1, codes[off + 1u], c); }
+                    if (r0 + 2u < rows) { TRI_DOT(d2, codes[off + 2u], c); }
+                    if (r0 + 3u < rows) { TRI_DOT(d3, codes[off + 3u], c); }
+                }
+            }
+            ulong sb = soff + (ulong)ph * rows + r0;
+            t0 += d0 * scales[sb];
+            if (r0 + 1u < rows) { t1 += d1 * scales[sb + 1u]; }
+            if (r0 + 2u < rows) { t2 += d2 * scales[sb + 2u]; }
+            if (r0 + 3u < rows) { t3 += d3 * scales[sb + 3u]; }
+        }
+        ulong pb = ((ulong)t * parts + part) * rows + r0;
+        partial[pb] = t0;
+        if (r0 + 1u < rows) { partial[pb + 1u] = t1; }
+        if (r0 + 2u < rows) { partial[pb + 2u] = t2; }
+        if (r0 + 3u < rows) { partial[pb + 3u] = t3; }
+    }
+}
+
+__kernel void pack_gemv_T_reduce(__global const float *partial, __global float *out,
+                                 uint rows, uint T, uint parts) {
+    uint row = get_global_id(0);
+    if (row >= rows) {
+        return;
+    }
+    for (uint t = 0; t < T; ++t) {
+        float total = 0.0f;
+        for (uint part = 0; part < parts; ++part) {
+            total += partial[((ulong)t * parts + part) * rows + row];
+        }
+        out[(ulong)t * rows + row] = total;
+    }
+}
+
 /* Eight rows per work-item over a *work list* of matrices: one launch for a whole tensor list.
 
    Why: one work-item per row leaves the card idle, and the phase split pays a second reduce

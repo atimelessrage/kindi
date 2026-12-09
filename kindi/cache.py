@@ -1796,7 +1796,7 @@ class Runner(object):
             if pos == len(T) - 1:
                 nxt = self.eng.step(T[pos], pos)
                 end = pos + 1
-            elif batch is not None:
+            elif batch is not None and getattr(self.eng, "batch_max", 16) > 1:
                 # prompt tokens in batches (the engine shares work between them), never across a checkpoint
                 end = pos + 1
                 while end < len(T) - 1 and not ck(end) and end - pos < getattr(self.eng, "batch_max", 16):

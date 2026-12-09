@@ -129,6 +129,12 @@ class ArcEngine(object):
                              "use `kindi intel-step` for the quantized cache modes" % self.kv)
         self.man = step.manifest
         self.g5 = bool(str((self.man or {}).get("trit_pack")) == "5")
+        # The token-axis path is opt-in until its measured prefill rate beats the decode
+        # loop on this host: `KINDI_INTEL_PREFILL=1` makes cache.Runner use it.  The direct
+        # `feed_batch` API is always available and chunks at the kernel's own row limit.
+        self.batch_max = 1
+        if os.environ.get("KINDI_INTEL_PREFILL", "") not in ("", "0"):
+            self.batch_max = int(getattr(step, "pf_T", 1))
 
         try:
             self.vocab = load_json(os.path.join(pack, "vocab.json"))
@@ -247,6 +253,42 @@ class ArcEngine(object):
         if self._mirror:
             self._kv_dirty = True
             self._kv_high = max(self._kv_high, int(pos) + 1)
+
+    def feed_batch(self, toks, pos):
+        """Feed a prompt chunk with token-axis prefill (finding 4) and keep the checkpoint state.
+
+        The host ``M``/conv arrays and the K/V mirror are the batch path's state; sync them
+        from the device first, then upload the advanced state once at the end.  `cache.Runner`
+        splits chunks at its checkpoint boundary and at ``batch_max``, so a checkpoint is only
+        taken between chunks, never in the middle of the layer-wise pass.
+        """
+        self._check_usable()
+        toks = [int(t) for t in toks]
+        pos = int(pos)
+        if not toks:
+            return
+        if pos < 0 or pos + len(toks) > self.ctx:
+            raise ValueError("kindi: feed_batch [%d, %d) is outside the context (0..%d)"
+                             % (pos, pos + len(toks), self.ctx - 1))
+        step = self.step_impl
+        supported = getattr(step, "prefill_supported", lambda: True)
+        if not hasattr(step, "prefill_batch") or not supported():
+            # Test doubles, older step implementations and unsupported cache modes keep
+            # the exact per-token contract; the measured ArcStep takes the chunk path.
+            for off, tok in enumerate(toks):
+                self.feed(tok, pos + off)
+            return
+        self._sync_recurrent()
+        self._sync_kv()
+        end = pos
+        limit = int(getattr(step, "pf_T", 1))
+        for off in range(0, len(toks), limit):
+            chunk = toks[off:off + limit]
+            step.prefill_batch(chunk, pos + off)
+            end = pos + off + len(chunk)
+        # The host state is authoritative after the chunk.  state_restored() writes conv/M
+        # and the K/V prefix in one drained upload, then clears both dirty flags.
+        self.state_restored(end)
 
     def step(self, tok, pos):
         self._check_usable()

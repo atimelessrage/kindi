@@ -1398,6 +1398,11 @@ class _Device(object):
         self.gemv5_wg = self._kernel(gemv_program, b"pack_gemv5_wg")
         self.gemv4_group = self._kernel(gemv_program, b"pack_gemv4_group")
         self.gemv5_group = self._kernel(gemv_program, b"pack_gemv5_group")
+        self.gemv4_T = self._kernel(gemv_program, b"pack_gemv4_T")
+        self.gemv5_T = self._kernel(gemv_program, b"pack_gemv5_T")
+        self.gemv4_T_split = self._kernel(gemv_program, b"pack_gemv4_T_split")
+        self.gemv5_T_split = self._kernel(gemv_program, b"pack_gemv5_T_split")
+        self.gemv_T_reduce = self._kernel(gemv_program, b"pack_gemv_T_reduce")
         self.gemv = self.gemv4
         self.gemv_wg = self.gemv4_wg
         self.reduce = self._kernel(gemv_program, b"pack_gemv_reduce")
@@ -1780,6 +1785,17 @@ class ArcStep(object):
                                 "clCreateBufferY3")
         self.ygroup = dev.buffer(np.zeros(self.vocab, dtype=np.float32), CL_MEM_WRITE_ONLY,
                                  "clCreateBufferYGroup")
+        # Token-axis prefill scratch: one T-row input and one T-row output buffer shared by
+        # every matrix in a layer.  PF_T is the largest chunk the kernel is launched with;
+        # ArcEngine.feed_batch splits longer calls at this size, so the scratch stays bounded.
+        self.pf_T = 16
+        self.pf_cols = max(W, 2 * self.NH * self.HD, self.CC, self.NKV * self.HD)
+        self.pf_rows = max(W, 2 * self.NH * self.HD, self.CC, self.NKV * self.HD,
+                           2 * self.NK * self.HK + self.NV * self.HK)
+        self.pf_parts = 32
+        # Allocated on the first token-axis call: the default decode/server path never
+        # uses them, and the partial buffer alone is tens of MB on the 27B.
+        self.pf_x = self.pf_y = self.pf_partial = None
         self.sig = dev.buffer(np.ones(W, dtype=np.float32), CL_MEM_READ_ONLY | CL_MEM_COPY_HOST_PTR,
                               "clCreateBufferSig")
         self.ones = dev.buffer(np.ones(W, dtype=np.float32), CL_MEM_READ_ONLY | CL_MEM_COPY_HOST_PTR,
@@ -3037,6 +3053,260 @@ class ArcStep(object):
             self._fold_resident(self.res, NFF, NFF)
         self._gemv_queue(p + "ffn_down.weight", self.ybuf)
         self._pending = self.ybuf
+
+    # -- token-axis prefill -------------------------------------------------
+    def _batch_gemv(self, names, x):
+        """One token-axis GEMV per name over the same T-row folded input.
+
+        The matrices in a group share `cols`, so one upload feeds them all.  The output is
+        read back after each launch because the host state math consumes it immediately;
+        this path is a correctness/prefill path, not a second decode loop.  Normal shapes
+        use the `_T_split` launch plus `pack_gemv_T_reduce`; the direct `_T` kernel is the
+        parts=1 case.  Both keep the single-token phase order per row.
+        """
+        dev = self.dev
+        lib = dev.lib
+        if self.pf_x is None:
+            self.pf_x = dev.buffer(np.zeros(self.pf_T * self.pf_cols, dtype=np.float32),
+                                   CL_MEM_READ_WRITE, "clCreateBufferPrefillX")
+            self.pf_y = dev.buffer(np.zeros(self.pf_T * self.pf_rows, dtype=np.float32),
+                                   CL_MEM_READ_WRITE, "clCreateBufferPrefillY")
+            self.pf_partial = dev.buffer(np.zeros(self.pf_T * self.pf_parts * self.pf_rows,
+                                                  dtype=np.float32),
+                                         CL_MEM_READ_WRITE, "clCreateBufferPrefillPartial")
+        pf_x, pf_y, pf_partial = self.pf_x, self.pf_y, self.pf_partial
+        assert pf_x is not None and pf_y is not None and pf_partial is not None
+        x = np.ascontiguousarray(x, dtype=np.float32)
+        T, cols = int(x.shape[0]), int(x.shape[1])
+        if T < 1 or T > self.pf_T:
+            raise ValueError("kindi: prefill chunk has %d rows; the batch kernel holds %d"
+                             % (T, self.pf_T))
+        if cols > self.pf_cols:
+            raise ValueError("kindi: prefill input has %d columns; scratch holds %d"
+                             % (cols, self.pf_cols))
+        dev.write(pf_x, x.reshape(-1), "clEnqueueWritePrefillX")
+        out = []
+        for name in names:
+            entry = self.bc[name]
+            rows, icols = int(entry["rows"]), int(entry["ne0"])
+            if icols != cols:
+                raise ValueError("kindi: %s expects %d columns, the prefill chunk has %d"
+                                 % (name, icols, cols))
+            if rows > self.pf_rows:
+                raise ValueError("kindi: %s has %d rows; scratch holds %d"
+                                 % (name, rows, self.pf_rows))
+            codes, coff = self._codes_args(name)
+            parts = min(self.pf_parts, self._parts(rows, cols))
+            if parts > 1 and T * parts * rows <= self.pf_T * self.pf_parts * self.pf_rows:
+                kernel = (dev.gemv5_T_split if self.trit_pack == 5
+                          else dev.gemv4_T_split)
+                for slot, value in ((0, ctypes.c_void_p(int(codes))),
+                                    (1, ctypes.c_void_p(int(self.scales[name]))),
+                                    (2, ctypes.c_void_p(int(pf_x))),
+                                    (3, ctypes.c_void_p(int(pf_partial))),
+                                    (4, ctypes.c_uint32(rows)), (5, ctypes.c_uint32(cols)),
+                                    (6, ctypes.c_uint32(T)), (7, ctypes.c_uint32(parts)),
+                                    (8, ctypes.c_uint64(coff)), (9, ctypes.c_uint64(0))):
+                    _set_arg(lib, kernel, slot, value)
+                _launch_2d(lib, dev.queue, kernel, (rows + 3) // 4, parts, self.report,
+                           "clEnqueueGemvPrefillSplit")
+                for slot, value in ((0, ctypes.c_void_p(int(pf_partial))),
+                                    (1, ctypes.c_void_p(int(pf_y))),
+                                    (2, ctypes.c_uint32(rows)), (3, ctypes.c_uint32(T)),
+                                    (4, ctypes.c_uint32(parts))):
+                    _set_arg(lib, dev.gemv_T_reduce, slot, value)
+                _launch(lib, dev.queue, dev.gemv_T_reduce, rows, 1, self.report,
+                        "clEnqueueGemvPrefillReduce")
+                dev.enqueues += 2
+            else:
+                kernel = dev.gemv5_T if self.trit_pack == 5 else dev.gemv4_T
+                for slot, value in ((0, ctypes.c_void_p(int(codes))),
+                                    (1, ctypes.c_void_p(int(self.scales[name]))),
+                                    (2, ctypes.c_void_p(int(pf_x))),
+                                    (3, ctypes.c_void_p(int(pf_y))),
+                                    (4, ctypes.c_uint32(rows)), (5, ctypes.c_uint32(cols)),
+                                    (6, ctypes.c_uint32(T)), (7, ctypes.c_uint64(coff)),
+                                    (8, ctypes.c_uint64(0))):
+                    _set_arg(lib, kernel, slot, value)
+                _launch(lib, dev.queue, kernel, (rows + 3) // 4, 1, self.report,
+                        "clEnqueueGemvPrefill")
+                dev.enqueues += 1
+            out.append(dev.read(pf_y, T * rows, "clEnqueueReadPrefillY").reshape(T, rows))
+        return out
+
+    def _fold_rows(self, rows, width):
+        """`ref_fold` for every row, with the rows and blocks batched.
+
+        The arithmetic is the same block FWHT in the same stage order; only the Python
+        loop over rows/blocks is gone, which matters at 27B where a chunk folds thousands
+        of rows.
+        """
+        x = np.ascontiguousarray(rows, dtype=np.float32)
+        sg = self.signs[width]
+        hb = self.HB
+        y = (x * sg[None, :]).reshape(-1, hb).copy()
+        step = 1
+        while step < hb:
+            m = y.reshape(-1, 2 * step)
+            a = m[:, :step].copy()
+            c = m[:, step:].copy()
+            m[:, :step] = a + c
+            m[:, step:] = a - c
+            step <<= 1
+        return (y.reshape(x.shape[0], width) * np.float32(1.0 / np.sqrt(hb))).astype(np.float32)
+
+    def _norm_rows(self, h, name):
+        x = np.ascontiguousarray(h, dtype=np.float32)
+        acc = np.sum(x.astype(np.float64) * x.astype(np.float64), axis=1)
+        ms = (acc / np.float64(self.D)).astype(np.float32)
+        sc = (np.float32(1.0) / np.sqrt(ms + np.float32(1e-6))).astype(np.float32)
+        return (((x * sc[:, None]) * self._f32(name)[None, :])).astype(np.float32)
+
+    def _attn_prefill(self, il, xp, pos):
+        """Attention for a chunk of T folded rows: q/k/v are one token-axis launch each;
+        the causal read/write of the host K/V mirror stays in token order because position
+        t must see only K/V rows 0..t.  The output projection is batched again."""
+        if self.kv != "f16":
+            raise RuntimeError("kindi: token-axis prefill supports f16 K/V only")
+        NH, NKV, HD, rh = self.NH, self.NKV, self.HD, self.rh
+        G = NH // NKV
+        p = "blk.%d." % il
+        T = int(xp.shape[0])
+        qn_all, kr_all, vv_all = self._batch_gemv(
+            [p + "attn_q.weight", p + "attn_k.weight", p + "attn_v.weight"], xp)
+        qnw = self._f32(p + "attn_q_norm.weight")
+        knw = self._f32(p + "attn_k_norm.weight")
+        att = np.empty((T, NH, HD), dtype=np.float32)
+        for t in range(T):
+            qn, kr, vv = qn_all[t], kr_all[t], vv_all[t]
+            pos_t = pos + t
+            cs_, sn_ = self.cos[pos_t], self.sin[pos_t]
+            qr = np.empty((NH, HD), dtype=np.float32)
+            kro = np.empty((NKV, HD), dtype=np.float32)
+            for r in range(NH + NKV):
+                if r < NH:
+                    tmp = _rms_rows(qn[r * 2 * HD:r * 2 * HD + HD], qnw, HD)
+                    dst = qr[r]
+                else:
+                    tmp = _rms_rows(kr[(r - NH) * HD:(r - NH + 1) * HD], knw, HD)
+                    dst = kro[r - NH]
+                a_, b_ = tmp[:rh], tmp[rh:2 * rh]
+                dst[:rh] = a_ * cs_ - b_ * sn_
+                dst[rh:2 * rh] = a_ * sn_ + b_ * cs_
+                dst[2 * rh:] = tmp[2 * rh:]
+                if r >= NH:
+                    kv = r - NH
+                    self.Kc[il][pos_t, kv] = dst.astype(np.float16)
+                    self.Vc[il][pos_t, kv] = vv[kv * HD:(kv + 1) * HD].astype(np.float16)
+            n = pos_t + 1
+            for kv in range(NKV):
+                K = self.Kc[il][:n, kv].astype(np.float32)
+                V = self.Vc[il][:n, kv].astype(np.float32)
+                for hh in range(kv * G, (kv + 1) * G):
+                    q = qr[hh]
+                    sc = np.sum(K * q[None, :], axis=1).astype(np.float32) * np.float32(0.0625)
+                    mx = np.max(sc)
+                    ex = np.exp(sc - mx)
+                    pr = (ex / np.sum(ex)).astype(np.float32)
+                    acc = np.sum(V * pr[:, None], axis=0).astype(np.float32)
+                    att[t, hh] = acc * _sigm(qn[hh * 2 * HD + HD:hh * 2 * HD + 2 * HD])
+        ya = self._fold_rows(att.reshape(T, -1), NH * HD)
+        return self._batch_gemv([p + "attn_output.weight"], ya)[0]
+
+    def _gdn_prefill(self, il, xn, xp):
+        """GDN for a chunk: qkv/gate and ssm_out are token-axis launches; the conv tap and
+        delta-rule state advance in token order on the host, which is the recurrence."""
+        D, NV, NK, HK, CC = self.D, self.NV, self.NK, self.HK, self.CC
+        p = "blk.%d." % il
+        T = int(xn.shape[0])
+        qkv_rows, zv_rows = self._batch_gemv(
+            [p + "attn_qkv.weight", p + "attn_gate.weight"], xp)
+        beta_w = self._f32(p + "ssm_beta.weight").reshape(NV, D)
+        alpha_w = self._f32(p + "ssm_alpha.weight").reshape(NV, D)
+        dt_b = self._f32(p + "ssm_dt.bias")
+        ssm_a = self._f32(p + "ssm_a")
+        conv_w = self._f32(p + "ssm_conv1d.weight").reshape(CC, 4)
+        norm_w = self._f32(p + "ssm_norm.weight")
+        outn = np.empty((T, NV, HK), dtype=np.float32)
+        for t in range(T):
+            qkv = qkv_rows[t]
+            gb = _sigm(beta_w @ xn[t])
+            a = alpha_w @ xn[t] + dt_b
+            gg = (np.where(a > 20.0, a, np.log1p(np.exp(np.minimum(a, 20.0))))
+                  .astype(np.float32) * ssm_a)
+            cv = self.conv[il]
+            nwent = qkv[:CC]
+            o = cv[:CC] * conv_w[:, 0] + cv[CC:2 * CC] * conv_w[:, 1] \
+                + cv[2 * CC:] * conv_w[:, 2] + nwent * conv_w[:, 3]
+            cv[:CC] = cv[CC:2 * CC].copy()
+            cv[CC:2 * CC] = cv[2 * CC:].copy()
+            cv[2 * CC:] = nwent
+            cs = _silu(o.astype(np.float32))
+            qk = _l2norm_rows(cs, NK, HK).reshape(2 * NK, HK)
+            v = cs[2 * NK * HK:].reshape(NV, HK)
+            on, _ = _delta_rule_numpy(qk, v, gb, gg, self.M[il], norm_w)
+            outn[t] = on
+        rep = NV // NK
+        if rep > 1:
+            grp = np.arange(NV * HK) // HK
+            hd = np.arange(NV * HK) % HK
+            src_idx = hd + HK * (grp // rep + NK * (grp % rep))
+        else:
+            src_idx = np.arange(NV * HK)
+        m = (_silu(zv_rows[:, src_idx]) * outn.reshape(T, -1)[:, src_idx]).astype(np.float32)
+        xm = self._fold_rows(m, NV * HK)
+        return self._batch_gemv([p + "ssm_out.weight"], xm)[0]
+
+    def _ffn_prefill(self, il, xp):
+        p = "blk.%d." % il
+        NFF = self.NFF
+        g, u = self._batch_gemv([p + "ffn_gate.weight", p + "ffn_up.weight"], xp)
+        m = (_silu(g) * u).astype(np.float32)
+        xm = self._fold_rows(m, NFF)
+        return self._batch_gemv([p + "ffn_down.weight"], xm)[0]
+
+    def prefill_batch(self, toks, pos):
+        """Full host-state token-axis chunk.
+
+        Every projection in a layer is a token-axis launch and the GDN/attention state is
+        kept in the host arrays, so a caller must sync and upload that state.  The host
+        delta/attention math makes it much slower than the device decode loop, which is why
+        `ArcEngine.feed_batch` is opt-in and `batch_max` stays 1 by default.
+        """
+        if not self.prefill_supported():
+            raise RuntimeError("kindi: token-axis prefill needs f16 K/V and the GDN gate/delta math")
+        toks = [int(t) for t in toks]
+        pos = int(pos)
+        T = len(toks)
+        if T == 0:
+            return None
+        if T > self.pf_T:
+            raise ValueError("kindi: a token-axis prefill chunk is at most %d tokens" % self.pf_T)
+        if pos < 0 or pos + T > self.ctx:
+            raise ValueError("kindi: prefill [%d, %d) is outside the context (0..%d)"
+                             % (pos, pos + T, self.ctx - 1))
+        h = np.stack([self._embed(tok) for tok in toks]).astype(np.float32)
+        for il in range(self.NL):
+            p = "blk.%d." % il
+            xn = self._norm_rows(h, p + "attn_norm.weight")
+            xp = self._fold_rows(xn, self.D)
+            if il in self.attn_layers:
+                y = self._attn_prefill(il, xp, pos)
+            else:
+                y = self._gdn_prefill(il, xn, xp)
+            h = (h + y).astype(np.float32)
+            xn = self._norm_rows(h, p + "post_attention_norm.weight")
+            xp = self._fold_rows(xn, self.D)
+            h = (h + self._ffn_prefill(il, xp)).astype(np.float32)
+        return h[-1].copy()
+
+    def prefill_supported(self):
+        """The host-state chunk needs the f16 cache and the full GDN gate/delta math."""
+        return self.kv == "f16" and self.use_gates and self.use_delta
+
+    def feed_batch(self, toks, pos):
+        """The ArcStep side of ``ArcEngine.feed_batch``: a chunk, no head."""
+        self.prefill_batch(toks, pos)
 
     def _step_resident(self, tok, pos, head=True):
         """One token with h resident on the device; only the final head leaves it."""

@@ -110,6 +110,139 @@ def test_the_arc_http_route_streams_the_same_reply_and_counts_metrics(arc_app):
     assert counters["kindi_completion_tokens_total"] == usage["completion_tokens"] * 2
 
 
+def test_the_arc_token_axis_prefill_is_token_exact():
+    """The finding-4/8 gate: a chunked token-axis prefill must decode the CPU's token.
+
+    The batch path is compared with the CPU oracle, not with the Arc per-token loop, so a
+    shared mistake in the host math cannot hide.  `pf_T > 1` proves the prompt went through
+    more than one row per launch; a prompt longer than `pf_T` exercises the split at the
+    chunk boundary too.  A second pass decodes a prefix first, so the chunk syncs device
+    state instead of starting from the reset arrays.
+    """
+    from kindi import cpu, intel_engine
+
+    ctx = int(os.environ.get("KINDI_ARC_CTX", "2048"))
+    prefix = [128, 2562, 2027, 31823, 500, 600, 700, 800, 900, 1000, 1100, 1200,
+              1300, 1400, 1500, 1600, 1700]
+    eng = intel_engine.ArcEngine(PACK, ctx=ctx, log=_quiet)
+    ref = cpu.Engine(PACK, ctx=ctx, threads=2, log=None)
+    try:
+        _require_trit_pack(eng)
+        assert eng.step_impl.pf_T > 1
+        calls = []
+        orig = eng.step_impl.prefill_batch
+
+        def spy(toks, pos):
+            calls.append(len(toks))
+            return orig(toks, pos)
+
+        eng.step_impl.prefill_batch = spy
+        eng.feed_batch(prefix[:-1], 0)
+        assert any(n > 1 for n in calls), calls
+        got = eng.step(prefix[-1], len(prefix) - 1)
+        for pos, tok in enumerate(prefix[:-1]):
+            ref.feed(tok, pos)
+        want = ref.step(prefix[-1], len(prefix) - 1)
+        assert got == want, (got, want)
+        np.testing.assert_allclose(eng.ylog, ref.logits, atol=2e-3, rtol=2e-3)
+
+        # A chunk after a decoded prefix must sync the device state first, not reuse
+        # the zero host arrays from reset.
+        eng.reset()
+        ref.reset()
+        for pos, tok in enumerate(prefix[:4]):
+            eng.feed(tok, pos)
+            ref.feed(tok, pos)
+        eng.feed_batch(prefix[4:-1], 4)
+        for pos, tok in enumerate(prefix[4:-1], start=4):
+            ref.feed(tok, pos)
+        got = eng.step(prefix[-1], len(prefix) - 1)
+        want = ref.step(prefix[-1], len(prefix) - 1)
+        assert got == want, (got, want)
+        np.testing.assert_allclose(eng.ylog, ref.logits, atol=2e-3, rtol=2e-3)
+    finally:
+        eng.close()
+        ref.close()
+
+
+def test_the_arc_5_trit_token_axis_prefill_is_token_exact():
+    """The 5-trit split/reduce kernels on a 5-trit pack; skipped on a 4-trit run.
+
+    The oracle here is the Arc per-token loop, not CPU: the 5-trit pack is a probe layout
+    and the CPU 5-trit loader is not part of this gate.
+    """
+    from kindi import intel_engine
+
+    ctx = int(os.environ.get("KINDI_ARC_CTX", "2048"))
+    prefix = [128, 2562, 2027, 31823, 500, 600, 700]
+    eng = intel_engine.ArcEngine(PACK, ctx=ctx, log=_quiet)
+    try:
+        if not eng.g5:
+            pytest.skip("set KINDI_ARC_PACK to a 5-trit pack for this gate")
+        calls = []
+        orig = eng.step_impl.prefill_batch
+
+        def spy(toks, pos):
+            calls.append(len(toks))
+            return orig(toks, pos)
+
+        eng.step_impl.prefill_batch = spy
+        eng.feed_batch(prefix[:-1], 0)
+        assert any(n > 1 for n in calls), calls
+        got = eng.step(prefix[-1], len(prefix) - 1)
+        got_logits = eng.ylog.copy()
+        eng.reset()
+        for pos, tok in enumerate(prefix[:-1]):
+            eng.feed(tok, pos)
+        want = eng.step(prefix[-1], len(prefix) - 1)
+        assert got == want, (got, want)
+        np.testing.assert_allclose(got_logits, eng.ylog, atol=2e-3, rtol=2e-3)
+    finally:
+        eng.close()
+
+
+def test_the_arc_feed_batch_restores_a_checkpoint_between_chunks(tmp_path):
+    """Checkpoint safety: a restored batch chunk must continue the CPU's branch.
+
+    `batch_max` is set to the kernel width so cache.Runner feeds the prompt through
+    `feed_batch` and takes its checkpoint at a chunk boundary.
+    """
+    from kindi import cache, cpu, intel_engine
+
+    ctx = int(os.environ.get("KINDI_ARC_CTX", "2048"))
+    eng = intel_engine.ArcEngine(PACK, ctx=ctx, log=_quiet)
+    eng.batch_max = eng.step_impl.pf_T
+    ref = cpu.Engine(PACK, ctx=ctx, threads=2, log=None)
+    cfg = {"checkpoint_every": 4, "park_max": 0, "prefix_max": 2, "prefix_min": 1,
+           "checkpoint_budget_mb": 0, "state_dir": str(tmp_path / "state"),
+           "turn_save": 0, "turn_keep": 0, "turn_disk_mb": 1, "turn_min": 64}
+    first = [128, 2562, 2027, 31823, 500, 600, 700, 800, 900, 1000]
+    boundary = len(first) - 1
+    try:
+        calls = []
+        orig = eng.step_impl.prefill_batch
+
+        def spy(toks, pos):
+            calls.append(len(toks))
+            return orig(toks, pos)
+
+        eng.step_impl.prefill_batch = spy
+        runner = cache.Runner(eng, cfg, "arc-batch", _quiet)
+        runner.prepare(first, boundary, boundary)
+        assert any(n > 1 for n in calls), calls
+        branch = first[:-1] + [2028]
+        nxt, cached = runner.prepare(branch, boundary, boundary)
+        assert cached >= 4, cached
+        for pos, tok in enumerate(branch[:-1]):
+            ref.feed(tok, pos)
+        want = ref.step(branch[-1], len(branch) - 1)
+        assert nxt == want, (nxt, want)
+        np.testing.assert_allclose(eng.ylog, ref.logits, atol=2e-3, rtol=2e-3)
+    finally:
+        eng.close()
+        ref.close()
+
+
 def test_the_arc_server_path_is_token_exact_and_resumes_a_saved_opening(tmp_path):
     from kindi import cache, cpu, intel_engine
 
