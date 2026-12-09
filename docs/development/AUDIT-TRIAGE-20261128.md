@@ -1568,3 +1568,90 @@ recorded scope decision, not a claim that served models persist turns.
   skipped / 5 warnings in 493.16 s** (exit 0); `tests/test_agents_handoff.py` plus
   `tests/test_config_reference.py` -> **13 passed**. No model, GPU or real served-backend run was
   made, so the real teardown path and actual served persistence stay unverified.
+
+### QW-1..QW-4 follow-up (2026-12-09)
+
+The four quick wins are present in commit `e69126d`. This follow-up checked each one against the
+report and closed the remaining test/cleanup gaps:
+
+| finding | evidence in the current worktree |
+|---|---|
+| QW-1. Ollama routes skip the end-of-turn save | **already fixed in `e69126d`**: the stream path calls `K.after_turn(locked=True)` inside the generation lock; the non-stream path calls `_schedule_turn(force=tracked)` after a successful `fut.result()`, and both skip a cancelled request. Tests `test_ollama_saves_the_turn_after_a_successful_answer`, `test_ollama_generate_saves_the_turn_after_a_successful_answer`, and the now stream/non-stream `test_ollama_cancelled_answer_does_not_save_the_turn` cover the matrix. |
+| QW-2. spec_begin/first-sample failure bypasses cleanup | **already fixed in `e69126d`, with one hole closed here**: `_generation_cleanup` runs around `spec_begin`, the first `sample`, and the decode loop. A required tool call yields its forced prefix before those guards, so closing the generator there leaked `busy.active` and skipped `spec_end`/`runner.idle`. The working-tree fix wraps that yield and calls the same cleanup. `test_a_failed_spec_begin_still_clears_the_busy_state`, `test_a_failed_first_sample_still_clears_the_busy_state`, and `test_closing_a_required_tool_stream_clears_the_busy_state` pin all three paths. |
+| QW-3. Turns.capture guard omits the recurrent-state copy | **already fixed in `e69126d`**: `capture` computes `state_bytes` from a supplied state's `sizes`, `_iter_state`, or the engine's `M`/`conv`, and adds it to `rows * per_row`. The strengthened test uses 16 KiB of real K/V rows that fit under the 500 KiB half-limit while a 2 MiB state pushes the total over, so it fails if the state term disappears. |
+| QW-4. repeat penalty rebuilds prompt+reply per token | **already fixed in `e69126d`**: `_RepeatWindow` keeps a deque/Counter/set for a positive `repeat_last_n`, or one prompt set for `-1`, updates only new generated tokens, and returns the same set object. `test_repeat_window_matches_the_old_prompt_plus_reply_slices` now compares 40- and 2,048-token prompts to the old slices; `test_repeat_penalty_reuses_one_window_instead_of_rebuilding_it` and `test_repeat_penalty_window_stays_bounded_on_a_long_prompt` pin reuse and bounded size. A focused benchmark now measures the window stage (`tools/repeat_window_bench.py`, evidence `docs/benchmarks/2026-12-09-i7-8086k-cpu-qw4-repeat-window/`): **0.0064 -> 0.0008 ms/token (7.66x)** at prompt 2,048 with `repeat_last_n=64`, **0.0698 -> 0.0005 (138.74x)** with `-1`, **0.0236 -> 0.0008 (28.34x)** at 8,192 with 64, and **0.2081 -> 0.0010 (217.04x)** with `-1` (256-token reply, median of seven). At prompt 16 with `-4` the arms are within 0.1 us (**0.89x**, new marginally slower), recorded in `bench-small.json`. The synthetic 248,320-vocab sampler call is **5.80-5.95 ms/token**, so the combined path changes by an estimated **0.10-3.48%**; that figure is arithmetic on two measurements, not a served run. No server or tok/s speedup is claimed. |
+
+Focused checks for this follow-up: QW server selection **12 passed**; cache guard test **1 passed**;
+required-tool path selection **4 passed**. No model, GPU or HTTP forced-tool disconnect was run.
+
+## 2026-12-09 second round: `PrincipalArchitect_ReviewAudit_202612081242.txt` (Q1-Q3)
+
+The report was written against `6ea3c7b` and was not in this table before. Every row was re-checked
+against the current tree (`0a895a3` plus the uncommitted QW-4/8K work). The audit round also ran the
+2B hardware gate on the new mirror code: token-exact/saved-opening, branch/checkpoint and parked
+resume **3 passed, 1 deselected in 17.98 s** at ctx 512 (`KINDI_ARC_PACK=.../bonsai-2b`), so the
+per-layer offset reads and prefix upload are hardware-exercised. No 27B geometry was run.
+
+### Fixed in this round
+
+| finding | change and pin |
+|---|---|
+| Q1. the Arc K/V mirror reads the whole cache, not the prefix | **fixed**. `intel_cl._read_back`, `intel_step._Device.read_bytes` and `write_bytes` now take a byte offset. `read_kv_mirror(n)` reads each attention layer's `[0:n)` at `ai * ctx * NKV * HD * 2` instead of draining the whole context; `write_kv_mirror(n)` writes only that prefix and builds no `(layers, ctx, NKV, HD)` temporary. `test_raw_device_reads_and_writes_keep_their_byte_offset` checks the offset reaches `clEnqueueReadBuffer`/`clEnqueueWriteBuffer`; `test_the_kv_mirror_moves_only_the_prefix_at_each_layer_offset` checks the layer offsets, byte counts and host copies. |
+| Q2. `begin_restore` docstring contradicts its readback and `_kv_high` stays stale | **fixed**. The docstring now says the readback is deliberate. `state_restored(n)` passes `n` to the K/V upload and sets `_kv_high = n`; `cache._state_restored(eng, n)` passes the opening/turn length (`p`), the parked resume position (`pos`) and the checkpoint position (`start`), so a shorter branch cannot leave the previous conversation's rows visible to the next sync. `test_a_shorter_restore_clamps_the_kv_high_water` feeds two tokens, restores one and asserts `_kv_high == 1` and the upload length. |
+| Q3. OOM recovery matches an exception name and prints | **fixed**. `cache._is_oom` accepts `MemoryError`, a `kindi_oom` marker and the `OutOfMemoryError`/`OutOfMemory` names; the parked-restore message goes through `Runner.log` and the existing `cache_errors`/`last_cache_error` counters. `test_oom_detection_accepts_memory_error_and_a_declared_marker` pins the classifier. |
+
+### Already fixed
+
+| finding | evidence in the current tree |
+|---|---|
+| Q4. publisher presence path takes the full row per token | **already fixed** in the 2026-12-08 round below: `Sampler._presence_candidates` selects top-k plus the additive-penalty band before the penalty, and `server._mark_presence_seen` updates one mask incrementally. This report was written before that tree; no new change in this round. |
+
+### Deferred or dismissed
+
+| finding | verdict |
+|---|---|
+| Q5. `AGENTS.md` at 448 lines, history at 2,047 | **deferred**: `tests/test_agents_handoff.py` already fails at 450 lines and asserts the history link; this round adds one line (449) and the rollover rule remains a mechanical docs move. No code or correctness risk. |
+| H1. Arc state path is O(state) at every checkpoint | **deferred**: Q1 removes the whole-prefix part, but changing the checkpoint policy needs a per-event bytes counter and a measured A770 A/B. |
+| H2. engine state is exposed through side-effecting properties | **deferred**: an explicit `host_state()` API changes every cache/engine call site; needs a device A/B and a migration, not a review-pass patch. |
+| H3. `server.py` is a god module | **deferred**: a multi-step API extraction; the report's own plan is one surface at a time. |
+| H4. hardware tests are all-or-nothing per file | **deferred**: a test-harness split and `hardware` marker, but no defect and no hardware time in this round. |
+| H5. Qwen4 external Vulkan path is not bridged | **deferred**: a config/docs lane for an external engine is a product decision; the native expert path is a separate kernel project. |
+| S1. token-axis Arc GEMV | **deferred**: new kernel family with its own A/B; prerequisite for batched prefill. |
+| S2. claim stability field | **deferred**: cross-cutting claims-schema change; the unstable Qwen4 prefill range stays labelled in its page. |
+| S3. config registration per `KINDI_*` reader | **deferred**: the generated reference already gates the declared source; a registration layer is a larger refactor. |
+| S4. proxy synthetic token ids need a contract | **deferred**: needs an id-dependent-route policy and a live proxy run; the class attribute and `docs/BACKENDS.md` note remain the current guard. |
+| S5. re-baseline the Arc design document | **deferred**: docs-only rewrite of the data-flow section; the handoff and the 2026-12-07 benchmark page now describe the resident + prefix mirror shape. |
+
+### `Buffy_ReviewAudit_202612081402.txt`: HIF-1..HIF-3 and SU status
+
+| finding | evidence in the current tree |
+|---|---|
+| HIF-1. engine-error cleanup ran on the event-loop/request thread | **already fixed**: `_engine_error_plan` only counts/logs and returns the mutation; `_after_engine_error` submits it as a `PRIO_TURN` job and waits, and `_after_engine_error_async` awaits the same job with `asyncio.wrap_future`, so `reset`/`drop_state`/CUDA probes run on the engine thread. |
+| HIF-2. prompt preflight can activate a LoRA adapter on a worker | **already fixed**: `qwen4exp_gen.generate` calls `use_adapter(req)` only when `_kindi_check` is absent; the check path renders and returns ids. `tests/test_kindi_check_contract.py` covers the served backends' check return values. |
+| HIF-3. preflight semaphore bounds active checks, not the queue | **already fixed**: `_bounded_async` takes a non-blocking slot before `run_in_executor` and raises `QueueFull`, so at most two check tasks can be submitted; request bodies also pass a bounded `body_slots` gate before parsing. `test_prompt_preflight_refuses_when_its_bounded_workers_are_full` and `test_prompt_preflight_counts_inside_and_releases_its_slot` pin the slot behavior. |
+| HIF-4. two HTTP servers duplicate transport/auth/validation | **deferred**: a shared `kindi/api` extraction, not a single-review patch. |
+| SU-1. CI tests a modern FastAPI/Pydantic stack only | **already fixed**: the `runtime-compat` Python 3.10 job installs the legacy pins on the CPU-only server subset; recorded in the 2026-12-08 handoff bullet and `docs/CI.md`. |
+| SU-2. no packaging metadata | **already fixed**: `pyproject.toml` builds the wheel, exposes the `kindi` console entry point and derives `PACKAGE_VERSION` from `VERSION`; `tests/test_packaging.py` passed in the 2026-12-08 round. |
+| SU-3. quality/type/coverage ratchets permit blind spots | **deferred**: diff coverage and per-file new-code rules are a separate ratchet change; no new debt is added here. |
+| SU-4. GPU regression coverage is manual only | **deferred**: a nightly self-hosted GPU lane is CI infrastructure, not a code fix; the deterministic `tools/arc_regression.py` harness already exists for it. |
+
+### Verification for this round
+
+- `python -m compileall -q kindi` -> exit 0.
+- `python -m pytest -q tests/test_intel_engine.py tests/test_intel_step.py tests/test_cache_decisions.py tests/test_agents_handoff.py tests/test_docs_links.py tests/test_claims.py tests/test_repeat_window_bench.py` -> **169 passed / 9 skipped**.
+- A770 2B hardware gate at ctx 512: `python -m pytest -q tests/test_intel_server.py -k "token_exact or branch or park_resume"` -> **3 passed / 1 deselected in 17.98 s**.
+- `python tools/check_python_quality.py` -> exit 0 (ruff 177/189, mypy 53/53, pyright 796/829, pylint 243/245); the QW-4 benchmark tool's three new findings are fixed.
+- Full CPU suite after this batch: `python -m pytest -q tests/` -> **2,887 passed / 67 skipped / 5 warnings in 544.57 s** (exit 0). The first run had one failure, the stale generated `docs/CONFIGURATION-REFERENCE.md`; `python -m kindi.config_reference` regenerated it and the focused test passed.
+- `git diff --check` -> clean.
+- No 27B geometry or server HTTP run; `Turns.load` is now fake-device pinned by `test_a_saved_turn_restores_the_turn_prefix_to_the_mirror` (the 2B hardware test covers the same `_state_restored` path via the saved opening).
+
+### Cause versus symptom
+
+Q1 was fixed at the transfer boundary (the device read/write calls now accept an offset) rather than
+by copying the whole cache and slicing on the host, so every mirror caller gets the smaller transfer.
+Q2 was fixed at the restore contract (`state_restored(n)` owns the high-water mark, and the cache
+passes the restored length) rather than by clearing the mirror after a restore, which would have
+re-read and hidden the stale rows instead of removing them. Q3 replaced the name-only OOM test with
+an explicit classifier plus a marker, and routes the operator message to the existing log instead of
+a separate print path. The deferred rows are kernel, engine-API, CI and docs work that need the card
+or a multi-step migration; changing them without that evidence would only move the symptom.

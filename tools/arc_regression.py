@@ -59,6 +59,7 @@ import sys
 import tempfile
 import time
 from pathlib import Path
+from typing import overload
 
 ROOT = Path(__file__).resolve().parents[1]
 if str(ROOT) not in sys.path:
@@ -100,6 +101,14 @@ def _resolve(path):
     return Path(os.path.expandvars(os.path.expanduser(str(path)))).resolve()
 
 
+@overload
+def parse_ids(text: str | list | tuple, what: str = "ids") -> list[int]: ...
+
+
+@overload
+def parse_ids(text: None, what: str = "ids") -> None: ...
+
+
 def parse_ids(text, what="ids"):
     """Parse ``1,2, 3`` or a list into a non-empty list of non-negative ints."""
     if text is None:
@@ -113,8 +122,8 @@ def parse_ids(text, what="ids"):
         raise SetupError("%s is empty" % what)
     try:
         ids = [int(str(part).strip(), 10) for part in parts]
-    except (TypeError, ValueError):
-        raise SetupError("%s must be comma-separated integers, got %r" % (what, text))
+    except (TypeError, ValueError) as exc:
+        raise SetupError("%s must be comma-separated integers, got %r" % (what, text)) from exc
     if any(value < 0 for value in ids):
         raise SetupError("%s must not contain negative token ids" % what)
     return ids
@@ -141,7 +150,7 @@ def compare_ids(expected, got):
     expected = [int(value) for value in expected]
     got = [int(value) for value in got]
     first = None
-    for index, (want, have) in enumerate(zip(expected, got)):
+    for index, (want, have) in enumerate(zip(expected, got, strict=False)):
         if want != have:
             first = index
             break
@@ -164,7 +173,7 @@ def manifest(pack):
     try:
         data = json.loads(path.read_text(encoding="utf-8"))
     except (OSError, ValueError) as exc:
-        raise SetupError("pack %s has an unreadable kindi_pack.json: %s" % (pack.name, exc))
+        raise SetupError("pack %s has an unreadable kindi_pack.json: %s" % (pack.name, exc)) from exc
     dims = data.get("dimensions") or {}
     return {
         "pack": pack.name,
@@ -232,7 +241,7 @@ def load_golden(path, check, prefix, n_new, ctx, source_sha256):
     try:
         data = json.loads(path.read_text(encoding="utf-8"))
     except (OSError, ValueError) as exc:
-        raise SetupError("golden file %s is not JSON: %s" % (path.name, exc))
+        raise SetupError("golden file %s is not JSON: %s" % (path.name, exc)) from exc
     if data.get("check") not in (check, "bonsai"):
         raise SetupError("golden file %s is for check %r, not %r"
                          % (path.name, data.get("check"), check))
@@ -271,7 +280,7 @@ def extract_json(text):
     try:
         return json.JSONDecoder().raw_decode(str(text)[start:])[0]
     except ValueError as exc:
-        raise SetupError("the Qwen4 reference printed invalid JSON: %s" % exc)
+        raise SetupError("the Qwen4 reference printed invalid JSON: %s" % exc) from exc
 
 
 def _run_bonsai(check, pack, ctx, prefix, n_new, args):
@@ -281,7 +290,7 @@ def _run_bonsai(check, pack, ctx, prefix, n_new, args):
 
     info = manifest(pack)
     _require_pack(check, info)
-    expected = None
+    expected: list[int] | None = None
     oracle = "cpu"
     if args.golden:
         expected = load_golden(args.golden, check, prefix, n_new, args.ctx,
@@ -289,6 +298,7 @@ def _run_bonsai(check, pack, ctx, prefix, n_new, args):
         oracle = "golden"
     elif args.expected_ids:
         expected = parse_ids(args.expected_ids, "expected ids")
+        assert expected is not None
         oracle = "given"
         if len(expected) != n_new:
             raise SetupError("--expected-ids has %d ids, but --n-new is %d"
@@ -301,14 +311,14 @@ def _run_bonsai(check, pack, ctx, prefix, n_new, args):
         try:
             engine = intel_engine.ArcEngine(str(pack), ctx=ctx, log=lambda *a: None)
         except SystemExit as exc:
-            raise SetupError(str(exc) or "the Arc engine refused this pack")
+            raise SetupError(str(exc) or "the Arc engine refused this pack") from exc
         except Exception as exc:
-            raise SetupError("could not open the Arc engine: %s" % exc)
+            raise SetupError("could not open the Arc engine: %s" % exc) from exc
         if oracle == "cpu":
             try:
                 reference = cpu.Engine(str(pack), ctx=ctx, threads=args.threads, log=None)
             except Exception as exc:
-                raise SetupError("could not open the CPU oracle: %s" % exc)
+                raise SetupError("could not open the CPU oracle: %s" % exc) from exc
 
         wall = time.perf_counter()
         started = time.perf_counter()
@@ -352,6 +362,7 @@ def _run_bonsai(check, pack, ctx, prefix, n_new, args):
             pos += 1
         wall_s = time.perf_counter() - wall
         if reference is None:
+            assert expected is not None
             expected_ids = list(expected)
         result = compare_ids(expected_ids, got)
         checks = {
@@ -397,7 +408,7 @@ def _run_bonsai(check, pack, ctx, prefix, n_new, args):
     except SetupError:
         raise
     except Exception as exc:
-        raise SetupError("the %s check failed: %s" % (check, exc))
+        raise SetupError("the %s check failed: %s" % (check, exc)) from exc
     finally:
         if reference is not None:
             try:
@@ -446,8 +457,8 @@ def _run_qwen4(args):
     try:
         proc = subprocess.run(command, cwd=str(ROOT), env=env, capture_output=True,
                               text=True, timeout=args.timeout)
-    except subprocess.TimeoutExpired:
-        raise SetupError("the Qwen4 reference exceeded %d s" % args.timeout)
+    except subprocess.TimeoutExpired as exc:
+        raise SetupError("the Qwen4 reference exceeded %d s" % args.timeout) from exc
     wall_s = time.perf_counter() - started
     if proc.returncode != 0:
         tail = (proc.stderr or "").strip().splitlines()[-1:] or [""]

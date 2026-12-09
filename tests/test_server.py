@@ -1663,7 +1663,9 @@ def test_ollama_generate_saves_the_turn_after_a_successful_answer(app_client, st
     assert K.after_turns == [True]
 
 
-def test_ollama_cancelled_answer_does_not_save_the_turn(app_client):
+@pytest.mark.parametrize("stream", (False, True))
+def test_ollama_cancelled_answer_does_not_save_the_turn(app_client, stream):
+    """Both Ollama paths must skip the save when the client went away."""
     client, K = app_client
     original = K.generate
 
@@ -1672,7 +1674,7 @@ def test_ollama_cancelled_answer_does_not_save_the_turn(app_client):
         yield from original(req, cancel)
 
     K.generate = cancelled
-    r = client.post("/api/chat", json={"model": "bonsai2-2b", "stream": False,
+    r = client.post("/api/chat", json={"model": "bonsai2-2b", "stream": stream,
                                        "messages": [{"role": "user", "content": "hi"}]})
     assert r.status_code == 200, r.text
     assert not K.after_turn_saved.is_set()
@@ -1722,15 +1724,45 @@ def test_a_failed_first_sample_still_clears_the_busy_state():
     assert K.eng.ends == 1
 
 
+def test_closing_a_required_tool_stream_clears_the_busy_state():
+    """A required tool call yields its forced prefix before the decode loop's finally; closing there must clean up."""
+    class _CloseEngine(_StopEngine):
+        def __init__(self):
+            self.ends = 0
+
+        def spec_begin(self, *args):
+            return None
+
+        def spec_end(self):
+            self.ends += 1
+
+    tools = [{"type": "function", "function": {"name": "get_weather", "parameters": {
+        "type": "object", "properties": {"city": {"type": "string"}}, "required": ["city"]}}}]
+    K = _constrained_kindi([])
+    K.eng = _CloseEngine()
+    req = {"messages": [{"role": "user", "content": "weather?"}], "max_tokens": 128,
+           "temperature": 0.0, "top_p": 1.0, "top_k": 0, "tools": tools,
+           "tool_choice": "required"}
+    stream = K.generate(req)
+    kind, prefix = next(stream)
+    assert kind == "text" and prefix
+    stream.close()
+    assert K.busy["active"] is False
+    assert K.runner.idles == 1
+    assert K.eng.ends == 1
+
+
 def test_repeat_window_matches_the_old_prompt_plus_reply_slices():
+    """The incremental window must equal the old prompt+reply slice, including a long prompt."""
     rng = np.random.RandomState(7)
-    for rlast in (1, 2, 5, 64, -1):
-        prompt = [int(x) for x in rng.randint(0, 8, size=40)]
-        for n in (0, 1, 3, 70):
-            gen = [int(x) for x in rng.randint(0, 8, size=n)]
-            got = server._RepeatWindow(prompt, rlast, 1.5).update(gen)[1]
-            want = set((prompt + gen)[-rlast:] if rlast > 0 else prompt + gen)
-            assert got == want, (rlast, n)
+    for prompt_len in (40, 2048):
+        for rlast in (1, 2, 5, 64, -1):
+            prompt = [int(x) for x in rng.randint(0, 8, size=prompt_len)]
+            for n in (0, 1, 3, 70):
+                gen = [int(x) for x in rng.randint(0, 8, size=n)]
+                got = server._RepeatWindow(prompt, rlast, 1.5).update(gen)[1]
+                want = set((prompt + gen)[-rlast:] if rlast > 0 else prompt + gen)
+                assert got == want, (prompt_len, rlast, n)
 
 
 def test_repeat_penalty_reuses_one_window_instead_of_rebuilding_it():

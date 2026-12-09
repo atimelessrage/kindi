@@ -60,11 +60,11 @@ import numpy as np
 
 from .intel_cl import (
     CL_CONTEXT_PLATFORM,
-    CL_QUEUE_PROFILING_ENABLE,
     CL_MEM_COPY_HOST_PTR,
     CL_MEM_READ_ONLY,
     CL_MEM_READ_WRITE,
     CL_MEM_WRITE_ONLY,
+    CL_QUEUE_PROFILING_ENABLE,
     CL_SUCCESS,
     DEFAULT_LOADER,
     _bind,
@@ -457,7 +457,7 @@ def _launch_2d_local(lib, queue, kernel, dim0, dim1, loc0, loc1, report, key):
     report["returncodes"][key] = _hex(code)
     if code != CL_SUCCESS:
         raise ValueError("%s returned %s" % (key, _hex(code)))
-    if event is not None:
+    if wait is not None:
         _profile_event(lib, report, key, wait[0])
 
 
@@ -1556,17 +1556,18 @@ class _Device(object):
         self.enqueues += 1
         return np.frombuffer(out, dtype=np.float32).copy()
 
-    def read_bytes(self, buf, nbytes, key):
-        """Read raw bytes (the f16 K/V mirror is not float32)."""
+    def read_bytes(self, buf, nbytes, key, offset=0):
+        """Read raw bytes at ``offset`` (the f16 K/V mirror is not float32)."""
         nbytes = int(nbytes)
         if nbytes % 4:
             raise ValueError("kindi: raw reads must be a multiple of 4 bytes, not %d" % nbytes)
-        out = _read_back(self.lib, self.queue, buf, nbytes // 4, self.report, key)
+        out = _read_back(self.lib, self.queue, buf, nbytes // 4, self.report, key,
+                         offset=int(offset))
         self.enqueues += 1
         return out
 
-    def write_bytes(self, buf, data, key, blocking=False):
-        """Enqueue raw bytes; unlike `write`, this keeps uint16/f16 payloads intact."""
+    def write_bytes(self, buf, data, key, blocking=False, offset=0):
+        """Enqueue raw bytes at ``offset``; unlike `write`, this keeps uint16/f16 payloads intact."""
         array = np.ascontiguousarray(data)
         queue = self.queue
         if queue is None:
@@ -1574,7 +1575,7 @@ class _Device(object):
         code = int(self.lib.clEnqueueWriteBuffer(
             ctypes.c_void_p(int(queue)), ctypes.c_void_p(int(buf)),
             ctypes.c_uint(1 if blocking else 0),
-            ctypes.c_size_t(0), ctypes.c_size_t(int(array.nbytes)),
+            ctypes.c_size_t(int(offset)), ctypes.c_size_t(int(array.nbytes)),
             ctypes.cast(array.ctypes.data, ctypes.c_void_p), ctypes.c_uint(0), None, None))
         self.enqueues += 1
         self.report["returncodes"][key] = _hex(code)
@@ -1584,6 +1585,8 @@ class _Device(object):
 
 class ArcStep(object):
     """One decode token on the Arc: device folds + GEMVs + gates/conv, host or resident state."""
+
+    _gemv_kernels: dict
 
     def __init__(self, pack_dir, loader=None, opener=None, device=0, device_name=None, ctx=2048,
                  kv=None, resident=None):
@@ -2314,7 +2317,7 @@ class ArcStep(object):
             return bufs, [self._gemv_queue(name, outs[i]) for i, name in enumerate(names)]
         rows = [int(self.bc[name]["rows"]) for name in names]
         cols = [int(self.bc[name]["ne0"]) for name in names]
-        parts = [self._parts(row, col) for row, col in zip(rows, cols)]
+        parts = [self._parts(row, col) for row, col in zip(rows, cols, strict=True)]
         if len(set(cols)) != 1 or len(set(parts)) != 1:
             bufs = tuple(outs)
             return bufs, [self._gemv_queue(name, outs[i]) for i, name in enumerate(names)]
@@ -2683,9 +2686,9 @@ class ArcStep(object):
     def read_kv_mirror(self, n):
         """Copy positions ``[0:n)`` of the device f16 K/V cache into ``Kc``/``Vc``.
 
-        The device layout is ``[attention_layer, ctx, NKV, HD]`` in one buffer,
-        so a prefix cannot be read with an offset; the whole cache is read and
-        only the used prefix is copied into the host arrays.  The server calls
+        The device layout is ``[attention_layer, ctx, NKV, HD]`` in one buffer.
+        A layer's positions are contiguous, so each prefix is read at its own
+        layer offset instead of draining the whole context.  The server calls
         this lazily at checkpoints/openings, not per token.
         """
         if self.Kdev is None or self.Vdev is None:
@@ -2693,33 +2696,38 @@ class ArcStep(object):
         n = max(0, min(int(n), int(self.ctx)))
         if n == 0:
             return
-        layers = len(self.attn_layers)
-        cells = layers * self.ctx * self.NKV * self.HD
-        shape = (layers, self.ctx, self.NKV, self.HD)
+        head = self.NKV * self.HD
+        if head % 2:
+            raise ValueError("kindi: the K/V mirror needs an even NKV*HD, not %d" % head)
+        stride = self.ctx * head * 2
         for name, buf, dsts in (("K", self.Kdev, self.Kc), ("V", self.Vdev, self.Vc)):
-            raw = self.dev.read_bytes(buf, cells * 2, "clEnqueueRead%sMirror" % name)
-            values = np.frombuffer(raw, dtype=np.uint16)[:cells].reshape(shape).view(np.float16)
             for ai, il in enumerate(self.attn_layers):
-                np.copyto(dsts[il][:n], values[ai, :n])
+                raw = self.dev.read_bytes(buf, n * head * 2, "clEnqueueRead%sMirror" % name,
+                                          offset=ai * stride)
+                values = np.frombuffer(raw, dtype=np.uint16)[:n * head]
+                np.copyto(dsts[il][:n], values.reshape(n, self.NKV, self.HD).view(np.float16))
 
-    def write_kv_mirror(self):
+    def write_kv_mirror(self, n):
         """Upload ``Kc``/``Vc`` back to the device f16 cache after a restore.
 
-        The whole interleaved cache is written because the device layout cannot
-        address one layer's prefix; this runs only on a saved-opening/turn
+        Only the restored prefix ``[0:n)`` is written, at each layer's offset;
+        no whole-cache temporary is built.  This runs on a saved-opening/turn
         restore, not in the decode loop.
         """
         if self.Kdev is None or self.Vdev is None:
             return
-        layers = len(self.attn_layers)
-        shape = (layers, self.ctx, self.NKV, self.HD)
+        n = max(0, min(int(n), int(self.ctx)))
+        if n == 0:
+            return
+        head = self.NKV * self.HD
+        stride = self.ctx * head * 2
         for name, buf, srcs in (("K", self.Kdev, self.Kc), ("V", self.Vdev, self.Vc)):
-            values = np.empty(shape, dtype=np.uint16)
             for ai, il in enumerate(self.attn_layers):
-                values[ai] = np.ascontiguousarray(srcs[il]).view(np.uint16)
-            # Blocking: `values` is local and must outlive the copy; the server
-            # only does this on a restore, not in the decode loop.
-            self.dev.write_bytes(buf, values, "clEnqueueWrite%sMirror" % name, blocking=True)
+                values = np.ascontiguousarray(srcs[il][:n]).view(np.uint16).reshape(-1)
+                # Blocking: `values` is local and must outlive the copy; the server
+                # only does this on a restore, not in the decode loop.
+                self.dev.write_bytes(buf, values, "clEnqueueWrite%sMirror" % name,
+                                     blocking=True, offset=ai * stride)
 
     def _attn_device(self, il, p, pos, NH, NKV, HD, rh, G, bufs, h):
         """ARC-1 on the device: head prep (K9) then decode (K10), no host read until o.

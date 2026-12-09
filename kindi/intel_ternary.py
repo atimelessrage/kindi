@@ -209,7 +209,7 @@ def _launch_2d(lib, queue, kernel, dim0, dim1, report, key):
     report["returncodes"][key] = _hex(code)
     if code != CL_SUCCESS:
         raise ValueError("%s returned %s" % (key, _hex(code)))
-    if event is not None:
+    if wait is not None:
         from .intel_step import _profile_event
         _profile_event(lib, report, key, wait[0])
 

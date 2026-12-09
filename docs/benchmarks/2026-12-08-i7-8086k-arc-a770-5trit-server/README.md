@@ -67,6 +67,10 @@ KINDI_ARC_PACK=$PACK KINDI_ARC_EXPECT_TRIT_PACK=5 KINDI_ARC_CTX=2048 \
   python -m pytest -q tests/test_intel_server.py -k 'park_resume'
 # 1 passed in 914.93 s
 
+KINDI_ARC_PACK=$PACK KINDI_ARC_EXPECT_TRIT_PACK=5 KINDI_ARC_CTX=2048 \
+  python -m pytest -q tests/test_intel_server.py::test_the_arc_server_park_resume_reuploads_the_parked_kv
+# 1 passed, 1 warning in 587.03 s (2026-12-09 re-run; HEAD 0a895a3 + 3 refactors)
+
 python -m pytest -q tests/test_property_intel_gate.py tests/test_intel_engine.py tests/test_intel_support.py
 # 59 passed in 3.84 s
 
@@ -89,9 +93,16 @@ The branch/checkpoint test passed in 509.35 s. The parked-resume test passed in
 914.93 s at ctx 2048 with `KINDI_ARC_EXPECT_TRIT_PACK=5`: after an unrelated
 conversation parked the first one, resuming the branch restored at least the
 three-token boundary, produced the same next token as a fresh CPU read, and matched
-the full logits within 2e-3. The same assertion driven against the 4-trit base pack
-fails in 14.53 s with `pack layout is 4, expected '5'`, so the layout proof is in the
-test rather than only in the command path.
+the full logits within 2e-3. A re-run of the same test on 2026-12-09, with the same
+pack and an unchanged test-file SHA-256, passed again in **587.03 s**; the 914.93 s
+figure stays as the first recorded run. The tested tree was `0a895a3` plus the
+uncommitted Python-quality edits in `kindi/intel_layer.py`, `kindi/intel_step.py` and
+`kindi/intel_ternary.py` (a profiling-guard condition, an import order, one class
+annotation and `zip(strict=True)`; no kernel source, arithmetic or model bytes
+changed), and the new record stores each file's SHA-256. The same assertion driven
+against the 4-trit base pack in the 2026-12-08 run failed in 14.53 s with `pack layout
+is 4, expected '5'`, so the layout proof is in the test rather than only in the command
+path.
 
 `tests/test_intel_engine.py` pins the gate matrix: the 27B accepts the base 5-trit pack,
 refuses the `-mtp`-source 5-trit pack, and the 2B still refuses 5-trit.
@@ -120,3 +131,7 @@ reported server/probe choice.
   `tools/arc_server_ab.py` sends the same request body and writes the same per-run rows.
 - `parked-resume-20261208.json` - the follow-up command, pack identity, context, assertions
   and **1 passed / 914.93 s** result.
+- `parked-resume-20261209.json` - the 2026-12-09 re-run with the same pack and test
+  (HEAD `0a895a3` plus three uncommitted refactors, each file SHA-256 recorded) and the
+  same assertions: **1 passed / 587.03 s**. It records the 4-trit control as carried from
+  the 2026-12-08 file, since the test file SHA-256 did not change.

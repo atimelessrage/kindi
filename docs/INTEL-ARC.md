@@ -744,8 +744,10 @@ against **0.891 s**; both arms emitted the same eight-token content (token ids w
 recorded). The parked-resume cache test now passes on this pack too: **1 passed / 914.93 s**
 at ctx 2048 with `KINDI_ARC_EXPECT_TRIT_PACK=5`, after the fix that re-uploads parked
 K/V rows; it checks the restored boundary, the next token and the full logits against
-a fresh CPU read. The same assertion against the 4-trit pack fails in 14.53 s, so the
-layout proof is in the test. Evidence:
+a fresh CPU read. A re-run in 2026-12-09 on `0a895a3` plus three uncommitted refactors
+(no kernel or arithmetic change) passed again in **587.03 s** with the same pack and an
+unchanged test file. The 2026-12-08 4-trit control failed the same assertion in 14.53 s,
+so the layout proof is in the test. Evidence:
 [benchmarks/2026-12-08-i7-8086k-arc-a770-5trit-server/](benchmarks/2026-12-08-i7-8086k-arc-a770-5trit-server/README.md).
 This is still not M8, `kindi verify`, the installer or a support claim.
 

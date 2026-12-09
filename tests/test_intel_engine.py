@@ -166,6 +166,19 @@ def test_a_saved_opening_restores_the_host_arrays_and_the_device_state(tmp_path)
     assert [a[2, 0, 0] for a in eng.Kc] == [np.float16(4), np.float16(6)]
 
 
+def test_oom_detection_accepts_memory_error_and_a_declared_marker():
+    class OutOfMemoryError(Exception):
+        pass
+
+    class Marked(Exception):
+        kindi_oom = True
+
+    assert cache._is_oom(MemoryError())
+    assert cache._is_oom(OutOfMemoryError())
+    assert cache._is_oom(Marked())
+    assert not cache._is_oom(ValueError("not an allocation failure"))
+
+
 def test_the_arc_cache_fingerprint_identifies_the_pack_layout_and_source(tmp_path):
     """A 4-trit state must never be resumed by a 5-trit (or other-source) engine.
 
@@ -334,6 +347,36 @@ def test_a_saved_turn_restores_the_device_state_too(tmp_path):
     assert float(step.dev.bufs["Mdev"][0]) == 3.0
     assert float(step.dev.bufs["Mdev"][2]) == 9.0
     assert float(step.dev.bufs["conv"][0]) == 3.0
+
+
+def test_a_saved_turn_restores_the_turn_prefix_to_the_mirror(tmp_path):
+    """The turn path passes its own prefix length, not the previous conversation's high-water mark."""
+    class _MirrorStep(_FakeStep):
+        def __init__(self):
+            super().__init__()
+            self.use_resident = True
+            self.use_attn = True
+            self.mirror_writes = []
+
+        def read_kv_mirror(self, n):
+            pass
+
+        def write_kv_mirror(self, n):
+            self.mirror_writes.append(n)
+
+    step = _MirrorStep()
+    eng = _engine(tmp_path, step)
+    for pos, tok in enumerate((1, 2, 3)):
+        eng.feed(tok, pos)
+    turns = cache.Turns(eng, str(tmp_path / "turns"), keep=2, disk_mb=8, log=lambda *a: None)
+    assert turns.capture([1, 2, 3], ([m.copy() for m in eng.M], [c.copy() for c in eng.conv])) is True
+    assert turns.wait(5)
+    key = turns.key_of([1, 2, 3])
+
+    eng.reset()
+    p, _Ms, _Cs = turns.load(key)
+    assert p == 3
+    assert step.mirror_writes[-1] == 3
 
 
 def test_the_host_fallback_paths_keep_their_own_state(tmp_path):
@@ -667,8 +710,9 @@ def test_the_server_uses_the_resident_step_and_fills_the_host_kv_mirror(tmp_path
         def read_kv_mirror(self, n):
             self.mirror_reads.append(n)
 
-        def write_kv_mirror(self):
+        def write_kv_mirror(self, n=None):
             self.mirror_writes += 1
+            self.mirror_write_ns = getattr(self, "mirror_write_ns", []) + [n]
 
     step = _MirrorStep()
     eng = _engine(tmp_path, step)
@@ -687,6 +731,35 @@ def test_the_server_uses_the_resident_step_and_fills_the_host_kv_mirror(tmp_path
     eng.feed(3, 1)
     eng.begin_restore()
     assert step.mirror_reads[-1] == 2
+
+
+def test_a_shorter_restore_clamps_the_kv_high_water(tmp_path):
+    """A branch restored to one token must not keep the previous two-token high-water mark."""
+    class _MirrorStep(_FakeStep):
+        def __init__(self):
+            super().__init__()
+            self.use_resident = True
+            self.use_attn = True
+            self.mirror_reads = []
+            self.mirror_write_ns = []
+
+        def read_kv_mirror(self, n):
+            self.mirror_reads.append(n)
+
+        def write_kv_mirror(self, n=None):
+            self.mirror_write_ns.append(n)
+
+    step = _MirrorStep()
+    eng = _engine(tmp_path, step)
+    eng.feed(1, 0)
+    eng.feed(2, 1)
+    eng.begin_restore()
+    assert step.mirror_reads[-1] == 2
+    eng.state_restored(1)
+    assert eng._kv_high == 1
+    assert step.mirror_write_ns[-1] == 1
+    eng.feed(3, 1)
+    assert eng._kv_high == 2
 
 
 def test_the_server_resident_default_can_be_disabled(monkeypatch):

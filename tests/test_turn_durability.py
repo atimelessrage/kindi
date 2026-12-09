@@ -289,11 +289,12 @@ def test_capture_counts_recurrent_state_in_the_host_ram_guard(tmp_path, monkeypa
     from kindi.cache import Turns
 
     eng = SimpleNamespace(ctx=64,
-                          Kc=[np.zeros((64, 0), np.float32)], Vc=[np.zeros((64, 0), np.float32)],
+                          Kc=[np.zeros((64, 2), np.float32)], Vc=[np.zeros((64, 2), np.float32)],
                           M=[np.zeros(1024 * 1024, np.float16)], conv=[])
     logs = []
     turns = Turns(eng, str(tmp_path / "turns"), keep=4, disk_mb=8, log=logs.append)
-    monkeypatch.setattr(hostram, "available", lambda: 1)
+    # 16 KiB of K/V rows fit in the 500 KiB half-limit; the 2 MiB state is what pushes it over.
+    monkeypatch.setattr(hostram, "available", lambda: 1_000_000)
     assert turns.capture([1, 2, 3]) is False
     assert not turns.jobs
     assert any("recurrent state" in line for line in logs)

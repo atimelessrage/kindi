@@ -39,7 +39,7 @@ def depth_exceeds(value, limit=MAX_JSON_DEPTH):
     return size_problem(value, limit, max_nodes=None) == "deep"
 
 
-def size_problem(value, depth_limit=MAX_JSON_DEPTH, max_nodes=MAX_JSON_NODES):
+def size_problem(value, depth_limit=MAX_JSON_DEPTH, max_nodes: int | None = MAX_JSON_NODES):
     """Why a parsed JSON value is too expensive to walk, or ``None``.
 
     Depth alone does not bound work: a shallow list of hundreds of thousands of

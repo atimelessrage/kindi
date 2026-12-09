@@ -60,8 +60,7 @@ from .api.auth import bearer_matches, bind_refusal, health_is_detailed, is_loopb
 from .jsonbody import MAX_JSON_DEPTH, MAX_JSON_NODES, JSONBodyError
 from .jsonbody import loads as load_json_body
 from .jsonio import load_json
-from .request_limits import (CONTENT_TOO_LARGE, MAX_TOKENIZE_CHARS, PROMPT_TOO_LARGE,
-                             prompt_chars, token_ids)
+from .request_limits import CONTENT_TOO_LARGE, MAX_TOKENIZE_CHARS, PROMPT_TOO_LARGE, prompt_chars, token_ids
 
 MODEL_ID = "deepseek-v4.1-flash"
 # the per-session part an agent puts at the end of its system prompt (hermes: "Conversation started: <date>",

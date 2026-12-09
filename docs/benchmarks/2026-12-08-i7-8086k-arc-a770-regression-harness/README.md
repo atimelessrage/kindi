@@ -62,6 +62,31 @@ golden check was 32.38 s. `report-2b-prefill2048.json`, `golden-2b-prefill2048.j
 `report-2b-golden2048-run.json` record the case. The golden pins the 2B source SHA-256, ctx,
 prefix and ids, so a different pack or context cannot load it.
 
+The 8,192-token 2B case uses ctx 16,384 and the same seed repeated to length. It generated `128`
+with max absolute logit delta **2.45e-4**. The CPU-oracle run took **7,666.11 s**: the Arc
+prefill **7,052.51 s**, the CPU prefill **611.23 s**, and the first Arc decode step 2.24 s.
+`report-2b-prefill8192.json` and `golden-2b-prefill8192.json` record the case.
+
+| prompt | Arc prefill | CPU prefill | Arc ms/token | id | max abs dlogit |
+|---:|---:|---:|---:|---:|---:|
+| 2,048 | 32.64 s | 86.92 s | 15.9 | `128` | 6.87e-5 |
+| 4,096 | **3,189.34 s** | 221.78 s | **778.6** | `128` | 1.27e-4 |
+| 8,192 | **7,052.51 s** | 611.23 s | **861.0** | `128` | 2.45e-4 |
+
+A 4,096-token point at ctx 8,192 was added to place the curve. It generated `128` with max
+absolute logit delta **1.27e-4**, Arc prefill **3,189.34 s**, CPU prefill **221.78 s** and a first
+step of 2.01 s; `report-2b-prefill4096.json` records it, with no golden (only the CPU-oracle run
+was needed for this point).
+
+**The Arc prefill has a cliff between 2K and 4K, not a smooth curve.** Doubling 2,048 -> 4,096
+tokens took Arc prefill from 32.64 s to **3,189.34 s (97.7x for 2x tokens)**; doubling again
+4,096 -> 8,192 added **2.21x** (to 7,052.51 s). The CPU oracle grew smoothly (**2.55x** then
+**2.76x**; 86.92 -> 221.78 -> 611.23 s), so the cost is in the Arc path and it appears when the
+prompt/context crosses 2K. The path is not usable at 4K or 8K as it stands; a profile of
+`ArcEngine.feed` at 4K is the next step, not another run. The Arc-only golden check was not
+repeated at 4K or 8K because it would repeat that prefill; the 8K golden pins the source SHA-256,
+ctx, prefix and id.
+
 ## Commands
 
 ```bash
@@ -115,4 +140,5 @@ individual checks. It does not record an absolute model path.
 - The golden mode compares the Arc path's own greedy sequence with a recorded sequence. The CPU
   mode is teacher-forced along the CPU ids; the report names which oracle ran. The golden pins the
   pack source SHA-256, ctx, prefix and `n_new`.
-- The long case is 2,048 tokens at ctx 4,096, not near a 32K or 64K window.
+- The long case is 8,192 tokens at ctx 16,384. It shows the current Arc prefill does not scale
+  (216x time for 4x tokens); it is not a 32K or 64K window and not a speed claim.

@@ -129,8 +129,10 @@ usable floor — are evidence only.
 - Claims gate at the snapshot base `3808e0c`: **86 gates / 975 numbers**, including the Qwen4 Vulkan
   evidence claim in that commit (`python tools/check_claims.py`).
 - Focused docs/claims/handoff checks: **37 passed** (2026-12-08 refresh run).
-- 5-trit parked-resume hardware gate: **1 passed in 914.93 s** on the A770; the wrong-layout
-  control failed in **14.53 s** with `pack layout is 4, expected '5'`.
+- 5-trit parked-resume hardware gate: **1 passed in 914.93 s** on the A770; re-run on
+  2026-12-09 on `0a895a3` plus three uncommitted refactors (no kernel or math change) in
+  **587.03 s**. The 2026-12-08 wrong-layout control failed in **14.53 s** with
+  `pack layout is 4, expected '5'`.
 - Live PR check (2026-12-08): #87 at `789ce77` (125 files, +38,508/−92) and #108 as a draft
   (12 files, +603); #53/#98/#99 unchanged; all five are clean.
 - Full CPU gate: **2,852 passed / 66 skipped / 5 warnings in 570.80 s**, including the

@@ -74,8 +74,13 @@ from .grammar_prewarm import GrammarPrewarm
 from .jsonbody import MAX_JSON_DEPTH, MAX_JSON_NODES, JSONBodyError
 from .jsonbody import loads as load_json_body
 from .jsonio import load_json
-from .request_limits import CONTENT_TOO_LARGE, IMAGE_PART_TYPES, MAX_TOKENIZE_CHARS, token_ids
-from .request_limits import MAX_DETOKENIZE_IDS                        # public re-export for callers/tests
+from .request_limits import (
+    CONTENT_TOO_LARGE,
+    IMAGE_PART_TYPES,
+    MAX_TOKENIZE_CHARS,
+    token_ids,
+)
+from .request_limits import MAX_DETOKENIZE_IDS as MAX_DETOKENIZE_IDS
 from .request_limits import PROMPT_TOO_LARGE as _PROMPT_TOO_LARGE
 from .request_limits import prompt_too_large as _prompt_too_large
 from .sampling import EngineFault, Sampler
@@ -171,7 +176,7 @@ MAX_GRAMMAR_CHARS = 100_000
 # The access-log record of the request on this task. The middleware sets it; the generator wrapper
 # receives the same dict because the engine runs on the GPU thread, where a context variable does not
 # follow.
-_CURRENT = contextvars.ContextVar("kindi_request", default=None)
+_CURRENT: contextvars.ContextVar[dict[str, Any] | None] = contextvars.ContextVar("kindi_request", default=None)
 
 class QueueFull(Exception):
     """The bounded wait behind the active request is full: an HTTP 429 with Retry-After."""
@@ -627,20 +632,22 @@ class _RepeatWindow(object):
             self.codes = set(prompt)
 
     def update(self, gen):
+        window, counts = self.window, self.counts
         while self.seen < len(gen):
             tok = gen[self.seen]
             self.seen += 1
             if self.rlast > 0:
-                if len(self.window) == self.rlast:
-                    old = self.window[0]
-                    n = self.counts[old] - 1
+                assert window is not None and counts is not None
+                if len(window) == self.rlast:
+                    old = window[0]
+                    n = counts[old] - 1
                     if n:
-                        self.counts[old] = n
+                        counts[old] = n
                     else:
-                        del self.counts[old]
+                        del counts[old]
                         self.codes.discard(old)
-                self.window.append(tok)
-                self.counts[tok] = self.counts.get(tok, 0) + 1
+                window.append(tok)
+                counts[tok] = counts.get(tok, 0) + 1
                 self.codes.add(tok)
             else:
                 self.codes.add(tok)
@@ -1383,7 +1390,13 @@ class Kindi(GrammarPrewarm):
         dec = codecs.getincrementaldecoder("utf-8")(errors="replace")
         text, gen, finish = forced, [], "length"
         if forced:
-            yield "text", forced                          # so a stream holds the call back as it does for a written one
+            try:
+                yield "text", forced                      # so a stream holds the call back as it does for a written one
+            except BaseException:
+                # A consumer can close the generator at this yield (a cancelled required-tool
+                # request). The decode loop has not started, so its finally cannot clean up.
+                self._generation_cleanup()
+                raise
         # while thinking, pieces go out as ("reasoning", ...) - the last 8 characters are held back in case they are
         # the start of "</think>"; after it, as ("text", ...)
         st = {"think": think, "sent": 0, "forced": False, "lead": think}
@@ -2350,6 +2363,7 @@ def create_app(cfg, log=print):
     on_gpu = K.cp is not None and os.environ.get("KINDI_DEVICE", "gpu") != "cpu"
     card = {}
     if on_gpu:   # the card this server runs on, so a monitor can match it with NVML (CUDA_VISIBLE_DEVICES renumbers)
+        assert K.cp is not None
         try:
             dev = K.cp.cuda.Device()
             card["gpu_pci"] = str(dev.pci_bus_id).lower()

@@ -9,6 +9,7 @@ consistent with the whole, and `_rms_rows` mirrors kcpu.c's rms_rows (mean squar
 """
 import ctypes
 import os
+from types import SimpleNamespace
 
 import numpy as np
 import pytest
@@ -579,6 +580,64 @@ class _ClLib(object):
             self.calls.append(name)
             return 0
         return call
+
+
+def test_raw_device_reads_and_writes_keep_their_byte_offset():
+    """The K/V mirror reads a layer prefix at an offset, so the offset must reach OpenCL."""
+    calls = []
+
+    class _Lib(object):
+        def clEnqueueReadBuffer(self, *args):
+            calls.append(("read", args))
+            return 0
+
+        def clEnqueueWriteBuffer(self, *args):
+            calls.append(("write", args))
+            return 0
+
+    dev = intel_step._Device.__new__(intel_step._Device)
+    dev.lib, dev.queue = _Lib(), 1
+    dev.report, dev.enqueues = {"returncodes": {}}, 0
+    dev.read_bytes(2, 8, "r", offset=12)
+    dev.write_bytes(2, np.arange(4, dtype=np.uint16), "w", offset=16)
+    assert calls[0][1][3] == 12 and calls[0][1][4] == 8
+    assert calls[1][1][3].value == 16 and calls[1][1][4].value == 8
+
+
+def test_the_kv_mirror_moves_only_the_prefix_at_each_layer_offset():
+    """One layer's positions are contiguous, so no whole-cache read or temporary is needed."""
+    class _Dev(object):
+        def __init__(self):
+            self.reads, self.writes = [], []
+
+        def read_bytes(self, buf, nbytes, key, offset=0):
+            self.reads.append((buf, nbytes, offset))
+            return np.arange(offset, offset + nbytes // 2, dtype=np.uint16).tobytes()
+
+        def write_bytes(self, buf, data, key, blocking=False, offset=0):
+            self.writes.append((buf, np.asarray(data, dtype=np.uint16).copy(), offset, blocking))
+
+    ctx, nkv, hd, n = 8, 1, 2, 2
+    step = SimpleNamespace(ctx=ctx, NKV=nkv, HD=hd, attn_layers=[1, 3],
+                           Kdev="K", Vdev="V", dev=_Dev(),
+                           Kc={1: np.zeros((ctx, nkv, hd), np.float16),
+                               3: np.zeros((ctx, nkv, hd), np.float16)},
+                           Vc={1: np.zeros((ctx, nkv, hd), np.float16),
+                               3: np.zeros((ctx, nkv, hd), np.float16)})
+    intel_step.ArcStep.read_kv_mirror(step, n)
+    stride = ctx * nkv * hd * 2
+    assert [(b, nb, off) for b, nb, off in step.dev.reads] == [
+        ("K", 8, 0), ("K", 8, stride), ("V", 8, 0), ("V", 8, stride)]
+    assert step.Kc[1][:n].view(np.uint16).reshape(-1).tolist() == [0, 1, 2, 3]
+    assert step.Kc[3][:n].view(np.uint16).reshape(-1).tolist() == [stride, stride + 1, stride + 2, stride + 3]
+
+    step.Kc[1][:n] = np.array([1, 2, 3, 4], dtype=np.float16).reshape(n, nkv, hd)
+    step.Kc[3][:n] = np.array([5, 6, 7, 8], dtype=np.float16).reshape(n, nkv, hd)
+    intel_step.ArcStep.write_kv_mirror(step, n)
+    assert [(b, off, blocking) for b, _d, off, blocking in step.dev.writes] == [
+        ("K", 0, True), ("K", stride, True), ("V", 0, True), ("V", stride, True)]
+    assert step.dev.writes[0][1].view(np.float16).tolist() == [1, 2, 3, 4]
+    assert step.dev.writes[1][1].view(np.float16).tolist() == [5, 6, 7, 8]
 
 
 def test_a_device_release_frees_every_object_it_created_once():

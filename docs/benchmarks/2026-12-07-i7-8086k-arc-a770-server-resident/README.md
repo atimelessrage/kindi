@@ -44,8 +44,8 @@ teacher-forced check. That is the server's upper bound before cache/sampler work
 | change | effect |
 |---|---|
 | `ArcEngine` now builds the resident step by default (`KINDI_INTEL_SERVER_RESIDENT=1`) | the layer loop, residual stream and attention stay on the card instead of returning through the host every layer |
-| `ArcStep.read_kv_mirror(n)` reads the full interleaved f16 device cache and copies `[0:n]` into `Kc`/`Vc` | the host cache sees valid K/V only when it asks, not per token |
-| `ArcStep.write_kv_mirror()` uploads the host `Kc`/`Vc` back with blocking raw writes | a restored opening/turn can resume on device attention |
+| `ArcStep.read_kv_mirror(n)` reads each attention layer's `[0:n)` f16 prefix at its layer offset into `Kc`/`Vc` | the host cache sees valid K/V only when it asks, not per token |
+| `ArcStep.write_kv_mirror(n)` uploads only the restored prefix, per layer, with blocking raw writes | a restored opening/turn can resume on device attention without a whole-cache temporary |
 | `ArcEngine` keeps `_kv_dirty`/`_kv_high` and syncs lazily in `Kc`/`Vc` | no per-token K/V drain; saves pay once |
 | `begin_restore` captures the device K/V before the cache replaces the host state | a branch restore no longer uploads stale host rows and loses its prefix |
 | `cache.Runner._unpark` calls `state_restored` after copying the parked rows | a parked conversation resumed on the resident path uploads its own K/V instead of keeping the next conversation's device cache |
@@ -53,9 +53,11 @@ teacher-forced check. That is the server's upper bound before cache/sampler work
 | the server gate accepts resident/device-attention steps only when they expose both mirror methods | an old fake/probe step cannot silently drop saved state |
 
 There is no new K/V layout, quantized cache or kernel. The device cache is the same f16 buffer the
-resident probe already used; the only new cost is a full-cache read at a checkpoint/save (about
-**11 ms** at ctx 256 in the probe, larger at longer context) and a full-cache blocking write on a
-restore. Decode itself reads no K/V.
+resident probe already used. The mirror transfers only the needed prefix, with one read or write
+per attention layer; the first 2026-12-07 implementation read and wrote the whole cache, and the
+2026-12-09 change removed that full-cache read/temporary (pinned by fake-device offset tests and
+the 2B A770 token-exact/saved-opening/branch/park gate).
+Decode itself reads no K/V.
 
 ## Correctness
 
@@ -104,6 +106,6 @@ hardware prompt below is only four tokens.
 - No 5-trit server measurement: the measured 5-trit pack was not converted/present on this host in
   this pass, and `kindi/intel_gate.py` still accepts only the measured 4-trit server packs.
 - `Turns.load` is not separately exercised on hardware; it uses the same `_restore_begin`/
-  `_state_restored` path as the tested saved opening. The full-cache mirror cost at 24K is documented
+  `_state_restored` path as the tested saved opening. The 24K-prefix mirror cost is documented
   but not measured here.
 - No support claim and no change to the installer/Linux path.

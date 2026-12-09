@@ -294,9 +294,12 @@ class ArcEngine(object):
         self._restore_error = None
 
     def begin_restore(self):
-        """The cache is about to replace the host arrays; skip the device readback."""
-        # Capture the device K/V before a branch/parked restore replaces the host
-        # state; otherwise state_restored would upload stale (often zero) rows.
+        """The cache is about to replace the host arrays: capture the device K/V first.
+
+        The readback is deliberate.  ``state_restored(n)`` then uploads only the
+        restored prefix and clamps the high-water mark, so a shorter branch does
+        not leave rows from the previous conversation visible on the next sync.
+        """
         if not self._restoring:
             self._sync_kv()
         self._restoring = True
@@ -308,8 +311,14 @@ class ArcEngine(object):
         self._host_dirty = True
         self._restore_error = RuntimeError("the Arc host-state copy was interrupted")
 
-    def state_restored(self):
-        """Upload a restored host state (called by ``kindi.cache``)."""
+    def state_restored(self, n=None):
+        """Upload a restored host state (called by ``kindi.cache``).
+
+        ``n`` is the restored prefix length.  It is passed to the K/V upload so
+        only those rows are written, and it replaces the old high-water mark: a
+        branch restored to a shorter prefix must not expose rows that still
+        belong to the conversation that was active before the restore.
+        """
         step = self.step_impl
         wrote = False
         try:
@@ -324,8 +333,10 @@ class ArcEngine(object):
                     step.dev.write(step.Mdev, m, "clEnqueueWriteMState")
                     wrote = True
             if self._mirror:
-                step.write_kv_mirror()
-                wrote = True
+                high = min(self._kv_high, self.ctx) if n is None else max(0, min(int(n), self.ctx))
+                if high:
+                    step.write_kv_mirror(high)
+                    wrote = True
             if wrote:
                 # dev.write is non-blocking and borrows the host arrays; drain before
                 # they go out of scope.
@@ -336,6 +347,8 @@ class ArcEngine(object):
             self._restore_error = exc
             self._restoring = False
             raise
+        if n is not None:
+            self._kv_high = max(0, min(int(n), self.ctx))
         self._restore_error = None
         self._host_dirty = False
         self._kv_dirty = False

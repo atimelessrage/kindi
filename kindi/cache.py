@@ -275,20 +275,33 @@ def _set_host(dst, h):
         np.copyto(dst, h)
 
 
-def _state_restored(eng):
+def _state_restored(eng, n=None):
     """Tell an engine that its host state arrays were just replaced from a checkpoint/opening/turn.
 
     The Arc engine keeps its recurrent M/conv state on the device under the default gates/delta
     path, so copying the host arrays is not enough: its `state_restored` uploads them before the
-    next token. The CPU and CUDA engines have no such hook and are unchanged.
+    next token.  ``n`` is the restored prefix length, which lets it upload only that prefix and
+    clamp its high-water mark; the hook takes that length as its only argument.  The CPU and CUDA
+    engines have no such hook and are unchanged.
     """
     hook = getattr(eng, "state_restored", None)
     if hook is not None:
-        hook()
+        hook(n) if n is not None else hook()
+
+
+def _is_oom(exc):
+    """True for an allocation failure, without importing CuPy or torch at this layer.
+
+    Matching the exception name alone missed an allocation failure reported as ``MemoryError``
+    (a plain Python allocation) or by a boundary that marks its own error.  A marker attribute
+    lets such a boundary declare an OOM without teaching this module every library's class.
+    """
+    return (isinstance(exc, MemoryError) or bool(getattr(exc, "kindi_oom", False))
+            or type(exc).__name__ in ("OutOfMemoryError", "OutOfMemory"))
 
 
 def _restore_begin(eng):
-    """Tell an engine that its host arrays are about to be replaced, so it can skip a readback."""
+    """Tell an engine that its host arrays are about to be replaced, so it can capture device state."""
     hook = getattr(eng, "begin_restore", None)
     if hook is not None:
         hook()
@@ -699,7 +712,7 @@ class Openings(object):
         except BaseException:
             _restore_failed(eng)
             raise
-        _state_restored(eng)
+        _state_restored(eng, p)
         self.entries[key]["used"] = time.time()
         try:
             meta["used"] = time.time()
@@ -984,7 +997,7 @@ class Turns(object):
         except BaseException:
             _restore_failed(eng)
             raise
-        _state_restored(eng)
+        _state_restored(eng, p)
         with self.cv:                  # stamped after the state is in place: a failed load keeps its old age
             e["used"] = used
         try:   # and on disk: without the stamp there, a restart evicts the turn it just resumed
@@ -1543,12 +1556,12 @@ class Runner(object):
                 "evicted_bytes": self.evicted_bytes, "checkpoints_dropped": self.checkpoints_dropped,
                 "parked_dropped": self.parked_dropped}
 
-    def _restore(self, st, notify=True):
+    def _restore(self, st, notify=True, n=None):
         if self.slot is not None and self.slot.restore(st):
             return
-        self._set_state(*st, notify=notify)
+        self._set_state(*st, notify=notify, n=n)
 
-    def _set_state(self, Ms, Cs, notify=True):
+    def _set_state(self, Ms, Cs, notify=True, n=None):
         _restore_begin(self.eng)
         try:
             for a, h in zip(self.eng.M, Ms, strict=False):
@@ -1559,7 +1572,7 @@ class Runner(object):
             _restore_failed(self.eng)
             raise
         if notify:
-            _state_restored(self.eng)
+            _state_restored(self.eng, n)
 
     def _park(self):
         n = len(self.tokens)
@@ -1627,7 +1640,7 @@ class Runner(object):
         # On the Arc resident path the rows above are the host mirror; the device
         # cache still holds the conversation that was active.  Upload the just
         # restored K/V (and the M/conv state) before the next token.
-        _state_restored(self.eng)
+        _state_restored(self.eng, pos)
         if not share:
             self.parked.pop(i)
             self._release_blocks(P)
@@ -1701,13 +1714,13 @@ class Runner(object):
             try:
                 self._unpark(best_i, best_p)
             except Exception as e:  # noqa: BLE001 - only OOM is swallowed (checked below); others re-raise
-                if "OutOfMemory" not in type(e).__name__:
+                if not _is_oom(e):
                     raise
                 self.cache_errors += 1
                 self.last_cache_error = "parked conversation: %s" % e
                 # the engine state is half restored: drop it and read this prompt from the start
-                print("[kindi] could not bring back a parked conversation (%s); reading the prompt from the start"
-                      % e, flush=True)
+                self.log("prompt cache: could not bring back a parked conversation (%s); reading the "
+                         "prompt from the start" % e)
                 self.eng.reset(); self.tokens = []; self.ckpt.clear()
                 _free_device_pool()
             nS = len(self.tokens)
@@ -1719,7 +1732,7 @@ class Runner(object):
             c = [p for p in self.ckpt if p <= min(L, len(T) - 1)]
             if c:
                 start = max(c)
-                self._restore(self.ckpt[start])
+                self._restore(self.ckpt[start], n=start)
                 del self.tokens[start:]
                 if (start >= self.prefix_min and L < nS and L <= opening_end + 16
                         and not self.openings.has(self.tokens[:start])):

@@ -521,7 +521,7 @@ def test_failed_unpark_keeps_the_parked_entry_and_its_blocks():
     r._park()
     blocks = dict(r._kv_blocks)
 
-    def fail():
+    def fail(n=None):
         raise RuntimeError("device upload failed")
 
     r.eng.state_restored = fail

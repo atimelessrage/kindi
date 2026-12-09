@@ -1,0 +1,85 @@
+{
+  "cases": [
+    {
+      "estimated_end_to_end_change_percent": 0.096,
+      "estimated_end_to_end_ms_per_token": {
+        "new": 5.802612,
+        "old": 5.808195
+      },
+      "prompt_len": 2048,
+      "repeats": 7,
+      "reply_len": 256,
+      "rlast": 64,
+      "sampler_ms_per_token": 5.801774,
+      "window_ms_per_token": {
+        "new": 0.000838,
+        "old": 0.006421
+      },
+      "window_speedup": 7.662
+    },
+    {
+      "estimated_end_to_end_change_percent": 1.165,
+      "estimated_end_to_end_ms_per_token": {
+        "new": 5.944976,
+        "old": 6.014258
+      },
+      "prompt_len": 2048,
+      "repeats": 7,
+      "reply_len": 256,
+      "rlast": -1,
+      "sampler_ms_per_token": 5.944473,
+      "window_ms_per_token": {
+        "new": 0.000503,
+        "old": 0.069785
+      },
+      "window_speedup": 138.738
+    },
+    {
+      "estimated_end_to_end_change_percent": 0.387,
+      "estimated_end_to_end_ms_per_token": {
+        "new": 5.888769,
+        "old": 5.911572
+      },
+      "prompt_len": 8192,
+      "repeats": 7,
+      "reply_len": 256,
+      "rlast": 64,
+      "sampler_ms_per_token": 5.887935,
+      "window_ms_per_token": {
+        "new": 0.000834,
+        "old": 0.023637
+      },
+      "window_speedup": 28.342
+    },
+    {
+      "estimated_end_to_end_change_percent": 3.482,
+      "estimated_end_to_end_ms_per_token": {
+        "new": 5.949466,
+        "old": 6.156651
+      },
+      "prompt_len": 8192,
+      "repeats": 7,
+      "reply_len": 256,
+      "rlast": -1,
+      "sampler_ms_per_token": 5.948507,
+      "window_ms_per_token": {
+        "new": 0.000959,
+        "old": 0.208144
+      },
+      "window_speedup": 217.043
+    }
+  ],
+  "inner": 30,
+  "measured": "2026-12-09",
+  "method": "wall seconds, median of repeats; window batched over replies; sampler measured separately; combined values are estimates",
+  "platform": "Windows-10-10.0.19045-SP0",
+  "python": "3.13.6",
+  "repeat_penalty": 1.5,
+  "sampling": {
+    "temperature": 0.7,
+    "top_k": 20,
+    "top_p": 0.9
+  },
+  "schema": 1,
+  "vocab": 248320
+}
