@@ -357,7 +357,7 @@ def _run(args):
             "engine": engine,
             "ctx": args.ctx,
             "environment": {
-                "device": "intel", "device_name": "Arc",
+                "device": "intel", "device_hint": "Arc",
                 "resident": True, "prompt_cache": False, "head": "exact",
             },
             "request": {
@@ -367,6 +367,7 @@ def _run(args):
                 "seeds": args.seeds,
                 "max_tokens": args.max_tokens,
                 "prompts": len(PROMPTS),
+                "chat_template_kwargs": {"enable_thinking": False},
             },
             "prompts": [{"name": name, "prompt": text} for name, text in PROMPTS],
             "warmup": warmup,

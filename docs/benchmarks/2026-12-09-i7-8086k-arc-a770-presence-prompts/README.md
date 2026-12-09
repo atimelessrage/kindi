@@ -49,6 +49,19 @@ The four prompts from the 2026-12-08 page reproduce its result at seed
 `20261208`: forest first differs at 3, words at 44, and repeat and count stay
 identical for all 96 ids.
 
+## Prompts
+
+- `forest` - Write a detailed description of a walk through a forest. Keep writing for at least 150 words; do not end with a closing sentence.
+- `repeat` - Write the same sentence ten times: The quick brown fox jumps over the lazy dog.
+- `count` - Count from 1 to 100 in words, separated by commas. Continue until one hundred.
+- `words` - Write a long list of common English words, one per line. Start with: the, of, and, to, in, a, is, that, for, it, as, with, his, they, I,
+- `capital` - What is the capital of France? Answer in one sentence.
+- `code` - Write a Python function that reverses a list. Return only the code.
+- `math` - What is 17 times 23? Show your work.
+- `recipe` - Give a short recipe for pancakes.
+- `story` - Write a short story about a lighthouse keeper.
+- `translate` - Translate 'The cat sleeps on the mat.' into French.
+
 ## Method
 
 - One A770, one Windows host, the installed base **Bonsai 2.5 27B** 4-trit pack
@@ -59,10 +72,10 @@ identical for all 96 ids.
   `KINDI_INTEL_SERVER_RESIDENT=1`, `KINDI_PROMPT_CACHE=0`. The real
   `kindi.server` app ran over `TestClient`, not a stub or a listening socket.
   The loaded engine reported `ArcEngine` on `Intel(R) Arc(TM) A770 Graphics`.
-  A second full run reproduced all 30 pair ids and the same summary.
-- Seeds `20261208`, `7` and `42`, `max_tokens=96`, thinking disabled. The request
-  did not set the sampler knobs; the publisher profile supplied them, and every
-  request recorded `0.7 / 0.8 / 20 / 0.0`.
+- Seeds `20261208`, `7` and `42`, `max_tokens=96`, thinking disabled with
+  `chat_template_kwargs.enable_thinking=false`. The request did not set the
+  sampler knobs; the publisher profile supplied them, and every request recorded
+  `0.7 / 0.8 / 20 / 0.0`.
 - Each pair used the same prompt and seed. The arm order alternated by pair. A
   repeat control reran the first pair at the end and gave the same ids in both
   arms.

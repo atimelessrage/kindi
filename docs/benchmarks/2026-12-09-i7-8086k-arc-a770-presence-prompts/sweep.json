@@ -18,10 +18,10 @@
   "ctx": 2048,
   "environment": {
     "device": "intel",
-    "device_name": "Arc",
     "resident": true,
     "prompt_cache": false,
-    "head": "exact"
+    "head": "exact",
+    "device_hint": "Arc"
   },
   "request": {
     "model": "bonsai2.5-27b",
@@ -33,7 +33,10 @@
       42
     ],
     "max_tokens": 96,
-    "prompts": 10
+    "prompts": 10,
+    "chat_template_kwargs": {
+      "enable_thinking": false
+    }
   },
   "prompts": [
     {
