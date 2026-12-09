@@ -46,7 +46,7 @@ Implemented in `kindi/api/errors.py`, wired into `kindi/server.py` (T5.1).
 | `max_tokens`, `max_completion_tokens` | supported | reply length cap |
 | `temperature`, `top_p`, `top_k`, `min_p` | supported | sampling |
 | `repeat_penalty`, `presence_penalty`, `repeat_last_n` | supported | Kindi extensions |
-| `stop` | supported | string or list of strings |
+| `stop` | supported | string or list of strings; at most 16 sequences and 4,096 total UTF-8 bytes, else a 400 with `param: stop` (the cap keeps per-token stop scans bounded) |
 | `seed` | supported | sampled requests |
 | `parallel_tool_calls` | supported | honored on Gemma 4; parsed per family elsewhere |
 | `logprobs`, `top_logprobs` | supported on Gemma 4 only | **rejected** (400) on other backends |
@@ -205,6 +205,8 @@ stores a response. `input` is a string or a list of message items (`message`/`in
 Responses shape (`{"type": "function", "name": ..., "parameters": ...}`); `tool_choice` accepts `auto`,
 `none`, `required` or a named function. `required` forces the only offered tool when there is one; with
 several offered, the generated function name is constrained to the offered set (the model still chooses).
+`required` or a named function with no tools is a 400 naming `tool_choice`, because the constraint
+cannot be met; `auto` and `none` remain accepted without tools.
 
 Generation fields are `max_output_tokens` (mapped to `max_tokens`), `temperature`, `top_p`, `top_k`, `seed`,
 `parallel_tool_calls`, `stream` and `text.format` (`{"type": "text"}` only). The stateless fields
@@ -268,6 +270,12 @@ lowered budget). `GET /sessions/<id>` and its export still read the transcript;
   before background requests (priorities); a background prompt read pauses
   between chunks for a chat request. A client that disconnects cancels its
   request; generation stops at the next token.
+- Each SSE or NDJSON stream has a bounded relay budget (64 chunks; the
+  queue itself is unbounded, the budget is the single bound). A slow client
+  pauses the producer thread instead of growing memory for the whole reply; a
+  disconnect or server close sets the stream's cancel event so the producer
+  exits and the engine lock is released. A server that is shutting down
+  returns 503 for a new generation request instead of starting it.
 - The planned scheduler work (T5.3: cancel-on-disconnect everywhere,
   configurable overflow behavior, per-request timeouts, queue position in the
   progress comment) is tracked in REQ-0018 and is not implemented yet.

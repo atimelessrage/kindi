@@ -44,7 +44,11 @@ class SliceFile(TensorFile):
             rows, cols = t["shape"]
             full_rows, full_cols = (rows * self.cards, cols) if how == "rows" else (rows, cols * self.cards)
             nb = full_cols // block
-            a = np.frombuffer(memoryview(self.map)[t["offset"]:t["offset"] + full_rows * nb * size], dtype=np.uint8)
+            need = full_rows * nb * size
+            if t["offset"] < 0 or t["offset"] + need > len(self.map):
+                raise ValueError("kindi: tensor %s needs %d bytes at offset %d, but the file holds %d" %
+                                 (name, need, t["offset"], len(self.map)))
+            a = np.frombuffer(memoryview(self.map)[t["offset"]:t["offset"] + need], dtype=np.uint8)
             a = a.reshape(full_rows, nb, size)
             c = self.card
             if how == "rows":

@@ -1,0 +1,11 @@
+load_backend: loaded RPC backend from T:\qwen4-models\llama-b13065\ggml-rpc.dll
+ggml_vulkan: Found 2 Vulkan devices:
+ggml_vulkan: 0 = Intel(R) Arc(TM) A770 Graphics (Intel Corporation) | uma: 0 | rebar: 1 | fp16: 1 | bf16: 0 | fp4: 0 | warp size: 32 | shared memory: 49152 | int dot: 1 | matrix cores: none
+ggml_vulkan: 1 = Intel(R) UHD Graphics 630 (Intel Corporation) | uma: 1 | rebar: 1 | fp16: 1 | bf16: 0 | fp4: 0 | warp size: 32 | shared memory: 32768 | int dot: 0 | matrix cores: none
+load_backend: loaded Vulkan backend from T:\qwen4-models\llama-b13065\ggml-vulkan.dll
+load_backend: loaded CPU backend from T:\qwen4-models\llama-b13065\ggml-cpu-haswell.dll
+| model                          |       size |     params | backend    | ngl | threads |       poll |  fa | dev          | ot                    |         lm | lazy_mode  |            test |                  t/s |
+| ------------------------------ | ---------: | ---------: | ---------- | --: | ------: | ---------: | --: | ------------ | --------------------- | ---------: | ---------- | --------------: | -------------------: |
+| qwen4exp 35B.A3B IQ1_S - 1.5625 bpw |  19.80 GiB |    56.38 B | Vulkan     |  99 |       1 |         75 |   1 | Vulkan0      | per_layer_token_embd=CPU |       mmap | on         |            tg64 |         50.34 ± 0.12 |
+
+build: 5bc3f57a4 (13065)

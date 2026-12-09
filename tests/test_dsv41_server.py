@@ -117,7 +117,7 @@ def _handler(headers, body, engine=_Engine):
     h.rfile = io.BytesIO(body)
     h.close_connection = False
     sent = []
-    h._err = lambda code, msg, typ="invalid_request_error": sent.append((code, msg, typ))
+    h._err = lambda code, msg, typ="invalid_request_error", param=None: sent.append((code, msg, typ))
     return h, sent
 
 
@@ -322,6 +322,17 @@ def test_malformed_or_non_finite_sampling_fields_are_400_before_generation():
             dsv41_server.validate_request(payload)
 
 
+def test_stop_sequences_are_bounded_before_generation():
+    base = {"messages": [{"role": "user", "content": "hi"}]}
+    with pytest.raises(ValueError, match="too many sequences") as exc:
+        dsv41_server.validate_request(dict(base, stop=["x"] * (dsv41_server.MAX_STOP_SEQUENCES + 1)))
+    assert exc.value.param == "stop"
+    with pytest.raises(ValueError, match="stop is too large") as exc:
+        dsv41_server.validate_request(dict(base, stop=["x" * (dsv41_server.MAX_STOP_BYTES + 1)]))
+    assert exc.value.param == "stop"
+    dsv41_server.validate_request(dict(base, stop=["x"] * dsv41_server.MAX_STOP_SEQUENCES))
+
+
 @pytest.mark.parametrize(("field", "extra"), (
     ("messages", {"messages": None}),
     ("messages", {"messages": {}}),
@@ -405,7 +416,7 @@ def _router(engine, path, headers, body=b""):
     h.rfile = io.BytesIO(body)
     h.close_connection = False
     sent, answered = [], []
-    h._err = lambda code, msg, typ="invalid_request_error": sent.append((code, msg, typ))
+    h._err = lambda code, msg, typ="invalid_request_error", param=None: sent.append((code, msg, typ))
     h._json = lambda code, payload, _headers=None: answered.append((code, payload))
     return h, sent, answered
 

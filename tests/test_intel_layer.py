@@ -11,8 +11,19 @@ against, so a wrong reference cannot silently pass a device run:
   one fp16 scale per (phase, row).
 """
 import numpy as np
+import pytest
 
 from kindi import intel_layer
+
+
+def test_saved_sign_and_f32_spans_are_bounded(tmp_path):
+    (tmp_path / "signs_4.f32").write_bytes(np.ones(3, dtype=np.float32).tobytes())
+    with pytest.raises(ValueError, match="signs_4"):
+        intel_layer._signs(str(tmp_path), {"hadamard": {"sign_widths": [4]}})
+
+    mm = np.zeros(4, dtype=np.float32)
+    with pytest.raises(ValueError, match="f32.bin holds 4"):
+        intel_layer._f32(mm, {"tensors": {"x": {"f32_off": 0, "nfloats": 5}}}, "x")
 
 
 def test_ref_fold_is_orthonormal_and_self_inverse_with_unit_signs():

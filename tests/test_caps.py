@@ -79,8 +79,14 @@ def test_parse_lscpu_reads_caches_and_extended_flags():
             "L2 cache:         256 KiB\n"
             "L3 cache:         12 MiB\n")
     out = caps.parse_lscpu(text)
-    assert out["l2_kb"] == 256 and out["l3_kb"] == 12
+    assert out["l2_kb"] == 256 and out["l3_kb"] == 12288
     assert out["avx512"] is True and out["amx"] is True
+
+
+def test_parse_lscpu_normalizes_cache_units_to_kib():
+    assert caps.parse_lscpu("L3 cache: 12 MiB")["l3_kb"] == 12288
+    assert caps.parse_lscpu("L3 cache: 12288 KiB")["l3_kb"] == 12288
+    assert caps.parse_lscpu("L3 cache: 12 bananas")["l3_kb"] is None
 
 
 def test_parse_lscpu_reports_a_missing_extended_flag_as_false():

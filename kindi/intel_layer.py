@@ -271,8 +271,13 @@ def _signs(pack_dir, index):
     """Every sign table the pack ships, keyed by width: fold() multiplies by one of these per block."""
     out = {}
     for width in index.get("hadamard", {}).get("sign_widths") or []:
-        out[int(width)] = np.fromfile(os.path.join(pack_dir, "signs_%d.f32" % width),
-                                      dtype=np.float32)
+        width = int(width)
+        values = np.fromfile(os.path.join(pack_dir, "signs_%d.f32" % width),
+                             dtype=np.float32)
+        if width <= 0 or values.size != width:
+            raise ValueError("pack: signs_%d.f32 holds %d values, but the sign width is %d"
+                             % (width, values.size, width))
+        out[width] = values
     return out
 
 
@@ -280,7 +285,11 @@ def _f32(mm, index, name):
     """A float32 tensor of the pack (`norm.weight` and the few other fp32 rows live in f32.bin)."""
     entry = index["tensors"][name]
     off, count = int(entry.get("f32_off") or 0), int(entry["nfloats"])
-    return np.array(mm[off // 4:off // 4 + count], dtype=np.float32)
+    start = off // 4
+    if off < 0 or off % 4 or count < 0 or start + count > len(mm):
+        raise ValueError("pack: %s needs %d float32 values at byte %d, but f32.bin holds %d"
+                         % (name, count, off, len(mm)))
+    return np.array(mm[start:start + count], dtype=np.float32)
 
 
 def _row(bcodes, dpm16, entry, row):

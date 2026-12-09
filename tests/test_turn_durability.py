@@ -189,6 +189,38 @@ def test_close_waits_for_a_streaming_turn_until_turn_done():
     assert obj.runner is None and obj._turn_saves == 0
 
 
+def test_close_cancels_a_stream_that_outlives_the_wait(monkeypatch):
+    """A live stream must not leave close() clearing the runner underneath it.
+
+    The old sequence waited 5 s, logged, cleared the runner and released the engine; a stream that
+    ended later found no owner and silently lost its turn. The fix sets the stream's cancel event,
+    waits for its registration, and only then releases.
+    """
+    monkeypatch.setattr(server, "CLOSE_TURN_WAIT_S", 0.05)
+    obj = server.Kindi.__new__(server.Kindi)
+    obj._closed, obj._closing, obj._turn_saves = False, False, 0
+    obj._turn_saves_cv = threading.Condition()
+    obj._active_cancels = set()
+    obj.eng, obj.lock = None, threading.Lock()
+    messages = []
+    obj.log = messages.append
+    obj.runner = SimpleNamespace(turns=SimpleNamespace(wait=lambda timeout=None: True))
+    cancel = threading.Event()
+    assert server.Kindi.begin_turn(obj, cancel) is True
+
+    closer = threading.Thread(target=server.Kindi.close, args=(obj,))
+    closer.start()
+    assert cancel.wait(2), "close never cancelled the stream"
+    assert closer.is_alive(), "close released the runner while the stream was still live"
+    assert obj.runner is not None
+    assert any("registered streams were cancelled" in line for line in messages), messages
+
+    server.Kindi.turn_done(obj, cancel)
+    closer.join(2)
+    assert not closer.is_alive()
+    assert obj.runner is None and obj._turn_saves == 0
+
+
 def test_an_inflight_request_can_save_after_close_starts():
     obj = server.Kindi.__new__(server.Kindi)
     obj._closing, obj._turn_saves = True, 1       # the request called begin_turn before close
@@ -208,8 +240,11 @@ def test_a_closing_kindi_refuses_new_turn_saves():
     obj = server.Kindi.__new__(server.Kindi)
     obj._closing, obj._turn_saves = True, 0
     obj._turn_saves_cv = threading.Condition()
+    obj._active_cancels = set()
     assert server.Kindi.schedule_turn(obj) is False
     assert obj._turn_saves == 0
+    assert server.Kindi.begin_turn(obj, threading.Event()) is False
+    assert obj._turn_saves == 0 and obj._active_cancels == set()
 
 
 def test_scheduler_drain_runs_a_queued_turn_job_before_returning():

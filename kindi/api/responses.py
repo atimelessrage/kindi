@@ -193,11 +193,15 @@ def to_chat(body):
     if body.get("parallel_tool_calls") is not None:
         req["parallel_tool_calls"] = bool(body["parallel_tool_calls"])
     chat_tools = tools(body.get("tools"))
+    choice = tool_choice(body.get("tool_choice"))
     if chat_tools:
         req["tools"] = chat_tools
-        choice = tool_choice(body.get("tool_choice"))
         if choice is not None:
             req["tool_choice"] = choice
+    elif choice not in (None, "auto", "none"):
+        # `required` or a named function is impossible without a tool. Refuse it at the
+        # translation boundary instead of returning a 200 answer that ignored the constraint.
+        raise ValueError("tool_choice requires at least one tool")
     text = body.get("text")
     if text is not None:
         if not isinstance(text, dict):

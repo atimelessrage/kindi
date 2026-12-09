@@ -147,6 +147,24 @@ def _validate_codes(bc, nbytes=None, trit_pack=None):
 MAX_STEPS = 32
 
 
+def _checked_array_span(name, byte_off, count, size, width, filename):
+    """Return ``(start, count)`` in elements, or refuse a span outside the loaded array.
+
+    The pack indexes are untrusted input: a truncated ``f32.bin``/``dpm.bin`` or a hand-edited
+    ``index.json`` used to produce a short slice that was uploaded as if it were a full tensor.
+    ``byte_off`` is the index's byte offset and ``width`` is the element size (4 for f32, 2 for
+    fp16).  ``size`` is the loaded array's element count.
+    """
+    if byte_off < 0 or byte_off % width:
+        raise ValueError("pack: %s has a %s offset of %d bytes, which is not a non-negative "
+                         "multiple of %d" % (name, filename, byte_off, width))
+    start = byte_off // width
+    if count < 0 or start + count > size:
+        raise ValueError("pack: %s needs %d values at byte %d in %s, but the file holds %d values"
+                         % (name, count, byte_off, filename, size))
+    return start, count
+
+
 def _silu(x):
     return x / (1.0 + np.exp(-x.astype(np.float32)).astype(np.float32))
 
@@ -1666,14 +1684,20 @@ class ArcStep(object):
         # dim. HD > 256 is still refused above: the private accumulator is ATTN_HD_MAX entries.
         self.dev = _Device(loader or DEFAULT_LOADER, opener, device, device_name, self.report,
                            attn_options=_attn_build_options(self.HD), fused=self.use_fused)
-        self._load_pack()
-        self.report["resident"] = bool(self.use_resident)
-        self.report["fused"] = bool(self.use_fused)
-        inv = np.float64(self.rope_base) ** (-2.0 * np.arange(self.rh) / self.rope_dim)
-        th = np.arange(self.ctx, dtype=np.float64)[:, None] * inv[None, :]
-        self.cos, self.sin = np.cos(th).astype(np.float32), np.sin(th).astype(np.float32)
-        self._allocate()
-        self.reset()
+        try:
+            self._load_pack()
+            self.report["resident"] = bool(self.use_resident)
+            self.report["fused"] = bool(self.use_fused)
+            inv = np.float64(self.rope_base) ** (-2.0 * np.arange(self.rh) / self.rope_dim)
+            th = np.arange(self.ctx, dtype=np.float64)[:, None] * inv[None, :]
+            self.cos, self.sin = np.cos(th).astype(np.float32), np.sin(th).astype(np.float32)
+            self._allocate()
+            self.reset()
+        except BaseException:
+            # The device owns the OpenCL context, queue, programs and buffers.  A bad pack must
+            # not leave them behind just because this constructor never returned an object.
+            self.dev.release()
+            raise
 
     # -- pack and device setup --
     def _load_pack(self):
@@ -1697,9 +1721,10 @@ class ArcStep(object):
         self.bcodes = np.memmap(os.path.join(pack_dir, "bcodes.bin"), dtype=np.uint8, mode="r")
         self.dpm16 = np.fromfile(os.path.join(pack_dir, "dpm.bin"), dtype=np.uint8).view("<f2")
         self.f32bin = np.fromfile(os.path.join(pack_dir, "f32.bin"), dtype=np.float32)
-        self.signs = {int(k): np.fromfile(os.path.join(pack_dir, "signs_%d.f32" % int(k)),
-                                          dtype=np.float32).copy()
-                      for k in _signs(pack_dir, idx)}
+        # `_signs` reads and validates each table; reuse those arrays instead of reading each
+        # file a second time (the second read was only used for its keys).
+        self.signs = _signs(pack_dir, idx)
+        self._validate_pack_arrays()
         self.attn_layers = sorted({int(n.split(".")[1]) for n in self.bc
                                    if n.endswith(".attn_q.weight")})
         # The 2B ties its head to the token embedding; the 27B ships a separate `output.weight`, and
@@ -1709,9 +1734,25 @@ class ArcStep(object):
             raise ValueError("pack manifest names head %r, which is not in bcodes_index.json" % head)
         self.head = head
 
+    def _validate_pack_arrays(self):
+        """Check every float/scale table span before any of it reaches the device."""
+        for name, entry in self.f32_index.items():
+            _checked_array_span(name, int(entry.get("f32_off") or 0),
+                                int(entry["nfloats"]), self.f32bin.size, 4, "f32.bin")
+        for name, entry in self.bc.items():
+            phases = int(entry["ne0"]) // 128
+            _checked_array_span(name, int(entry["dpm_off"]),
+                                int(entry["rows"]) * phases, self.dpm16.size, 2, "dpm.bin")
+        for width, values in self.signs.items():
+            width = int(width)
+            if width <= 0 or values.size != width:
+                raise ValueError("pack: signs_%d.f32 holds %d values, but the sign width is %d"
+                                 % (width, values.size, width))
+
     def _f32(self, name):
         entry = self.f32_index[name]
-        off, n = int(entry["f32_off"]) // 4, int(entry["nfloats"])
+        off, n = _checked_array_span(name, int(entry.get("f32_off") or 0),
+                                     int(entry["nfloats"]), self.f32bin.size, 4, "f32.bin")
         return self.f32bin[off:off + n].copy()
 
     def _codes_buffers(self, dev):

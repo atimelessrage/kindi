@@ -1655,3 +1655,66 @@ re-read and hidden the stale rows instead of removing them. Q3 replaced the name
 an explicit classifier plus a marker, and routes the operator message to the existing log instead of
 a separate print path. The deferred rows are kernel, engine-API, CI and docs work that need the card
 or a multi-step migration; changing them without that evidence would only move the symptom.
+
+## 2026-12-09 Buffy audit triage (`Buffy_ReviewAudit_202612091809.txt`)
+
+Reviewed against `2e89011` plus this round's uncommitted changes. Every row below was re-checked
+against the tree, not the report prose. No report row was dismissed as a false positive; the two
+design departures are named under the table.
+
+| row | finding | verdict |
+|---|---|---|
+| H1 | a stream outliving `close()`'s first wait loses its turn | **fixed**: `begin_turn(cancel_event)` registers in `_active_cancels`; after the first bounded wait `close()` sets every registered event, waits a second bounded interval for `turn_done()`, and keeps `runner`/the writer alive if a stream still ignores cancellation. The stream logs its turn as unsaved rather than clearing the runner underneath it. `tests/test_turn_durability.py::test_close_cancels_a_stream_that_outlives_the_wait`. |
+| H2 | truncated GGUF tensor data reaches native repackers | **fixed**: local `GGUF` files validate `data_start + offset + nbytes` against the file size for every standard GGML type in `GGUF.GGML_BLOCK` (including Q2_K/Q3_K and F8), and the Gemma 4 mapping readers check the view they return; `fn_cpu`, `a3b_cpu` and `qwen4exp_ref` check the actual slice length before `fc_repack`/`Q.decode`. Header-only `RangeReader` fingerprinting still works because the size check is local-only. `tests/test_gguf_bounds.py`, `tests/test_tensor_extents.py`. |
+| H3 | an unbounded `stop` list makes every token a linear scan | **fixed**: both `_validate_request` and `dsv41_server.validate_request` reject more than 16 sequences or 4,096 total UTF-8 bytes with a 400 (`param: stop`). `tests/test_server_boundaries.py`, `tests/test_dsv41_server.py`. |
+| M1 | a damaged turn index can restore the wrong K/V rows | **fixed**: `Turns._validate_saved_turn` checks token count/dtype, unique block keys, and recomputes `_kv_block_keys(tokens[:p])`; it runs at startup and again in `load()` before any block file is opened. `tests/test_turn_blocks.py`. |
+| M2 | `/v1/responses` never runs the inner response's `_end_turn` background | **fixed**: the outer streaming response carries the inner background task, and the non-stream branch awaits it exactly once in a `finally` (including disconnect/error paths). `test_responses_releases_the_chat_turn_registration` covers both shapes, and `test_responses_releases_the_turn_when_the_client_disconnects` sends `http.disconnect` after generation starts and checks the counter. |
+| M3 | the SSE/NDJSON relay queue is unbounded for a slow client | **fixed**: each stream uses a `threading.BoundedSemaphore(64)` acquired by the producer before each scheduled put; the queue itself is unbounded, so the semaphore is the single bound and a put from a loop callback cannot raise `QueueFull`. A full budget blocks the producer; a disconnect or shutdown cancel wakes it. The existing `call_soon_threadsafe` test path is kept. `tests/test_relay_slot.py::test_the_relay_queue_is_bounded_and_backpressures_the_producer`. |
+| M4 | `intel_step` float/sign loads trust `index.json` | **fixed**: `_checked_array_span` and `_validate_pack_arrays` check alignment, sign, count and file span for `f32`, `dpm16` and `signs_*` before allocation. The same trust in `intel_layer._f32`/`_signs` is also bounded. `tests/test_intel_step.py`, `tests/test_intel_layer.py`. |
+| M5 | `ArcStep.__init__` leaks the OpenCL device on setup failure | **fixed**: `_load_pack`, `_allocate` and `reset` run in a `try` that calls the idempotent `_Device.release()` on any failure. `tests/test_intel_step.py`. |
+| M6 | `expert()` does not check the expert index or rank | **fixed**: it requires rank 3, an integer (not bool) index, and `0 <= e < ne[2]`, then names the tensor and bound in the error. `tests/test_tensor_extents.py`. |
+| L1 | the request benchmark's first decode step is synthetic | **fixed**: prefill is `ids[:-1]` and the last prompt token is stepped first; returned tokens feed decode, so TTFT is one step and `decode_tok_s` divides by `generated - 1`. `tests/test_bench_json.py`. |
+| L2 | `tool_choice` is ignored without tools | **fixed**: `required` or a named function with no tools raises `ValueError`, which the server maps to 400; `auto`/`none` stay accepted. `test_responses_rejects_tool_choice_without_tools`. |
+| L3 | MiB L3 cache is parsed as KiB | **fixed**: `parse_lscpu` parses the unit and converts MiB/GiB to KiB, refusing unknown units; `12 MiB` and `12288 KiB` compare equal. `tests/test_caps.py`. |
+
+Design departures: the relay uses a bounded queue plus semaphore rather than
+`run_coroutine_threadsafe(q.put(...))` so the producer does not submit one coroutine per token; a
+stream that ignores its cancel event keeps the engine alive instead of being cleared mid-save, which
+is the explicit trade the report asked for. The new stop cap is shared by chat, Anthropic and
+Responses because all three enter `_validate_request`.
+
+What was run: `test_gguf_bounds`, `test_tensor_extents`, `test_intel_step`, `test_caps`,
+`test_bench_json`, `test_turn_blocks` and `test_turn_durability` -> **157 passed, 9 skipped**;
+the server/boundary/relay/DSv4.1/Responses files -> **137 passed** and the Responses-focused
+`test_server` selection -> **11 passed**; `test_intel_layer` -> **7 passed**. No GPU, model pack
+or full-suite run was needed for these host-side changes.
+
+Cause versus symptom: the stream fix changes the shutdown contract (registered cancel plus a second
+bounded wait) rather than adding another retry around the lost save; the tensor fixes validate at
+the real slice sites instead of trusting the header; the cache fix recomputes the content keys
+instead of trusting `meta.json`; and the queue fix applies backpressure at the producer instead of
+dropping chunks. `_end_turn` is still the single owner of the turn counter - the Responses path now
+runs the existing background task instead of adding a second decrement.
+
+### Post-audit follow-up (2026-12-09)
+
+The mandatory second-pass auditor reproduced one real hole left in H2: `GGUF` only validated the
+types in `qwen4exp_quant.BLOCK`, so a header-only Q3_K file (a type Gemma 4 accepts) passed the
+header check and `gemma4.TensorFile.raw` returned a short view. `kindi/gguf.py` now owns a complete
+standard GGML block table, and both the Gemma 4 mapping reader and its tensor-parallel slice check
+the view length; three tests in `tests/test_gguf_bounds.py` pin the Q3_K refusal and the two raw
+guards. The same pass found that a request arriving during shutdown was registered as untracked and
+still generated: all three routes (OpenAI chat, Ollama and Anthropic) now return 503 when
+`begin_turn` refuses, and non-stream requests register their cancel event so `close()` can cancel
+them too; `test_a_closing_server_refuses_new_chat_work` covers both shapes. The relay now has one
+bound (the semaphore; the queue is unbounded), so a put from a loop callback cannot raise
+`QueueFull`. Smaller: `intel_step` reuses the validated `_signs` arrays instead of reading each file
+twice, and the standalone DSv4.1 server adds `param: stop` to its stop-limit 400. The Responses
+disconnect path is pinned by `test_responses_releases_the_turn_when_the_client_disconnects`, which
+sends `http.disconnect` after generation starts.
+
+Follow-up run: the 13 focused server/boundary/relay/durability/DSv4.1/Responses/GGUF/tensor/Intel/
+caps/bench/turn files -> **421 passed, 9 skipped in 20.85 s**; the server/relay/durability/DSv4.1/
+runtime-compat subset after the close-helper cleanup -> **319 passed in 12.71 s**; claims/docs/handoff
+-> **32 passed**; `compileall`, `tools/project_memory.py --check` and `git diff --check` exited 0.
+No GPU, model pack or full-suite run.

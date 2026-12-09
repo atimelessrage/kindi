@@ -4,12 +4,15 @@ These tests use a stub Kindi, so they need no GPU, model pack or tokenizer. The 
 TypeError for a malformed message list, which is what the old generic exception path turned into a 500 after
 clearing the real Runner. The validator must stop the request before that path is reached.
 """
+import asyncio
 import json
 import os
 import subprocess
 import sys
 import threading
+import time
 from pathlib import Path
+from types import MethodType
 
 import numpy as np
 import pytest
@@ -2224,6 +2227,104 @@ def test_responses_streams_the_translated_events(app_client):
     assert "event: response.output_text.delta" in r.text
     assert "event: response.completed" in r.text
     assert '"text": "ok"' in r.text
+
+
+def test_responses_releases_the_chat_turn_registration(app_client):
+    """The inner chat response's background task must run for both response shapes."""
+    client, K = app_client
+    K._closed, K._closing, K._turn_saves = False, False, 0
+    K._turn_saves_cv = threading.Condition()
+    K._active_cancels = set()
+    K.begin_turn = MethodType(server.Kindi.begin_turn, K)
+    K.turn_done = MethodType(server.Kindi.turn_done, K)
+    for body in ({"input": "hello"}, {"input": "hello", "stream": True}):
+        r = client.post("/v1/responses", json=body)
+        assert r.status_code == 200, r.text
+        assert K._turn_saves == 0, body
+        assert K._active_cancels == set()
+
+
+@pytest.mark.parametrize("stream", (False, True))
+def test_a_closing_server_refuses_new_chat_work(app_client, stream):
+    """A request that arrives during shutdown must not generate under a closing engine."""
+    client, K = app_client
+    K._closing = True
+    K.begin_turn = lambda: False
+    r = client.post("/v1/chat/completions",
+                    json={"messages": [{"role": "user", "content": "hi"}], "stream": stream})
+    assert r.status_code == 503, r.text
+    assert "shutting down" in r.text
+    assert K.calls == 0
+
+
+def test_responses_releases_the_turn_when_the_client_disconnects(app_client):
+    """The inner chat background must run when the outer Responses stream is closed early.
+
+    `TestClient.stream` buffers the response, so this drives the ASGI app directly and sends the
+    `http.disconnect` message once generation has started.
+    """
+    client, K = app_client
+    K._closed, K._closing, K._turn_saves = False, False, 0
+    K._turn_saves_cv = threading.Condition()
+    K._active_cancels = set()
+    K.begin_turn = MethodType(server.Kindi.begin_turn, K)
+    K.turn_done = MethodType(server.Kindi.turn_done, K)
+    started = threading.Event()
+
+    def slow(req, cancel=None):
+        started.set()
+        for _ in range(100):
+            if cancel is not None and cancel.is_set():
+                return
+            time.sleep(0.01)
+            yield "text", "x"
+
+    K.generate = slow
+    raw = json.dumps({"input": "hi", "stream": True}).encode()
+
+    async def scenario():
+        gone = asyncio.Event()
+        first = [True]
+
+        async def receive():
+            if first[0]:
+                first[0] = False
+                return {"type": "http.request", "body": raw, "more_body": False}
+            await gone.wait()
+            return {"type": "http.disconnect"}
+
+        async def send(message):
+            pass
+
+        scope = {"type": "http", "asgi": {"version": "3.0"}, "http_version": "1.1",
+                 "method": "POST", "scheme": "http", "path": "/v1/responses",
+                 "raw_path": b"/v1/responses", "query_string": b"", "root_path": "",
+                 "headers": [(b"content-type", b"application/json"),
+                             (b"content-length", str(len(raw)).encode())],
+                 "client": ("127.0.0.1", 12345), "server": ("127.0.0.1", 8000)}
+        task = asyncio.ensure_future(client.app(scope, receive, send))
+        for _ in range(500):
+            if started.is_set():
+                break
+            await asyncio.sleep(0.01)
+        assert started.is_set(), "generation never started"
+        gone.set()
+        await asyncio.wait_for(task, 10)
+
+    loop = asyncio.new_event_loop()
+    try:
+        loop.run_until_complete(scenario())
+    finally:
+        loop.close()
+    assert K._turn_saves == 0
+    assert K._active_cancels == set()
+
+
+def test_responses_rejects_tool_choice_without_tools(app_client):
+    client, _ = app_client
+    r = client.post("/v1/responses", json={"input": "hello", "tool_choice": "required"})
+    assert r.status_code == 400, r.text
+    assert "tool_choice" in r.text
 
 
 def test_responses_maps_a_chat_tool_call_to_a_function_call(app_client):

@@ -74,10 +74,11 @@ def split_prompts(cfg):
 def request_split(eng, sync, prompt, generated, warmup=True):
     """Time one whole request: a real `prompt`-token prefill, then `generated` greedy steps.
 
-    The prefill goes through `feed_batch` when the engine has one - the chunked path the server
-    uses - so this is the request a user waits for, not two per-token rates multiplied together.
-    Returns (prefill_s, decode_s, ttft_s), all in seconds; both blocks are synced before the clock
-    is read. TTFT is from the request start through the first generated token.
+    The batch prefill goes through `feed_batch` when the engine has one - the chunked path the
+    server uses. The last prompt token is the first-token step: it produces the sample that the
+    next step consumes, so it is timed in `prefill_s` and TTFT, and decode covers the remaining
+    `generated - 1` steps. Returns (prefill_s, decode_s, ttft_s), all in seconds; both blocks are
+    synced before the clock is read.
     """
     ids = [1 + (i % 977) for i in range(prompt)]
 
@@ -88,29 +89,34 @@ def request_split(eng, sync, prompt, generated, warmup=True):
             for i, tok in enumerate(tokens):
                 eng.feed(tok, start + i)
 
-    if warmup:
+    if warmup and prompt:
         eng.reset()
-        feed_all(ids[:8])
-        eng.step(ids[0], 8)
+        n = min(8, prompt)
+        if n > 1:
+            feed_all(ids[:n - 1])
+        eng.step(ids[n - 1], n - 1)
         sync()
     eng.reset()
     sync()
-    t0 = time.perf_counter()
-    request_start = t0
-    feed_all(ids)
-    sync()
-    prefill_s = time.perf_counter() - t0
-    t0 = time.perf_counter()
+    request_start = time.perf_counter()
     if generated:
-        eng.step(ids[-1], prompt)
+        if prompt > 1:
+            feed_all(ids[:-1])
+        sync()
+        tok = eng.step(ids[-1], prompt - 1)
         sync()
         ttft_s = time.perf_counter() - request_start
+        prefill_s = ttft_s
+        t0 = time.perf_counter()
         for i in range(1, generated):
-            eng.step(ids[-1], prompt + i)
+            tok = eng.step(tok, prompt + i - 1)
+        sync()
+        decode_s = time.perf_counter() - t0
     else:
-        ttft_s = prefill_s
-    sync()
-    decode_s = time.perf_counter() - t0
+        feed_all(ids)
+        sync()
+        prefill_s = ttft_s = time.perf_counter() - request_start
+        decode_s = 0.0
     return prefill_s, decode_s, ttft_s
 
 
@@ -301,7 +307,8 @@ def _run(cfg, log=print):
                "prefill_share": round(prefill_s / total * 100.0, 1) if total else 0.0,
                "decode_share": round(decode_s / total * 100.0, 1) if total else 0.0,
                "prefill_tok_s": round(prompt / prefill_s, 1) if prefill_s > 0 else None,
-               "decode_tok_s": round(generated / decode_s, 1) if decode_s > 0 else None}
+               "decode_tok_s": round((generated - 1) / decode_s, 1)
+               if decode_s > 0 and generated > 1 else None}
         splits[str(prompt)] = row
         log("request split: %d prompt + %d generated = %.2f s; prefill %.2f s (%4.1f%%) at %.1f "
             "tokens/s, decode %.2f s (%4.1f%%) at %.1f tokens/s, TTFT %.2f s"

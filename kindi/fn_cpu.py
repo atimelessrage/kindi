@@ -90,6 +90,20 @@ def lib():
 _pool = None
 
 
+def _checked_slice(mm, off, n, name):
+    """A tensor's bytes from a mapped file, refused when the file is shorter than its header says.
+
+    `fc_repack` and `Q.decode` take a pointer/length and cannot see the mapping's end, so the
+    length check has to happen here, before the pointer reaches the native decoder.
+    """
+    off, n = int(off), int(n)
+    raw = mm[off:off + n]
+    if len(raw) != n:
+        raise ValueError("fncpu: tensor %s is truncated: need %d bytes at %d, file has %d"
+                         % (name, n, off, len(mm)))
+    return raw
+
+
 def pool(cpus=None):
     """start the pool once: one thread per physical core; on two NUMA nodes, node 0's cores first"""
     global _pool
@@ -317,7 +331,7 @@ class Model(object):
         def raw(name):
             ty, ne, mm, off = t[name]
             n = Q.nbytes(ty, int(np.prod(ne)))
-            return mm[off:off + n]
+            return _checked_slice(mm, off, n, name)
 
         def vec(name):
             ty, ne, mm, off = t[name]
@@ -392,7 +406,8 @@ class Model(object):
 
         def raw(name):
             ty, ne, mm_, off = ht[name]
-            return mm_[off:off + Q.nbytes(ty, int(np.prod(ne)))]
+            n = Q.nbytes(ty, int(np.prod(ne)))
+            return _checked_slice(mm_, off, n, name)
 
         def vec(name):
             ty, ne, mm_, off = ht[name]
@@ -425,7 +440,7 @@ class Model(object):
         ids = np.ascontiguousarray(np.array(json.load(open(vpath))["ids"], dtype=np.int32))
         ty, ne, mm_, off = t["output.weight"]
         rb = Q.nbytes(ty, ne[0])
-        rows = np.asarray(mm_[off:off + rb * ne[1]]).reshape(ne[1], rb)[ids]
+        rows = np.asarray(_checked_slice(mm_, off, rb * ne[1], "output.weight")).reshape(ne[1], rb)[ids]
         draft = Tensor(ty, np.ascontiguousarray(rows).reshape(-1), len(ids), ne[0], 1)
         self._keep.extend([draft, ids])
         nbytes += sum(T.bytes for T in parts) + draft.bytes

@@ -173,6 +173,20 @@ MAX_QUEUE = _env_int("KINDI_QUEUE_MAX", os.environ.get("KINDI_QUEUE_MAX", "8"), 
 # alone still allows a parse that blocks the event loop. Real grammars are far smaller than this.
 MAX_GRAMMAR_CHARS = 100_000
 
+# A stop sequence is checked against every generated token. Cap the list and its bytes so a
+# 16 MiB request cannot turn each token into a scan of ~190,000 strings while it holds the engine.
+MAX_STOP_SEQUENCES = 16
+MAX_STOP_BYTES = 4096
+
+# A streaming relay allows this many chunks to wait. The producer blocks when that many are
+# outstanding, so a slow client applies backpressure instead of growing memory for the whole
+# generation. The queue itself is unbounded; the semaphore is the single bound.
+RELAY_QUEUE_MAX = 64
+
+# A graceful shutdown waits this long for a streaming turn to finish and save itself. A stream
+# that is still active after the wait is cancelled instead of leaving a cleared runner behind it.
+CLOSE_TURN_WAIT_S = 5.0
+
 # The access-log record of the request on this task. The middleware sets it; the generator wrapper
 # receives the same dict because the engine runs on the GPU thread, where a context variable does not
 # follow.
@@ -513,9 +527,17 @@ def _validate_request(req, image_error=_IMAGE_UNSUPPORTED, variant=None):
         _request_error("enable_thinking must be true or false")
 
     stop = req.get("stop")
-    if stop is not None and not isinstance(stop, str):
-        if not isinstance(stop, list) or any(not isinstance(s, str) for s in stop):
+    if stop is not None:
+        if isinstance(stop, str):
+            stops = [stop]
+        elif isinstance(stop, list) and all(isinstance(s, str) for s in stop):
+            stops = stop
+        else:
             _request_error("stop must be a string or a list of strings")
+        if len(stops) > MAX_STOP_SEQUENCES:
+            _request_error("stop has too many sequences (max %d)" % MAX_STOP_SEQUENCES, param="stop")
+        if sum(len(s.encode("utf-8")) for s in stops) > MAX_STOP_BYTES:
+            _request_error("stop is too large (max %d bytes)" % MAX_STOP_BYTES, param="stop")
 
     so = req.get("stream_options")
     if so is not None:
@@ -689,6 +711,7 @@ class Kindi(GrammarPrewarm):
         self._closing = False
         self._turn_saves = 0
         self._turn_saves_cv = threading.Condition()
+        self._active_cancels = set()
         # four unrelated tokenizers fill this slot (SPM, Tok, LightningTokenizer, Inkling2Tokenizer):
         # the code uses the duck-typed contract, so the union is Any rather than one class's API
         self.tok: Any
@@ -804,20 +827,31 @@ class Kindi(GrammarPrewarm):
                 if hasattr(SCHED, "run_waiting"):
                     SCHED.run_waiting(PRIO_TURN)
             elif hasattr(SCHED, "drain"):
-                if not SCHED.drain(PRIO_TURN, 5.0):
+                if not SCHED.drain(PRIO_TURN, CLOSE_TURN_WAIT_S):
                     getattr(self, "log", lambda *a: None)(
                         "saved turns: queued end-of-turn jobs did not drain in 5 s; the newest turn may not be on disk")
-            if cv is not None:
-                deadline = time.time() + 5.0
-                with cv:
-                    while self._turn_saves and time.time() < deadline:
-                        cv.wait(deadline - time.time())
-                if self._turn_saves:
-                    getattr(self, "log", lambda *a: None)(
-                        "saved turns: a queued end-of-turn save is still running after 5 s")
-            if hasattr(turns, "wait") and not turns.wait(5.0):
+            if cv is not None and not _wait_turn_saves(self, CLOSE_TURN_WAIT_S):
                 getattr(self, "log", lambda *a: None)(
-                    "saved turns: the write queue did not drain in 5 s; the newest turn may not be on disk")
+                    "saved turns: an in-flight turn did not finish in %g s; checking for streams to cancel"
+                    % CLOSE_TURN_WAIT_S)
+            if hasattr(turns, "wait") and not turns.wait(CLOSE_TURN_WAIT_S):
+                getattr(self, "log", lambda *a: None)(
+                    "saved turns: the write queue did not drain in %g s; the newest turn may not be on disk"
+                    % CLOSE_TURN_WAIT_S)
+        if cv is not None and getattr(self, "_turn_saves", 0):
+            active = self.cancel_streams()
+            getattr(self, "log", lambda *a: None)(
+                "saved turns: %d in-flight turn(s) outlived the %g s shutdown wait; "
+                "registered streams were cancelled, their partial turns are not saved"
+                % (active, CLOSE_TURN_WAIT_S))
+            _wait_turn_saves(self, CLOSE_TURN_WAIT_S)
+            if self._turn_saves:
+                # Releasing the engine now would free buffers under the stream that still uses
+                # them. Leave both open and report the loss; the process is shutting down.
+                getattr(self, "log", lambda *a: None)(
+                    "saved turns: in-flight turn(s) still hold the engine after cancellation; "
+                    "engine and runner left open")
+                return
         backend = getattr(self, "nanbeige", None)
         eng = getattr(self, "eng", None)
 
@@ -1177,19 +1211,42 @@ class Kindi(GrammarPrewarm):
                 owner.turn_end()
         return True
 
-    def begin_turn(self):
-        """Register an in-flight turn (a streaming response) so close() waits for its save."""
+    def begin_turn(self, cancel=None):
+        """Register an in-flight turn (a streaming response) so close() waits for its save.
+
+        ``cancel`` is the stream's engine-cancel event. close() can set it when the stream does
+        not finish inside its grace period, so a shutdown never clears the runner under a live
+        stream. The event is removed by turn_done() when the response background task runs.
+        """
         with self._turn_saves_cv:
             if self._closing:
                 return False
             self._turn_saves += 1
+            if cancel is not None:
+                cancels = getattr(self, "_active_cancels", None)
+                if cancels is None:
+                    cancels = self._active_cancels = set()
+                cancels.add(cancel)
             return True
 
-    def turn_done(self):
+    def turn_done(self, cancel=None):
         """Release a registration made by begin_turn, from the response background task."""
         with self._turn_saves_cv:
             self._turn_saves = max(0, self._turn_saves - 1)
+            if cancel is not None:
+                getattr(self, "_active_cancels", set()).discard(cancel)
             self._turn_saves_cv.notify_all()
+
+    def cancel_streams(self):
+        """Set every registered stream's cancel event; return how many were still active."""
+        cv = getattr(self, "_turn_saves_cv", None)
+        if cv is None:
+            return 0
+        with cv:
+            events = list(getattr(self, "_active_cancels", ()))
+        for event in events:
+            event.set()
+        return len(events)
 
     def schedule_turn(self, force=False):
         """Register a turn save before scheduling it, so close() cannot clear the runner underneath it.
@@ -1689,16 +1746,46 @@ def _schedule_turn(K, force=False):
     return SCHED.submit(K.after_turn, PRIO_TURN)     # test doubles and older kinds
 
 
-def _begin_turn(K):
-    """Register a streaming response with the backend's close() quiescence counter, if it has one."""
+def _begin_turn(K, cancel=None):
+    """Register a response with the backend's close() quiescence counter, if it has one.
+
+    Returns True when registered, False when a closing backend refuses, and None when the backend
+    has no counter (tests and older kinds). Only a refusal stops the request.
+    """
     begin = getattr(K, "begin_turn", None)
-    return bool(begin()) if begin is not None else False
+    if begin is None:
+        return None
+    if cancel is None:
+        return bool(begin())
+    try:
+        return bool(begin(cancel))
+    except TypeError:                 # an older/served backend takes no cancel event
+        return bool(begin())
 
 
-def _end_turn(K):
+def _end_turn(K, cancel=None):
     end = getattr(K, "turn_done", None)
-    if end is not None:
+    if end is None:
+        return
+    if cancel is None:
         end()
+        return
+    try:
+        end(cancel)
+    except TypeError:                 # an older/served backend takes no cancel event
+        end()
+
+
+def _wait_turn_saves(K, seconds):
+    """Wait up to ``seconds`` for in-flight registrations to drain; True when none remain."""
+    cv = getattr(K, "_turn_saves_cv", None)
+    if cv is None:
+        return True
+    deadline = time.time() + seconds
+    with cv:
+        while K._turn_saves and time.time() < deadline:
+            cv.wait(deadline - time.time())
+    return not K._turn_saves
 
 class _Yield(object):
     """the cancel event of a background request: also set while it reads its prompt and a chat request waits"""
@@ -1830,24 +1917,40 @@ async def _after_engine_error_async(K, e):
 def _make_engine(cfg, log):
     return Kindi(cfg, log)
 
-def _pump_to_queue(loop, q, items, end, gate):
+def _pump_to_queue(loop, q, items, end, gate, cancel=None, space=None):
     """Pump a blocking iterator into an asyncio queue and release the gate exactly once.
 
     The END signal is attempted even when the producer fails, and the gate release is in an
     inner finally: a closed event loop can raise from `call_soon_threadsafe`, but it must not
     skip the release that lets the next request into the engine.
+
+    ``space`` is the bounded queue's free-slot semaphore. Acquiring it before scheduling a put
+    makes a slow client block this producer after ``RELAY_QUEUE_MAX`` chunks instead of growing
+    memory for the whole generation. ``cancel`` wakes a producer that is waiting for space when
+    the client disconnects or the server shuts down.
     """
+    def put(item):
+        if cancel is not None and cancel.is_set():
+            return False
+        if space is not None:
+            while not space.acquire(timeout=0.1):
+                if cancel is not None and cancel.is_set():
+                    return False
+        loop.call_soon_threadsafe(q.put_nowait, item)
+        return True
+
     try:
         for item in items:
-            loop.call_soon_threadsafe(q.put_nowait, item)
+            if not put(item):
+                break
     finally:
         try:
-            loop.call_soon_threadsafe(q.put_nowait, end)
+            put(end)
         finally:
             gate.release()
 
 
-async def _relay_next(q, fut, timeout) -> tuple[Any, bool]:
+async def _relay_next(q, fut, timeout, space=None) -> tuple[Any, bool]:
     """Wait for the next queued item or a finished worker, whichever happens first.
 
     A pump can fail before it enqueues END (a closed event loop raises from the END
@@ -1867,7 +1970,10 @@ async def _relay_next(q, fut, timeout) -> tuple[Any, bool]:
             pass
         raise
     if getter in done:
-        return getter.result(), False
+        item = getter.result()
+        if space is not None:
+            space.release()
+        return item, False
     # The worker ended or the keepalive expired. Cancel the queue waiter, but first give a
     # concurrently completed getter its item: cancelling it after it has a result would drop
     # a streamed chunk. Consuming the task here also leaves no pending Queue.get on a
@@ -1879,6 +1985,8 @@ async def _relay_next(q, fut, timeout) -> tuple[Any, bool]:
     except asyncio.CancelledError:
         pass
     if item is not None:
+        if space is not None:
+            space.release()
         return item, False
     return None, fut.done()
 
@@ -1899,19 +2007,20 @@ async def relay_sse(produce, prio, progress_note, cancel, gate, keepalive_s=None
     simulate the timeout instead of waiting.
     """
     loop = asyncio.get_running_loop()
-    q = asyncio.Queue()
+    q = asyncio.Queue()               # the semaphore is the single bound
+    space = threading.BoundedSemaphore(RELAY_QUEUE_MAX)
     END = object()
     sched = SCHED if sched is None else sched
     keepalive_s = KEEPALIVE_S if keepalive_s is None else float(keepalive_s)
 
     def pump():
-        _pump_to_queue(loop, q, produce(), END, gate)
+        _pump_to_queue(loop, q, produce(), END, gate, cancel=cancel, space=space)
     fut = None
     error = None
     try:
         fut = asyncio.wrap_future(sched.submit(pump, prio))
         while True:
-            item, terminal = await _relay_next(q, fut, keepalive_s)
+            item, terminal = await _relay_next(q, fut, keepalive_s, space)
             if terminal:
                 break
             if item is None:
@@ -2228,18 +2337,19 @@ def create_app(cfg, log=print):
         has its 200, so it becomes an error line in the NDJSON stream.
         """
         loop = asyncio.get_event_loop()
-        q = asyncio.Queue()
+        q = asyncio.Queue()               # the semaphore is the single bound
+        space = threading.BoundedSemaphore(RELAY_QUEUE_MAX)
         END = object()
 
         def pump():
-            _pump_to_queue(loop, q, gen, END, gate)
+            _pump_to_queue(loop, q, gen, END, gate, cancel=cancel, space=space)
 
         fut = None
         error = None
         try:
             fut = asyncio.wrap_future(SCHED.submit(pump, prio))
             while True:
-                item, terminal = await _relay_next(q, fut, None)
+                item, terminal = await _relay_next(q, fut, None, space)
                 if terminal or item is END:
                     break
                 yield item
@@ -2284,7 +2394,10 @@ def create_app(cfg, log=print):
         meta["stream"] = bool(stream)
         prio = priority_of(req, request.headers)
         if stream:
-            tracked = _begin_turn(K)
+            tracked = _begin_turn(K, cancel)
+            if tracked is False and getattr(K, "_closing", False):
+                gate.release()
+                return _err(503, "server is shutting down", "server_error")
 
             def events():
                 try:
@@ -2318,9 +2431,12 @@ def create_app(cfg, log=print):
                     yield json.dumps({"error": _internal_message(e)}, ensure_ascii=False) + "\n"
                     _after_engine_error(K, e)
             return StreamingResponse(_relay_ndjson(events(), cancel, gate, prio, meta), media_type="application/x-ndjson",
-                                     background=BackgroundTask(_end_turn, K) if tracked else None)
+                                     background=BackgroundTask(_end_turn, K, cancel) if tracked else None)
 
-        tracked = _begin_turn(K)
+        tracked = _begin_turn(K, cancel)
+        if tracked is False and getattr(K, "_closing", False):
+            gate.release()
+            return _err(503, "server is shutting down", "server_error")
 
         def run():
             t_wait = time.time()
@@ -2353,7 +2469,7 @@ def create_app(cfg, log=print):
             return _err(500, _internal_message(e), "server_error")
         finally:
             if tracked:
-                _end_turn(K)
+                _end_turn(K, cancel)
             gate.release()
 
     on_gpu = K.cp is not None and os.environ.get("KINDI_DEVICE", "gpu") != "cpu"
@@ -2731,7 +2847,10 @@ def create_app(cfg, log=print):
                 gate.enter()
             except QueueFull as e:
                 return _busy(e)
-            tracked = _begin_turn(K)
+            tracked = _begin_turn(K, cancel)
+            if tracked is False and getattr(K, "_closing", False):
+                gate.release()
+                return _err(503, "server is shutting down", "server_error")
 
             def stream_chat():
                 for item in _chat_events(K):
@@ -2797,13 +2916,16 @@ def create_app(cfg, log=print):
             # `cancel` and the engine stops at its next token
             return StreamingResponse(_relay(stream_chat, prio, progress_note, cancel),
                                      media_type="text/event-stream",
-                                     background=BackgroundTask(_end_turn, K) if tracked else None)
+                                     background=BackgroundTask(_end_turn, K, cancel) if tracked else None)
 
         try:
             gate.enter()
         except QueueFull as e:
             return _busy(e)
-        tracked = _begin_turn(K)
+        tracked = _begin_turn(K, cancel)
+        if tracked is False and getattr(K, "_closing", False):
+            gate.release()
+            return _err(503, "server is shutting down", "server_error")
 
         def run():
             t_wait = time.time()
@@ -2865,7 +2987,7 @@ def create_app(cfg, log=print):
                     cancel.set()
                     gate.release()
             return StreamingResponse(body(), media_type="application/json",
-                                     background=BackgroundTask(_end_turn, K) if tracked else None)
+                                     background=BackgroundTask(_end_turn, K, cancel) if tracked else None)
         try:
             fut = asyncio.wrap_future(SCHED.submit(run, prio))
             while not fut.done():
@@ -2882,7 +3004,7 @@ def create_app(cfg, log=print):
             return JSONResponse(out, status_code=code)
         finally:
             if tracked:
-                _end_turn(K)
+                _end_turn(K, cancel)
             gate.release()
         return answer(info)
 
@@ -2994,7 +3116,10 @@ def create_app(cfg, log=print):
                 gate.enter()
             except QueueFull as e:
                 return _anthropic_error(429, str(e), "overloaded_error", {"Retry-After": "1"})
-            tracked = _begin_turn(K)
+            tracked = _begin_turn(K, cancel)
+            if tracked is False and getattr(K, "_closing", False):
+                gate.release()
+                return _anthropic_error(503, "server is shutting down", "api_error")
 
             def stream_anthropic():
                 with K.lock:
@@ -3016,13 +3141,16 @@ def create_app(cfg, log=print):
                         K.after_turn(locked=True)
             return StreamingResponse(_relay(stream_anthropic, prio, progress_note, cancel),
                                      media_type="text/event-stream",
-                                     background=BackgroundTask(_end_turn, K) if tracked else None)
+                                     background=BackgroundTask(_end_turn, K, cancel) if tracked else None)
 
         try:
             gate.enter()
         except QueueFull as e:
             return _anthropic_error(429, str(e), "overloaded_error", {"Retry-After": "1"})
-        tracked = _begin_turn(K)
+        tracked = _begin_turn(K, cancel)
+        if tracked is False and getattr(K, "_closing", False):
+            gate.release()
+            return _anthropic_error(503, "server is shutting down", "api_error")
 
         def run():
             with K.lock:
@@ -3053,7 +3181,7 @@ def create_app(cfg, log=print):
             return _anthropic_error(500, _internal_message(e), "api_error")
         finally:
             if tracked:
-                _end_turn(K)
+                _end_turn(K, cancel)
             gate.release()
         return anthropic.message(info, model_id, msg_id)
 
@@ -3102,6 +3230,11 @@ def create_app(cfg, log=print):
         r = await _a_chat(request, dict(chat_req, stream=True, stream_options={"include_usage": True}))
         if not isinstance(r, StreamingResponse):
             return r                                 # the chat endpoint's own error body (too long, busy, ...)
+        # `r` is the chat route's StreamingResponse. Its background task releases the turn
+        # registration made by _begin_turn. Consuming r.body_iterator here does not run that
+        # task, so the outer response must carry it; otherwise every Responses request leaks
+        # one registration and close() waits its full grace period.
+        chat_background = getattr(r, "background", None)
         # The response echoes the Responses request, not the chat body it was translated to:
         # flat function tools and a flat tool_choice are part of the /v1/responses wire format.
         tr = responses_api.Stream(body.get("model") or model_id, body)
@@ -3123,18 +3256,25 @@ def create_app(cfg, log=print):
                 if close is not None:
                     await close()                     # a client that went away: the chat relay stops the engine
         if want_stream:
-            return StreamingResponse(events(), media_type="text/event-stream")
+            return StreamingResponse(events(), media_type="text/event-stream",
+                                     background=chat_background)
         gen = events()
         task = asyncio.ensure_future(_drain(gen))
-        while not task.done():
-            done, _ = await asyncio.wait([task], timeout=1.0)
-            if not done and await request.is_disconnected():
-                task.cancel()
-                await gen.aclose()
-                return _err(400, "request cancelled")
-        if tr.failed:
-            return JSONResponse(tr.failed[1], status_code=tr.failed[0])
-        return tr.object()
+        try:
+            while not task.done():
+                done, _ = await asyncio.wait([task], timeout=1.0)
+                if not done and await request.is_disconnected():
+                    task.cancel()
+                    await gen.aclose()
+                    return _err(400, "request cancelled")
+            if tr.failed:
+                return JSONResponse(tr.failed[1], status_code=tr.failed[0])
+            return tr.object()
+        finally:
+            # The non-stream branch reads the chat body directly, so run the inner response's
+            # background task here exactly once. Starlette does this for a sent response only.
+            if chat_background is not None:
+                await chat_background()
 
     # Chat sessions (REQ-0016): the host-only store `kindi chat` records and the `kindi sessions` CLI reads.
     # These routes never touch the engine, the GPU or the prompt cache.

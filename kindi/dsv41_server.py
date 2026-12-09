@@ -86,6 +86,15 @@ except (TypeError, ValueError):
 if MAX_BODY_MB < 1:
     raise SystemExit("kindi.dsv41_server: KINDI_MAX_BODY_MB must be at least 1 (got %d)" % MAX_BODY_MB)
 MAX_BODY_BYTES = MAX_BODY_MB << 20
+# Each stop sequence is scanned per generated token; keep one request from making that scan
+# unbounded while it holds the engine.
+MAX_STOP_SEQUENCES = 16
+MAX_STOP_BYTES = 4096
+
+
+class _StopError(ValueError):
+    """A `stop` field error; `param` names the field for the OpenAI error body."""
+    param = "stop"
 # A body error closes the connection. Drain only this much of the refused request (plus any
 # pipelined bytes) before the final close: enough to keep the 413/400 from turning into a TCP
 # reset, while a multi-gigabyte Content-Length cannot hold the handler open indefinitely.
@@ -417,9 +426,17 @@ def validate_request(req):
     if req.get("stream") is not None and not isinstance(req["stream"], bool):
         raise ValueError("stream must be true or false")
     stop = req.get("stop")
-    if stop is not None and not isinstance(stop, str):
-        if not isinstance(stop, list) or any(not isinstance(s, str) for s in stop):
+    if stop is not None:
+        if isinstance(stop, str):
+            stops = [stop]
+        elif isinstance(stop, list) and all(isinstance(s, str) for s in stop):
+            stops = stop
+        else:
             raise ValueError("stop must be a string or a list of strings")
+        if len(stops) > MAX_STOP_SEQUENCES:
+            raise _StopError("stop has too many sequences (max %d)" % MAX_STOP_SEQUENCES)
+        if sum(len(s.encode("utf-8")) for s in stops) > MAX_STOP_BYTES:
+            raise _StopError("stop is too large (max %d bytes)" % MAX_STOP_BYTES)
     stream_options = req.get("stream_options")
     if stream_options is not None:
         if not isinstance(stream_options, dict):
@@ -1348,8 +1365,11 @@ def make_handler(E):
             if getattr(self, "_body_error", False):
                 self._close_body_error()
 
-        def _err(self, code, msg, typ="invalid_request_error"):
-            self._json(code, {"error": {"message": msg, "type": typ, "code": typ}})
+        def _err(self, code, msg, typ="invalid_request_error", param=None):
+            error = {"message": msg, "type": typ, "code": typ}
+            if param is not None:
+                error["param"] = param
+            self._json(code, {"error": error})
 
         def _busy(self):
             """One 429 for a queue rejection; never called after an early 200/SSE header."""
@@ -1414,7 +1434,7 @@ def make_handler(E):
                 try:
                     validate_request(req)      # messages/tools shape and settings, before E.count()
                 except ValueError as e:
-                    return self._err(400, str(e))
+                    return self._err(400, str(e), param=getattr(e, "param", None))
                 try:   # #38: tool_choice and response_format are honoured or refused with a 400, never ignored
                     from .oai import RequestError, check
                     req["tools"], _ = check(req, can_force=False)

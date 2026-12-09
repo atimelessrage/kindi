@@ -468,7 +468,11 @@ class TensorFile:
         self._gpu_cache=OrderedDict(); self._gpu_cache_bytes=0; self._resident={}
     def raw(self,name):
         t=self.tensors[name]; block,size=_QUANTS[t["type"]]; n=int(np.prod(t["shape"]))
-        return memoryview(self.map)[t["offset"]:t["offset"]+(n//block)*size]
+        need=(n//block)*size
+        if t["offset"]<0 or t["offset"]+need>len(self.map):
+            raise ValueError("kindi: tensor %s needs %d bytes at offset %d, but the file holds %d" %
+                             (name,need,t["offset"],len(self.map)))
+        return memoryview(self.map)[t["offset"]:t["offset"]+need]
     @staticmethod
     def _to_card(cupy,host):
         """host bytes -> card with a plain synchronous copy (issue #44): ``cupy.asarray`` stages each copy in a pinned

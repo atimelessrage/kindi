@@ -71,6 +71,32 @@ async def _wait_release(gate, timeout=2.0):
         await asyncio.sleep(0.01)
 
 
+def test_the_relay_queue_is_bounded_and_backpressures_the_producer():
+    """With one free slot, the producer stops at the second chunk until the consumer takes it."""
+    gate = _Gate()
+
+    async def scenario():
+        loop = asyncio.get_running_loop()
+        q = asyncio.Queue(maxsize=1)
+        space = threading.BoundedSemaphore(1)
+        fut = loop.run_in_executor(None, server._pump_to_queue, loop, q,
+                                   iter(["a", "b"]), object(), gate, None, space)
+        await asyncio.sleep(0.05)
+        assert not fut.done(), "the producer did not block on the full queue"
+        assert await asyncio.wait_for(q.get(), 1.0) == "a"
+        space.release()
+        await asyncio.sleep(0.05)
+        assert not fut.done(), "the producer did not block again after one slot was freed"
+        assert await asyncio.wait_for(q.get(), 1.0) == "b"
+        space.release()
+        await asyncio.wait_for(q.get(), 1.0)          # END
+        space.release()
+        await asyncio.wait_for(fut, 1.0)
+        assert gate.releases == 1
+
+    _run(scenario())
+
+
 def test_end_signal_failure_still_releases_the_gate_once():
     """A closed event loop can raise from the END signal; the gate release is in an inner
     finally so the next request is not blocked behind a dead stream."""

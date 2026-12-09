@@ -12,6 +12,7 @@ reader cannot mistake one for the other.
 """
 import json
 import os
+import re
 import shutil
 import subprocess
 
@@ -169,6 +170,19 @@ def _from_cupy():
     return rows
 
 
+_CACHE_UNITS = {"": 1, "k": 1, "kb": 1, "kib": 1,
+                "m": 1024, "mb": 1024, "mib": 1024,
+                "g": 1024 ** 2, "gb": 1024 ** 2, "gib": 1024 ** 2}
+
+
+def _cache_kb(value):
+    """A cache size in KiB from lscpu's value, which carries its unit ("12 MiB")."""
+    m = re.fullmatch(r"\s*([0-9]+(?:\.[0-9]+)?)\s*([A-Za-z]*)\s*", str(value or ""))
+    if not m or m.group(2).lower() not in _CACHE_UNITS:
+        return None
+    return int(round(float(m.group(1)) * _CACHE_UNITS[m.group(2).lower()]))
+
+
 def parse_lscpu(text):
     """Cache sizes and the extended ISA flags that /proc/cpuinfo and lscpu expose on Linux."""
     out = {"l2_kb": None, "l3_kb": None, "avx512": None, "amx": None}
@@ -178,11 +192,7 @@ def parse_lscpu(text):
             continue
         k, v = key.strip().lower(), value.strip()
         if k in ("l2 cache", "l3 cache"):
-            try:
-                number = "".join(ch for ch in v if ch.isdigit())
-                out["l2_kb" if k.startswith("l2") else "l3_kb"] = int(number) if number else None
-            except (TypeError, ValueError):
-                pass
+            out["l2_kb" if k.startswith("l2") else "l3_kb"] = _cache_kb(v)
         elif k == "flags":
             flags = set(v.lower().replace(",", " ").split())
             out["avx512"] = bool(flags & set(("avx512f", "avx512_f"))) if flags else None

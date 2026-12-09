@@ -1,0 +1,41 @@
+{
+  "model": {
+    "name": "Qwen4-35B-A3B-UD-IQ1_S",
+    "quant": "UD-IQ1_S",
+    "bits_per_weight": 1.5625,
+    "parameters_b": 56.38,
+    "total_gib": 19.8,
+    "main_shard_bytes": 9752076384,
+    "ple_shard_bytes": 11520258240,
+    "main_sha256": "4356054864a5999aabbf931e13198f0c05bc3e9a65f95ab625caa412a2ce25ee",
+    "ple_sha256": "419b93856e79a6f2338160d98d3b6b75042c57786af92c3010405b7b808dc4b4"
+  },
+  "runtime": {
+    "llama_cpp_build": 13065,
+    "llama_cpp_commit": "5bc3f57a4",
+    "device": "Vulkan0",
+    "card": "Intel Arc A770 16 GB",
+    "cpu": "Intel Core i7-8086K",
+    "context": 2048
+  },
+  "bench": {
+    "tg64_tok_s": 50.34,
+    "tg64_sd_tok_s": 0.12,
+    "tg64_repetitions": 3,
+    "tg64_lzm_off_tok_s": 50.35,
+    "tg64_lzm_off_sd_tok_s": 0.21,
+    "iq2xxs_tg64_tok_s": 46.2,
+    "iq2xxs_tg64_sd_tok_s": 0.06
+  },
+  "server": {
+    "completion_128_tok_s": [49.5736, 49.6567, 49.7111],
+    "completion_128_max_tok_s": 49.7111,
+    "completion_256_tok_s": 49.6141,
+    "kv_cache_type": "q4_0",
+    "content_256": " a story of the city's evolution from a small island in the middle of the Seine River to a bustling metropolis. The city's origins can be traced back to the 3rd century BC when the Parisii tribe settl"
+  },
+  "quality": {
+    "paris": "The capital of France is Paris.",
+    "paris_tok_s": 48.4446
+  }
+}

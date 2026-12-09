@@ -133,6 +133,89 @@ def test_arc_step_selects_five_trit_gemv_and_embedding_layout(tmp_path):
     assert dev.gemv is _Dev.gemv5 and dev.gemv_wg is _Dev.gemv5_wg
     want = (trits[2].astype(np.float32) - 1) * np.float32(scales[2, 0])
     np.testing.assert_array_equal(step._embed_row(2), want)
+
+
+def test_f32_rejects_spans_outside_the_pack_file():
+    """A truncated f32.bin or a bad index entry must not become a short norm buffer."""
+    step = intel_step.ArcStep.__new__(intel_step.ArcStep)
+    step.f32bin = np.arange(8, dtype=np.float32)
+    step.f32_index = {"norm": {"f32_off": 8, "nfloats": 6}}
+    np.testing.assert_array_equal(step._f32("norm"), step.f32bin[2:].copy())
+    for off, n in ((2, 1), (-4, 1), (32, 1), (0, 9), (8, -1)):
+        step.f32_index["norm"] = {"f32_off": off, "nfloats": n}
+        with pytest.raises(ValueError, match="norm"):
+            step._f32("norm")
+
+
+def test_pack_array_spans_are_checked_for_f32_dpm_and_signs():
+    """The load-time check covers every float/scale table, not only the norms read later."""
+    step = intel_step.ArcStep.__new__(intel_step.ArcStep)
+    step.f32_index = {"norm": {"f32_off": 4, "nfloats": 2}}
+    step.f32bin = np.arange(4, dtype=np.float32)
+    step.bc = {"w": {"rows": 2, "ne0": 128, "dpm_off": 0}}
+    step.dpm16 = np.zeros(2, dtype="<f2")
+    step.signs = {4: np.ones(4, dtype=np.float32)}
+    step._validate_pack_arrays()
+
+    step.f32_index["norm"]["nfloats"] = 4       # start 1 + 4 = 5 > size 4
+    with pytest.raises(ValueError, match="norm"):
+        step._validate_pack_arrays()
+    step.f32_index["norm"] = {"f32_off": 4, "nfloats": 2}
+
+    step.bc["w"]["dpm_off"] = 1                 # fp16 offsets are two-byte aligned
+    with pytest.raises(ValueError, match="w"):
+        step._validate_pack_arrays()
+    step.bc["w"]["dpm_off"] = 0
+    step.bc["w"]["rows"] = 3                    # 3 scales, only 2 fp16 values loaded
+    with pytest.raises(ValueError, match="w"):
+        step._validate_pack_arrays()
+    step.bc["w"]["rows"] = 2
+
+    step.signs[4] = np.ones(3, dtype=np.float32)
+    with pytest.raises(ValueError, match="signs_4"):
+        step._validate_pack_arrays()
+
+
+@pytest.mark.parametrize("where", ("load", "allocate", "reset"))
+def test_arc_step_releases_the_device_when_setup_raises(tmp_path, monkeypatch, where):
+    """No half-built ArcStep may leak the OpenCL device when a pack check or allocation fails."""
+    import json
+
+    (tmp_path / "kindi_pack.json").write_text(json.dumps({
+        "dimensions": {"width": 8, "ffn": 8, "heads": 1, "kv_heads": 1, "head_dim": 8,
+                       "groups": 1, "state_size": 8, "gdn_inner": 8, "layers": 1,
+                       "rope_dim": 8, "rope_base": 10000.0},
+        "vocab": 16,
+    }), encoding="utf-8")
+    released = []
+
+    class _Dev(object):
+        def __init__(self, *args, **kwargs):
+            pass
+
+        def release(self):
+            released.append(True)
+
+    monkeypatch.setattr(intel_step, "_Device", _Dev)
+
+    def fail(self):
+        raise ValueError("setup failed")
+
+    if where == "load":
+        monkeypatch.setattr(intel_step.ArcStep, "_load_pack", fail)
+    elif where == "allocate":
+        monkeypatch.setattr(intel_step.ArcStep, "_load_pack", lambda self: None)
+        monkeypatch.setattr(intel_step.ArcStep, "_allocate", fail)
+    else:
+        monkeypatch.setattr(intel_step.ArcStep, "_load_pack", lambda self: None)
+        monkeypatch.setattr(intel_step.ArcStep, "_allocate", lambda self: None)
+        monkeypatch.setattr(intel_step.ArcStep, "reset", fail)
+
+    with pytest.raises(ValueError, match="setup failed"):
+        intel_step.ArcStep(str(tmp_path), ctx=16)
+    assert released == [True]
+
+
 def test_gates_transcription_matches_vectorized_host_math():
     """The K5/K6 device kernels transcribe the host numpy lines op-for-op.
 

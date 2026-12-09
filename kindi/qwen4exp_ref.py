@@ -148,7 +148,12 @@ class Weights(object):
     def _raw(self, name, start_val, n):
         mm, base, ne, ty = self.t[name]
         b0 = base + Q.nbytes(ty, start_val) if start_val else base
-        return Q.decode(ty, mm[b0:b0 + Q.nbytes(ty, n)], n)
+        want = Q.nbytes(ty, n)
+        raw = mm[b0:b0 + want]
+        if len(raw) != want:
+            raise ValueError("qwen4exp: tensor %s is truncated: need %d bytes at %d, file has %d"
+                             % (name, want, b0, len(mm)))
+        return Q.decode(ty, raw, n)
 
     def get(self, name):
         """the whole tensor as fp32: a matrix (rows = ne[1], cols = ne[0]) or a vector"""
@@ -185,7 +190,14 @@ class Weights(object):
     def expert(self, name, e):
         """matrix e of a 3-D expert tensor (ne = [cols, rows, experts])"""
         mm, base, ne, ty = self.t[name]
-        n = ne[0] * ne[1]
+        if len(ne) != 3:
+            raise ValueError("qwen4exp: %s is not an expert tensor (rank %d)" % (name, len(ne)))
+        if not isinstance(e, (int, np.integer)) or isinstance(e, bool):
+            raise TypeError("qwen4exp: expert index for %s must be an integer" % name)
+        e = int(e)
+        if not 0 <= e < int(ne[2]):
+            raise IndexError("qwen4exp: expert %d for %s is outside 0..%d" % (e, name, int(ne[2]) - 1))
+        n = int(ne[0]) * int(ne[1])
         return torch.from_numpy(self._raw(name, e * n, n).reshape(ne[1], ne[0]))
 
 

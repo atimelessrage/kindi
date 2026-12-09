@@ -34,6 +34,17 @@ def test_tool_arguments_must_decode_to_a_json_object():
         }))
 
 
+def test_stop_sequences_are_bounded_before_generation():
+    base = {"messages": [{"role": "user", "content": "hi"}]}
+    with pytest.raises(server.RequestError, match="too many sequences"):
+        server._validate_request(dict(base, stop=["x"] * (server.MAX_STOP_SEQUENCES + 1)))
+    with pytest.raises(server.RequestError, match="stop is too large"):
+        server._validate_request(dict(base, stop=["x" * (server.MAX_STOP_BYTES + 1)]))
+    # The boundary itself is allowed, and an empty list is still a no-op.
+    server._validate_request(dict(base, stop=["x"] * server.MAX_STOP_SEQUENCES))
+    server._validate_request(dict(base, stop=[]))
+
+
 def test_json_body_has_a_node_budget_not_only_a_depth_limit(monkeypatch):
     monkeypatch.setattr(server, "MAX_JSON_NODES", 10)
     with pytest.raises(server.RequestError, match="too many values"):

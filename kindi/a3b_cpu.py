@@ -104,7 +104,8 @@ class Model(F.Model):
 
         def raw(name, tt=t):
             ty, ne, mm, off = tt[name]
-            return mm[off:off + Q.nbytes(ty, int(np.prod(ne)))]
+            n = Q.nbytes(ty, int(np.prod(ne)))
+            return F._checked_slice(mm, off, n, name)
 
         def vec(name, tt=t):
             ty, ne, mm, off = tt[name]
@@ -228,7 +229,7 @@ class Model(F.Model):
         from . import qwen4exp_quant as Q
         ty, ne, mm, off = self._t["output.weight"]
         rb = Q.nbytes(ty, ne[0])
-        rows = np.asarray(mm[off:off + rb * ne[1]]).reshape(ne[1], rb)[ids]
+        rows = np.asarray(F._checked_slice(mm, off, rb * ne[1], "output.weight")).reshape(ne[1], rb)[ids]
         draft = F.Tensor(ty, np.ascontiguousarray(rows).reshape(-1), len(ids), ne[0], 1)
         self._keep.extend([draft, ids])
         return draft, ids
@@ -265,7 +266,7 @@ class Model(F.Model):
         ty, ne, mm, off = t[pre + "nextn.eh_proj.weight"]
         C, R = ne[0], ne[1]
         rb = Q.nbytes(ty, C)
-        rows = np.asarray(mm[off:off + rb * R]).reshape(R, rb)
+        rows = np.asarray(F._checked_slice(mm, off, rb * R, pre + "nextn.eh_proj.weight")).reshape(R, rb)
         half = rb // 2
         if Q.nbytes(ty, C // 2) != half:
             raise ValueError("fncpu (FM_A3B): eh_proj halves are not whole blocks")

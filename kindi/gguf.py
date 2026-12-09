@@ -6,6 +6,18 @@ _SCALAR = {0: "B", 1: "b", 2: "H", 3: "h", 4: "I", 5: "i", 6: "f", 7: "?", 10: "
 STRING, ARRAY = 8, 9
 # ggml's own ceiling on a tensor's rank (GGML_MAX_DIMS): a header claiming more is corrupt
 MAX_DIMS = 8
+# GGML tensor types: id -> (values per block, bytes per block).  The reader owns this table so a
+# local file's tensor spans are checked before an engine can slice a short view.  A type outside
+# it (a fork or future type) is left to the engine that decodes it, which checks its own slice.
+GGML_BLOCK = {
+    0: (1, 4), 1: (1, 2), 2: (32, 18), 3: (32, 20), 6: (32, 22), 7: (32, 24),
+    8: (32, 34), 9: (32, 36), 10: (256, 84), 11: (256, 110), 12: (256, 144),
+    13: (256, 176), 14: (256, 210), 15: (256, 292), 16: (256, 66), 17: (256, 74),
+    18: (256, 98), 19: (256, 50), 20: (32, 18), 21: (256, 110), 22: (256, 82),
+    23: (256, 136), 24: (1, 1), 25: (1, 2), 26: (1, 4), 27: (1, 8), 28: (1, 8),
+    29: (256, 56), 30: (1, 2), 34: (256, 54), 35: (256, 66), 39: (32, 17),
+    40: (64, 36), 42: (64, 18), 43: (1, 1), 44: (1, 1), 143: (128, 28),
+}
 
 
 def _left(f):
@@ -26,7 +38,9 @@ class GGUF(object):
         self.path = path
         self.kv = {}
         self.tensors = []                  # [(name, ne (fastest first), type, offset)] in file order
-        with (open(path, "rb") if f is None else _Keep(f)) as f:
+        self.file_size = None
+        local = f is None
+        with (open(path, "rb") if local else _Keep(f)) as f:
             if f.read(4) != b"GGUF":
                 raise ValueError("%s is not a GGUF file" % path)
             self.version = self._u(f, "I")
@@ -52,6 +66,35 @@ class GGUF(object):
             pos = f.tell()
             self.header_end = pos              # the header and tensor table end here (before the alignment padding)
             self.data_start = (pos + align - 1) // align * align
+            if local:
+                self.file_size = os.path.getsize(path)
+                self._validate_tensor_extents()
+
+    def _validate_tensor_extents(self):
+        """Refuse a tensor whose declared bytes do not fit in a local file.
+
+        A header can be correct while the file is a header-only download or was cut short.  The
+        tar-like offset in a GGUF is relative to ``data_start``, so the reader can know the exact
+        end before any engine slices the mapping.  Every standard GGML type in ``GGML_BLOCK`` is
+        checked; a type outside the table (a fork or future type) is left to the engine that
+        decodes it, and every engine slice site also checks its own length.
+        """
+        for name, ne, ty, off in self.tensors:
+            block = GGML_BLOCK.get(ty)
+            if block is None:
+                continue
+            per, width = block
+            count = 1
+            for dim in ne:
+                count *= int(dim)
+            if count % per:
+                raise ValueError("%s: tensor %r has %d values, not a whole number of type-%d blocks"
+                                 % (self.path, name, count, ty))
+            need = count // per * width
+            end = self.data_start + int(off) + need
+            if end > self.file_size:
+                raise ValueError("%s: tensor %r needs %d bytes at offset %d, but the file has %d"
+                                 % (self.path, name, need, int(off), self.file_size))
 
     @staticmethod
     def _u(f, fmt):

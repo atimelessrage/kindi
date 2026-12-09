@@ -825,10 +825,13 @@ class Turns(object):
                         meta = load_json(os.path.join(d, "meta.json"))
                         if self.fp is not None and meta.get("engine") != self.fp[0]:
                             continue
-                        if meta["p"] >= eng.ctx or any(b not in self.blocks for b in meta["blocks"]):
+                        tokens = np.load(os.path.join(d, "tokens.npy"), allow_pickle=False)
+                        blocks = meta.get("blocks", [])
+                        self._validate_saved_turn(key, meta["p"], tokens, blocks)
+                        if any(b not in self.blocks for b in blocks):
                             continue
-                        self.entries[key] = {"p": meta["p"], "used": meta.get("used", 0), "blocks": meta["blocks"],
-                                             "tokens": np.load(os.path.join(d, "tokens.npy"), allow_pickle=False), "bytes": _dir_bytes(d)}
+                        self.entries[key] = {"p": meta["p"], "used": meta.get("used", 0), "blocks": blocks,
+                                             "tokens": tokens, "bytes": _dir_bytes(d)}
                     except Exception:  # noqa: BLE001 - a damaged or half-written entry is skipped
                         continue
         except OSError as e:
@@ -846,6 +849,28 @@ class Turns(object):
 
     def _block_keys(self, T):
         return _kv_block_keys(T, self.B)
+
+    def _validate_saved_turn(self, key, p, tokens, blocks):
+        """A turn's block list must be the content keys of its own token prefix.
+
+        ``meta['blocks']`` is untrusted on restart: a damaged or edited index could name a valid
+        block from another turn, and the K/V restore would then silently use the wrong attention
+        state.  The writer derives the list with `_kv_block_keys`, so a valid turn passes without
+        a rewrite; a mismatch is dropped by `Runner` and the prompt is read from scratch.
+        """
+        if not isinstance(p, int) or isinstance(p, bool) or not 0 < p < int(self.eng.ctx):
+            raise ValueError("saved turn %s has invalid length %r" % (key, p))
+        T = np.asarray(tokens)
+        if T.ndim != 1 or T.shape[0] != p or not np.issubdtype(T.dtype, np.integer):
+            raise ValueError("saved turn %s tokens must be %d integers, got shape %s dtype %s"
+                             % (key, p, tuple(T.shape), T.dtype))
+        if not isinstance(blocks, list) or any(not isinstance(b, str) for b in blocks):
+            raise ValueError("saved turn %s blocks must be a list of strings" % key)
+        if len(blocks) != len(set(blocks)):
+            raise ValueError("saved turn %s has duplicate block keys" % key)
+        expected = self._block_keys(T)
+        if list(blocks) != expected:
+            raise ValueError("saved turn %s blocks do not match its tokens" % key)
 
     # ---- the engine thread
     def capture(self, tokens, state=None):
@@ -955,6 +980,8 @@ class Turns(object):
         used = time.time()             # a load counts as a use only once it has succeeded
         with self.cv:
             e = self.entries[key]
+            blocks = list(e["blocks"])
+            tokens = np.asarray(e["tokens"])
         d = os.path.join(self.root, "turns", key)
         p = e["p"]
         # A turn holds at least one token, so 0 is refused where Openings.load accepts it: with no
@@ -969,14 +996,18 @@ class Turns(object):
             raise ValueError("saved turn %s was made by another engine" % key)
         if meta.get("p") != p:
             raise ValueError("saved turn %s metadata length does not match its entry" % key)
-        if list(meta.get("blocks") or []) != list(e["blocks"]):
+        meta_blocks = meta.get("blocks", [])
+        if not isinstance(meta_blocks, list) or meta_blocks != blocks:
             raise ValueError("saved turn %s metadata blocks do not match its entry" % key)
+        # Recompute the content keys before opening any block: a damaged index that names another
+        # turn's valid block would otherwise restore the wrong K/V rows without an error.
+        self._validate_saved_turn(key, p, tokens, blocks)
         parts = []
-        for b in e["blocks"]:
+        for b in blocks:
             with np.load(os.path.join(self.root, "blocks", b + ".npz"), allow_pickle=False) as f:
                 parts.append({name: f[name] for name in f.files})
         tail = None
-        if p > len(e["blocks"]) * self.B:
+        if p > len(blocks) * self.B:
             with np.load(os.path.join(d, "tail.npz"), allow_pickle=False) as f:
                 tail = {name: f[name] for name in f.files}
         with np.load(os.path.join(d, "state.npz"), allow_pickle=False) as f:

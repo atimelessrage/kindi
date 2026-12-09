@@ -34,6 +34,7 @@ class FakeEngine(object):
     def step(self, tok, pos):
         self.calls["step"] += 1
         time.sleep(0.0002)          # a nonzero clock, so the split's shares are meaningful
+        return 1 + (int(tok) % 977)
 
 
 def test_bench_json_records_the_printed_numbers(tmp_path, monkeypatch):
@@ -183,10 +184,37 @@ def test_bench_reports_the_prefill_decode_split_of_one_request(tmp_path, monkeyp
     assert row["prefill_s"] > 0 and row["decode_s"] > 0 and row["ttft_s"] > 0
     assert row["prefill_share"] + row["decode_share"] == pytest.approx(100.0, abs=0.2)
     assert row["prefill_tok_s"] == pytest.approx(4096 / row["prefill_s"], rel=0.01)
-    assert row["decode_tok_s"] == pytest.approx(32 / row["decode_s"], rel=0.01)
+    assert row["decode_tok_s"] == pytest.approx(31 / row["decode_s"], rel=0.01)
     assert row["ttft_s"] >= row["prefill_s"]
     assert "ms" not in row
     assert "request split: 4096 prompt + 32 generated" in "\n".join(logged)
+
+
+def test_request_split_steps_the_last_prompt_token_and_consumes_each_returned_token():
+    """No prompt token is skipped and no synthetic decode step is added."""
+    class Recording(FakeEngine):
+        def __init__(self, *args, **kwargs):
+            super().__init__(*args, **kwargs)
+            self.feeds, self.steps = [], []
+
+        def feed_batch(self, toks, pos):
+            self.feeds.append((list(toks), pos))
+
+        def step(self, tok, pos):
+            self.steps.append((tok, pos))
+            return 1 + (int(tok) % 977)
+
+    eng = Recording(None, ctx=64)
+    prefill_s, decode_s, ttft_s = bench.request_split(eng, lambda: None, 16, 4, warmup=False)
+    assert eng.feeds == [([1, 2, 3, 4, 5, 6, 7, 8, 9, 10, 11, 12, 13, 14, 15], 0)]
+    assert eng.steps == [(16, 15), (17, 16), (18, 17), (19, 18)]
+    assert prefill_s > 0 and decode_s > 0 and ttft_s >= prefill_s
+
+    warm = Recording(None, ctx=64)
+    bench.request_split(warm, lambda: None, 16, 1, warmup=True)
+    assert [pos for _, pos in warm.steps] == [7, 15]
+    assert warm.feeds == [([1, 2, 3, 4, 5, 6, 7], 0),
+                          ([1, 2, 3, 4, 5, 6, 7, 8, 9, 10, 11, 12, 13, 14, 15], 0)]
 
 
 def test_a_split_that_does_not_fit_the_context_is_skipped_with_a_reason(tmp_path, monkeypatch):
