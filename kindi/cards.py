@@ -273,15 +273,53 @@ def amd_cards(root="/sys/class/kfd/kfd/topology/nodes"):
     return out
 
 
-def intel_cards(probe=None):
-    """[card dict] of every Intel GPU the OpenCL probe can see.
+INTEL_NAMES = {0xe20b: ("Intel Arc B580", 12288), 0xe20c: ("Intel Arc B570", 10240),
+               0xe211: ("Intel Arc Pro B60", 24576), 0xe212: ("Intel Arc Pro B50", 16384),
+               0xe223: ("Intel Arc Pro B70", 32768)}
+INTEL_TESTED = {0xe223}
 
-    Intel was absent from this inventory, so `kindi cards` printed "no GPU found"
-    on an Arc host while every Intel test in the tree ran on that card.  The probe
-    is the same read-only one as `kindi intel-caps`: no kernel, no model, no
-    support claim.  A missing/unloadable loader is simply no Intel row, not an
-    error for the NVIDIA/AMD inventory.
+
+def _intel_drm_cards(root):
+    """the Intel GPUs with a render node (xe or i915 driver), by PCI device id: Battlemage (0xe2xx) runs the
+    upstream Arc engine, Alchemist (0x56xx) runs this fork's OpenCL path (tested on the A770)"""
+    out = []
+    for d in sorted(glob.glob(os.path.join(root, "renderD*"))):
+        dv = os.path.join(d, "device")
+        try:
+            if open(os.path.join(dv, "vendor")).read().strip() != "0x8086":
+                continue
+            did = int(open(os.path.join(dv, "device")).read().strip(), 16)
+        except (OSError, ValueError):
+            continue
+        name, mib = INTEL_NAMES.get(did, (None, None))
+        drv = os.path.basename(os.path.realpath(os.path.join(dv, "driver")))
+        if 0xe200 <= did <= 0xe2ff:
+            ok, why = True, "Xe2 (Battlemage), upstream Arc engine (preview: kindi arc)" + (
+                "" if did in INTEL_TESTED else "; untested device id")
+        elif 0x5690 <= did <= 0x56ff:
+            ok, why = True, ("Arc A-series (Alchemist): this fork's OpenCL engine (kindi/intel*) runs "
+                             "tested A770 packs; the upstream Xe2 engine refuses this card")
+        else:
+            ok, why = False, "integrated or unknown Intel GPU"
+        out.append({"index": len(out), "vendor": "intel", "name": name or "Intel GPU 0x%04x" % did,
+                    "device_id": "0x%04x" % did, "vram_mib": mib, "free_mib": None, "driver": drv,
+                    "render": "/dev/dri/" + os.path.basename(d), "bus": os.path.basename(os.path.realpath(dv)),
+                    "sm": None, "verdict": "arc" if ok else "no", "why": why})
+    return out
+
+
+def intel_cards(probe=None, root="/sys/class/drm"):
+    """[card dict] of every Intel GPU: 1.0's DRM rows, else the fork's OpenCL probe.
+
+    The DRM path gives the Battlemage devices their real ids.  The probe keeps the
+    A770 visible on Windows and WSL, where there is no /sys/class/drm, and is the
+    only source on a host whose kernel does not list an Intel render node.  A probe
+    failure is simply no Intel row, never an error for the other vendors.
     """
+    if probe is None and os.path.isdir(root):
+        rows = _intel_drm_cards(root)
+        if rows:
+            return rows
     try:
         if probe is None:
             from . import intel_caps as _intel_caps
@@ -312,13 +350,14 @@ def intel_cards(probe=None):
     }]
 
 
-def inventory(runner=None, driver_bw=None, amd_root="/sys/class/kfd/kfd/topology/nodes", intel_probe=None):
+def inventory(runner=None, driver_bw=None, amd_root="/sys/class/kfd/kfd/topology/nodes",
+              intel_probe=None, drm_root="/sys/class/drm"):
     cards = nvidia_cards(runner, driver_bw)
     wsl = os.path.exists("/dev/dxg")
     if wsl:
         for c in cards:
             c["pcie"] = c["pcie"] or "wsl2"
-    return {"nvidia": cards, "amd": amd_cards(amd_root), "intel": intel_cards(intel_probe),
+    return {"nvidia": cards, "amd": amd_cards(amd_root), "intel": intel_cards(intel_probe, drm_root),
             "wsl2": wsl}
 
 
@@ -337,7 +376,7 @@ def table(inv):
         rows.append(("amd%d" % c["index"], c["name"], c["gfx"], "%d MiB" % c["vram_mib"], "-", "-", "-", "-",
                      ("supported: " if c["verdict"] == "amd" else "not supported: ") + c["why"]))
     for c in inv.get("intel") or []:
-        rows.append(("intel%d" % c["index"], c["name"], "-",
+        rows.append(("intel%d" % c["index"], c["name"], c.get("device_id") or "-",
                      "%s MiB" % c["vram_mib"] if c.get("vram_mib") is not None else "?",
                      "-", "-", "%s GB/s" % c["bandwidth_gbs"] if c.get("bandwidth_gbs") else "-",
                      c.get("driver") or "-",

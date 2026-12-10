@@ -152,16 +152,17 @@ class LightningTokenizer(object):
         self.bos = int(kv.get("tokenizer.ggml.bos_token_id", 1))
         self.eos = int(kv.get("tokenizer.ggml.eos_token_id", 2))
         self.add_bos = bool(kv.get("tokenizer.ggml.add_bos_token", False))
-        self.control = [s for s, t in zip(self.vocab, self.types, strict=False) if t == 3]
-        whole = self.control + ([s for s, t in zip(self.vocab, self.types, strict=False) if t == 4] if user_defined else [])
-        self.cache = {}
         # the pre-tokenizer of the file: the Qwen family (pre "qwen2", "qwen35", "qwen4": Qwen3.6-35B-A3B, Ornith-1.5,
         # Qwen3.8-Flash-Next, Qwen4-35B-A3B) keeps letter runs whole ([\p{L}\p{M}]+: "toLowerCase" is one piece);
         # pixtral (Nemotron) splits them at case changes ("to" "Lower" "Case"). With the pixtral split on a Qwen file
         # the model read its own code back in pieces it never produced and "fixed" typos that were not there.
-        # Set before the added-token scan below: _plain() reads it.
+        # (set before anything below tokenizes: the added-tags scan calls _plain; 1.0.0 rc4 set it last and
+        # Nemotron Lightning, added_tags=True, failed with "no attribute pretoken")
         pre = str(kv.get("tokenizer.ggml.pre") or "")
         self.pretoken = qwen_pretoken if pre.startswith("qwen") else pretoken
+        self.control = [s for s, t in zip(self.vocab, self.types, strict=False) if t == 3]
+        whole = self.control + ([s for s, t in zip(self.vocab, self.types, strict=False) if t == 4] if user_defined else [])
+        self.cache = {}
         self.added = []
         if added_tags:              # tag-like normal tokens the merges never produce: added tokens (see the top)
             tag = re.compile(r"^<[^<>\s]+>$")
@@ -187,7 +188,7 @@ class LightningTokenizer(object):
     def _plain(self, text):
         """the ids of text with no special tokens in it: pre-tokenizer pieces, then the merges"""
         out = []
-        for w in self.pretoken(text):
+        for w in getattr(self, "pretoken", pretoken)(text):
             ids = self.cache.get(w)
             if ids is None:
                 b = gpt2_bytes(w)

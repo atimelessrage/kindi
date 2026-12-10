@@ -259,10 +259,26 @@ def cmd_verify(cfg, a):
     return rc
 
 
+def _server_up(cfg):
+    """the address of a Kindi server that answers on this machine's configured port, or None"""
+    import urllib.request
+    url = "http://127.0.0.1:%d/health" % int(cfg["port"])
+    try:
+        with urllib.request.urlopen(url, timeout=0.5) as r:
+            return url if b'"kindi"' in r.read(4096) else None
+    except Exception:  # noqa: BLE001 - nothing answers: no server here
+        return None
+
+
 def cmd_bench(cfg, a):
     spec = getattr(a, "spec", None)
     if spec:
         os.environ["KINDI_SPEC"] = spec          # the mode's own variables (KINDI_MTP_HEAD, KINDI_SPEC_PACK) stay as set
+    up = _server_up(cfg)
+    if up:
+        log("note: a Kindi server answers at %s. It holds GPU memory, and kindi bench loads its own engine: on a card "
+            "that the server uses, stop the server first (docker stop NAME, or stop kindi serve), then start it after "
+            "the bench" % up)
     _setup_gpu_env(cfg)
     from .bench import run
     return run(cfg, log=log)
@@ -804,6 +820,7 @@ def cmd_info(cfg, a):
     from . import runtime as runtime_view
     print(runtime_view.render(runtime_view.describe(cfg)))
     print("config: %s" % cfg["source"])
+    print("pack selected by: %s" % cfg.get("pack_source", "?"))
     for k in sorted(C.DEFAULTS):
         v = cfg[k]
         print("  %-17s %s" % (k, "(set)" if k == "api_key" and v else v))
@@ -1224,6 +1241,10 @@ def _build_parser():
     s = sub.add_parser("route", help="one OpenAI endpoint in front of the plan's servers (kindi route --help)",
                        add_help=False)
     s.add_argument("rest", nargs=argparse.REMAINDER)
+    sub.add_parser("kv", help="save and restore a running server's sessions (kindi kv --help)", add_help=False)
+    s = sub.add_parser("arc", help="Intel Arc engine (preview): kindi arc MODEL.gguf --gate / --bench (kindi arc --help)",
+                       add_help=False)
+    s.add_argument("rest", nargs=argparse.REMAINDER)
     s = sub.add_parser("use", help="download a model, build its pack and select it")
     s.add_argument("model")
     s.add_argument("--gguf", help="use this GGUF file instead of downloading it")
@@ -1314,6 +1335,18 @@ def _dispatch(cfg, a):
 
 def main(argv=None):
     args = sys.argv[1:] if argv is None else list(argv)
+    if args and args[0] == "kv":                    # saved sessions of a running server (kindi/kvsave.py)
+        from . import kvsave
+        return kvsave.cli(args[1:])
+    if args and args[0] == "arc":                    # the 1.0 Intel Arc engine (Battlemage only upstream)
+        if args[1:2] == ["pack"]:
+            from .arc import backend as arc_backend
+            return arc_backend.pack(args[2:])
+        if args[1:2] == ["mtp"]:                     # the A3B MTP head for the Arc engine (kindi/arc/mtpget.py)
+            from .arc import mtpget
+            return mtpget.main(args[2:])
+        from .arc import run as arc_run
+        return arc_run.main(args[1:])
     if args and args[0] == "plan" and len(args) > 1 and not args[1].startswith("-"):
         from . import fingerprint  # kindi plan FILE: the model-family fingerprint
         return fingerprint.main(args[1:])

@@ -713,6 +713,14 @@ class Openings(object):
             _restore_failed(eng)
             raise
         _state_restored(eng, p)
+        if hasattr(eng, "kv_changed"):
+            eng.kv_changed()
+        if hasattr(eng, "kv_changed"):
+            eng.kv_changed()
+        if hasattr(eng, "kv_changed"):
+            eng.kv_changed()
+        if hasattr(eng, "kv_changed"):
+            eng.kv_changed()
         self.entries[key]["used"] = time.time()
         try:
             meta["used"] = time.time()

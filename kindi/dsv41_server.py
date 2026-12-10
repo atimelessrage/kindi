@@ -61,6 +61,10 @@ from .jsonbody import MAX_JSON_DEPTH, MAX_JSON_NODES, JSONBodyError
 from .jsonbody import loads as load_json_body
 from .jsonio import load_json
 from .request_limits import CONTENT_TOO_LARGE, MAX_TOKENIZE_CHARS, PROMPT_TOO_LARGE, prompt_chars, token_ids
+from .identity import fields as _identity
+from .identity import fields as _identity
+from .identity import fields as _identity
+from .identity import fields as _identity
 
 MODEL_ID = "deepseek-v4.1-flash"
 # the per-session part an agent puts at the end of its system prompt (hermes: "Conversation started: <date>",
@@ -781,6 +785,19 @@ class Engine(object):
                     "measured": x.get("measured"), "reasons": x.get("reasons")}}
         return self._experts
 
+    def card_info(self):
+        """for /health: the main card (CUDA device 0 of this process) and its telemetry, as the plain server sends
+        them; {} for a CPU-only run or without a CUDA driver"""
+        if getattr(self, "_card_pci", None) is None:
+            self._card_pci = ""
+            if os.environ.get("KINDI_DSV_GPU") not in (None, "", "0"):
+                from . import gputel
+                self._card_pci = gputel.cuda_pci(0) or ""
+        if not self._card_pci:
+            return {}
+        from . import gputel
+        return dict({"gpu_pci": self._card_pci}, **gputel.for_card(self._card_pci))
+
     def expert_io(self):
         """for /health, live: the expert store's counters (stream mode) and the expert cards' share of the pairs"""
         try:
@@ -845,7 +862,8 @@ class Engine(object):
         head = None
         if meta and self.a.cache_dir and msgs and msgs[0].get("role") == "system" and len(msgs) > 1:
             head = self._common(self.model.tok.encode(self._encode(msgs[:1], **kw)[0]), ids, cut=False)
-            pre = head - head % self.a.tmax
+            u = (self.model.chunk_unit if os.environ.get("KINDI_DSV_RESUME_ALIGN", "0") == "1" else self.a.tmax)   # (a multiple of the full read's chunk span)
+            pre = head - head % u
             if cut:
                 stable = min(pre, self._common(self.model.tok.encode(prompt[:cut]), ids))
         return ids, bool(think), pre, stable, head
@@ -854,7 +872,8 @@ class Engine(object):
         c, n = 0, min(len(head), len(ids) - 1)
         while c < n and head[c] == ids[c]:
             c += 1
-        return c - c % self.a.tmax if cut else c
+        u = (self.model.chunk_unit if os.environ.get("KINDI_DSV_RESUME_ALIGN", "0") == "1" else self.a.tmax)
+        return c - c % u if cut else c
 
     def _encode(self, msgs, keep=False, **kw):
         """encode_messages, with the per-session tail of the system prompt (SYSTEM_TAIL) moved after the tool
@@ -970,7 +989,8 @@ class Engine(object):
             c, n = 0, min(pre, len(q))
             while c < n and q[c] == ids[c]:
                 c += 1
-            best = max(best, c - c % self.a.tmax)
+            u = (self.model.chunk_unit if os.environ.get("KINDI_DSV_RESUME_ALIGN", "0") == "1" else self.a.tmax)
+            best = max(best, c - c % u)
         return best
 
     def _prefixes(self, cd):
@@ -1505,7 +1525,7 @@ def make_handler(E):
                                         "queue": {"chat": E.lock.wait[PRIO_CHAT],
                                                   "background": E.lock.wait[PRIO_BACKGROUND], "yields": E.yields},
                                         "slots": len(E.slot_keys), "experts": E.experts_info(),
-                                        "expert_io": E.expert_io()})
+                                        "expert_io": E.expert_io(), **E.card_info(), **_identity()})
             if not self._auth():
                 return
             if self.path.rstrip("/") == "/v1/models":
