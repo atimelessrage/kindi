@@ -1,0 +1,148 @@
+{
+  "gate": "arc-a770-27b-norm-delta-20261209",
+  "title": "Bonsai 2.5 27B Arc A770 resident decode: 17.63 tok/s (4-trit) and 20.08 tok/s (5-trit)",
+  "measured": "2026-12-09",
+  "commit": "unreleased",
+  "command": "python -m kindi intel-run --resident --pack <PACK> --prompt \"The capital of France is\" --tokens 8 --ctx 2048 --device-name Arc --json",
+  "notes": "Three 4-trit configurations (one run each) and five 5-trit runs; all emitted the same tokens [11751, 13, 248046] and 645 enqueues/token. The displayed 5-trit 20.08 tok/s and 49.69 ms are medians of those five runs; each median check reads the first decode step of every tracked report. The eight-row grouped GEMV and lower phase-part arms were run on the same host and pack, three or two runs per arm; the change was reverted because the median was inside run noise. The teacher-forced full-logit gate did not finish in 15 minutes on the 21 GiB CPU reference, so this claim carries no new dlogit number.",
+  "evidence": [
+    "docs/benchmarks/2026-12-09-i7-8086k-arc-a770-27b-norm-delta/README.md",
+    "docs/benchmarks/2026-12-09-i7-8086k-arc-a770-27b-norm-delta/arc-27b-4trit-final.json",
+    "docs/benchmarks/2026-12-09-i7-8086k-arc-a770-27b-norm-delta/arc-27b-5trit-r1.json",
+    "docs/benchmarks/2026-12-09-i7-8086k-arc-a770-27b-norm-delta/arc-27b-5trit-r2.json",
+    "docs/benchmarks/2026-12-09-i7-8086k-arc-a770-27b-norm-delta/arc-27b-5trit-r3.json",
+    "docs/benchmarks/2026-12-09-i7-8086k-arc-a770-27b-norm-delta/arc-27b-5trit-final-r1.json",
+    "docs/benchmarks/2026-12-09-i7-8086k-arc-a770-27b-norm-delta/arc-27b-5trit-final-r2.json",
+    "docs/benchmarks/2026-12-09-i7-8086k-arc-a770-27b-norm-delta/arc-27b-gemv8-four-row-r1.json",
+    "docs/benchmarks/2026-12-09-i7-8086k-arc-a770-27b-norm-delta/arc-27b-gemv8-four-row-r2.json",
+    "docs/benchmarks/2026-12-09-i7-8086k-arc-a770-27b-norm-delta/arc-27b-gemv8-four-row-r3.json",
+    "docs/benchmarks/2026-12-09-i7-8086k-arc-a770-27b-norm-delta/arc-27b-gemv8-eight-row-r1.json",
+    "docs/benchmarks/2026-12-09-i7-8086k-arc-a770-27b-norm-delta/arc-27b-gemv8-eight-row-r2.json",
+    "docs/benchmarks/2026-12-09-i7-8086k-arc-a770-27b-norm-delta/arc-27b-gemv8-eight-row-r3.json",
+    "docs/benchmarks/2026-12-09-i7-8086k-arc-a770-27b-norm-delta/arc-27b-gemv8-summary.json"
+  ],
+  "numbers": [
+    {
+      "id": "27b-4trit-final-tok-s",
+      "display": "17.63",
+      "quoted_in": [
+        "docs/benchmarks/2026-12-09-i7-8086k-arc-a770-27b-norm-delta/README.md",
+        "docs/BENCHMARKS.md",
+        "docs/ROADMAP.md",
+        "docs/INTEL-ARC.md",
+        "docs/development/requirements/REQ-0020.md",
+        "docs/development/ARC-BACKEND-DESIGN-20261126.md"
+      ],
+      "check": {
+        "kind": "json",
+        "file": "docs/benchmarks/2026-12-09-i7-8086k-arc-a770-27b-norm-delta/arc-27b-4trit-final.json",
+        "pointer": "/decode_tok_s",
+        "expect": 17.63
+      }
+    },
+    {
+      "id": "27b-5trit-median-tok-s",
+      "display": "20.08",
+      "quoted_in": [
+        "docs/benchmarks/2026-12-09-i7-8086k-arc-a770-27b-norm-delta/README.md",
+        "docs/BENCHMARKS.md",
+        "docs/ROADMAP.md",
+        "docs/INTEL-ARC.md",
+        "docs/development/requirements/REQ-0020.md",
+        "docs/development/ARC-BACKEND-DESIGN-20261126.md"
+      ],
+      "check": {
+        "kind": "median",
+        "values": [
+          {"file": "docs/benchmarks/2026-12-09-i7-8086k-arc-a770-27b-norm-delta/arc-27b-5trit-r1.json", "pointer": "/decode_tok_s"},
+          {"file": "docs/benchmarks/2026-12-09-i7-8086k-arc-a770-27b-norm-delta/arc-27b-5trit-r2.json", "pointer": "/decode_tok_s"},
+          {"file": "docs/benchmarks/2026-12-09-i7-8086k-arc-a770-27b-norm-delta/arc-27b-5trit-r3.json", "pointer": "/decode_tok_s"},
+          {"file": "docs/benchmarks/2026-12-09-i7-8086k-arc-a770-27b-norm-delta/arc-27b-5trit-final-r1.json", "pointer": "/decode_tok_s"},
+          {"file": "docs/benchmarks/2026-12-09-i7-8086k-arc-a770-27b-norm-delta/arc-27b-5trit-final-r2.json", "pointer": "/decode_tok_s"}
+        ],
+        "expect": 20.08
+      }
+    },
+    {
+      "id": "27b-4trit-final-ms",
+      "display": "56.77",
+      "quoted_in": [
+        "docs/benchmarks/2026-12-09-i7-8086k-arc-a770-27b-norm-delta/README.md",
+        "docs/ROADMAP.md",
+        "docs/INTEL-ARC.md",
+        "docs/development/requirements/REQ-0020.md",
+        "docs/development/ARC-BACKEND-DESIGN-20261126.md"
+      ],
+      "check": {
+        "kind": "json",
+        "file": "docs/benchmarks/2026-12-09-i7-8086k-arc-a770-27b-norm-delta/arc-27b-4trit-final.json",
+        "pointer": "/steps/0/ms",
+        "expect": 56.773
+      }
+    },
+    {
+      "id": "27b-5trit-median-ms",
+      "display": "49.69",
+      "quoted_in": [
+        "docs/benchmarks/2026-12-09-i7-8086k-arc-a770-27b-norm-delta/README.md",
+        "docs/ROADMAP.md",
+        "docs/INTEL-ARC.md",
+        "docs/development/requirements/REQ-0020.md",
+        "docs/development/ARC-BACKEND-DESIGN-20261126.md"
+      ],
+      "check": {
+        "kind": "median",
+        "values": [
+          {"file": "docs/benchmarks/2026-12-09-i7-8086k-arc-a770-27b-norm-delta/arc-27b-5trit-r1.json", "pointer": "/steps/0/ms"},
+          {"file": "docs/benchmarks/2026-12-09-i7-8086k-arc-a770-27b-norm-delta/arc-27b-5trit-r2.json", "pointer": "/steps/0/ms"},
+          {"file": "docs/benchmarks/2026-12-09-i7-8086k-arc-a770-27b-norm-delta/arc-27b-5trit-r3.json", "pointer": "/steps/0/ms"},
+          {"file": "docs/benchmarks/2026-12-09-i7-8086k-arc-a770-27b-norm-delta/arc-27b-5trit-final-r1.json", "pointer": "/steps/0/ms"},
+          {"file": "docs/benchmarks/2026-12-09-i7-8086k-arc-a770-27b-norm-delta/arc-27b-5trit-final-r2.json", "pointer": "/steps/0/ms"}
+        ],
+        "expect": 49.694
+      }
+    },
+    {
+      "id": "27b-gemv8-eight-row-median-tok-s",
+      "display": "20.00",
+      "quoted_in": [
+        "docs/benchmarks/2026-12-09-i7-8086k-arc-a770-27b-norm-delta/README.md",
+        "docs/BENCHMARKS.md",
+        "docs/ROADMAP.md",
+        "docs/INTEL-ARC.md",
+        "docs/INTEL-ARC-KERNELS.md",
+        "docs/development/requirements/REQ-0020.md"
+      ],
+      "check": {
+        "kind": "median",
+        "values": [
+          {"file": "docs/benchmarks/2026-12-09-i7-8086k-arc-a770-27b-norm-delta/arc-27b-gemv8-eight-row-r1.json", "pointer": "/decode_tok_s"},
+          {"file": "docs/benchmarks/2026-12-09-i7-8086k-arc-a770-27b-norm-delta/arc-27b-gemv8-eight-row-r2.json", "pointer": "/decode_tok_s"},
+          {"file": "docs/benchmarks/2026-12-09-i7-8086k-arc-a770-27b-norm-delta/arc-27b-gemv8-eight-row-r3.json", "pointer": "/decode_tok_s"}
+        ],
+        "expect": 20.0
+      }
+    },
+    {
+      "id": "27b-gemv8-four-row-median-tok-s",
+      "display": "19.96",
+      "quoted_in": [
+        "docs/benchmarks/2026-12-09-i7-8086k-arc-a770-27b-norm-delta/README.md",
+        "docs/BENCHMARKS.md",
+        "docs/ROADMAP.md",
+        "docs/INTEL-ARC.md",
+        "docs/INTEL-ARC-KERNELS.md",
+        "docs/development/requirements/REQ-0020.md"
+      ],
+      "check": {
+        "kind": "median",
+        "values": [
+          {"file": "docs/benchmarks/2026-12-09-i7-8086k-arc-a770-27b-norm-delta/arc-27b-gemv8-four-row-r1.json", "pointer": "/decode_tok_s"},
+          {"file": "docs/benchmarks/2026-12-09-i7-8086k-arc-a770-27b-norm-delta/arc-27b-gemv8-four-row-r2.json", "pointer": "/decode_tok_s"},
+          {"file": "docs/benchmarks/2026-12-09-i7-8086k-arc-a770-27b-norm-delta/arc-27b-gemv8-four-row-r3.json", "pointer": "/decode_tok_s"}
+        ],
+        "expect": 19.96
+      }
+    }
+  ]
+}

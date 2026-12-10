@@ -55,6 +55,8 @@ class _FakeStep(object):
         self.dev.bufs["conv"] = np.zeros(self.NL * 3 * self.CC, dtype=np.float32)
         self.m_before = []
         self.closed = False
+        self.pf_T = 2
+        self.prefill_batches = []
 
     def step(self, tok, pos, head=True):
         self.m_before.append(float(self.dev.bufs["Mdev"][0]))
@@ -78,6 +80,32 @@ class _FakeStep(object):
         logits = np.zeros(self.vocab, dtype=np.float32)
         logits[int(tok) % self.vocab] = 1.0
         return int(np.argmax(logits)), logits
+
+    def prefill_supported(self):
+        return True
+
+    def _advance_host(self, tok, pos):
+        """Advance the host arrays without touching the device, like ArcStep's prefill."""
+        for il in range(self.NL):
+            if il in self.attn_layers:
+                self.Kc[il][pos] = np.float16(tok + il)
+                self.Vc[il][pos] = np.float16(tok + il + 1)
+                continue
+            weight = il + 1
+            if self.use_gates:
+                self.conv[il][0] += weight
+                if self.use_delta:
+                    self.M[il][0, 0, 0] += weight
+            else:
+                self.conv[il][0] += weight
+                self.M[il][0, 0, 0] += weight
+
+    def prefill_batch(self, toks, pos):
+        """Advance the host state in token order; the engine uploads it once at the end."""
+        self.prefill_batches.append((list(toks), int(pos)))
+        for off, tok in enumerate(toks):
+            self.m_before.append(float(self.dev.bufs["Mdev"][0]))
+            self._advance_host(tok, pos + off)
 
     def reset(self):
         for il in range(self.NL):
@@ -126,6 +154,88 @@ def test_the_host_view_is_synced_from_the_device_state(tmp_path):
     eng.state_restored()
     assert float(step.dev.bufs["Mdev"][0]) == 7.0
     assert float(step.dev.bufs["conv"][0]) == 8.0
+
+
+def test_feed_batch_splits_at_the_step_width_and_advances_each_token(tmp_path):
+    """The new token-axis path is chunked off-card, with state uploaded once after the last chunk."""
+    step = _FakeStep()
+    eng = _engine(tmp_path, step)
+    uploads = []
+    orig = eng.state_restored
+
+    def restore(n=None):
+        uploads.append(n)
+        return orig(n)
+
+    eng.state_restored = restore
+    eng.feed_batch([1, 2, 3, 4, 5], 0)
+    assert step.prefill_batches == [([1, 2], 0), ([3, 4], 2), ([5], 4)]
+    assert len(step.m_before) == 5
+    assert uploads == [5]
+    assert eng._host_dirty is False
+    assert eng._restore_error is None
+    # The chunk advances the host arrays; state_restored is the one upload that makes the
+    # device match them.  Without that upload the device would still be at the pre-batch zero.
+    assert [float(m[0, 0, 0]) for m in eng.M] == [5.0, 15.0]
+    assert float(step.dev.bufs["Mdev"][0]) == 5.0
+    assert float(step.dev.bufs["Mdev"][2]) == 15.0
+    assert float(step.dev.bufs["conv"][0]) == 5.0
+    assert eng.Kc[0][4, 0, 0] == np.float16(6.0)
+
+
+def test_a_mid_batch_failure_refuses_decode_until_reset(tmp_path):
+    """A chunk that fails after the first one must not leave the device and host divergent."""
+    class _FailingStep(_FakeStep):
+        def prefill_batch(self, toks, pos):
+            if len(self.prefill_batches) == 1:
+                raise RuntimeError("chunk two failed")
+            super().prefill_batch(toks, pos)
+
+    step = _FailingStep()
+    eng = _engine(tmp_path, step)
+    with pytest.raises(RuntimeError, match="chunk two failed"):
+        eng.feed_batch([1, 2, 3, 4, 5], 0)
+    with pytest.raises(RuntimeError, match="did not complete a state restore or prefill batch"):
+        eng.feed(6, 5)
+    with pytest.raises(RuntimeError, match="did not complete a state restore or prefill batch"):
+        _ = eng.M
+    eng.reset()
+    eng.feed(1, 0)
+    assert float(step.dev.bufs["Mdev"][0]) == 1.0
+
+
+def test_feed_batch_falls_back_to_single_token_feed_when_unsupported(tmp_path):
+    """An older or quantized step keeps the exact per-token contract instead of a half path."""
+    step = _FakeStep()
+    step.prefill_supported = lambda: False
+    eng = _engine(tmp_path, step)
+    eng.feed_batch([1, 2, 3], 0)
+    assert step.prefill_batches == []
+    assert len(step.m_before) == 3
+
+
+def test_feed_batch_refuses_a_chunk_outside_the_context(tmp_path):
+    step = _FakeStep()
+    eng = _engine(tmp_path, step)
+    with pytest.raises(ValueError, match="outside the context"):
+        eng.feed_batch([1, 2], eng.ctx - 1)
+    assert step.prefill_batches == []
+
+
+def test_a_failed_restore_refuses_decode_until_reset(tmp_path):
+    """A partial cache copy must not be followed by decoding on mismatched device state."""
+    step = _FakeStep()
+    eng = _engine(tmp_path, step)
+    eng.feed(1, 0)
+    eng.begin_restore()
+    eng.restore_failed()
+    with pytest.raises(RuntimeError, match="did not complete a state restore or prefill batch"):
+        eng.feed(2, 1)
+    with pytest.raises(RuntimeError, match="did not complete a state restore or prefill batch"):
+        _ = eng.M
+    eng.reset()
+    eng.feed(2, 1)
+    assert float(step.dev.bufs["Mdev"][0]) == 1.0
 
 
 def test_the_runner_restores_a_branch_and_uploads_the_recurrent_state(tmp_path):
@@ -648,9 +758,9 @@ def test_a_failed_upload_blocks_decode_until_reset(tmp_path):
     step.dev.fail_write = True
     with pytest.raises(RuntimeError, match="device write failed"):
         eng.state_restored()
-    with pytest.raises(RuntimeError, match="did not complete a cache restore"):
+    with pytest.raises(RuntimeError, match="did not complete a state restore or prefill batch"):
         _ = eng.M
-    with pytest.raises(RuntimeError, match="did not complete a cache restore"):
+    with pytest.raises(RuntimeError, match="did not complete a state restore or prefill batch"):
         eng.feed(2, 1)
 
     eng.reset()

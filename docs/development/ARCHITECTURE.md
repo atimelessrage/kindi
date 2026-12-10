@@ -13,6 +13,7 @@ supported.
 | CLI and configuration | `kindi/__main__.py`, `kindi/config.py` | Parse commands and options, apply precedence, select the pack and device. |
 | Conversion and packs | `kindi/convert.py`, `kindi/layout.py` | Convert GGUF tensors into the pack format; preserve tokenizer, scales and manifests. |
 | Plain GPU engine | `kindi/engine.py`, `kindi/chunk.py`, `kindi/spec.py` | Stream weights, run chunked prompt reads, decode and sampling. |
+| Intel Arc path | `kindi/intel_step.py`, `intel_layer.py`, `intel_pack.py`, `intel_engine.py` | OpenCL C resident 2B/27B step, phase-split ternary GEMV, device state and host K/V mirror; gated server path. |
 | Tensor-parallel / plan engine | `kindi/tp.py`, `kindi/spec.py`, `kindi/tc*.cu`, `kindi/tcf.cu` | Split a model over cards and run the tensor-core plans and guards. |
 | CPU engine | `kindi/cpu.py`, `kindi/kcpu.c` | Five-tier x86-64 dispatch (AVX2/FMA/F16C, AVX2/F16C, AVX2/FMA, AVX2, AVX-only) with OpenMP and a native Windows build path. |
 | CPU+GPU tandem | `kindi/tandem.py` | Splits dense Bonsai layers across CPU and GPU in `cpu-first`/`gpu-first` placements, with a joint prompt cache. |

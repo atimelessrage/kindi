@@ -1,6 +1,6 @@
 # Roadmap
 
-Status: **living document, updated 2026-12-08.** The generated capability tables are in
+Status: **living document, updated 2026-12-09.** The generated capability tables are in
 [SUPPORT-MATRIX.md](SUPPORT-MATRIX.md); this page is the single index of what was tried and
 rejected, why it was rejected, and what evidence would reopen it. The detailed documents stay as
 appendices and are linked from their rows.
@@ -273,6 +273,17 @@ q8_0 remains the default and its kernels and arithmetic are untouched.
   4-trit control fails the same assertion.
   The card stays `not measured` in the support matrix (no `verify_matrix` row)
   and is not offered by the installer.
+  - **2026-12-09 resident kernel pass:** `norm_fold` holds every Hadamard block in local memory and
+    walks one stage across all blocks, and `gdn_delta` preloads eight `M` rows while keeping the
+    i-ascending sum. On the A770 the 5-trit 27B resident step moves **55.025 -> 49.69 ms/token
+    (18.17 -> 20.08 tok/s)** and the 4-trit **62.05 -> 56.77 ms (16.11 -> 17.63)**, with the same
+    three emitted tokens in the 8-token request and 645 enqueues. The queue profile is **35.7 ms GPU
+    + about 13.9 ms unaccounted overhead** (host and launch, not split), with GEMV at **24.85 ms/pass,
+    about 220 GB/s**; the next lever is launch count, not row width.
+    An eight-row grouped GEMV was neutral (20.00 against 19.96 tok/s) and 1/12/16 phase parts were
+    slower, so the eight-row change was reverted and the 28-part four-row group stays. The teacher-forced full-logit
+    gate did not finish in 15 minutes (the CPU reference held 21 GiB), so the last completed logit
+    claim remains 1.69e-04. [page](benchmarks/2026-12-09-i7-8086k-arc-a770-27b-norm-delta/README.md).
   - **Packed ternary GEMV, vectorized (2026-11-25):** `kindi intel-ternary --kernel rows4` loads four
     rows of a slot with one 4-byte `vload4` instead of four scalar loads and decodes trits with a
     multiply-shift, keeping the same per-phase int32 accumulation and the bit-exact host check; it

@@ -1738,11 +1738,11 @@ class Scheduler(object):
 SCHED = Scheduler()
 
 
-def _schedule_turn(K, force=False):
+def _schedule_turn(K, force: bool | None = False):
     """Schedule the end-of-turn save through the tracked path when the backend provides one."""
     schedule = getattr(K, "schedule_turn", None)
     if schedule is not None:
-        return schedule(force=force)
+        return schedule(force=bool(force))
     return SCHED.submit(K.after_turn, PRIO_TURN)     # test doubles and older kinds
 
 
@@ -1979,7 +1979,7 @@ async def _relay_next(q, fut, timeout, space=None) -> tuple[Any, bool]:
     # a streamed chunk. Consuming the task here also leaves no pending Queue.get on a
     # client disconnect.
     getter.cancel()
-    item: Any = None
+    item = None
     try:
         item = await getter
     except asyncio.CancelledError:

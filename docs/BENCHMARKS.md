@@ -13,6 +13,20 @@ On an Intel Arc A770 running a MoE model, **less than 30 tokens/s is not usable*
 the target**. A result below 30 is labelled "not usable" rather than presented as a win. A sampler or
 component rate is not a model rating: say what it measures and keep the end-to-end model rate separate.
 
+## 2026-12-09: Arc A770 Bonsai 2.5 27B resident kernel pass
+
+The resident 27B step on the A770 moved **16.11 -> 17.63 tok/s** on the 4-trit pack and
+**18.17 -> 20.08 tok/s** on the 5-trit pack after `norm_fold` staged every Hadamard block in
+local memory and `gdn_delta` batched eight `M` rows. Both packs emitted the same three tokens in
+the 8-token request at ctx 2048 and 645 enqueues/token. The 5-trit queue profile is **35.7 ms GPU
+plus about 13.9 ms unaccounted overhead** (host and launch, not split), with ternary GEMV at
+**24.85 ms/pass, about 220 GB/s**. An eight-row grouped GEMV was measured at **20.00 against
+19.96 tok/s** (inside run noise) and reverted;
+1/12/16 phase parts were slower, so the 28-part four-row group stays. This is one prompt and
+eight tokens on one card, not a support claim or a llama.cpp comparison; full-logit evidence
+remains the earlier 1.69e-04 teacher-forced check because a new one did not finish in 15 minutes.
+Evidence: [27B norm/delta page](benchmarks/2026-12-09-i7-8086k-arc-a770-27b-norm-delta/README.md).
+
 ## 2026-12-07: Arc A770 Bonsai 2.5 27B server, resident A/B
 
 The dense 2.5 27B server on the A770 now runs the resident layer loop with a host K/V mirror by

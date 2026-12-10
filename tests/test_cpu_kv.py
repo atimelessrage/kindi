@@ -232,6 +232,7 @@ def test_kv_env_selects_q8(attn_pack, monkeypatch):
         e.close()
 
 
+@pytest.mark.needs_pack
 @pytest.mark.skipif(not os.environ.get("KINDI_CPU_PACK"),
                     reason="set KINDI_CPU_PACK to a small Bonsai pack for the real identity check")
 def test_q8_kv_matches_f16_on_a_real_pack():

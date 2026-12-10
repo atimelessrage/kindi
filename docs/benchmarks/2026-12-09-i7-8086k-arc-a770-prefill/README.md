@@ -15,7 +15,7 @@ The exactness gate is the CPU engine, not the per-token Arc loop:
 
 ```
 KINDI_DEVICE=intel KINDI_INTEL_DEVICE_NAME=Arc \
-KINDI_ARC_PACK=C:/Users/ICH/.kindi/packs/bonsai-2.5-27b \
+KINDI_ARC_PACK=~/.kindi/packs/bonsai-2.5-27b \
 KINDI_ARC_CTX=2048 KINDI_ARC_EXPECT_TRIT_PACK=4 \
 python -m pytest -q tests/test_intel_server.py -k "token_axis or feed_batch_restores"
 ```

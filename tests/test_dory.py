@@ -231,6 +231,7 @@ def test_the_rendered_lines_name_the_map_the_plan_and_the_two_envelopes():
     assert "no Dory nGPT sublayer or looped engine is implemented" in text
 
 
+@pytest.mark.needs_pack
 @pytest.mark.skipif(not os.environ.get("KINDI_DORY_GGUF"),
                     reason="set KINDI_DORY_GGUF to the released Q5_K_M file to check the real map")
 def test_the_released_file_satisfies_the_contract_and_its_blocks_are_all_present():

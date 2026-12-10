@@ -266,7 +266,7 @@ are roadmap, so no code changed here; the verdicts below are the triage, checked
 | B4 | CWD-relative `sys.path` | **already fixed**: A5 above. |
 | C1 | ship an Arc SYCL backend | **deferred (strategic)**: `kindi intel-sycl` is a probe (Level Zero, 0 mismatches at 1,048,576/1/1,000,003 elements) and deliberately not a backend; the M2 target needs a Linux A770 host, an owner action in `docs/MANUAL-HELP-NEEDED.md`. |
 | C2 | 27B context fit + CPU/Arc tandem | **deferred (roadmap)**: `docs/ROADMAP.md` keeps both; each needs the card and a measurement, not a code pass. |
-| C3 | raise the CI coverage floor (27%) | **partially true, deferred**: 27 is the CI *total* floor (`.github/workflows/ci.yml:51`). At the 2026-11-28 snapshot the measured total was 46.36% with 46 per-module floors; as of 2026-12-08 the clean run is **44.77%** with **62** floors in `tests/coverage_floors.json` via `tools/check_coverage.py`, which is stricter than a total. Raising the total needs a fresh measured coverage run (hours), so it is not a review-pass change. |
+| C3 | raise the CI coverage floor (27%) | **partially true, deferred**: 27 is the CI *total* floor (`.github/workflows/ci.yml:51`). At the 2026-11-28 snapshot the measured total was 46.36% with 46 per-module floors; the 2026-12-08 clean run was **44.77%** with **62** floors, and the 2026-12-09 run is **45.29%** with **69** floors in `tests/coverage_floors.json` via `tools/check_coverage.py`, which is stricter than a total. Raising the total needs a fresh measured coverage run (hours), so it is not a review-pass change. |
 | C4 | burn down 829 Pyright findings | **deferred (roadmap), and narrower than stated**: the ratchet's baseline is 829 and HEAD measures 822; `intel_step`/`intel_mtp` already measure 0 (per-module slice recorded in `AGENTS.md`). The remaining debt is spread over the bridge and the CUDA-side modules; a burn-down is a planned task, not a defect. |
 | C5 | make the MTP verify loop / acceptance a measured path | **deferred with its gate**: T-token verify measured at ~= T single steps, so there is no speed claim to make and CP1/CP2 gate any; the acceptance number is the one B3 of round 10 qualifies. |
 
@@ -1620,7 +1620,7 @@ per-layer offset reads and prefix upload are hardware-exercised. No 27B geometry
 | S2. claim stability field | **deferred**: cross-cutting claims-schema change; the unstable Qwen4 prefill range stays labelled in its page. |
 | S3. config registration per `KINDI_*` reader | **deferred**: the generated reference already gates the declared source; a registration layer is a larger refactor. |
 | S4. proxy synthetic token ids need a contract | **deferred**: needs an id-dependent-route policy and a live proxy run; the class attribute and `docs/BACKENDS.md` note remain the current guard. |
-| S5. re-baseline the Arc design document | **deferred**: docs-only rewrite of the data-flow section; the handoff and the 2026-12-07 benchmark page now describe the resident + prefix mirror shape. |
+| S5. re-baseline the Arc design document | **done 2026-12-09**: section 0.4 now records the OpenCL resident path (device state, host f16 K/V prefix mirror, 5-trit 20.08 tok/s / 645 enqueues, 8-row GEMV no-go) and marks the SYCL C ABI and kernel-per-op diagram as the original proposal. |
 
 ### `Buffy_ReviewAudit_202612081402.txt`: HIF-1..HIF-3 and SU status
 
@@ -1718,3 +1718,80 @@ caps/bench/turn files -> **421 passed, 9 skipped in 20.85 s**; the server/relay/
 runtime-compat subset after the close-helper cleanup -> **319 passed in 12.71 s**; claims/docs/handoff
 -> **32 passed**; `compileall`, `tools/project_memory.py --check` and `git diff --check` exited 0.
 No GPU, model pack or full-suite run.
+
+## 2026-12-09 test-gap audit (`MistralLarge4_ReviewAudit_202612092357.txt`)
+
+This report is a static test-gap audit at `9e448fe`. Its two highest rows are checked below against
+the current tree; no row is accepted from the report prose alone.
+
+### Fixed in this round
+
+| row | finding | change and pin |
+|---|---|---|
+| T-QW-1 | token-axis prefill has only on-card tests | **fixed off-card**. `test_feed_batch_splits_at_the_step_width_and_advances_each_token` checks the `pf_T` chunk sequence, one state upload, five host advances and the final device/mirror values (not only the chunk list); `test_a_mid_batch_failure_refuses_decode_until_reset` fails the second chunk and pins the refusal until reset; `test_feed_batch_falls_back_to_single_token_feed_when_unsupported` checks the old per-token contract; `test_feed_batch_refuses_a_chunk_outside_the_context` checks the boundary; `test_the_token_axis_prefill_refuses_unsupported_modes_and_bad_chunks` pins the q8_0, missing-GDN-path, oversized-chunk and past-context refusals; `test_fold_rows_matches_the_single_row_reference` compares the batched fold with `intel_layer.ref_fold` row by row. The hardware oracle remains `tests/test_intel_server.py`. |
+| T-QW-2 | restore functions have no direct unit tests | **false premise for the named functions**, one missing path added. `tests/test_intel_engine.py` already calls `state_restored()` at lines 126/650/726/758 and `begin_restore()` at 732/756; `test_a_shorter_restore_clamps_the_kv_high_water` pins the clamp and prefix upload, and `test_the_server_uses_the_resident_step_and_fills_the_host_kv_mirror` pins capture-before-overwrite. The only uncovered branch was `restore_failed()`: `test_a_failed_restore_refuses_decode_until_reset` now pins the refusal and reset recovery. |
+| T-QW-4 | no hardware/pack markers | **fixed for the documented selector**: `pytest.ini` registers `hardware` and `needs_pack`; the eight live Intel tests in `test_intel_step.py` and the one in `test_intel_mtp.py` carry `hardware`, and the pack tests in `test_dory.py`, `test_cpu_layers.py`, `test_cpu_kv.py`, `test_arc_regression.py`, `test_cpu_avx_fallback.py` and `test_qwen4exp_layers.py` carry `needs_pack` on the individual tests, not the whole mixed file. `pytest -m "hardware or needs_pack" --collect-only` over those files now collects **19** tests (previously 0 in the five unmarked files). The module-level skipifs and the separate manual `.github/workflows/gpu-smoke.yml` stay; the main `ci.yml` has no GPU runner, which remains deferred. |
+
+### Post-audit follow-up (2026-12-09)
+
+The mandatory second pass found one real cross-layer hole and one harness contract mismatch. The
+fake step advanced only the device buffers, while `ArcStep.prefill_batch` advances the host
+`M`/conv and K/V arrays; the new test therefore uploaded zeros and would have passed a regression
+that dropped the state. `_FakeStep` now has a host-only `_advance_host` path, and the test asserts
+the final device `M`/conv values and host K/V row. Separately, a chunk failing after the first left
+`_restore_error` unset and the next `feed`/`step` allowed. `ArcEngine.feed_batch` now calls
+`restore_failed()` before re-raising, so the engine refuses decode until reset;
+`test_a_mid_batch_failure_refuses_decode_until_reset` pins it. The selector docs were also wrong:
+`pytest -m "hardware or needs_pack"` previously reached none of the five unmarked live/pack files.
+The individual tests now carry the markers, and the same `--collect-only` selects 19 rows.
+
+### Deferred or dismissed
+
+| row | verdict |
+|---|---|
+| T-QW-3 | **fixed from the measured full run**: the seven modules now have floors in `tests/coverage_floors.json` at ten points below the 2026-12-09 measurement: `intel_engine` 89.14 -> 79, `intel_gate` 94.44 -> 84, `backends/llamacpp` 92.61 -> 82, `jsonbody` 90.28 -> 80, `request_limits` 90.67 -> 80, `convert` 49.38 -> 39 and `dory` 88.57 -> 78. `tests/test_check_coverage.py` requires all seven keys and rejects any floor below its measured value; `tools/check_coverage.py` passes 69 modules. |
+| T-QW-5 | **deferred**: 44 tools have no per-tool test; the A/B tools parse recorded artifacts, but the report names no wrong number. A golden test per tool is a separate harness pass; the tested gates (`arc_regression`, `repeat_window_bench`, `prefix_gate`, `zero_tile_combine`) stay the priority. |
+| T-H1 | **deferred**: the upstream CUDA/ROCm engines cannot be exercised on this host; CPU contract tests already exist for A3B/Qwen4 (`test_upstream_096.py`, Qwen4 layer tests). A CI rule for every unverified module is a process change, not a review patch. |
+| T-H2 | **fixed**: the 2026-12-09 full run (2,943 passed / 70 skipped) is the new floor measurement, and the skip inventory in `tests/README.md` is refreshed from its 54 `-rs` groups. The GPU runner remains deferred under T-QW-4, not hidden by the inventory. |
+| T-H3 | **already fixed**: `tests/test_cache_decisions.py` covers branch/park/resume decisions and failed-upload retry, and `test_a_saved_turn_restores_the_turn_prefix_to_the_mirror` covers the prefix upload; only the bit-exact device comparison stays on card. |
+| T-S1 | **deferred**: a commit hook that requires a test file for every `kindi/intel_*.py` edit would misfire on docs/type-only changes and needs a maintained allowlist. The new tests above cover the case that motivated it. |
+| T-S2 | **deferred**: an independent cache-Runner property model and a request-validation table are multi-day harness work; the existing example tests and the property suites for grammar/sampling/sessions stay green. |
+| T-S3 | **deferred**: adding a required test field to 87 claim JSONs changes the claims schema; the current claims gate already ties every number to a tracked artifact. The new tests are named here and in the prefill design note instead. |
+
+## 2026-12-09 performance audit (`MistralLarge4_ReviewAudit_202612092315.txt`)
+
+This is a read-only performance review at `9e448fe`; every row is a measurement request or a
+quoted number, not a new run. The measured rows below are tracked elsewhere and are not re-claimed.
+
+| row | verdict |
+|---|---|
+| P-QW-1 attention tiling | **deferred**: needs an A770 run at 512/2048/4096/8192; the fused device form is already a measured negative at pos 400 (-19%). |
+| P-QW-2 norm/delta fusion | **already measured, no new change**: the 2026-12-09 `norm_fold` block batching and `gdn_delta` row batching moved the resident path to 56.77 ms (4-trit) / 49.69 ms (5-trit); the remaining GEMV-epilogue fusion needs a device A/B. |
+| P-QW-3 submit/argument caching | **deferred**: needs a fresh exclusive profile at `9e448fe`; the old 22.4 ms submit and 19.7 ms argument setup rows predate the resident path. |
+| P-QW-4 sparse repeat penalty | **deferred**: the presence path has an additive-margin proof, but the multiplicative repeat penalty can promote a seen token from outside the top-k; a sparse version needs its own bound and exactness test. |
+| P-QW-5 cache dirty flags | **deferred**: making `M`/`conv` cached properties changes the engine API and every cache caller; the current prefix-only K/V read is already landed. |
+| P-QW-6 Qwen4 native stages | **deferred**: the external Vulkan path is the measured 20-50 tok/s lane; a native grouped expert kernel is a new engine, not a pass. |
+| P-H1 prefill cliff | **already answered, not resolved by a new kernel**: the token-axis path is in the tree and its measured 8-token 27B chunk is **3.1 s vs 0.5 s** for the resident loop (`docs/development/ARC-PREFILL-20261209.md`), so it stays opt-in. The 4K/8K prefill matrix is still open. |
+| P-H2 served decode target | **open**: 18.01 tok/s served vs the 30 tok/s floor is recorded; no new speed claim. |
+| P-H3 device attention | **closed negative**: fused device attention lost 19% at pos 400; host attention stays the default. |
+| P-H4 transport overhead | **measured, no change**: the loopback A/B records a -2.14% socket cost at 4-trit and no change at 5-trit. |
+| P-H5 Qwen4 external lane | **documented**: the Vulkan lane is recorded as external evidence, not a Kindi backend or support claim. |
+| P-S1 target arithmetic | **open strategy**: the target gap is a roadmap item; this round makes no model-speed claim. |
+| P-S2 MTP | **closed negative**: 8.0% acceptance and 0.213x acceptance-model are already recorded. |
+| P-S3 hardware selection | **partly fixed**: the markers above make `pytest -m hardware` selectable; the GPU CI runner is deferred. |
+| P-S4 claim stability field | **deferred**: an optional variance/stability field is a claims-schema change across 87 files; the unstable Qwen4 prefill range stays labelled in its page. |
+
+Round checks: `python -m pytest -q tests/test_intel_engine.py tests/test_intel_step.py` -> **120 passed / 9 skipped**; the marker selection `pytest -m "hardware or needs_pack" --collect-only` over the eight live/pack files -> **19 selected** (was 0 in the five unmarked files); the full suite is **2,943 passed, 70 skipped, 0 failed in 565.51 s**. The final coverage rerun is recorded in the close-out below; its `coverage.json` passes all **69** floors.
+
+### Full-run close-out (2026-12-09)
+
+The first complete coverage run exposed four harness defects that the focused tests had not:
+
+| failure | cause and fix |
+|---|---|
+| 18 `test_plan.py` failures | `_validate_tensor_extents` now rejects a declared tensor whose bytes lie past the file end, and the MOE fake-GGUF fixture declared rows without writing them. `write_fake_gguf` now pads to `data_start` and writes zero-filled declared extents; the validator is unchanged because the old fixture was invalid. |
+| `test_config_reference.py::test_reference_is_current` | the source line numbers moved after the Arc prefill edits; regenerated `docs/CONFIGURATION-REFERENCE.md` from `python -m kindi.config_reference`. |
+| `test_no_secrets.py` (two rows) | the new benchmark pages copied machine paths from the run logs. The pages now use `~/.kindi` or `<models>`; the raw JSON/JSONL values were sanitized with the same redaction and `test_no_secrets.py` passes all 10 checks. |
+| `test_secret_history.py` | the same paths are already committed history, so the five rows (two local-home hits and nine local-drive hits across three logs, the prefill page and the design note) are recorded in `tools/secret_history_baseline.json` with a reviewed note; history is not rewritten. |
+
+Cause versus symptom: the fixture and the generated reference were repaired at their source; the secret gate was not weakened - the current-tree files were redacted and only the immutable history rows were baselined. The skip inventory was regenerated rather than padded by hand.

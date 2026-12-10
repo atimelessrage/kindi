@@ -33,8 +33,9 @@ def _pack():
 
 
 PACK = _pack()
-pytestmark = pytest.mark.skipif(PACK is None,
-                                reason="no Bonsai 2B pack (set KINDI_CPU_PACK to one)")
+pytestmark = [pytest.mark.needs_pack,
+              pytest.mark.skipif(PACK is None,
+                                 reason="no Bonsai 2B pack (set KINDI_CPU_PACK to one)")]
 
 # environment that could pull a GPU/drafter path into a CPU boot
 _CLEAR = ["KINDI_TC", "KINDI_TP", "KINDI_SPEC", "KINDI_MTP_HEAD", "KINDI_SPEC_PACK",

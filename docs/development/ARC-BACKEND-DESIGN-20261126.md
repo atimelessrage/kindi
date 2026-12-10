@@ -1,6 +1,7 @@
 # Intel Arc A770 Backend — Detailed Design Proposal
 
-**Status:** Design proposal for M2/M3 milestones (SYCL backend + engine integration).
+**Status:** Design proposal for M2/M3 milestones (SYCL backend + engine integration), plus the
+measured OpenCL resident path in section 0.4.
 Reconciled 2026-11-27 against the tree: kernel numbers now match the measured
 K1–K11 sequence, and every file reference is tagged
 `[TRACKED]`, `[UNTRACKED-SCRATCH]` or `[PROPOSED]` so nobody tries to execute a
@@ -70,6 +71,24 @@ SYCL vector-add smoke, and since `ddbfa0c` (2026-11-27) the tracked `kindi intel
 proposal as fact have been retagged; §2.2, §4–§7 and §9–§10 were rewritten
 accordingly. The execution order (one kernel at a time, exactness first,
 claims-gated) is unchanged.
+
+### 0.4 Current resident flow (2026-12-09 — supersedes the launch model below)
+
+The measured path is OpenCL C, not the proposed SYCL C ABI in §1.3. `ArcStep` keeps the residual,
+GDN `M`/conv and K/V state on the card; `norm_fold` stages every Hadamard block in one
+work-group's local memory, the grouped ternary GEMV keeps a 28-part phase split with a local
+reduction, `gdn_delta` keeps `M` in a device buffer, and device attention plus argmax complete the
+layer. The server uses the same loop by default (`KINDI_INTEL_SERVER_RESIDENT=1`) with a lazy host
+f16 K/V mirror: it reads each attention layer's prefix only at a checkpoint, saved opening or turn,
+and writes the restored prefix back. The 5-trit 27B resident step is **49.69 ms, 20.08 tok/s,
+645 enqueues** at ctx 2048; the 4-trit control is **56.77 ms, 17.63 tok/s**. The queue profile
+splits **35.7 ms GPU + about 13.9 ms unaccounted overhead** (host and launch, not split); GEMV is 24.85 ms
+at about 220 GB/s.
+
+Section 1.1's "one kernel per logical op" and the `libksycl` component diagram describe the
+original proposal, not this path: the measured design fuses small pairs and the GEMV group. An
+eight-row grouped GEMV and 1/12/16 phase parts were measured and rejected, so the four-row/28-part
+group stays. Evidence: [2026-12-09 page](../benchmarks/2026-12-09-i7-8086k-arc-a770-27b-norm-delta/README.md).
 
 ---
 

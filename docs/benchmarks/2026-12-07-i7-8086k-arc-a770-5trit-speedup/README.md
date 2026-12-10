@@ -1,5 +1,10 @@
 # Bonsai 2.5 27B 5-trit resident decode: 8.40 -> 18.17 tok/s on the Arc A770 (2026-12-07)
 
+> **2026-12-09:** the same pack and prompt now measure **49.69 ms/token, 20.08 tok/s** after the
+> `norm_fold` block batching and `gdn_delta` load batching; see the
+> [2026-12-09 page](../2026-12-09-i7-8086k-arc-a770-27b-norm-delta/README.md). The numbers below are
+> the 2026-12-07 state and stay as measured.
+
 This page records a measured decode-speed pass over the 5-trit Bonsai 2.5 27B pack on the installed
 Intel Arc A770. The resident path (`intel-run --resident`, i.e. `KINDI_INTEL_RESIDENT=1`) is the one
 measured; the default/server output is unchanged, but that path was not re-benchmarked. The baseline is the same host, pack and resident

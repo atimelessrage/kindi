@@ -291,6 +291,7 @@ def _gguf_f32(g, gguf_path, rec):
         return np.frombuffer(f.read(4 * int(ne[0])), dtype=np.float32).copy()
 
 
+@pytest.mark.hardware
 @pytest.mark.skipif(os.environ.get("KINDI_INTEL_LIVE") != "1",
                     reason="needs the Arc, the 27B -mtp pack and its GGUF")
 def test_head_row_is_token_identical_on_real_weights():

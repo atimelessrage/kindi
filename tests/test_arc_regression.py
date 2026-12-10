@@ -284,6 +284,7 @@ def test_child_command_forwards_the_qwen4_options():
 PACK = os.environ.get("KINDI_ARC_2B_PACK") or os.environ.get("KINDI_ARC_PACK")
 
 
+@pytest.mark.needs_pack
 @pytest.mark.skipif(not PACK, reason="set KINDI_ARC_2B_PACK (or KINDI_ARC_PACK) to the 2B pack")
 def test_the_harness_runs_the_2b_case_on_the_a770(tmp_path):
     out = tmp_path / "2b.json"

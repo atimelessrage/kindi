@@ -291,10 +291,12 @@ def _gguf_value(buf, ty, v):
 
 
 def write_fake_gguf(path, tensors, n_exp=32):
-    """A minimal GGUF v3 whose tensors are all type 42 (Q2_0), just names and shapes.
+    """A minimal GGUF v3 whose tensors are names, shapes and zero-filled data.
 
-    The engine reads weights from a real file; `plan` needs only the header and `tinfo`, so
-    data never follows. `n_exp` is the routed-expert count per MoE layer."""
+    `plan` reads only the header and `tinfo`, but a local GGUF now validates every standard
+    tensor extent against the file size. The fixture therefore pads to `data_start` and writes
+    zeros for the declared extent instead of ending at the header. `n_exp` is the routed-expert
+    count per MoE layer."""
     a = "nemotron_h_moe"
     kv = [
         ("general.architecture", 8, a),
@@ -338,6 +340,19 @@ def write_fake_gguf(path, tensors, n_exp=32):
         out += struct.pack("<Q", len(name)) + name.encode()
         out += struct.pack("<I", len(ne)) + b"".join(struct.pack("<Q", x) for x in ne)
         out += struct.pack("<I", ty) + struct.pack("<Q", off)
+    from kindi.gguf import GGML_BLOCK
+    data_start = (len(out) + 31) // 32 * 32
+    out += b"\0" * (data_start - len(out))
+    need = 0
+    for _name, ne, ty, off in tensors:
+        block = GGML_BLOCK.get(ty)
+        if block is not None:
+            per, width = block
+            count = 1
+            for dim in ne:
+                count *= int(dim)
+            need = max(need, int(off) + count // per * width)
+    out += b"\0" * need
     Path(path).write_bytes(bytes(out))
 
 

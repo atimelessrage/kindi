@@ -28,7 +28,8 @@ This is the **external llama.cpp b13065 Vulkan path**, not Kindi's native Arc en
 | Quant | UD-IQ1_S, 1.5625 bpw, 56.38 B parameters, 19.80 GiB total |
 | Server context | 2,048 tokens, one slot |
 
-The first shard's SHA-256 is
+Paths are sanitized: `<models>` is the model root on the benchmark host (the drive was redacted)
+and `~/.kindi` is the pack root. The first shard's SHA-256 is
 `4356054864a5999aabbf931e13198f0c05bc3e9a65f95ab625caa412a2ce25ee`, which matches the
 Hugging Face LFS hash. The second shard is the same `per_layer_token_embd` table used by the
 IQ2_XXS and IQ4_NL files; its SHA-256 is

@@ -2,7 +2,7 @@
 
 Status: **M2 probe measured on the Windows test rig; a runnable OpenCL Arc path exists; M3 and M4
 measured for the Bonsai 2 2B; saved-cache identity is pack-aware; support gate not passed**
-(planning and architecture audit 2026-11-10, updated 2026-12-08). The `KINDI_DEVICE=intel` path now builds `ArcEngine` and
+(planning and architecture audit 2026-11-10, updated 2026-12-09). The `KINDI_DEVICE=intel` path now builds `ArcEngine` and
 `intel-step`/`intel-run` execute on the A770. M3 and M4 now pass for the Bonsai 2 2B pack: `kindi
 verify` is 4/4 exact against the bundled llama.cpp reference, and the server serves non-stream and
 stream replies from the same tokens with the prompt cache exercised. The installer path and the
@@ -174,6 +174,15 @@ identical (` Paris.<|im_end|>`); the 27B teacher-forced step is 1/1 token-exact,
 1.69e-04, 645 enqueues. The server path was re-measured on this base-source 5-trit pack on
 2026-12-08 (below). Evidence
 [speedup page](benchmarks/2026-12-07-i7-8086k-arc-a770-5trit-speedup/README.md).
+
+**2026-12-09 kernel follow-up:** `norm_fold` keeps every Hadamard block in local memory and pays
+one stage-barrier set per norm instead of one per block, and `gdn_delta` batches eight `M` rows per
+load while keeping the same i-ascending sums. The same 5-trit pack moves **55.025 -> 49.69
+ms/token (18.17 -> 20.08 tok/s)** and the 4-trit pack **62.05 -> 56.77 ms (16.11 -> 17.63 tok/s)**,
+same tokens, 645 enqueues; the 5-trit queue profile is 35.7 ms GPU + about 13.9 ms unaccounted
+overhead (host and launch, not split), with GEMV at ~220 GB/s. An eight-row grouped GEMV was inside run noise (20.00 against 19.96 tok/s) and was
+reverted; 1/12/16 phase parts were slower, so the 28-part four-row group stays and the next lever is
+launch count. Evidence [page](benchmarks/2026-12-09-i7-8086k-arc-a770-27b-norm-delta/README.md).
 
 **2026-12-07 server resident A/B:** the server now uses these resident kernels by default, with a
 host f16 K/V mirror filled lazily at checkpoints/saves and uploaded on a restore. On the dense 4-trit

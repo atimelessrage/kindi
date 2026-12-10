@@ -95,6 +95,31 @@ def test_run_generate_reports_the_platform_error_instead_of_raising(tmp_path, mo
     assert "error" in intel_step.render_generate(report)
 
 
+def test_run_generate_finishes_the_queue_profile_before_close(monkeypatch):
+    """Queue-profile events are only valid while the device is open: total them first."""
+    calls = []
+
+    class FakeStep:
+        def __init__(self, *a, **k):
+            self.report = {"device": {"name": "fake"}, "profile_mode": "queue"}
+            self.dev = type("Dev", (), {"enqueues": 0})()
+
+        def step(self, tok, pos, head=True):
+            self.dev.enqueues += 1
+            return 1, None
+
+        def profile_finish(self):
+            calls.append("profile")
+
+        def close(self):
+            calls.append("close")
+
+    monkeypatch.setattr(intel_step, "ArcStep", FakeStep)
+    report = intel_step.run_generate("unused", [1, 2], 2)
+    assert report["ok"] is True
+    assert calls == ["profile", "close"]
+
+
 def test_arc_step_selects_five_trit_gemv_and_embedding_layout(tmp_path):
     """A 5-trit manifest picks `pack_gemv5`, and `_embed_row` decodes its 26-byte phases."""
     import json
@@ -135,6 +160,55 @@ def test_arc_step_selects_five_trit_gemv_and_embedding_layout(tmp_path):
     np.testing.assert_array_equal(step._embed_row(2), want)
 
 
+def test_the_token_axis_prefill_refuses_unsupported_modes_and_bad_chunks():
+    """The prefill entry points must refuse before touching a device or a wheel.
+
+    These guards are the off-card half of the on-card exactness gate: a q8_0 cache, a
+    host-state mode without both GDN paths, an oversized chunk, or a chunk past the
+    context must raise a named error instead of uploading a short buffer.
+    """
+    step = intel_step.ArcStep.__new__(intel_step.ArcStep)
+    step.kv, step.use_gates, step.use_delta = "q8_0", True, True
+    assert not step.prefill_supported()
+    with pytest.raises(RuntimeError, match="f16 K/V"):
+        step._attn_prefill(0, np.zeros((1, 1), dtype=np.float32), 0)
+    with pytest.raises(RuntimeError, match="token-axis prefill needs"):
+        step.prefill_batch([1], 0)
+
+    step.kv, step.use_gates, step.use_delta = "f16", False, True
+    assert not step.prefill_supported()
+    with pytest.raises(RuntimeError, match="token-axis prefill needs"):
+        step.prefill_batch([1], 0)
+
+    step.use_gates, step.pf_T, step.ctx = True, 4, 8
+    assert step.prefill_batch([], 0) is None
+    with pytest.raises(ValueError, match="at most 4 tokens"):
+        step.prefill_batch([1, 2, 3, 4, 5], 0)
+    with pytest.raises(ValueError, match="outside the context"):
+        step.prefill_batch([1, 2], 7)
+
+    step.pf_T, step.pf_cols, step.pf_rows, step.pf_parts = 2, 4, 4, 1
+    step.dev = SimpleNamespace(lib=object())
+    step.pf_x = step.pf_y = step.pf_partial = object()
+    with pytest.raises(ValueError, match="batch kernel holds 2"):
+        step._batch_gemv(["w"], np.zeros((3, 4), dtype=np.float32))
+
+
+def test_fold_rows_matches_the_single_row_reference():
+    """The batched fold keeps each row's block order, signs and scale."""
+    from kindi import intel_layer
+
+    rng = np.random.RandomState(71)
+    width, hb = 256, 64
+    sg = rng.choice(np.array([-1.0, 1.0], dtype=np.float32), size=width)
+    rows = rng.randn(3, width).astype(np.float32)
+    step = intel_step.ArcStep.__new__(intel_step.ArcStep)
+    step.HB, step.signs = hb, {width: sg}
+    got = step._fold_rows(rows, width)
+    want = np.stack([intel_layer.ref_fold(row, sg, hb) for row in rows])
+    np.testing.assert_allclose(got, want, rtol=1e-6, atol=1e-6)
+
+
 def test_f32_rejects_spans_outside_the_pack_file():
     """A truncated f32.bin or a bad index entry must not become a short norm buffer."""
     step = intel_step.ArcStep.__new__(intel_step.ArcStep)
@@ -145,6 +219,18 @@ def test_f32_rejects_spans_outside_the_pack_file():
         step.f32_index["norm"] = {"f32_off": off, "nfloats": n}
         with pytest.raises(ValueError, match="norm"):
             step._f32("norm")
+
+
+def test_pack_array_spans_skip_tensors_without_f32_data():
+    """A ternary tensor has no f32 row: its index entry has no `nfloats`, and the
+    load-time span check must not reject the pack for that. The recent 27B pack does."""
+    step = intel_step.ArcStep.__new__(intel_step.ArcStep)
+    step.f32_index = {"output.weight": {"rows": 248320, "ne0": 5120, "dpm_off": 0}}
+    step.f32bin = np.zeros(0, dtype=np.float32)
+    step.bc = {}
+    step.dpm16 = np.zeros(0, dtype="<f2")
+    step.signs = {}
+    step._validate_pack_arrays()
 
 
 def test_pack_array_spans_are_checked_for_f32_dpm_and_signs():
@@ -344,6 +430,7 @@ def test_delta_helper_matches_scalar_kcpu_transcription():
     np.testing.assert_allclose(got_M, M, rtol=1e-6, atol=1e-7)
 
 
+@pytest.mark.hardware
 @pytest.mark.skipif(os.environ.get("KINDI_INTEL_LIVE") != "1",
                     reason="needs an Intel GPU and the 2B pack")
 def test_delta_live_matches_fallback(monkeypatch):
@@ -380,6 +467,7 @@ def test_argmax_helper_matches_numpy_with_ties():
     assert intel_step._argmax_numpy(tied) == 1
 
 
+@pytest.mark.hardware
 @pytest.mark.skipif(os.environ.get("KINDI_INTEL_LIVE") != "1",
                     reason="needs an Intel GPU and the 2B pack")
 def test_argmax_live_matches_fallback(monkeypatch):
@@ -610,6 +698,7 @@ def test_attn_fused_order_matches_host_math():
     assert np.all(np.isfinite(got))
 
 
+@pytest.mark.hardware
 @pytest.mark.skipif(os.environ.get("KINDI_INTEL_LIVE") != "1",
                     reason="needs an Intel GPU and the 2B pack")
 def test_attn_live_matches_fallback(monkeypatch):
@@ -629,6 +718,7 @@ def test_attn_live_matches_fallback(monkeypatch):
     assert [s["tok"] for s in on["steps"]] == [s["tok"] for s in off["steps"]]
 
 
+@pytest.mark.hardware
 @pytest.mark.skipif(os.environ.get("KINDI_INTEL_LIVE") != "1",
                     reason="needs an Intel GPU and the 2B pack")
 def test_attn_fused_matches_fallback(monkeypatch):
@@ -1216,15 +1306,112 @@ def test_resident_fusions_are_one_launch_each(monkeypatch):
     assert [x[0] for x in launched] == ["clEnqueueNormFold", "clEnqueueSiluFold",
                                        "clEnqueueGdnMixFold"]
     assert [x[1] for x in launched] == [256, 17 * 256, 6 * 256]
-    assert locals_seen == [1024, 1024, 4096, 4, 4096, 4096]
+    # norm_fold keeps every Hadamard block of the vector resident, so all blocks share one
+    # stage barrier; the old kernel held one block and serialized the rest.
+    assert locals_seen == [1024, 1024, 5120 * 4, 4, 4096, 4096]
     assert step.dev.enqueues == 3
 
-    # The fused norm keeps each h element on the lane that wrote it.  A block
-    # that is not a whole number of reduction lanes would make a fold lane read
-    # another lane's write, so it is refused rather than raced.
+    # Every h element is written in the reduction phase and read after the
+    # barrier in the block phase, so a block that is not a whole number of
+    # reduction lanes would make a fold lane read another lane's write.
     step.D, step.HB = 2000, 1000
-    with pytest.raises(ValueError, match="not a multiple of the 256-lane"):
+    with pytest.raises(ValueError, match="not a power of two"):
         step._norm_fold_fused("w")
+
+
+def test_gdn_delta_batches_m_loads_without_changing_the_serial_sum():
+    """Eight independent M loads per iteration, same i-ascending accumulation order.
+
+    The delta loop is latency-bound: one lane owns one M column and every iteration
+    waits on the previous global load to update `sk`.  Loading eight rows before the
+    first add gives the compiler eight outstanding loads while `sk` still takes the
+    rows in the exact order the host reference uses, so the result is unchanged.
+    """
+    src = intel_step.GATES_SOURCE
+    body = src[src.index("inline void gdn_delta_cell"):src.index("__kernel void gdn_delta(")]
+    assert "float m0 = M[mb]" in body
+    assert "float m7 = M[mb + 7u * HK]" in body
+    assert body.index("sk += m0 * e * ks[i];") < body.index("sk += m7 * e * ks[i + 7u];")
+    assert "o += mm0 * qs[i];" in body and "o += mm7 * qs[i + 7u];" in body
+    assert "(HK & 7u) == 0u" in body
+    call = "gdn_delta_cell(M, moff, h, j, HK, e, ks, qs, dd, vv[j], gbh, go);"
+    assert src.count(call) == 2          # gdn_delta and gdn_delta_l2 share one owner
+
+
+def test_norm_fold_stage_walk_covers_every_pair_once():
+    """The flat q walk must visit each butterfly pair exactly once per stage.
+
+    This is a CPU transcription of the index the kernel uses; a wrong shift, mask or
+    pair count would either skip a pair or update one twice, which the 8-token run
+    might not catch.
+    """
+    for hb in (256, 512, 1024, 4096):
+        pairs = hb // 2
+        for sh, step in enumerate(1 << s for s in range(hb.bit_length() - 1)):
+            got = [((q >> sh) << (sh + 1)) + (q & (step - 1)) for q in range(pairs)]
+            want = [i for i in range(hb) if (i // step) % 2 == 0]
+            assert sorted(got) == want
+            assert len(set(got)) == pairs
+
+
+def test_gdn_delta_eight_row_batch_is_the_same_float32_sum():
+    """A CPU transcription of the batched and scalar delta loops: exact equality."""
+    rng = np.random.RandomState(19)
+    for hk in (12, 128):
+        M = rng.randn(hk, hk).astype(np.float32)
+        M0 = M.copy()
+        ks = rng.randn(hk).astype(np.float32)
+        qs = rng.randn(hk).astype(np.float32)
+        v = rng.randn(hk).astype(np.float32)
+        e, gb = np.float32(0.9), np.float32(0.7)
+        col = 3
+        scalar_sk = np.float32(0.0)
+        for i in range(hk):
+            scalar_sk = np.float32(scalar_sk + np.float32(np.float32(M[i, col] * e) * ks[i]))
+        batch_sk = np.float32(0.0)
+        for i in range(0, hk - hk % 8, 8):
+            rows = [np.float32(M0[i + k, col]) for k in range(8)]
+            for k in range(8):
+                batch_sk = np.float32(batch_sk + np.float32(np.float32(rows[k] * e) * ks[i + k]))
+        for i in range(hk - hk % 8, hk):
+            batch_sk = np.float32(batch_sk + np.float32(np.float32(M0[i, col] * e) * ks[i]))
+        assert scalar_sk == batch_sk
+        dd = np.float32((v[col] - scalar_sk) * gb)
+        scalar_o = np.float32(0.0)
+        batch_o = np.float32(0.0)
+        for i in range(hk):
+            mm = np.float32(np.float32(M[i, col] * e) + np.float32(ks[i] * dd))
+            M[i, col] = mm
+            scalar_o = np.float32(scalar_o + np.float32(mm * qs[i]))
+        for i in range(0, hk - hk % 8, 8):
+            mm = [np.float32(np.float32(M0[i + k, col] * e) + np.float32(ks[i + k] * dd))
+                  for k in range(8)]
+            for k in range(8):
+                batch_o = np.float32(batch_o + np.float32(mm[k] * qs[i + k]))
+        for i in range(hk - hk % 8, hk):
+            mm = np.float32(np.float32(M0[i, col] * e) + np.float32(ks[i] * dd))
+            batch_o = np.float32(batch_o + np.float32(mm * qs[i]))
+        assert scalar_o == batch_o
+
+
+def test_norm_fold_butterflies_every_block_in_one_stage_pass():
+    """One barrier per stage, not per block: the old loop paid blocks * 9 barriers.
+
+    The blocks are independent, so holding all of them in local memory and walking
+    the stage outside the block loop leaves each block's pair order and value
+    unchanged while the work-group pays 9 barriers instead of blocks * 9.
+    """
+    src = intel_step.NORM_SOURCE
+    body = src[src.index("__kernel void norm_fold"):]
+    stage = body[body.index("for (uint step = 1; step < hb;"):]
+    stage = stage[:stage.index("float sc = 1.0f / sqrt")]
+    assert "for (uint b = 0; b < blocks; ++b)" in stage
+    assert "o[j]" not in body
+    assert "o[e] = sg[e] * x" in body
+    assert "xp[e] = o[e] * sc" in body
+    # add == 2 stores h in the reduction loop and phase two reads it from other
+    # lanes, so the local-only fence would leave those global stores unordered.
+    assert "barrier(CLK_LOCAL_MEM_FENCE | CLK_GLOBAL_MEM_FENCE);" in body
 
 
 def test_fused_kernels_are_only_compiled_under_the_fused_define():
@@ -1256,6 +1443,7 @@ def test_fused_build_options_are_added_only_for_fused_devices():
         b"-DKINDI_FUSED=1 -DKINDI_NO_HALF8=1"
 
 
+@pytest.mark.hardware
 @pytest.mark.skipif(os.environ.get("KINDI_INTEL_LIVE") != "1",
                     reason="needs an Intel GPU and the 2B pack")
 def test_resident_live_matches_default(monkeypatch):
@@ -1280,6 +1468,7 @@ def test_resident_live_matches_default(monkeypatch):
     assert [s["got_tok"] for s in base["steps"]] == [s["got_tok"] for s in resident["steps"]]
 
 
+@pytest.mark.hardware
 @pytest.mark.skipif(os.environ.get("KINDI_INTEL_LIVE") != "1",
                     reason="needs an Intel GPU and the 2B pack")
 def test_resident_fused_live_matches_split(monkeypatch):
@@ -1318,6 +1507,7 @@ def test_resident_refuses_explicit_host_attention(monkeypatch, value):
         intel_step.ArcStep("unused")
 
 
+@pytest.mark.hardware
 @pytest.mark.skipif(os.environ.get("KINDI_INTEL_LIVE") != "1",
                     reason="needs an Intel GPU and the 27B pack")
 def test_resident_27b_live_matches_default(monkeypatch):
@@ -1344,6 +1534,7 @@ def test_resident_27b_live_matches_default(monkeypatch):
                for s in resident["steps"])
 
 
+@pytest.mark.hardware
 @pytest.mark.parametrize("name", ["bonsai-4b", "bonsai-9b"])
 @pytest.mark.skipif(os.environ.get("KINDI_INTEL_LIVE") != "1",
                     reason="needs an Intel GPU and the 4B/9B packs")

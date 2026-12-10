@@ -178,7 +178,8 @@ class ArcEngine(object):
     def _check_usable(self):
         if self._restore_error is not None:
             raise RuntimeError(
-                "kindi: the Arc engine did not complete a cache restore; reset it before decoding again"
+                "kindi: the Arc engine did not complete a state restore or prefill batch; "
+                "reset it before decoding again"
             ) from self._restore_error
 
     # -- state views -----------------------------------------------------
@@ -260,7 +261,9 @@ class ArcEngine(object):
         The host ``M``/conv arrays and the K/V mirror are the batch path's state; sync them
         from the device first, then upload the advanced state once at the end.  `cache.Runner`
         splits chunks at its checkpoint boundary and at ``batch_max``, so a checkpoint is only
-        taken between chunks, never in the middle of the layer-wise pass.
+        taken between chunks, never in the middle of the layer-wise pass.  A chunk exception
+        marks the engine unusable until reset, because the host mirrors may already be ahead
+        of the device state.
         """
         self._check_usable()
         toks = [int(t) for t in toks]
@@ -282,10 +285,16 @@ class ArcEngine(object):
         self._sync_kv()
         end = pos
         limit = int(getattr(step, "pf_T", 1))
-        for off in range(0, len(toks), limit):
-            chunk = toks[off:off + limit]
-            step.prefill_batch(chunk, pos + off)
-            end = pos + off + len(chunk)
+        try:
+            for off in range(0, len(toks), limit):
+                chunk = toks[off:off + limit]
+                step.prefill_batch(chunk, pos + off)
+                end = pos + off + len(chunk)
+        except BaseException:
+            # A chunk may have advanced the host mirrors before it failed.  Do not let the
+            # next feed/step run against a device that still holds the pre-batch state.
+            self.restore_failed()
+            raise
         # The host state is authoritative after the chunk.  state_restored() writes conv/M
         # and the K/V prefix in one drained upload, then clears both dirty flags.
         self.state_restored(end)
@@ -348,10 +357,10 @@ class ArcEngine(object):
         self._kv_dirty = False
 
     def restore_failed(self):
-        """The cache could not finish its copy; refuse decode until the engine is reset."""
+        """A cache copy or prefill batch could not finish; refuse decode until reset."""
         self._restoring = False
         self._host_dirty = True
-        self._restore_error = RuntimeError("the Arc host-state copy was interrupted")
+        self._restore_error = RuntimeError("the Arc host-state transfer was interrupted")
 
     def state_restored(self, n=None):
         """Upload a restored host state (called by ``kindi.cache``).

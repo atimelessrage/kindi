@@ -57,6 +57,7 @@ def _build_avx2_no_fma(src, so):
     assert so.is_file(), "AVX2/F16C no-FMA build did not produce %s" % so
 
 
+@pytest.mark.needs_pack
 @pytest.mark.parametrize("pack", PACKS or (None,))
 def test_no_fma_verify_is_token_exact(pack, tmp_path):
     if pack is None:
@@ -81,6 +82,7 @@ def test_no_fma_verify_is_token_exact(pack, tmp_path):
     assert "ALL PASS: token-exact with llama.cpp" in proc.stdout, proc.stdout[-4000:]
 
 
+@pytest.mark.needs_pack
 @pytest.mark.parametrize("pack", NO_FMA_PACKS or (None,))
 def test_avx2_no_fma_verify_is_token_exact(pack, tmp_path):
     if pack is None:

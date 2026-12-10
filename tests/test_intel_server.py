@@ -22,7 +22,8 @@ import numpy as np
 import pytest
 
 PACK = os.environ.get("KINDI_ARC_PACK")
-pytestmark = pytest.mark.skipif(not PACK, reason="set KINDI_ARC_PACK to a measured Bonsai pack on an Arc host")
+pytestmark = [pytest.mark.hardware,
+              pytest.mark.skipif(not PACK, reason="set KINDI_ARC_PACK to a measured Bonsai pack on an Arc host")]
 
 
 def _quiet(*args, **kwargs):

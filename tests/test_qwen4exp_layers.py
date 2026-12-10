@@ -33,6 +33,7 @@ def test_the_helper_reads_the_architecture_it_is_given():
     assert main_layer_count(kv, "qwen4exp") == 40
 
 
+@pytest.mark.needs_pack
 def test_the_real_unsloth_header_has_40_main_layers():
     import os
 
@@ -46,6 +47,7 @@ def test_the_real_unsloth_header_has_40_main_layers():
     assert any(name.startswith("blk.40.") for name, _ne, _ty, _off in g.tensors)
 
 
+@pytest.mark.needs_pack
 def test_the_real_unsloth_reference_sets_L_to_40():
     import os
 

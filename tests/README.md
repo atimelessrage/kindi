@@ -101,34 +101,51 @@ Every suite sets `derandomize=True` and `database=None`: a commit reproduces its
 examples and a failing case still shrinks to a minimum and prints its reproduction blob.
 The module-level `settings` also sets `deadline=None`, so a slow host cannot flake it.
 
-### Skipped-test inventory (2026-11-24 full CPU run)
+### Markers
 
-`python -m pytest -q -rs` with the Anthropic endpoint (REQ-0028), the block-size contract
-(REQ-0023 A2), the Intel q8 GEMM probe with its staged/pinned additions, and `kindi bench --spec`
-(REQ-0026) in: **1,574 passed, 58 skipped, 0 failed** in 194.95 s
-(`bench-logs/full-suite-20261124-knob-liveness.log`; the run before it, 1,569, is
-`bench-logs/full-suite-20261124-bench-spec-final.log`). The 1,563-passed run before it is
-`bench-logs/full-suite-20261124-arc-tiled-final.log`; the 1,560-passed run is
-`bench-logs/full-suite-20261124-intel-gemm.log`. Every skip is one
-of ten groups; pytest groups `-rs` output by location, so the count per group is what to watch. A
-skip is not a pass: a new group, or a changed count, must be reviewed instead of hidden by the total.
+`pytest.ini` registers two selection markers on the individual tests that need the asset.
+`hardware` means a GPU, CUDA or Intel Arc device (`test_intel_server.py`,
+`test_tc_turing_reference.py`, the eight live rows in `test_intel_step.py`, and
+`test_intel_mtp.py`). `needs_pack` means a local model pack or reference file
+(`test_server_cpu.py`, `test_dory.py`, `test_cpu_layers.py`, `test_cpu_kv.py`,
+`test_arc_regression.py`, `test_cpu_avx_fallback.py`, `test_qwen4exp_layers.py`). Use
+`python -m pytest -q -m "hardware or needs_pack" -rs` on the machine that has the asset; the
+skip gates still explain a missing asset. On a CPU-only host `--collect-only` over those files
+reports 19 selected rows, all skipped when run. These markers do not make a GPU test pass on a
+CPU host.
+
+### Skipped-test inventory (2026-12-09 full CPU run)
+
+`python -m pytest -q -rs` after the Arc prefill tests and the test-gap audit:
+**2,943 passed, 70 skipped, 0 failed in 565.51 s**
+(`bench-logs/full-suite-20261209-audit4.log`). The full run is the coverage measurement too: its
+`coverage.json` passes all 69 module floors. Every skip is one of 54 `-rs` location groups; pytest
+groups by location, so the count per location is what to watch. A skip is not a pass: a new group,
+or a changed count, must be reviewed instead of hidden by the total.
 
 | # | file | count | category and exact reason |
 |---:|---|---:|---|
-| 1 | `tests/test_gemma4_fp8_mma.py` | 14 | CUDA/cuBLAS absent: `cudaErrorNoDevice: no CUDA-capable device is detected`, and `Failure finding "known cublasLt DLL"` |
-| 2 | `tests/test_gemma4_fp8.py` | 11 | CUDA absent: `CUDA is unavailable: cudaErrorNoDevice: no CUDA-capable device is detected` |
+| 1 | `tests/test_gemma4_fp8_mma.py` | 14 | CUDA absent (12), cuBLAS DLL absent (2): `cudaErrorInsufficientDriver`, `DLL load failed while importing cublas` |
+| 2 | `tests/test_gemma4_fp8.py` | 11 | CUDA absent: `cudaErrorInsufficientDriver: CUDA driver version is insufficient for CUDA runtime version` |
 | 3 | `tests/test_tc_turing_reference.py` | 10 | `needs a CUDA device for the Turing PTX kernels` |
-| 4 | `tests/test_cpu_build.py` | 9 | `neither gcc nor clang is installed` (6), `clang is not installed; set KINDI_CC to ...` (3) |
-| 5 | `tests/backends/test_contract.py` | 5 | `<Backend> needs a model pack to tokenize; its text primitives are verified through the kindi verify/bench gate, not this harness` |
-| 6 | `tests/test_cpu_avx_fallback.py` | 2 | `set KINDI_CPU_AVX_PACKS` / `set KINDI_CPU_NO_FMA_PACKS to one or more Bonsai pack directories` |
-| 7 | `tests/test_cpu_layers.py` | 2 | `no gcc/clang to build the ISA tier libraries`, `set KINDI_CPU_PACK to a Bonsai pack ...` |
-| 8 | `tests/test_cpu_smoke.py` | 2 | `set KINDI_CPU_SMOKE=1 with a prebuilt kcpu library` |
-| 9 | `tests/test_server_cpu.py` | 2 | `no cached CPU library and no gcc/clang to build it` |
-| 10 | `tests/test_calib.py` | 1 | `chmod does not make a dir read-only on Windows` |
+| 4 | `tests/test_intel_step.py` | 9 | `needs an Intel GPU and the 2B pack` (6), `... 4B/9B packs` (2), `... 27B pack` (1) |
+| 5 | `tests/test_intel_server.py` | 7 | `set KINDI_ARC_PACK to a measured Bonsai pack on an Arc host` |
+| 6 | `tests/backends/test_contract.py` | 5 | `<Backend> needs a model pack to tokenize; its text primitives are verified through the kindi verify/bench gate, not this harness` |
+| 7 | `tests/test_cpu_avx_fallback.py` | 2 | `set KINDI_CPU_AVX_PACKS` / `set KINDI_CPU_NO_FMA_PACKS to one or more Bonsai pack directories` |
+| 8 | `tests/test_cpu_layers.py` | 2 | `no gcc/clang to build the ISA tier libraries`, `set KINDI_CPU_PACK to a Bonsai pack ...` |
+| 9 | `tests/test_cpu_smoke.py` | 2 | `set KINDI_CPU_SMOKE=1 with a prebuilt kcpu library` |
+| 10 | `tests/test_qwen4exp_layers.py` | 2 | `set KINDI_QWEN4_TEST_FILE to the Unsloth 2-part shard ...` |
+| 11 | `tests/test_arc_regression.py` | 1 | `set KINDI_ARC_2B_PACK (or KINDI_ARC_PACK) to the 2B pack` |
+| 12 | `tests/test_calib.py` | 1 | `chmod does not make a dir read-only on Windows` |
+| 13 | `tests/test_cpu_kv.py` | 1 | `set KINDI_CPU_PACK to a small Bonsai pack for the real identity check` |
+| 14 | `tests/test_dory.py` | 1 | `set KINDI_DORY_GGUF to the released Q5_K_M file to check the real map` |
+| 15 | `tests/test_intel_mtp.py` | 1 | `needs the Arc, the 27B -mtp pack and its GGUF` |
+| 16 | `tests/test_sessions.py` | 1 | `POSIX permission bits` |
 
-58 skips: 35 need a CUDA device, 12 need a C compiler, 10 need a model pack or an explicit opt-in
-(`KINDI_CPU_SMOKE`, `KINDI_CC`), and 1 is a Windows filesystem difference. None is evidence that the corresponding GPU, model-pack or
-optional-dependency path passed.
+70 skips: 33 need a CUDA driver and 2 need cuBLAS, 17 need Intel hardware, 13 need a model pack or an external
+reference file, 2 are explicit opt-ins (`KINDI_CPU_SMOKE`), 1 needs a C compiler and 2 are platform
+differences (Windows chmod, POSIX permission bits). None is evidence that the corresponding GPU,
+model-pack or optional-dependency path passed.
 
 #### Per-node baseline (2026-11-19, superseded)
 
@@ -194,10 +211,12 @@ counts in [full-suite.json](../docs/benchmarks/2026-11-18-i7-8086k-windows-cpu/f
 
 The final `539a504` coverage figures round to these same twelve module values; only the overall
 totals changed. The 27% total floor is the noisy-gate guard. On top of it, `tests/coverage_floors.json`
-pins a per-module floor for **62** modules the CPU suite reaches (audit M4), including the
-planner, MoE policy, grammar/chat parsers, CLIs, the cold/I/O/autotune modules, and the
-2026-12-08 session, DSv4.1 server and CPU-reachable Qwen4exp additions. Hardware-only Qwen4exp
-modules the CPU run never imports stay out rather than receiving a zero floor.
+pins a per-module floor for **69** modules the CPU suite reaches (audit M4), including the
+planner, MoE policy, grammar/chat parsers, CLIs, the cold/I/O/autotune modules, the
+2026-12-08 session, DSv4.1 server and CPU-reachable Qwen4exp additions, and the 2026-12-09
+`intel_engine`, `intel_gate`, `backends/llamacpp`, `jsonbody`, `request_limits`, `convert` and
+`dory` floors. Hardware-only Qwen4exp modules the CPU run never imports stay out rather than
+receiving a zero floor.
 `tools/check_coverage.py` fails when one of those modules drops below its floor, so a
 CPU-exercised module cannot rot while the total holds. The new floors sit 10 points below the
 measured value; the graph builders (`spec.py`, `dspine.py`, `mtp.py`, `tp.py`) get only a low

@@ -76,6 +76,29 @@ against 1.2 ms for one token, but that is not enough to pay for the host stages.
 `KINDI_INTEL_PREFILL=1` to let the cache use the token-axis path; direct
 `ArcEngine.feed_batch` calls always use it and split at `pf_T`.
 
+## Off-card gate
+
+These tests run without OpenCL and pin the wiring the hardware tests would otherwise be the only
+check for:
+
+- `tests/test_intel_engine.py::test_feed_batch_splits_at_the_step_width_and_advances_each_token`
+  checks the `pf_T` chunk sequence, token order, one state upload after the last chunk, and the
+  final device `M`/conv values plus the host K/V row that the chunk wrote.
+- `tests/test_intel_engine.py::test_a_mid_batch_failure_refuses_decode_until_reset` fails the
+  second chunk and pins the refusal until reset; `feed_batch` now calls `restore_failed()` on a
+  chunk exception so a partial host advance cannot be decoded.
+- `tests/test_intel_engine.py::test_feed_batch_falls_back_to_single_token_feed_when_unsupported`
+  keeps the old per-token contract for a quantized or older step.
+- `tests/test_intel_engine.py::test_feed_batch_refuses_a_chunk_outside_the_context` checks the
+  position guard before any chunk is run.
+- `tests/test_intel_step.py::test_the_token_axis_prefill_refuses_unsupported_modes_and_bad_chunks`
+  pins the q8_0, missing-GDN-path, oversized-chunk and past-context refusals.
+- `tests/test_intel_step.py::test_fold_rows_matches_the_single_row_reference` compares the batched
+  fold with `intel_layer.ref_fold` for every row.
+
+These are guards and ordering checks, not a token-exactness claim; the CPU comparison below stays
+the exactness gate.
+
 ## Gate
 
 Hardware tests in `tests/test_intel_server.py`:
@@ -94,7 +117,7 @@ Commands:
 
 ```
 KINDI_DEVICE=intel KINDI_INTEL_DEVICE_NAME=Arc \
-KINDI_ARC_PACK=C:/Users/ICH/.kindi/packs/bonsai-2.5-27b \
+KINDI_ARC_PACK=~/.kindi/packs/bonsai-2.5-27b \
 KINDI_ARC_CTX=2048 KINDI_ARC_EXPECT_TRIT_PACK=4 \
 python -m pytest -q tests/test_intel_server.py -k "token_axis or feed_batch_restores"
 ```

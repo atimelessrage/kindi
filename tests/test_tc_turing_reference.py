@@ -52,8 +52,9 @@ def _cuda_ready():
         return False
 
 
-pytestmark = pytest.mark.skipif(not _cuda_ready(),
-                                reason="needs a CUDA device for the Turing PTX kernels")
+pytestmark = [pytest.mark.hardware,
+              pytest.mark.skipif(not _cuda_ready(),
+                                 reason="needs a CUDA device for the Turing PTX kernels")]
 
 
 # ==================================================================================== the CPU model (NumPy only)

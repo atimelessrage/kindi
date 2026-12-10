@@ -79,6 +79,9 @@ class GGUF(object):
         checked; a type outside the table (a fork or future type) is left to the engine that
         decodes it, and every engine slice site also checks its own length.
         """
+        file_size = self.file_size
+        if file_size is None:
+            raise ValueError("cannot validate tensor extents without a file size")
         for name, ne, ty, off in self.tensors:
             block = GGML_BLOCK.get(ty)
             if block is None:
@@ -92,9 +95,9 @@ class GGUF(object):
                                  % (self.path, name, count, ty))
             need = count // per * width
             end = self.data_start + int(off) + need
-            if end > self.file_size:
+            if end > file_size:
                 raise ValueError("%s: tensor %r needs %d bytes at offset %d, but the file has %d"
-                                 % (self.path, name, need, int(off), self.file_size))
+                                 % (self.path, name, need, int(off), file_size))
 
     @staticmethod
     def _u(f, fmt):

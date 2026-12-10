@@ -18,7 +18,10 @@ The normal GitHub-hosted workflow is
   store, agent status and the CLI parser; the broader UI/PTY/RPC suite is not in this source
   distribution.
 
-These jobs do **not** run CUDA kernels, a model pack or `kindi verify` on a real card.
+These jobs do **not** run CUDA kernels, a model pack or `kindi verify` on a real card. The device
+and pack tests carry the `hardware` and `needs_pack` markers (`pytest.ini`); run them on the
+GPU-smoke/pack runner with `python -m pytest -q -m "hardware or needs_pack" -rs`. A marker selects
+a test; the module skip gate still explains a missing card or pack.
 
 ## Coverage floor
 
@@ -34,7 +37,7 @@ uncovered because hosted CI has no GPU or model pack. Raise the floor only with 
 and do not exclude hardware modules merely to make the number look better.
 
 On top of the total floor, the CPU job runs `tools/check_coverage.py` against
-`tests/coverage_floors.json` (audit M4): a per-module floor for **62** modules the measured
+`tests/coverage_floors.json` (audit M4): a per-module floor for **69** modules the measured
 CPU suite reaches (`engine.py`, `kindi/backends/*`, server, cache, bench, tandem, vram,
 expert_cache, tokenizer, config, hostram, catalog, sched, sampling, spm, lookup, profiles,
 gpudrv, the planner/MoE policy, grammar/chat parsers, CLIs and the cold/I/O/autotune modules).
@@ -53,7 +56,10 @@ revision, command and counts are tracked in
 floor only after a measured run. The 2026-12-08 additions were re-recorded from a clean
 full-suite run with the same margin (`coverage run --branch --source=kindi -m pytest`,
 **2,852 passed, 66 skipped, 0 failed, 44.77% total**), and `tests/test_check_coverage.py`
-protects the required set; all 62 floors pass. `moe_cpu.py` stays out until its C library is
+protects the required set. The 2026-12-09 test-gap round measured **2,943 passed, 70 skipped,
+0 failed at 45.29% total in 565.51 s** and adds seven CPU-reachable modules (`intel_engine`, `intel_gate`,
+`backends/llamacpp`, `jsonbody`, `request_limits`, `convert`, `dory`) at ten points below that
+run's values; all 69 floors pass. `moe_cpu.py` stays out until its C library is
 built in CI.
 
 The performance half of the roadmap gate is `tools/check_perf_baseline.py`: it compares the

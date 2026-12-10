@@ -89,6 +89,7 @@ def _pack():
     return None
 
 
+@pytest.mark.needs_pack
 @pytest.mark.skipif(_pack() is None,
                     reason="no Bonsai 2B pack (set KINDI_CPU_PACK to one)")
 def test_cpu_isa_tiers_agree_on_tokens_and_hidden_close(monkeypatch, tmp_path):
@@ -116,6 +117,7 @@ def test_cpu_isa_tiers_agree_on_tokens_and_hidden_close(monkeypatch, tmp_path):
         np.testing.assert_allclose(hidden, base_hidden, rtol=1e-3, atol=1e-3)
 
 
+@pytest.mark.needs_pack
 @pytest.mark.skipif(not os.environ.get("KINDI_CPU_PACK"),
                     reason="set KINDI_CPU_PACK to a Bonsai pack to run the real exactness check")
 def test_layerwise_matches_whole_model_step():
