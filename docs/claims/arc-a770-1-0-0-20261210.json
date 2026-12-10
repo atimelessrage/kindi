@@ -1,5 +1,5 @@
 {
-  "gate": "arc-a770-1.0.0-20261210",
+  "gate": "arc-a770-1-0-0-20261210",
   "title": "Kindi 1.0.0-fork on the Arc A770: 2B 87.60, 4B 58.93, 9B 38.50, 27B 17.55 tok/s; 2B 4K 79.13 s, 27B 4K 320.21 s; Qwen4 4.89 tok/s",
   "measured": "2026-12-10",
   "commit": "fd4c12a",
