@@ -6,6 +6,8 @@ import sys
 import types
 from pathlib import Path
 
+import kindi
+
 ROOT = Path(__file__).resolve().parents[1]
 
 
@@ -45,6 +47,10 @@ def test_json_mode_writes_only_json_to_stdout_and_the_log_to_stderr(monkeypatch,
     fake_ref = types.ModuleType("kindi.qwen4exp_ref")
     fake_ref.Model = FakeModel
     monkeypatch.setitem(sys.modules, "kindi.qwen4exp_ref", fake_ref)
+    # The CLI uses ``from kindi import qwen4exp_ref``, which reads the package
+    # attribute.  A previous test may have bound the real module there, so patch
+    # both places and keep this test independent of collection order.
+    monkeypatch.setattr(kindi, "qwen4exp_ref", fake_ref, raising=False)
     monkeypatch.setattr("kindi.qwen4exp_arc.ArcExperts", FakeExperts)
     rc = mod.main(["--model", "fake.gguf", "--ids", "7", "--n-new", "1", "--json"])
     out, err = capsys.readouterr()

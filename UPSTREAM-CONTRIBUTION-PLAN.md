@@ -1,22 +1,20 @@
 # Upstream merge and contribution plan — after Kindi 0.9.6
 
-- **Date:** 2026-12-08
+- **Date:** 2026-12-10
 - **Upstream:** [`ahtx/kindi`](https://github.com/ahtx/kindi)
 - **Official baseline:** `v0.9.6` = `93ac6b0` (released 2026-12-05)
-- **Code baseline:** `b8fcd93` on `merge/upstream-0.8.0`; the current tip is `3808e0c`,
-  38 commits after the streaming commit `c45fafc`: 0 behind / 1,396 ahead of `v0.9.6`, 1,628
-  changed files (+335,282/−5,071), 1,778 tracked files against 295, 206 test modules and 80
-  benchmark evidence READMEs. This pass records the two PR updates below.
-- **Official merge:** `860d55b` — v0.9.6 plus the fork's Qwen4/A3B work; 81 commits
-  before `3dea128` (47 before the `b8fcd93` code baseline)
-- **Comparison:** [`UPSTREAM-COMPARISON.md` §0](UPSTREAM-COMPARISON.md#0-current-state-on-official-096)
+- **Code baseline:** `c9e2886` on `main`; 0 behind / **1,423 ahead** of `v0.9.6`, **1,699**
+  changed files (+405,358/−5,115), **1,849** tracked files against 295, **212** test modules,
+  **86** benchmark evidence READMEs, **35** requirements and **88 claims gates / 986 numbers**.
+- **Official merge:** `860d55b` — v0.9.6 plus the fork's Qwen4/A3B work; the snapshot is 120
+  commits after it.
+- **Comparison:** [`UPSTREAM-COMPARISON.md`](UPSTREAM-COMPARISON.md)
 - **Maintainer overview:** [`docs/development/UPSTREAM-PR-OVERVIEW-20261207.md`](docs/development/UPSTREAM-PR-OVERVIEW-20261207.md)
 - **Fork PR author:** `atimelessrage`
 - **Supersedes:** [`docs/development/UPSTREAM-CONTRIBUTION-PLAN-20261205.md`](docs/development/UPSTREAM-CONTRIBUTION-PLAN-20261205.md)
-- **Status:** PR queue checked against live `v0.9.6` on 2026-12-08. #87 now carries the latest
-  Arc speed path at head `789ce77`, and its body has the fresh A770 5-trit server numbers. #108
-  is the separate Qwen4 Vulkan evidence PR on `93ac6b0`. #53 needed no edit; #98/#99 record
-  their clean 0.9.6 merge. No other branch was rebased or force-pushed.
+- **Status:** Live GitHub check on 2026-12-10: **15 open, 25 closed, 0 merged**. #87 and #108
+  need updates; no new PR is needed. `v0.9.6` remains the base `93ac6b0`. No branch was rebased,
+  force-pushed or deleted.
 
 > This is the current merge/contribution plan. `docs/development/MERGE-PLAN-v0.8.0.md`
 > is the historical v0.8.0 merge record and is not the plan for 0.9.6.
@@ -25,31 +23,34 @@
 
 ## 1. Decision
 
-**Update #87 and open #108 for the separate Vulkan evidence.**
+**Update #87 and #108. Create no new PR.**
 
-#87 now contains the latest measured Arc speed path (resident decode/fusion, 5-trit, resident
-server default and pack-aware cache identity) on official 0.9.6, and its body quotes the fresh
-A770 numbers. #108 records the external Qwen4-35B-A3B llama.cpp Vulkan path as evidence only; it
-is not a Kindi backend and is deliberately not folded into the 125-file Arc PR.
+#87 is still the one Arc umbrella PR. Its head `789ce77` predates the token-axis prefill and
+checkpoint/restore work (`2e89011`, `16dbc27`), so add only those relevant Arc commits and tests.
+#108 is the external Qwen4 Vulkan evidence PR; its head `4010960` predates the IQ1_S run
+(`9e448fe`), so add that evidence and refresh the body. Neither update creates a Kindi runtime for
+the external Vulkan path.
 
-**Update vs create at a glance:** #87 and the two Dory bodies are current; #53 needs no edit;
-#108 is the one new PR from this pass. Do not rebase the held #66–#71/#77–#79 stack just because
-the tag moved.
+At the 2026-12-10 check the queue has **15 open PRs authored by `atimelessrage`**: 14 from before
+plus #108. GitHub records **0 merged**; 25 PRs are closed as shipped or replaced. Do not call a
+closed PR merged.
 
 The rest of the queue stays as it is:
 
 | Action | PRs | Why |
 |---|---|---|
-| **Code + body updated** | **#87** | Head `789ce77`; latest resident/5-trit speed path, carried 2026-12-07 evidence and fresh A770 5-trit server numbers. |
-| **New draft evidence PR** | **#108** | External Qwen4 Vulkan path on `93ac6b0`; 12 files, +603, no Kindi runtime change. |
-| **No action** | **#53** | Head, base and body match the canonical ledger in §2.1; no change. |
-| **Body status updated** | **#98, #99** | Both merge cleanly with 0.9.6; their bodies now say so. #98 is ready; #99 is a draft with the Dory exactness gate still open. No code push. |
-| **Leave** | **#55** | The maintainer asked for a per-card startup-cost result. We have no newer result; do not re-open the measurement debate. |
-| **Leave** | **#66–#71, #77–#79** | Nine branches based on `v0.7.1` still conflict with 0.9.6. Rebasing the stack now would create nine review threads with no review slot. |
-| **Do not touch** | **#47–#52, #54, #56–#65, #72–#76, #85, #96, #97** | Closed/shipped, or replaced by #98/#99. A body edit would only notify. |
+| **Needs update** | **#87** | Head `789ce77`, 6 commits, 125 files, clean; current main has Arc prefill/checkpoint and 27B gate work after that head. |
+| **Needs update** | **#108** | Head `4010960`, 1 commit, 12 files, clean; the 2026-12-09 IQ1_S evidence is newer. |
+| **Needs creation** | **none** | Do not open another Arc PR; the prefill work belongs in #87. |
+| **No action** | **#53** | Head/base/body match the canonical ledger in §2.1. |
+| **No action** | **#98, #99** | Both merge cleanly with 0.9.6. #98 is ready; #99 is draft with the Dory exactness gate still open. |
+| **Leave** | **#55** | The maintainer asked for a per-card startup-cost result. No newer result exists. |
+| **Leave** | **#66–#71, #77–#79** | Nine branches based on `v0.7.1` are `dirty` with 0.9.6; rebasing now adds review load with no review slot. |
+| **Closed, not merged** | **#47–#52, #54, #56–#65, #72–#76, #85, #96, #97** | Shipped or replaced. Do not reopen or edit. |
 
-At the 2026-12-07 check the queue had **14 open PRs authored by `atimelessrage`**. This pass
-adds one: **#108**, the Vulkan evidence PR.
+Because GitHub merged none of our PRs, no `pr/*` branch is safe to delete just because its PR is
+closed. The only already-contained feature branch is `feat/arc-5trit`; see §2.2 before deleting
+anything.
 
 The maintainer’s latest signal is still the 2026-12-01 comment on #87 and #53: Intel
 Arc is on the 1.0 plan, starting from those two PRs; the backend and tandem stack waits
@@ -63,13 +64,12 @@ for a later review. Nothing in 0.9.6 changes that ordering.
 |---|---|
 | Official release | `v0.9.6`, tag object peels to `93ac6b0` (2026-12-05) |
 | `origin/main` | `93ac6b0` — same commit as `v0.9.6` |
-| Historical code baseline | `b8fcd93`: **0 behind / 1,350 ahead** of `v0.9.6`; **1,581 changed files (+312,664/−5,070)**; **1,732 tracked files against 295**; **199 test modules**; **75 benchmark evidence READMEs**; **31 requirements**; **82 claims gates / 948 numbers** |
-| Current code tip | `3808e0c`: 38 commits after the streaming commit `c45fafc`; **0 behind / 1,396 ahead**; **1,628 changed files (+335,282/−5,071)**; **1,778 tracked files against 295**; **206 test modules**; **80 benchmark evidence READMEs**; **86 claims gates / 975 numbers**. |
-| Official merge | `860d55b`; all official 0.9.6 behavior merged; 47 commits before the `b8fcd93` code baseline |
-| PR inventory (2026-12-07) | 19 open PRs total; **14 authored by `atimelessrage`** (7 draft) |
-| Live heads (2026-12-08) | #87 `789ce77`; #108 `4010960`; #53 `e3994be`; #98 `cc51409`; #99 `b6db493` |
-| GitHub state | #87/#108/#53/#98/#99 clean; #55 `unknown`; held stack `unknown` except #67 `dirty` |
-| New PRs from this pass | **#108**, external Qwen4 Vulkan evidence; no new 0.9.6-compatibility PR |
+| Current code tip | `c9e2886` on `main`: **0 behind / 1,423 ahead**; **1,699 changed files (+405,358/−5,115)**; **1,849 tracked files against 295**; **212 test modules**; **86 benchmark evidence READMEs**; **35 requirements**; **88 claims gates / 986 numbers**. |
+| Official merge | `860d55b`; all official 0.9.6 behavior merged; snapshot is 120 commits after it |
+| PR inventory (2026-12-10) | **15 open authored by `atimelessrage`**; **25 closed**; **0 merged**. Open: #53, #55, #66–#71, #77–#79, #87, #98, #99, #108. |
+| Live heads (2026-12-10) | #87 `789ce77`; #108 `4010960`; #53 `e3994be`; #98 `cc51409`; #99 `b6db493`; #55 `ce332bf`. |
+| GitHub state | #87/#108/#53/#98/#99/#55 clean; the nine-PR #66–#71/#77–#79 stack is `dirty` with 3–7 conflicts. |
+| New PRs from this pass | **none**; #87 and #108 need updates |
 
 `v0.9.6` is a bug-fix release over 0.9.5/Qwen4; it does not change the Arc or Intel
 interfaces. The two rebased Intel PRs are already on its exact tag.
@@ -81,14 +81,14 @@ separate hashes.
 
 “0.9.6 merge” is a local `git merge-tree --write-tree` against `93ac6b0` using the
 **live GitHub head**, not the older local branch. GitHub reports **mergeable: true** and
-**mergeable_state: clean** for #87, #108, #53, #98 and #99; #55 and several held branches
-still return `unknown` until it computes mergeability. The local merge remains the
-stronger signal for the stack.
+**mergeable_state: clean** for #87, #108, #53, #98, #99 and #55. The nine-PR
+#66–#71/#77–#79 stack is `mergeable: false`, `mergeable_state: dirty`. The local merge
+remains the stronger signal for the stack.
 
 | PR | Branch | Live state | 0.9.6 merge | Action |
 |---:|---|---|---|---|
 | **#53** | `pr/07-intel-probe` | open | clean | **No action.** Body is current. |
-| #55 | `pr/09-adaptive-draft` | open; GitHub `unknown` | local clean | **Leave.** Maintainer measured no win; asked for per-card cost only. |
+| #55 | `pr/09-adaptive-draft` | open; GitHub clean | local clean | **Leave.** Maintainer measured no win; asked for per-card cost only. |
 | #66 | `pr/23-backend-contract` | open | 3 conflicts: `__main__.py`, `config.py`, `engine.py` | **Hold.** |
 | #67 | `pr/24-bonsai-adapter` | open, draft, GitHub `dirty` | 3 conflicts: same set | **Hold.** |
 | #68 | `pr/25-gemma4-adapter` | open, draft | 3 conflicts: same set | **Hold.** |
@@ -98,8 +98,8 @@ stronger signal for the stack.
 | #77 | `pr/31-tandem-core` | open | 5 conflicts: above plus `cpu.py`, `kcpu.c`, `server.py` | **Hold.** |
 | #78 | `pr/32-tandem-placement` | open | 5 conflicts: same set | **Hold.** |
 | #79 | `pr/33-tandem-memory` | open | 7 conflicts: above plus `tp.py` and `config.py` | **Hold.** |
-| **#87** | `arc-a770-0.7.2` | open, draft | clean | **Code + body refreshed 2026-12-08.** Head `789ce77`. |
-| **#108** | `pr/qwen4-vulkan` | open, draft | clean (one commit on `93ac6b0`) | **Evidence only.** External llama.cpp path; no Kindi runtime. |
+| **#87** | `arc-a770-0.7.2` | open, draft | clean | **Needs update.** Head `789ce77`; add the Arc prefill/checkpoint and 27B gate commits after it. |
+| **#108** | `pr/qwen4-vulkan` | open, draft | clean (one commit on `93ac6b0`) | **Needs update.** Add the 2026-12-09 IQ1_S evidence; no Kindi runtime. |
 | #98 | `dory-intake-090` | open | clean | **No code action; body notes 0.9.6 merge.** Ready. |
 | #99 | `dory-reference-090` | open, draft | clean | **Leave draft.** Body notes 0.9.6 merge; exactness gate is still open. |
 
@@ -107,13 +107,32 @@ The nine conflicting branches are one dependency stack, not nine independent fea
 #66 is the contract, #67–#71 are adapters, and #77–#79 are the tandem runtime. Do not
 rebase them “to be current”; wait for the maintainer to name the first one to review.
 
-### 2.2 Code baseline and the 0.9.6 release delta
+### 2.2 Merged state and local branch cleanup
+
+GitHub reports **0 merged** among the 40 PRs authored here. The 25 closed PRs are
+`merged: false`; they were closed as shipped or replaced. A closed PR is not merge
+evidence, so do not use that state to delete a branch.
+
+`git branch --merged HEAD` contains `feat/arc-5trit`, `main`, the three `merge/*`
+branches and `review/20261206`. **No `pr/*` branch is in that list.** `feat/arc-5trit`
+is already contained and can be removed if it is no longer useful. Keep every `pr/*`
+branch until its content is compared with `main`.
+
+Two named cases:
+
+- **#74** (`pr/22-sessions-cli`): local tip `97fcd7f` is not an ancestor of `main`, and
+the GitHub head is `73fd5d7`. Do not delete it on the former PR state; inspect the local
+commits first.
+- **#76** (`pr/30-tc-hp`): there is no local branch, only `myfork/pr/30-tc-hp`. Nothing
+to remove locally.
+
+### 2.3 Code baseline and the 0.9.6 release delta
 
 Official 0.9.6 is **two commits / 33 files (+1,345/−187)** over 0.9.0: 0.9.5 adds the
 Qwen4-35B-A3B text path, and 0.9.6 fixes tool-call argument newlines, truncated-call
 handling, engine-error logging and a long-prompt CUDA OOM retry. It adds no test module,
 CI workflow or Arc/Intel interface. The fork merge is `860d55b`; the tag is an ancestor
-of `b8fcd93`, so there is nothing left to merge from 0.9.6.
+of `c9e2886`, so there is nothing left to merge from 0.9.6.
 
 The `b8fcd93` code baseline still has the same three folded upstream paths and one rename
 described in the comparison: `kindi/anthropic.py` and `kindi/apierr.py` are served by
@@ -122,7 +141,7 @@ Inkling script is `tools/verify_inkling2.py`. No **new** 0.9.6 path was dropped;
 are the same 0.9.0-era folds. The full
 numbers and the PR matrix are in [`UPSTREAM-COMPARISON.md` §0](UPSTREAM-COMPARISON.md#0-current-state-on-official-096).
 
-### 2.3 Closed PRs
+### 2.4 Closed PRs
 
 Do not update or reopen:
 
@@ -159,11 +178,17 @@ The branch is **125 files, +38,508/−92** against `v0.9.6`. It contains the ori
 reference plus the measured resident/5-trit paths. The Qwen4 Vulkan path is deliberately
 excluded; it is #108.
 
-### 3.2 The description is current
+**Update needed (2026-12-10).** The head is unchanged at `789ce77`, but current main has
+the token-axis prefill and checkpoint-safe `feed_batch` (`2e89011`), the committed test gate
+(`16dbc27`) and the 27B prefill/restore evidence. Add only those Arc commits and tests; do
+not add unrelated Qwen4 or fork-only docs. Keep the PR draft.
+
+### 3.2 The description as of `789ce77`
 
 The body was refreshed on 2026-12-08 at head `789ce77`. It names all six commits, the
-125-file scope, the resident/5-trit path and the fresh benchmark table. The live PR body
-is the source of truth; §4 is only a pointer.
+125-file scope, the resident/5-trit path and the fresh benchmark table. It now needs the
+prefill/checkpoint and 27B gate update above. The live PR body is the source of truth;
+§4 is only a pointer.
 
 The branch's `docs/INTEL-ARC.md` heading now says 0.9.6; it links both the carried
 `docs/benchmarks/2026-12-07-i7-8086k-arc-a770-5trit-speedup/` page and the new
@@ -177,7 +202,7 @@ The branch's `docs/INTEL-ARC.md` heading now says 0.9.6; it links both the carri
 | `python -m kindi.config_reference --check` | passed |
 | `python -m compileall -q kindi` | passed |
 | `git diff --check` | clean |
-| Real A770 server, 5-trit 27B, ctx 2048 | **20.34 tok/s** median over six 8-token requests (one cold, five warm); **16.95 tok/s** median over four 64-token requests; 0.93-0.95 s warm prompt read |
+| Real A770 server, 5-trit 27B, ctx 2048 | **18.01 tok/s** median over six 8-token requests (range 17.88-18.10); 4-trit 16.08; 0.821 s median warm TTFT |
 | Resident 5-trit engine-only reference | 55.025 ms/token = **18.17 tok/s**, 2.16x the 119.012 ms/token starting point |
 
 The hardware-gated A770/Dory tests skip without `KINDI_ARC_PACK`/`KINDI_DORY_GGUF`.
@@ -234,17 +259,19 @@ if a real card-specific result exists.
 
 ### 6.1 What actually needs a new PR
 
-**Nothing is required for 0.9.6 compatibility.**
+**Nothing.** Update #87 and #108; do not open another thread.
 
-- #87 and #53 are already based on `93ac6b0`.
-- #98 and #99 merge cleanly with it.
+- #87 still has the Arc path, but its head predates the prefill/checkpoint and 27B gate
+  work. Add that work there.
+- #108 already exists for external Qwen4 Vulkan evidence; add the IQ1_S run there.
+- #53 is already based on `93ac6b0` and needs no edit.
+- #98 and #99 merge cleanly with it; #99 stays draft at 3/4.
 - #55 already has its measured answer from the maintainer.
-- #66–#79 are an existing nine-PR stack waiting for a later review, not a 0.9.6
+- #66–#79 is an existing nine-PR stack waiting for a later review, not a 0.9.6
   migration.
 
-The remaining work is either fork-only evidence or a follow-up that cannot merge before
-#87. A new PR now would be a fifteenth open thread, not a contribution the maintainer
-asked for.
+A new PR now would add review load without a review slot. The prefill work is not a
+separate feature; it is part of the Arc PR.
 
 ### 6.2 Deferred focused candidates
 
@@ -280,8 +307,8 @@ If a new PR is authorized later:
 
 ## 7. Execution order
 
-1. **Verify the live state again** before editing anything (the tip is `3808e0c`,
-   0 behind / 1,396 ahead of `v0.9.6`):
+1. **Verify the live state again** before editing anything (the tip is `c9e2886`,
+   0 behind / 1,423 ahead of `v0.9.6`):
    ```sh
    git fetch origin --tags
    git rev-parse v0.9.6^{commit} origin/main
@@ -289,15 +316,13 @@ If a new PR is authorized later:
    ```
    Compare the results with the live ledger in §2.1. If any head or base has moved,
    stop and re-audit instead of applying this plan.
-2. **Done 2026-12-08:** #87 now carries the latest Arc speed path at `789ce77`, its
-   body has the fresh A770 5-trit server numbers, and `merge/upstream-0.8.0` carries the
-   `3808e0c` tip; the docs commits on top refresh this plan, and local `main` is fast-forwarded
-   to it (`myfork/main` remains at `6ea3c7b`). **#108** is open as a draft with the external Qwen4 Vulkan evidence.
-3. **Leave #53, #55 and #66–#79 untouched.** No rebases, no review pings, no “still
-   interested?” comments. #98/#99 needed no code change.
-4. **Do not open another Arc PR.** #87 is the Arc PR and #108 is the external Vulkan
-   evidence PR; the next move belongs to the maintainer.
-5. **Stop.** The queue state below is the 2026-12-08 snapshot; re-query it before acting.
+2. **Open 2026-12-10:** #87 needs the Arc prefill/checkpoint and 27B gate commits after
+   `789ce77`; #108 needs the IQ1_S evidence after `4010960`. Both remain drafts.
+3. **Leave #53, #55 and #66–#79 untouched.** No rebases, no review pings. #98/#99 need
+   no code change.
+4. **Do not open another Arc PR.** #87 is the Arc PR and #108 is external evidence; the
+   next move belongs to the maintainer.
+5. **Stop.** The queue state above is the 2026-12-10 snapshot; re-query it before acting.
 
 ---
 
@@ -325,32 +350,28 @@ If a new PR is authorized later:
 
 ## 9. Evidence
 
-- Live PR/API audit: 2026-12-08; #87 head `789ce77`, base `93ac6b0`, **125 files,
-  +38,508/−92**, draft; #108 head `4010960`, base `93ac6b0`, **12 files, +603**, draft.
-- PR body updates: #87 replaced at 2026-12-08 with the six-commit scope and the
-  resident/5-trit benchmark table, then refreshed for `789ce77`; #108 created with the external Vulkan evidence and
-  limits. Neither body contains credentials, private paths or model weights.
-- `merge/upstream-0.8.0` carries the `3808e0c` tip, local `main` is fast-forwarded to the docs
-  commits on top, and `myfork/main` remains at `6ea3c7b` (the comparison correction). The 0.9.6
-  base remains `93ac6b0`.
+- Live PR/API audit: 2026-12-10; **15 open, 25 closed, 0 merged**. Heads: #87 `789ce77`,
+  #108 `4010960`, #53 `e3994be`, #98 `cc51409`, #99 `b6db493`, #55 `ce332bf`.
+- #87: six commits on `93ac6b0`; **125 files, +38,508/−92**, clean, draft. Current main
+  adds the token-axis prefill/checkpoint work (`2e89011`) and the committed test gate
+  (`16dbc27`) after the PR head.
+- #108: one commit on `93ac6b0`; **12 files, +603**, clean, draft. It predates the IQ1_S
+  evidence (`9e448fe`): 50.34 ± 0.12 tok/s at 64 tokens, 49.71 tok/s warm served; IQ2_XXS
+  control 46.20 ± 0.06. It is external llama.cpp Vulkan, not a Kindi backend.
+- #53: `e3994be` / `93ac6b0`, 5 files, 16 tests, clean.
+- #98/#99: clean local merges with `93ac6b0`; merged trees pass 39 passed / 1 skipped and
+  89 passed / 1 skipped. #99 stays draft at 3/4 k=1 goldens.
+- #66–#71, #77–#79: live GitHub `dirty`, 3–7 conflicts against 0.9.6; no rebase.
+- Local branch cleanup: `git branch --merged HEAD` lists `feat/arc-5trit` and the
+  merge/review branches, but no `pr/*`; GitHub merged none of the PRs, so do not delete a
+  `pr/*` branch from PR state alone.
+- 27B Arc gate (2026-12-10): prefill/checkpoint **2 passed / 1 skipped in 201.22 s** at
+  ctx 2048; saved-opening/branch/park **3 passed in 225.18 s** at ctx 512; no failures.
+  The 5-trit prefill case skipped on the 4-trit pack.
 - Official release: `v0.9.6`, `93ac6b0` (tag and `origin/main`); two commits / 33 files
   (+1,345/−187) over 0.9.0.
-- Code tip: `3808e0c`, 0 behind / 1,396 ahead; 1,628 files (+335,282/−5,071); 1,778
-  tracked vs 295; 206 test modules; 80 evidence READMEs; 86 claims gates / 975 numbers.
-- #87: six commits on `93ac6b0`; `370 passed, 13 skipped` at `789ce77`; config, compile
-  and diff checks green. Fresh A770 5-trit server at ctx 2048: 20.34 tok/s median over six
-  8-token requests, one cold and five warm (20.19-20.39), 16.95 tok/s median over four 64-token requests,
-  0.93-0.95 s warm prompt read, 2.18 s cold prompt read. The engine-only resident reference
-  is 55.025 ms/token = 18.17 tok/s, 2.16x the 119.012 ms/token starting point.
-- #108: one commit on `93ac6b0`; 3 parser tests pass; `results.json --check` is OK. The
-  measured 64-token sessions are 25.43 ± 0.57 and 26.18 ± 0.52 tok/s; warm OpenAI requests
-  are 25.95/26.20 and 21.89/20.36 tok/s. It is an external llama.cpp Vulkan path, not a
-  Kindi backend.
-- #53: live head `e3994be`, base `93ac6b0`, 5 files; `16 passed`.
-- #98/#99: local `git merge-tree` against `93ac6b0` is clean for both; the merged
-  trees pass **39 passed, 1 skipped** and **89 passed, 1 skipped**; #99 remains draft
-  with the Dory gate open.
-- #66–#79: local merge-tree conflicts against `93ac6b0` in 3–7 paths per branch; read
-  the live GitHub state again before any rebase.
+- Code tip: `c9e2886`, 0 behind / 1,423 ahead; 1,699 files (+405,358/−5,115); 1,849
+  tracked vs 295; 212 test modules; 86 evidence READMEs; 35 requirements; 88 claims gates /
+  986 numbers.
 - Deferred candidate evidence: `86f2c0f` (GBNF hint) and `4a7e299` (sampler/TTFT);
   neither is proposed as part of this PR update.

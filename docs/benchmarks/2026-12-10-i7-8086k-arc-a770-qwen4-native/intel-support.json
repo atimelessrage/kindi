@@ -1,0 +1,71 @@
+{
+  "ctx": 24576,
+  "device": {
+    "arc": true,
+    "available": true,
+    "driver": "32.0.101.9175",
+    "error": null,
+    "global_mem_mib": 15932,
+    "index": 1,
+    "local_mem_kib": 64,
+    "max_alloc_mib": 4095,
+    "max_work_group": 1024,
+    "name": "Intel(R) Arc(TM) A770 Graphics",
+    "opencl_c": "OpenCL C 1.2 "
+  },
+  "loops": 2,
+  "model": {
+    "architecture": "qwen4exp",
+    "chunked_codes": false,
+    "command": "C:\\Users\\ICH\\AppData\\Local\\Programs\\Python\\Python313\\python.exe C:\\Users\\ICH\\.freebuff\\worktrees\\f0e51299\\kindi\\tools\\qwen4_arc_reference.py --model T:\\qwen4-models\\Qwen4-35B-A3B-UD-IQ4_NL-00001-of-00002.gguf --device Arc --hot-gb 10.0 --prompt \"The capital of France is\" --n-new 1",
+    "expert_types": {
+      "12": 56,
+      "13": 16,
+      "23": 48
+    },
+    "family": "qwen4",
+    "fits": null,
+    "geometry": {
+      "context_length": 1048576,
+      "embd": 2048,
+      "experts": 256,
+      "layers": 40,
+      "mtp_blocks": 1,
+      "used_experts": 8
+    },
+    "headroom_bytes": null,
+    "id": "Qwen4-35B-A3B",
+    "kv": {
+      "note": "the reference keeps its state in host memory per sequence"
+    },
+    "max_ctx": 1048576,
+    "path": "T:\\qwen4-models\\Qwen4-35B-A3B-UD-IQ4_NL-00001-of-00002.gguf",
+    "path_kind": "reference",
+    "reason": "the ArcExperts reference runs the routed Q4_K/IQ4_XS/Q5_K/Q6_K expert matvecs on the card; dense layers, attention, the shared expert and sampling stay on the host. It is not a serving engine.",
+    "resident_bytes": 0,
+    "tensors": {
+      "experts": 120
+    },
+    "warnings": [
+      "the fit line is the device hot-set ceiling only; the fp32 dense path, the shared expert, attention and the PLE table stay in host memory",
+      "this file has 41 blocks with nextn_predict_layers=1: blk.40 is the MTP block and only the first 40 blocks run as the model",
+      "the routed experts are 17.00 GiB; the 10.00 GiB hot set uploads a cold expert before use and evicts the least recently used one",
+      "the per-layer embedding table is 10.73 GiB and is read row by row from the GGUF on the host",
+      "the whole file is 30.83 GiB and does not fit the card; no full-device residency is claimed"
+    ],
+    "weights": {
+      "dense_bytes": 2723262976,
+      "device_hot_bytes": 10737418240,
+      "expert_bytes": 18253611008,
+      "mtp_bytes": 593886208,
+      "ple_bytes": 11520258048,
+      "stored_bytes": 33102024992
+    }
+  },
+  "probe": "intel-support",
+  "read_only": true,
+  "reserve_mib": 512,
+  "result": "ok",
+  "schema": 1,
+  "support_claim": false
+}

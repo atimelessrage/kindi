@@ -1,0 +1,207 @@
+{
+  "cold": {
+    "load_s": 7.01,
+    "prompt_s": 41.156,
+    "prompt_tok_s": 0.121,
+    "decode_intervals": 7,
+    "decode_s": 13.958,
+    "decode_tok_s": 0.502,
+    "median_token_s": 1.749,
+    "median_tok_s": 0.572,
+    "end_to_end_tok_s": 0.145,
+    "tokens": [
+      11751,
+      13,
+      561,
+      6511,
+      314,
+      9564,
+      369,
+      19241
+    ],
+    "hot": {
+      "bytes": 2710962176,
+      "device": "Intel(R) Arc(TM) A770 Graphics",
+      "evictions": 0,
+      "experts": 1519,
+      "hits": 1725,
+      "hot_gb": 10.0,
+      "misses": 1519,
+      "uploads": 4557
+    }
+  },
+  "warm_stable": {
+    "current_runs": [
+      {
+        "prompt_s": 1.764,
+        "decode_intervals": 7,
+        "decode_s": 5.851,
+        "decode_tok_s": 1.196,
+        "median_token_s": 0.824,
+        "median_tok_s": 1.214,
+        "end_to_end_tok_s": 1.051,
+        "tokens": [
+          11751,
+          13,
+          561,
+          6511,
+          314,
+          9564,
+          369,
+          19241
+        ]
+      },
+      {
+        "prompt_s": 1.78,
+        "decode_intervals": 7,
+        "decode_s": 5.737,
+        "decode_tok_s": 1.22,
+        "median_token_s": 0.813,
+        "median_tok_s": 1.23,
+        "end_to_end_tok_s": 1.064,
+        "tokens": [
+          11751,
+          13,
+          561,
+          6511,
+          314,
+          9564,
+          369,
+          19241
+        ]
+      },
+      {
+        "prompt_s": 1.771,
+        "decode_intervals": 7,
+        "decode_s": 5.789,
+        "decode_tok_s": 1.209,
+        "median_token_s": 0.83,
+        "median_tok_s": 1.205,
+        "end_to_end_tok_s": 1.058,
+        "tokens": [
+          11751,
+          13,
+          561,
+          6511,
+          314,
+          9564,
+          369,
+          19241
+        ]
+      },
+      {
+        "prompt_s": 1.758,
+        "decode_intervals": 7,
+        "decode_s": 5.79,
+        "decode_tok_s": 1.209,
+        "median_token_s": 0.825,
+        "median_tok_s": 1.212,
+        "end_to_end_tok_s": 1.06,
+        "tokens": [
+          11751,
+          13,
+          561,
+          6511,
+          314,
+          9564,
+          369,
+          19241
+        ]
+      },
+      {
+        "prompt_s": 1.678,
+        "decode_intervals": 7,
+        "decode_s": 5.348,
+        "decode_tok_s": 1.309,
+        "median_token_s": 0.761,
+        "median_tok_s": 1.314,
+        "end_to_end_tok_s": 1.139,
+        "tokens": [
+          11751,
+          13,
+          561,
+          6511,
+          314,
+          9564,
+          369,
+          19241
+        ]
+      }
+    ],
+    "current_latency_median_s": 0.824,
+    "current_decode_tok_s_median": 1.209,
+    "current_decode_tok_s_range": [
+      1.196,
+      1.309
+    ],
+    "same_tokens": true
+  },
+  "warm_initial": {
+    "current_runs": [
+      {
+        "prompt_s": 1.728,
+        "decode_intervals": 7,
+        "decode_s": 7.296,
+        "decode_tok_s": 0.959,
+        "median_token_s": 0.983,
+        "median_tok_s": 1.017,
+        "end_to_end_tok_s": 0.887,
+        "tokens": [
+          11751,
+          13,
+          561,
+          6511,
+          314,
+          9564,
+          369,
+          19241
+        ]
+      },
+      {
+        "prompt_s": 2.316,
+        "decode_intervals": 7,
+        "decode_s": 6.927,
+        "decode_tok_s": 1.011,
+        "median_token_s": 0.982,
+        "median_tok_s": 1.018,
+        "end_to_end_tok_s": 0.866,
+        "tokens": [
+          11751,
+          13,
+          561,
+          6511,
+          314,
+          9564,
+          369,
+          19241
+        ]
+      },
+      {
+        "prompt_s": 1.956,
+        "decode_intervals": 7,
+        "decode_s": 5.958,
+        "decode_tok_s": 1.175,
+        "median_token_s": 0.846,
+        "median_tok_s": 1.182,
+        "end_to_end_tok_s": 1.011,
+        "tokens": [
+          11751,
+          13,
+          561,
+          6511,
+          314,
+          9564,
+          369,
+          19241
+        ]
+      }
+    ],
+    "current_latency_median_s": 0.982,
+    "current_decode_tok_s_median": 1.011,
+    "current_decode_tok_s_range": [
+      0.959,
+      1.175
+    ],
+    "same_tokens": true
+  }
+}

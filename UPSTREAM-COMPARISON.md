@@ -1,147 +1,201 @@
-# This fork vs official Kindi 0.9.6
+# Kindi fork vs upstream, and support for Qwen 4.0 35B A3B · Bonsai 2.5 27B · Inkling · Dory on the Intel Arc A770
 
-**Snapshot 2026-12-08 (refreshed).** Public git arithmetic and the current claims gate; no fresh engine A/B.
+**Report snapshot 2026-12-10.** Git arithmetic, live PR state, the claims gate and the dated Arc A770 evidence. This is not a support claim for any model.
 
-- **Snapshot base:** `3808e0c` on `merge/upstream-0.8.0` (2026-12-08): **0 behind / 1,396
-  ahead** of `v0.9.6`. This refresh edits only docs on top of that base.
-- **Code/evidence tip:** `3808e0c`, the same commit; it carries the pending-work and
-  presence-evidence batch, and this refresh adds docs edits on top.
+- **Snapshot base:** `c9e2886` on `main` (2026-12-10): **0 behind / 1,423 ahead** of `v0.9.6`.
+  This refresh edits only docs on top of that base.
+- **Code/evidence tip:** `16dbc27`; `c9e2886` is the handoff-only bump that names it.
 - **Streaming backend:** REQ-0019 T4.6's llama.cpp streaming backend half
   (`kindi/backends/llamacpp.py`, its tests, and the related docs plus the 2026-11-25 probe) is in
   `c45fafc`; it is not in any PR, and its live gate is still open. No newer upstream merge is in
-  this tip; the post-`c45fafc` work is Arc server, cache, Qwen4, presence-sampler and evidence work.
+  this tip.
 - **Official baseline:** `v0.9.6` = `93ac6b0` (annotated tag `ca74bb8`, released 2026-12-05);
-  `upstream/main` and `origin/main` are the same commit (remotes rechecked 2026-12-08).
-- **Official merge:** `860d55b` ("Merge official Kindi v0.9.6 with Qwen4-35B-A3B support"),
-  81 commits before `3dea128` (47 before `b8fcd93`); the snapshot base is eleven commits after
-  `54c2abe` (the presence-sampler code, the pending-work batch, the presence evidence and
-  docs/handoff), and this refresh adds docs edits on top.
-- **Plan / PR ledger:** [`UPSTREAM-CONTRIBUTION-PLAN.md`](UPSTREAM-CONTRIBUTION-PLAN.md);
-  maintainer summary: [`docs/development/UPSTREAM-PR-OVERVIEW-20261207.md`](docs/development/UPSTREAM-PR-OVERVIEW-20261207.md)
-  (dated 2026-12-07; the plan's §2.1 is the live ledger)
+  `upstream/main` and `origin/main` are the same commit (remote refs checked 2026-12-10).
+- **Official merge:** `860d55b` ("Merge official Kindi v0.9.6 with Qwen4-35B-A3B support");
+  the snapshot is 120 commits after it.
+- **Plan / PR ledger:** [`UPSTREAM-CONTRIBUTION-PLAN.md`](UPSTREAM-CONTRIBUTION-PLAN.md),
+  refreshed 2026-12-10; maintainer summary:
+  [`docs/development/UPSTREAM-PR-OVERVIEW-20261207.md`](docs/development/UPSTREAM-PR-OVERVIEW-20261207.md).
+- **Latest Arc gate (2026-12-10):** 27B 4-trit token-axis prefill and checkpoint restore **2 passed**
+  at context 2048; saved-opening, branch and parked-resume **3 passed** at context 512. No failures.
+- **PR state (2026-12-10):** **15 open**, **25 closed**, **0 merged** by GitHub. #87 and #108
+  need updates; no new PR is needed.
+
+## Arc support report
+
+Official 0.9.6 has no Arc path: `kindi/intel*` is absent at `93ac6b0`. The fork has three meaningful
+Arc model milestones. None has a support claim. The only model with M3/M4 gates passed is the
+smaller Bonsai 2 2B; that still does not equal a support claim, and it is not one of the three
+27B-and-up milestones below.
+
+| milestone | what works today | evidence | one blocker |
+|---|---|---|---|
+| **1. Bonsai 2.5 27B** | 4-trit and 5-trit server/resident decode; 17.63 tok/s 4-trit resident, 20.08 5-trit resident; 18.01 server median (range 17.88-18.10), 4-trit 16.08 | [27B norm/delta](docs/benchmarks/2026-12-09-i7-8086k-arc-a770-27b-norm-delta/README.md), [5-trit server](docs/benchmarks/2026-12-08-i7-8086k-arc-a770-5trit-server/README.md), [prefill gate](docs/development/ARC-PREFILL-20261209.md) | served decode is still below the **30 tok/s usable floor**; best tracked server median is 18.01 |
+| **2. Qwen4-35B-A3B** | native Arc routed-expert reference at **1.21 tok/s** warm decode (0.824 s/token, 5 runs; 0.502 cold); external llama.cpp Vulkan reaches 50.34 tok/s on IQ1_S | [native reference](docs/benchmarks/2026-12-10-i7-8086k-arc-a770-qwen4-native/README.md), [IQ1_S Vulkan](docs/benchmarks/2026-12-09-i7-8086k-arc-a770-qwen4-iq1-vulkan/README.md) | the native path leaves dense, attention, shared-expert and PLE work on the host; there is no Kindi pack or server route |
+| **3. Dory1.0-4B** | Q5_K/Q6_K device reference: 270 tensors, 2.0 s vs 61.6 s host at k=1; 4.6 s vs 163.1 s at k=4; 3/4 k=1 goldens exact (p2 misses at token 4) | [Dory Q6_K](docs/benchmarks/2026-11-30-i7-8086k-arc-a770-dory-q6/README.md), [Dory contract](docs/DORY.md) | p2 is still rank 2 at token 4, 0.1082 nats behind, so the forward pass is not exact; there is no Dory engine or converter |
+| **Inkling 2 Mini** (boundary, not a milestone) | no Arc path; the CPU engine is the only path | [Arc readiness](docs/INTEL-ARC.md), [`intel_support.py`](kindi/intel_support.py) | `inkling2_gpu.cu` is CUDA/NVRTC-only; there are no OpenCL kernels |
+
+### 1. Bonsai 2.5 27B
+
+The 27B pack is the most complete Arc path. `KINDI_DEVICE=intel` builds `ArcEngine`, the resident
+server loop uses a host K/V mirror, and the 5-trit pack is measured beside the 4-trit control. The
+latest correctness run on 2026-12-10 passed the token-axis prefill and checkpoint-restore gate at
+context 2048, then passed saved-opening, branch and parked-resume restore at context 512. The
+blocker is speed, not token equality: the best tracked served median is 18.01 tok/s over six
+8-token requests (range 17.88-18.10), below the 30 tok/s usable floor and far below the 150 tok/s
+target. Do not call this a supported model yet.
+
+### 2. Qwen4-35B-A3B
+
+The native path is a **reference**, not a server: 40 main layers, routed Q4_K/IQ4_XS/Q5_K expert
+matvecs on the A770, a 10 GiB expert hot set, and dense/attention/shared/PLE work on the host. It is
+warm at **1.21 tok/s** in the 2026-12-10 five-run median (0.824 s/token; range 1.20-1.31) and has no Kindi pack, prompt cache or OpenAI route. The fast result is
+external llama.cpp Vulkan: **50.34 ± 0.12 tok/s** on IQ1_S at 64 tokens and **49.71 tok/s** warm
+served; IQ4_NL is 25-26 tok/s. That is not a Kindi backend. The blocker is the host-side dense/PLE
+work plus the 17.0 GiB expert set and 10.7 GiB PLE table; the native path cannot become a server
+until that placement changes.
+
+### 3. Dory1.0-4B
+
+The Arc path is the Q5_K/Q6_K **reference**, not a Kindi Dory engine. It keeps 270 tensors (2,176.5
+MiB) on the card, leaves Q6_K attention-V and the nGPT arithmetic on the host, and runs the five-id
+prompt in **2.0 s at k=1** and **4.6 s at k=4** against 61.6/163.1 s on the host, with the same
+first token and top-5. The k=1 golden gate is **3/4**: p1, p3 and p4 are 32/32, while p2 misses at
+token 4 (`11525 ' village'` vs `8256 ' town'`, rank 2, 0.1082 nats behind). The forward pass is
+still not exact. The blocker is that p2 row (then the missing converter and engine); #99 stays
+draft until it reaches 4/4.
+
+### Inkling: no Arc path
+
+Inkling 2 Mini is **not** an Arc milestone. `kindi intel-support` reports `none`; `inkling2_gpu.cu`
+is CUDA/NVRTC-only, and only the CPU engine runs it. The blocker is direct: there are no OpenCL
+kernels to call. Do not put Inkling in the Arc support table or the installer's Arc offers.
 
 ## 0. Current state on official 0.9.6
 
-`v0.9.6` is an ancestor of this tree: **0 commits behind**, **1,396 ahead** at the snapshot
-base `3808e0c` (the code/evidence tip is the same commit). This page is git arithmetic
-plus the current claims gate, not a fresh engine A/B; the comparison edits themselves are docs-only.
+`v0.9.6` is an ancestor of this tree: **0 commits behind**, **1,423 ahead** at the snapshot
+base `c9e2886`. This page is git arithmetic plus the current claims gate, not a fresh engine A/B;
+the comparison edits themselves are docs-only.
 
-| metric | this fork at `3808e0c` | official `v0.9.6` |
+| metric | this fork at `c9e2886` | official `v0.9.6` |
 |---|---:|---:|
 | commits behind the tag | 0 | — |
-| commits ahead of the tag | **1,396** | — |
-| changed files vs the tag | **1,628 (+335,282/−5,071)** | — |
-| tracked files | **1,778** | **295** |
-| test modules under `tests/` | **206** (198 top-level + 8 under `tests/api`/`tests/backends`) | **0** (three DSV4.1 data files) |
-| benchmark evidence READMEs | **80** | one `RESULTS.md`, not this evidence set |
-| numbered requirements | **34** | 0 |
-| CI jobs | **10** in `.github/workflows/ci.yml` (5 manual GPU jobs separate) | 0 (no `.github/` tree) |
-| claims registry at `3808e0c` | **86 gates / 975 re-derived numbers** | none |
+| commits ahead of the tag | **1,423** | — |
+| changed files vs the tag | **1,699 (+405,358/−5,115)** | — |
+| tracked files | **1,849** | **295** |
+| test modules under `tests/` | **212** (204 top-level + 4 under `tests/api` + 4 under `tests/backends`) | **0** (three DSV4.1 data files) |
+| benchmark evidence READMEs | **86** | one `RESULTS.md`, not this evidence set |
+| numbered requirements | **35** | 0 |
+| CI jobs | **10** in `.github/workflows/ci.yml` | 0 (no `.github/` tree) |
+| manual GPU jobs | **5** (`gpu-smoke.yml` 4, `blackwell-fp8.yml` 1) | 0 |
+| claims registry at `c9e2886` | **88 gates / 986 re-derived numbers** | none |
 
-The plan's §2 baseline row is pinned to `b8fcd93`; its current-tip row records `3808e0c` and the
-same counts. This page's table uses the snapshot base `3808e0c`. The 38 commits after `c45fafc`
-add the Arc 5-trit server and cache-identity work, the resident decode loop, Qwen4 GEMV
-synchronization, the presence-sampler bound, the parked-resume hardware gate, the pending
-packaging/runtime/coverage/server batch and the presence evidence; eleven commits after `54c2abe`
-add the presence-sampler bound, the pending-work batch, the presence evidence, and the plan,
-comparison and handoff updates. The tree
-still carries the same three 0.9.0-era folded paths and one rename: `kindi/anthropic.py` and
-`kindi/apierr.py` are served by `kindi/api/anthropic.py` and `kindi/api/errors.py`,
-`kindi/reference-bonsai25-27b.json` lives in
-the pack sidecar, and the root-level Inkling script is `tools/verify_inkling2.py`.
-`tests/test_bonsai25_mtp.py` pins the sidecar choice; the rename is `R098`. No **new** 0.9.6 path
-was dropped.
+The tree still carries the same three 0.9.0-era folded paths and one rename:
+`kindi/anthropic.py` and `kindi/apierr.py` are served by `kindi/api/anthropic.py` and
+`kindi/api/errors.py`, `kindi/reference-bonsai25-27b.json` lives in the pack sidecar, and the
+root-level Inkling script is `tools/verify_inkling2.py`. `tests/test_bonsai25_mtp.py` pins the
+sidecar choice; the rename is `R098`. No **new** 0.9.6 path was dropped.
 
 The untracked scratch plans, external audit reports and a generated preview in the working tree
 are not in this table's git counts.
 
-### 0.1 What moved since the last 0.9.6 snapshot
+### 0.1 Official 0.9.6 adds / this fork keeps
 
-The 2026-12-07 PR audit was made at the `b8fcd93` code baseline. Seven docs-only commits landed
-after it: `38f447c` records the post-0.9.6 contribution state, `b48d43a` rewrites the README on
-the official 0.9.6 text, `cb34457`/`ecd0fb1`/`224082a` refresh the PR queue and its knowledge
-entries, and `defd630`/`122c97c` close the knowledge-base audit findings. They change no engine,
-server or backend code. `c45fafc` then added the streaming backend.
+0.9.6 itself is a bug-fix release; the Qwen4 engine is the 0.9.5 baseline it carries. "This fork
+keeps" means the implementation and evidence are authoritative here, not that upstream has no
+similar feature.
 
-Since `c45fafc`, 38 commits landed, 27 of them through `54c2abe`. The first 27 add the measured
-5-trit 27B server path and its declarative gate, the resident-layer decode loop, a Qwen4 Arc GEMV
-`clFinish` cleanup and its A/B, and cache identity bound to the pack's trit layout; the next four
-(`34caeec`, `e383831`, `1230b83`, `6c286ee`) are docs commits that record #87 at `789ce77` and
-#108 and close the documentation audit. Since that snapshot, seven commits landed: `6406472`/`6ea3c7b`
-refresh and correct this comparison; `784bf3f` bounds the publisher sampler to the raw top-k plus a
-`BAND_T * temperature + |presence|` band before the additive penalty and marks only new
-prompt/reply tokens in one reusable mask; `bc16d96`/`b50aff7` record the review commit, the clean
-full suite and the CPU presence verification; `e69126d` lands the pending packaging, Python 3.10
-lane, coverage-floor and served-path work; and `3808e0c` records the presence A/B evidence. No
-official 0.9.6 code changed, and no fresh upstream merge was made for this snapshot.
+| area | official 0.9.6 adds | this fork keeps |
+|---|---|---|
+| Models | Qwen4-35B-A3B text engine and Qwen tokenizer (from 0.9.5) | Arc Bonsai 2B/27B server paths; Dory 1.0-4B; Qwen4 Arc routed-expert reference |
+| Arc A770 | no `kindi/intel*` path at `93ac6b0` | OpenCL decode/server, resident loop, 4-trit and 5-trit packs |
+| CPU | no-AVX CPU tier | batched AVX engine with `KINDI_KV=q8_0`; the no-AVX tier is deliberately not merged |
+| Tool/server fixes | newline-preserving tool arguments, complete truncated calls, engine-error logs, prompt-read CUDA OOM retry | stricter request/cache/session/server hardening; llama.cpp streaming proxy |
+| Verification | no pytest modules, CI tree or claims registry | 212 test modules, 10 CPU CI jobs, 88/986 claims, 69 coverage floors |
+
+### 0.2 Arc A770 measured speed
+
+Official 0.9.6 has no Arc A770 path, so there is no official token/s cell to compare. These are
+the fork's measured A770 rows; every row names its dated evidence page.
+
+| workload on Arc A770 | measured | evidence |
+|---|---:|---|
+| Bonsai 2B resident decode | 34.121 ms/token = **29.3 tok/s** | `2026-12-05-i7-8086k-arc-a770-resident/` |
+| Bonsai 2.5 27B, 4-trit resident | 56.77 ms/token = **17.63 tok/s** | `2026-12-09-i7-8086k-arc-a770-27b-norm-delta/` |
+| Bonsai 2.5 27B, 5-trit resident | 49.69 ms/token = **20.08 tok/s** | same page |
+| Bonsai 2.5 27B, 5-trit server | **18.01 tok/s** median of six 8-token requests (range 17.88-18.10); 4-trit 16.08 | `2026-12-08-i7-8086k-arc-a770-5trit-server/` |
+| Qwen4-35B-A3B IQ1_S, external Vulkan | **50.34 tok/s** at 64 tokens; warm served best **49.71** | `2026-12-09-i7-8086k-arc-a770-qwen4-iq1-vulkan/` |
+| Qwen4 native Arc reference | **1.21 tok/s** warm decode (0.824 s/token); 0.502 cold | `2026-12-10-i7-8086k-arc-a770-qwen4-native/` |
+
+The 2B resident rate is derived from its 34.121 ms/token; the 27B rows are the 2026-12-09
+norm/delta measurements. The external Vulkan row runs llama.cpp, not Kindi's engine, and is not a
+Kindi backend claim. No row here is a 30 tok/s served target claim.
+
+### 0.3 What moved since the last 0.9.6 snapshot
+
+Twenty-seven commits landed after `3808e0c`. They add the deterministic A770 regression harness
+and requirement, the Qwen4 budget/device-report fix, shutdown saved-turn durability, the Arc
+Mirror fixes, the 4K/8K prefill points, the loopback transport A/B, the presence-prompt sweep,
+the token-axis Arc prefill and checkpoint-safe `feed_batch` (`2e89011`), the review-findings
+close-out and IQ1_S evidence (`9e448fe`), and the test-gap/coverage round (`16dbc27`) with its
+handoff bump (`c9e2886`). No official 0.9.6 code changed, and no fresh upstream merge was made
+for this snapshot.
 
 REQ-0019 T4.6's llama.cpp proxy in `c45fafc` now streams `llama-server` SSE and probes
 `/props`/timings instead of one unary call. The live `llama-server` gate is still open, so this
 is not a serving claim, and the work is in no PR.
 
-### 0.2 Where to update or create a pull request
+### 0.4 Pull request state (live 2026-12-10)
 
-**At a glance (2026-12-08): #87 is updated and #108 is the one new PR from this pass. No other
-queue action was taken.** A live GitHub API re-check at this refresh returns the same five heads
-(#87 `789ce77`, #108 `4010960`, #53 `e3994be`, #98 `cc51409`, #99 `b6db493`), and all five are
-mergeable-clean.
+Live GitHub API: **15 open, 25 closed, 0 merged**. GitHub records no `merged_at` for any of our 40
+PRs. The 25 closed PRs were closed as shipped or replaced; do not call them merged. The full ledger
+and branch rules are in [`UPSTREAM-CONTRIBUTION-PLAN.md`](UPSTREAM-CONTRIBUTION-PLAN.md).
 
-#87 now carries the six-commit Arc speed path at head `789ce77` and a body with the fresh A770
-5-trit server numbers. #108 is a new draft evidence PR for the external Qwen4 Vulkan path on
-`93ac6b0`; it adds no Kindi runtime. All five heads and bases were re-queried at this refresh and
-still match the previous audit.
-
-| decision | PR | live head / base | on 0.9.6? | action |
-|---|---|---|---|---|
-| **Code + body updated** | #87 `arc-a770-0.7.2` | head `789ce77` / base `93ac6b0`; 6 commits, 125 files (+38,508/−92); resident/5-trit and its 2026-12-07 evidence included | **yes, exact tag** | **Done 2026-12-08.** Keep draft. |
-| **New draft evidence PR** | #108 `pr/qwen4-vulkan` | head `4010960` / base `93ac6b0`; 1 commit, 12 files (+603) | **yes, exact tag** | **Created 2026-12-08.** External llama.cpp Vulkan path only. |
-| **No change** | #53 `pr/07-intel-probe` | head `e3994be` / base `93ac6b0`; 3 commits, 5 files (+1,386/−5), 16 tests | **yes, exact tag** | **None.** Current and host-neutral. |
-| **Already updated** | #98 `dory-intake-090` | head `cc51409` / base `c71b77a` (0.9.0); 1 commit, 5 files (+843/−2) | **merge-clean, not rebased** | **None.** Body already records the clean merge. |
-| **Already updated** | #99 `dory-reference-090` | head `b6db493` / base `c71b77a` (0.9.0); 2 commits, 10 files (+3,842/−2); exactness 3/4 at k=1 and k=2 | **merge-clean, not rebased** | **Keep draft.** Body already records the clean merge; revisit only at 4/4. |
-| **Leave** | #55 `pr/09-adaptive-draft` | head `ce332bf` / base `1cb59d2` (0.7.1) | **local merge-clean, not rebased** | **None.** The maintainer measured no win and asked for per-card startup cost; no newer result exists. |
-| **Hold** | #66–#71, #77–#79 | all base `1cb59d2` (0.7.1); 3–7 local conflicts with 0.9.6 | **no: 3–7 conflicts** | **Do not rebase or open replacements.** Wait for the maintainer's review order. |
-| **Do not touch** | closed/shipped set | — | — | A body edit only notifies. |
-
-**Create now: none beyond #108.** The Vulkan evidence was the natural separate PR from the
-125-file Arc update; further threads would add review load without a review slot.
-
-**Create later, only when invited** (best first):
-
-| candidate | source | why it is focused | when |
+| state | PRs | live head / base | action |
 |---|---|---|---|
-| GBNF bounded-character hint | `86f2c0f` (`kindi/gbnf.py` + `tests/test_gbnf.py`) | one grammar-state cache; the ordered-record mask walk measured **465.8 → 234.4 ms (1.99x)** and a short structured CPU request **1.07 → 0.92 s / 18.6 → 21.6 tok/s**, masks unchanged | the strongest first new PR after #87 gets a review, or if the maintainer asks for non-Intel work |
-| Host top-k sampler | `4a7e299` subset (`kindi/sampling.py` + tests) | smallest code change; selects top-k before the full-vocabulary pass, **365–371 → 520–579 sampler rows/s (1.42–1.56x)**, fixed-seed draw equal | second; do not bundle with TTFT |
-| Server TTFT / benchmark units | `4a7e299` (`kindi/server.py`, `kindi/bench.py`, tests) | observability only; larger surface | **Hold**; do not bundle with the sampler. |
+| **Needs update** | #87 `arc-a770-0.7.2` | `789ce77` / `93ac6b0`; 6 commits, 125 files, clean. Current main adds `2e89011` token-axis prefill, `16dbc27` test gate and related Arc fixes after this head. | Add only the relevant Arc commits/tests; keep the PR draft. |
+| **Needs update** | #108 `pr/qwen4-vulkan` | `4010960` / `93ac6b0`; 1 commit, 12 files, clean. The 2026-12-09 IQ1_S evidence (`9e448fe`) is newer. | Add the IQ1_S evidence and refresh the body; no Kindi runtime. |
+| **Needs creation** | **none** | — | The prefill/restore work belongs in #87. Do not open another Arc umbrella. |
+| **No action** | #53 `pr/07-intel-probe` | `e3994be` / `93ac6b0`; 5 files, clean, 16 tests. | Current and host-neutral. |
+| **No action** | #98 `dory-intake-090` | `cc51409` / `c71b77a`; 5 files, merge-clean. | Ready. |
+| **Keep draft** | #99 `dory-reference-090` | `b6db493` / `c71b77a`; 10 files, merge-clean, 3/4 k=1 goldens. | Revisit only at 4/4. |
+| **Hold** | #55, #66–#71, #77–#79 | #55 clean; the nine-PR stack is `dirty` with 3–7 conflicts. | No rebase; wait for the maintainer's order. |
+| **Merged** | **none** | — | No PR branch is justified for deletion by merge status. |
+| **Closed, not merged** | #47–#52, #54, #56–#65, #72–#76, #85, #96–#97 | — | Shipped/replaced; do not reopen or edit. |
 
-**In #87:** the Arc resident decode/fusion and 5-trit pack are now part of the 125-file PR at
-`789ce77`; the 2026-12-07 5-trit resident pass measured **119.012 → 55.025 ms/token (8.40 → 18.17
-tok/s, 2.16x)** on the A770. The fresh 5-trit server run on the PR head measured **20.34 tok/s**
-over six 8-token requests (one cold, five warm) and **16.95 tok/s** over 64 tokens. The Qwen4 Vulkan evidence is
-the separate #108 draft, not a Kindi backend. Do not open a second Arc umbrella.
+**Local branches:** `git branch --merged HEAD` contains `feat/arc-5trit` and the merge/review
+branches, but **no `pr/*` branch**. So `feat/arc-5trit` is already contained and can be removed if
+not needed, but the closed-PR branches cannot be removed on the strength of the PR state alone.
+#74's local `pr/22-sessions-cli` is not an ancestor of `main`; keep it until its local commits
+are compared. #76 has no local branch; only `myfork/pr/30-tc-hp` exists.
 
-**Fork-only, not proposed:** the llama.cpp streaming proxy. The GBNF hint, sampler and TTFT code
-paths are the deferred candidates above; their ratings — including the dense 27B **5.59 tok/s** server
-decode (1.54 s warm TTFT) and **16.25 tok/s** resident (0.359 s TTFT), both below the 30 tok/s
-usable floor — are evidence only.
+Deferred candidates (GBNF hint, host sampler, TTFT) remain in the plan and are not proposed now.
 
-### 0.3 Verification and limits
+### 0.5 Verification and limits
 
-- Claims gate at the snapshot base `3808e0c`: **86 gates / 975 numbers**, including the Qwen4 Vulkan
-  evidence claim in that commit (`python tools/check_claims.py`).
-- Focused docs/claims/handoff checks: **37 passed** (2026-12-08 refresh run).
+- Claims gate at the snapshot base `c9e2886`: **88 gates / 986 re-derived numbers**
+  (`python tools/check_claims.py`), including the Qwen4 Vulkan and 27B norm/delta evidence.
+- Focused docs/config/secret/handoff checks: **41 passed** (2026-12-10 final gate).
 - 5-trit parked-resume hardware gate: **1 passed in 914.93 s** on the A770; re-run on
   2026-12-09 on `0a895a3` plus three uncommitted refactors (no kernel or math change) in
   **587.03 s**. The 2026-12-08 wrong-layout control failed in **14.53 s** with
   `pack layout is 4, expected '5'`.
-- Live PR check (2026-12-08): #87 at `789ce77` (125 files, +38,508/−92) and #108 as a draft
-  (12 files, +603); #53/#98/#99 unchanged; all five are clean.
-- Full CPU gate: **2,852 passed / 66 skipped / 5 warnings in 570.80 s**, including the
-  coverage-floor tests; the last full run before that work was
-  **2,849 passed / 66 skipped / 5 warnings**. The PR head `789ce77` has its own **370 passed /
-  13 skipped** full 0.9.6 branch suite.
-- Coverage: **44.77%** line+branch on that run, with **62** per-module floors green.
-- No fresh model-quality, CUDA or Windows run was made for this page; the A770 gate above is the
-  dated hardware evidence, not a new engine A/B.
+- Live PR check (2026-12-10): **15 open / 25 closed / 0 merged**. #87 (`789ce77`, 125 files) and
+  #108 (`4010960`, 12 files) are clean but need the updates above; #53/#98/#99 are unchanged and clean.
+- Fresh 27B Arc gate (2026-12-10): prefill + checkpoint restore **2 passed / 1 skipped / 4 deselected
+  in 201.22 s** at context 2048; saved-opening, branch and parked-resume restore **3 passed / 4
+  deselected in 225.18 s** at context 512. The 5-trit prefill case then ran separately and passed
+  in **22.37 s** (token 30, max |dlogit| 3.12e-4). One CuPy CUDA warning; no failures in the 4-trit
+  gate.
+- Full CPU gate: **2,943 passed / 70 skipped / 0 failed in 565.51 s** (`bench-logs/full-suite-20261209-audit4.log`),
+  including the coverage-floor tests. The PR head `789ce77` has its own **370 passed / 13 skipped**
+  full 0.9.6 branch suite.
+- Coverage: **45.29%** line+branch on that run, with **69** per-module floors green.
+- Quality ratchet: **177 Ruff / 53 mypy / 796 Pyright / 243 Pylint** against baselines of
+  189 / 53 / 829 / 245; `tools/check_python_quality.py` exits 0.
+- No fresh model-quality or CUDA run was made; the 27B gate is a fresh correctness run on
+  Windows, not a new speed A/B. The A770 rows are the dated hardware evidence. Official 0.9.6
+  has no Arc path to run.
 
 ## Historical: 0.9.0 snapshot (2026-12-03 and 2026-12-05)
 
