@@ -5,7 +5,7 @@
 [![License: AGPL-3.0](https://img.shields.io/badge/license-AGPL--3.0-blue.svg)](LICENSE)
 [![Commercial licenses available](https://img.shields.io/badge/commercial%20licenses-available-green.svg)](COMMERCIAL-LICENSE.md)
 [![Official release v1.0.0](https://img.shields.io/badge/release-v1.0.0-lightgrey.svg)](https://github.com/ahtx/kindi/releases/tag/v1.0.0)
-[![Fork build 1.0.0-fork](https://img.shields.io/badge/release-1.0.0--fork-lightgrey.svg)](https://github.com/atimelessrage/kindi)
+[![Fork build 1.0.0-fork](https://img.shields.io/badge/release-v1.0.0--fork-lightgrey.svg)](https://github.com/atimelessrage/kindi)
 
 ## What this fork adds
 

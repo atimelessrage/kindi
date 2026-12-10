@@ -1,5 +1,15 @@
 # Changelog
 
+## 1.0.0-fork (2026-12-10)
+
+- Official Kindi 1.0.0 (commit `6167884`) is merged into `main`; 31 conflicts were resolved by
+  hand. The fork reports `1.0.0-fork`; version literals, installers, images and the generated
+  config reference move with it.
+- The fork keeps its own Intel Arc A770 path in `kindi/intel*`. Upstream's new `kindi/arc/`
+  path runs on B-series (Battlemage) cards and refuses Alchemist cards such as the A770.
+- The fork's CPU C engine keeps its q8 K/V, batch, state and 5-trit work; upstream's 1.0.0
+  CPU-kernel rewrite is not merged.
+
 ## 1.0.0 (2026-12-08)
 
 This fork reports itself as `1.0.0-fork`. The official 1.0.0 notes follow; the fork's own
