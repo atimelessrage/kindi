@@ -1750,7 +1750,7 @@ The individual tests now carry the markers, and the same `--collect-only` select
 | row | verdict |
 |---|---|
 | T-QW-3 | **fixed from the measured full run**: the seven modules now have floors in `tests/coverage_floors.json` at ten points below the 2026-12-09 measurement: `intel_engine` 89.14 -> 79, `intel_gate` 94.44 -> 84, `backends/llamacpp` 92.61 -> 82, `jsonbody` 90.28 -> 80, `request_limits` 90.67 -> 80, `convert` 49.38 -> 39 and `dory` 88.57 -> 78. `tests/test_check_coverage.py` requires all seven keys and rejects any floor below its measured value; `tools/check_coverage.py` passes 69 modules. |
-| T-QW-5 | **deferred**: 44 tools have no per-tool test; the A/B tools parse recorded artifacts, but the report names no wrong number. A golden test per tool is a separate harness pass; the tested gates (`arc_regression`, `repeat_window_bench`, `prefix_gate`, `zero_tile_combine`) stay the priority. |
+| T-QW-5 | **partially fixed on 2026-12-10; the broad 44-tool gap remains deferred (see the 2026-12-10 section below)**: the A/B tools parse recorded artifacts, but the report names no wrong number. A golden test per tool is a separate harness pass; the tested gates (`arc_regression`, `repeat_window_bench`, `prefix_gate`, `zero_tile_combine`) stay the priority. |
 | T-H1 | **deferred**: the upstream CUDA/ROCm engines cannot be exercised on this host; CPU contract tests already exist for A3B/Qwen4 (`test_upstream_096.py`, Qwen4 layer tests). A CI rule for every unverified module is a process change, not a review patch. |
 | T-H2 | **fixed**: the 2026-12-09 full run (2,943 passed / 70 skipped) is the new floor measurement, and the skip inventory in `tests/README.md` is refreshed from its 54 `-rs` groups. The GPU runner remains deferred under T-QW-4, not hidden by the inventory. |
 | T-H3 | **already fixed**: `tests/test_cache_decisions.py` covers branch/park/resume decisions and failed-upload retry, and `test_a_saved_turn_restores_the_turn_prefix_to_the_mirror` covers the prefix upload; only the bit-exact device comparison stays on card. |
@@ -1795,3 +1795,27 @@ The first complete coverage run exposed four harness defects that the focused te
 | `test_secret_history.py` | the same paths are already committed history, so the five rows (two local-home hits and nine local-drive hits across three logs, the prefill page and the design note) are recorded in `tools/secret_history_baseline.json` with a reviewed note; history is not rewritten. |
 
 Cause versus symptom: the fixture and the generated reference were repaired at their source; the secret gate was not weakened - the current-tree files were redacted and only the immutable history rows were baselined. The skip inventory was regenerated rather than padded by hand.
+
+## 2026-12-10 remaining open findings
+
+The two newest reports, `MistralLarge4_ReviewAudit_202612092357.txt` and
+`MistralLarge4_ReviewAudit_202612092315.txt`, are already triaged above. This pass checked the
+remaining actionable test-harness row and re-checked the performance deferral that the report left
+open.
+
+| row | verdict |
+|---|---|
+| T-QW-5 | **partially fixed**: the named `qwen4_arc_finish_ab.py` example was already covered indirectly by `test_claims.py`, but its summary trusted the separately printed `median`. It now derives every median from `token_s`, refuses `--runs < 1` and a negative warm-up before loading a model, and `tests/test_qwen4_arc_finish_ab.py` pins a stale-median row, the first-legacy-run exclusion, missing-arm refusal, the bad shapes, alternating arm rows, expert cleanup and hook restoration on success and failure. A one-token run remains allowed for prompt timing. `qwen4_arc_reference.py` already had JSON-path coverage; `test_qwen4exp_cli.py` now also pins its ids/prompt conflict and `--n-new 0` refusal. The other 40-plus tools stay deferred as a separate harness pass. |
+| P-QW-4 | **deferred, reason verified**: the sparse repeat-penalty idea cannot reuse the presence bound while `repeat_penalty` accepts any value above zero. A value below 1 increases a seen logit, so a seen token outside the raw top-k can enter the final band. The full-row path stays until a sparse proof includes the seen ids and the maximum movement of the band threshold. No code change. |
+| T-S3 | **fixed for the new page**: the 2026-12-10 Qwen4 native page now names the five gate nodes behind its test claim and states that the 1.21 tok/s rate is the benchmark command's result, not a pytest assertion. A global required `tests` field in every claim JSON remains schema work. |
+| P-H2 / P-S1 | **open strategy, no code change**: the best served Bonsai rate is still 18.01 tok/s against the 30 tok/s floor. This pass makes no new speed claim. |
+
+### Verification for this round
+
+`tests/test_qwen4_arc_finish_ab.py tests/test_qwen4exp_cli.py tests/test_claims.py` passed; the
+new summary reproduces the tracked `ab_summary.json` values from raw times. `compileall`,
+`tools/check_claims.py` and `git diff --check` passed. No GPU, model pack or full-suite run.
+
+**Cause versus symptom:** the harness now computes from the raw timings and rejects an empty
+benchmark shape before model setup; the docs point at the exact gate nodes. The remaining
+tool-test gap is explicit debt, not hidden by a passing summary test.

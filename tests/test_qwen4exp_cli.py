@@ -6,6 +6,8 @@ import sys
 import types
 from pathlib import Path
 
+import pytest
+
 import kindi
 
 ROOT = Path(__file__).resolve().parents[1]
@@ -58,3 +60,14 @@ def test_json_mode_writes_only_json_to_stdout_and_the_log_to_stderr(monkeypatch,
     data = json.loads(out)
     assert data["tokens"] == [2] and data["layers"] == 40
     assert "hot set" in err and out.lstrip().startswith("{")
+
+
+@pytest.mark.parametrize("extra", [
+    ["--ids", "7", "--prompt", "text"],
+    ["--ids", "7", "--n-new", "0"],
+])
+def test_invalid_arguments_are_refused_before_the_model_load(extra):
+    """The reference CLI validates its input shape before it opens a 30 GiB shard."""
+    with pytest.raises(SystemExit) as exc:
+        _cli().main(["--model", "fake.gguf"] + extra)
+    assert exc.value.code == 2

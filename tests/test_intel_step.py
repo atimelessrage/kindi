@@ -319,9 +319,8 @@ def test_gates_transcription_matches_vectorized_host_math():
     dt = rng.randn(NV).astype(np.float32)
     dt[0] = np.float32(25.0)
     sa = (0.5 + rng.rand(NV)).astype(np.float32)
-    gb_v = intel_step._sigm(beta @ xn)
+    gb_v, gg_v = intel_step._gdn_gates_numpy(xn, beta, alpha, dt, sa)
     a = alpha @ xn + dt
-    gg_v = np.where(a > 20.0, a, np.log1p(np.exp(np.minimum(a, 20.0)))).astype(np.float32) * sa
     gb_t = np.empty(NV, dtype=np.float32)
     gg_t = np.empty(NV, dtype=np.float32)
     for r in range(NV):
@@ -340,7 +339,8 @@ def test_gates_transcription_matches_vectorized_host_math():
     w = rng.randn(CC, 4).astype(np.float32)
     cv = rng.randn(3 * CC).astype(np.float32)
     nwent = rng.randn(CC).astype(np.float32)
-    o_v = cv[:CC] * w[:, 0] + cv[CC:2 * CC] * w[:, 1] + cv[2 * CC:] * w[:, 2] + nwent * w[:, 3]
+    cv_h = cv.copy()
+    cs_v = intel_step._gdn_conv_step(cv_h, nwent, w)
     o_t = np.empty(CC, dtype=np.float32)
     for i in range(CC):
         s0, s1, s2 = cv[i], cv[CC + i], cv[2 * CC + i]
@@ -348,8 +348,181 @@ def test_gates_transcription_matches_vectorized_host_math():
         y = np.float32(y + np.float32(s2 * w[i, 2]))
         y = np.float32(y + np.float32(nwent[i] * w[i, 3]))
         o_t[i] = y
-    np.testing.assert_array_equal(o_t, o_v)
-    np.testing.assert_array_equal(intel_step._silu(o_t), intel_step._silu(o_v))
+    np.testing.assert_array_equal(intel_step._silu(o_t), cs_v)
+    np.testing.assert_array_equal(cv_h[:CC], cv[CC:2 * CC])
+    np.testing.assert_array_equal(cv_h[CC:2 * CC], cv[2 * CC:])
+    np.testing.assert_array_equal(cv_h[2 * CC:], nwent)
+
+
+def test_gdn_mix_helper_uses_the_layout_permutation_and_keeps_chunk_rows():
+    """Pin the V/K head interleave independently, then the chunk/single-row equality."""
+    NV, NK, HK = 4, 2, 1
+    zv = np.array([1.0, 2.0, 3.0, 4.0], dtype=np.float32)
+    outn = np.ones((NV, HK), dtype=np.float32)
+    got = intel_step._gdn_mix_numpy(zv, outn, NV, NK, HK)
+    # V heads are laid out k0-r0, k1-r0, k0-r1, k1-r1 -> source rows 0,2,1,3.
+    want = intel_step._silu(zv[[0, 2, 1, 3]])
+    np.testing.assert_array_equal(got, want)
+
+    rng = np.random.RandomState(64)
+    T = 3
+    zv = rng.randn(T, NV * HK).astype(np.float32)
+    outn = rng.randn(T, NV, HK).astype(np.float32)
+    got = intel_step._gdn_mix_numpy(zv, outn, NV, NK, HK)
+    want = np.stack([intel_step._gdn_mix_numpy(zv[t], outn[t], NV, NK, HK)
+                     for t in range(T)])
+    np.testing.assert_array_equal(got, want)
+    assert got.shape == (T, NV * HK)
+
+
+def test_qk_norm_rope_helper_matches_the_scalar_twin():
+    rng = np.random.RandomState(65)
+    NH, NKV, HD, rh = 3, 2, 8, 2
+    qn = rng.randn(NH * 2 * HD).astype(np.float32)
+    kr = rng.randn(NKV * HD).astype(np.float32)
+    qnw = (0.5 + rng.rand(HD)).astype(np.float32)
+    knw = (0.5 + rng.rand(HD)).astype(np.float32)
+    cs = rng.randn(rh).astype(np.float32)
+    sn = rng.randn(rh).astype(np.float32)
+    qr, kro = intel_step._qk_norm_rope_heads(qn, kr, qnw, knw, cs, sn, NH, NKV, HD, rh)
+    for r in range(NH):
+        want = intel_step._qk_norm_rope_numpy(
+            qn[r * 2 * HD:r * 2 * HD + HD], qnw, cs, sn, HD, rh)
+        np.testing.assert_allclose(qr[r], want, rtol=1e-6, atol=1e-7)
+    for r in range(NKV):
+        want = intel_step._qk_norm_rope_numpy(
+            kr[r * HD:(r + 1) * HD], knw, cs, sn, HD, rh)
+        np.testing.assert_allclose(kro[r], want, rtol=1e-6, atol=1e-7)
+
+
+def test_attn_head_helper_matches_the_scalar_twin():
+    rng = np.random.RandomState(66)
+    HD, n = 8, 5
+    q = rng.randn(HD).astype(np.float32)
+    K = rng.randn(n, HD).astype(np.float32)
+    V = rng.randn(n, HD).astype(np.float32)
+    gate = rng.randn(HD).astype(np.float32)
+    want = intel_step._attn_decode_numpy(q, K, V, gate)
+    got = intel_step._attn_head_numpy(q, K, V, gate)
+    np.testing.assert_allclose(got, want, rtol=1e-6, atol=1e-7)
+
+
+def test_gdn_prefill_matches_the_single_token_fallback_over_a_chunk():
+    rng = np.random.RandomState(67)
+    D, NV, NK, HK, T = 5, 2, 1, 2, 3
+    CC = 2 * NK * HK + NV * HK
+    qkv = rng.randn(T, CC).astype(np.float32)
+    zv = rng.randn(T, NV * HK).astype(np.float32)
+    xn = rng.randn(T, D).astype(np.float32)
+    y = rng.randn(T, NV * HK).astype(np.float32)
+    weights = {
+        "ssm_beta.weight": rng.randn(NV * D).astype(np.float32),
+        "ssm_alpha.weight": rng.randn(NV * D).astype(np.float32),
+        "ssm_dt.bias": rng.randn(NV).astype(np.float32),
+        "ssm_a": rng.randn(NV).astype(np.float32),
+        "ssm_conv1d.weight": rng.randn(CC * 4).astype(np.float32),
+        "ssm_norm.weight": rng.rand(NV * HK).astype(np.float32),
+    }
+    conv0 = rng.randn(3 * CC).astype(np.float32)
+    M0 = rng.randn(NV, HK, HK).astype(np.float32)
+
+    def make():
+        step = intel_step.ArcStep.__new__(intel_step.ArcStep)
+        step.D, step.NV, step.NK, step.HK, step.CC = D, NV, NK, HK, CC
+        step.use_gates, step.use_delta = False, False
+        step.conv, step.M = {0: conv0.copy()}, {0: M0.copy()}
+        step._norm_fold = lambda *a, **k: None
+        step._f32 = lambda name: weights[name.split("blk.0.", 1)[1]]
+        step._fold_only = lambda *a, **k: None
+        step._fold_rows = lambda rows, width: rows
+        step._batch_gemv = lambda names, xp: ([qkv, zv] if len(names) == 2 else [y])
+        return step
+
+    single, batch = make(), make()
+    outs = []
+    for t in range(T):
+        single._xn_cache = xn[t]
+        single._gemv_multi_xn = lambda names, t=t: (qkv[t], zv[t])
+        single._gemv = lambda name, t=t: y[t]
+        _, out = single._gdn(0, np.zeros(D, dtype=np.float32), t)
+        outs.append(out)
+    got_batch = batch._gdn_prefill(0, xn, np.zeros((T, D), dtype=np.float32))
+    np.testing.assert_array_equal(np.stack(outs), got_batch)
+    np.testing.assert_array_equal(single.conv[0], batch.conv[0])
+    np.testing.assert_array_equal(single.M[0], batch.M[0])
+
+
+def test_attn_prefill_matches_the_single_token_host_path_over_a_chunk():
+    rng = np.random.RandomState(68)
+    NH, NKV, HD, rh, T = 2, 1, 4, 2, 3
+    qn = rng.randn(T, NH * 2 * HD).astype(np.float32)
+    kr = rng.randn(T, NKV * HD).astype(np.float32)
+    vv = rng.randn(T, NKV * HD).astype(np.float32)
+    y = rng.randn(T, NH * HD).astype(np.float32)
+    cos = rng.randn(T, rh).astype(np.float32)
+    sin = rng.randn(T, rh).astype(np.float32)
+    ones = {}
+
+    def make():
+        step = intel_step.ArcStep.__new__(intel_step.ArcStep)
+        step.NH, step.NKV, step.HD, step.rh = NH, NKV, HD, rh
+        step.kv = "f16"
+        step.use_attn = False
+        step.cos, step.sin = cos, sin
+        step.Kc = {0: np.zeros((T, NKV, HD), dtype=np.float16)}
+        step.Vc = {0: np.zeros((T, NKV, HD), dtype=np.float16)}
+        step._norm_fold = lambda *a, **k: None
+        step._f32 = lambda name: ones.setdefault(name, np.ones(HD, dtype=np.float32))
+        step._fold_only = lambda *a, **k: None
+        step._fold_rows = lambda rows, width: rows
+        step._batch_gemv = lambda names, xp: ([qn, kr, vv] if len(names) == 3 else [y])
+        return step
+
+    single, batch = make(), make()
+    outs = []
+    for t in range(T):
+        single._gemv_multi = lambda names, t=t: (qn[t], kr[t], vv[t])
+        single._gemv = lambda name, t=t: y[t]
+        _, out = single._attn(0, np.zeros(HD, dtype=np.float32), t)
+        outs.append(out)
+    got_batch = batch._attn_prefill(0, np.zeros((T, HD), dtype=np.float32), 0)
+    np.testing.assert_array_equal(np.stack(outs), got_batch)
+    np.testing.assert_array_equal(single.Kc[0], batch.Kc[0])
+    np.testing.assert_array_equal(single.Vc[0], batch.Vc[0])
+
+
+@pytest.mark.parametrize("mode", ["q8_0", "k8v4"])
+def test_attn_host_path_stores_and_decodes_quantized_cache_modes(mode):
+    """The single-token path must keep the q8_0/k8v4 branches wired to the cache."""
+    rng = np.random.RandomState(69)
+    NH, NKV, HD, rh = 1, 1, 32, 2
+    step = intel_step.ArcStep.__new__(intel_step.ArcStep)
+    step.NH, step.NKV, step.HD, step.rh = NH, NKV, HD, rh
+    step.kv, step.use_attn = mode, False
+    step.cos = rng.randn(1, rh).astype(np.float32)
+    step.sin = rng.randn(1, rh).astype(np.float32)
+    step.Kc = {0: np.zeros((1, NKV, HD), dtype=np.int8)}
+    step.Ks = {0: np.zeros((1, NKV, HD // intel_step.Q8_BLOCK), dtype=np.float16)}
+    if mode == "k8v4":
+        step.Vc = {0: np.zeros((1, NKV, HD // 2), dtype=np.uint8)}
+    else:
+        step.Vc = {0: np.zeros((1, NKV, HD), dtype=np.int8)}
+    step.Vs = {0: np.zeros((1, NKV, HD // intel_step.Q8_BLOCK), dtype=np.float16)}
+    qn = rng.randn(NH * 2 * HD).astype(np.float32)
+    kr = rng.randn(NKV * HD).astype(np.float32)
+    vv = rng.randn(NKV * HD).astype(np.float32)
+    y = rng.randn(NH * HD).astype(np.float32)
+    step._norm_fold = lambda *a, **k: None
+    step._f32 = lambda name: np.ones(HD, dtype=np.float32)
+    step._gemv_multi = lambda names: (qn, kr, vv)
+    step._gemv = lambda name: y
+    step._fold_only = lambda *a, **k: None
+    _, got = step._attn(0, np.zeros(HD, dtype=np.float32), 0)
+    assert got.shape == (NH * HD,)
+    assert np.all(np.isfinite(got))
+    K, V = step._attn_kv_numpy(0, 1, 0)
+    assert K.shape == (1, HD) and V.shape == (1, HD)
+    assert np.all(np.isfinite(K)) and np.all(np.isfinite(V))
 
 
 def test_l2norm_helper_matches_scalar_kcpu_transcription():

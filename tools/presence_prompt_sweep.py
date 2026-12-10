@@ -25,7 +25,6 @@ import sys
 import tempfile
 import time
 from pathlib import Path
-from typing import Any
 
 from fastapi.testclient import TestClient
 
@@ -34,19 +33,15 @@ sys.path.insert(0, str(ROOT))
 
 from kindi import config as C  # noqa: E402
 from kindi import server  # noqa: E402
+from tools import presence_arc_ab as ab  # noqa: E402
 
-CLEAR_ENV = (
-    "KINDI_TC", "KINDI_TP", "KINDI_SPEC", "KINDI_MTP_HEAD", "KINDI_SPEC_PACK",
-    "KINDI_SPEC_DRAFT_HEAD", "KINDI_DSPINE", "KINDI_TANDEM", "KINDI_ARC_PACK",
-    "KINDI_ARC_CTX", "KINDI_INTEL_ATTN",
-)
-SET_ENV = {
-    "KINDI_DEVICE": "intel",
-    "KINDI_INTEL_DEVICE_NAME": "Arc",
-    "KINDI_PROMPT_CACHE": "0",
-    "KINDI_HEAD": "exact",
-    "KINDI_INTEL_SERVER_RESIDENT": "1",
-}
+SET_ENV = dict(ab.SET_ENV, KINDI_INTEL_DEVICE_NAME="Arc")
+
+
+def arm_penalty(mode, presence):
+    """Return the arm's penalty and whether it must take the presence sampler path."""
+    pp = 0.0 if mode == "zero" else presence
+    return pp, ab.uses_presence_path(mode, pp)
 
 FOREST = (
     "Write a detailed description of a walk through a forest. Keep writing for at "
@@ -148,21 +143,6 @@ def summarize(pairs, prompt_names, seeds):
     }
 
 
-def _manifest(pack):
-    path = Path(pack) / "kindi_pack.json"
-    data = json.loads(path.read_text(encoding="utf-8")) if path.is_file() else {}
-    dims = data.get("dimensions") or {}
-    return {
-        "pack": Path(pack).name,
-        "model": data.get("model"),
-        "source_format": data.get("source_format"),
-        "source_sha256": data.get("source_sha256"),
-        "trit_pack": data.get("trit_pack"),
-        "layers": dims.get("layers"),
-        "width": dims.get("width"),
-    }
-
-
 def _engine_info(kindi):
     """The loaded engine and the device the OpenCL picker actually selected."""
     runner = getattr(kindi, "runner", None)
@@ -176,16 +156,12 @@ def _engine_info(kindi):
 
 def _run(args):
     saved_env = {name: os.environ.get(name) for name in SET_ENV}
-    saved_env.update({name: os.environ.get(name) for name in CLEAR_ENV})
+    saved_env.update({name: os.environ.get(name) for name in ab.CLEAR_ENV})
     state = args.state_dir or tempfile.mkdtemp(prefix="kindi-presence-prompts-")
-    app = None
-    sampler = None
-    original_sample = None
-    original_presence = None
-    original_host_topk = None
+    capture = None
     try:
         os.environ.update(SET_ENV)
-        for name in CLEAR_ENV:
+        for name in ab.CLEAR_ENV:
             os.environ.pop(name, None)
         cfg = C.load(overrides={
             "pack": args.pack, "model_name": args.model_name,
@@ -195,94 +171,23 @@ def _run(args):
         })
         app = server.create_app(cfg, log=lambda *a, **k: None)
         kindi = app.state.kindi
-        current = {"ids": [], "presence": [], "args": [], "paths": []}
-        original_sample = kindi.sample
-        sampler = type(original_sample)
-        original_presence = sampler._presence_candidates
-        original_host_topk = sampler._host_topk
-
-        def sample(*sample_args: Any, **sample_kwargs: Any) -> int:
-            call_args = list(sample_args)
-            presence = (call_args[7] if len(call_args) > 7
-                        else sample_kwargs.get("presence"))
-            current["presence"].append(
-                None if presence is None else {"pp": float(presence[0]),
-                                               "seen": int(presence[1].sum())})
-            if not current["args"]:
-                current["args"].append({
-                    "temperature": call_args[1], "top_p": call_args[2],
-                    "top_k": call_args[3], "min_p": call_args[5],
-                    "penalty": None if call_args[6] is None else float(call_args[6][0]),
-                })
-            token = original_sample(*sample_args, **sample_kwargs)
-            current["ids"].append(int(token))
-            return token
-
-        def presence_candidates(self, *a, **k):
-            current["paths"].append("presence")
-            return original_presence(self, *a, **k)
-
-        def host_topk(self, *a, **k):
-            current["paths"].append("host")
-            return original_host_topk(self, *a, **k)
-
-        kindi.sample = sample
-        sampler._presence_candidates = presence_candidates
-        sampler._host_topk = host_topk
+        capture = ab.SamplerCapture(kindi)
+        capture.install()
 
         def one(client, prompt_name, prompt_text, seed, mode, number,
                 max_tokens, control=False):
-            current.update({"ids": [], "presence": [], "args": [], "paths": []})
-            pp = 0.0 if mode == "zero" else args.presence
-            body = {
-                "model": args.model_name,
-                "messages": [{"role": "user", "content": prompt_text}],
-                "max_tokens": max_tokens,
-                "seed": seed,
-                "presence_penalty": pp,
-                "chat_template_kwargs": {"enable_thinking": False},
-            }
-            started = time.perf_counter()
-            response = client.post("/v1/chat/completions", json=body)
-            wall = time.perf_counter() - started
-            data = response.json()
-            if response.status_code != 200:
-                raise RuntimeError("HTTP %s: %s" % (
-                    response.status_code, json.dumps(data)[:2000]))
-            completion = int((data.get("usage") or {}).get("completion_tokens") or 0)
-            ids = list(current["ids"])
-            paths = list(current["paths"])
-            if len(ids) < completion:
-                raise RuntimeError("%s recorded %d ids for %d completion tokens"
-                                   % (mode, len(ids), completion))
-            ids = ids[:completion]
-            paths = paths[:completion]
-            if mode == "zero" and paths.count("host") != completion:
-                raise RuntimeError("zero host top-k calls %d != %d"
-                                   % (paths.count("host"), completion))
-            if mode != "zero" and paths.count("presence") != completion:
-                raise RuntimeError("presence path calls %d != %d"
-                                   % (paths.count("presence"), completion))
-            return {
-                "prompt": prompt_name,
-                "prompt_text": prompt_text,
-                "seed": seed,
-                "mode": mode,
-                "presence_penalty": pp,
-                "run": number,
-                "control": control,
-                "status": response.status_code,
-                "wall_s": wall,
-                "usage": data.get("usage"),
-                "timing": data.get("timing"),
-                "content": data["choices"][0]["message"].get("content"),
-                "finish_reason": data["choices"][0].get("finish_reason"),
-                "ids": ids,
-                "presence_path_calls": paths.count("presence"),
-                "host_topk_calls": paths.count("host"),
-                "sampler_args": current["args"],
-                "presence_calls": current["presence"][:completion],
-            }
+            pp, expect_presence = arm_penalty(mode, args.presence)
+            row = ab.run_chat(
+                client, capture, label=mode, model=args.model_name,
+                prompt=prompt_text, seed=seed, max_tokens=max_tokens,
+                presence_penalty=pp, expect_presence=expect_presence,
+            )
+            row.update({
+                "prompt": prompt_name, "prompt_text": prompt_text,
+                "seed": seed, "mode": mode, "presence_penalty": pp,
+                "run": number, "control": control,
+            })
+            return row
 
         prompt_names = [name for name, _text in PROMPTS]
         rows = []
@@ -353,7 +258,7 @@ def _run(args):
         result = {
             "measured": time.strftime("%Y-%m-%d"),
             "platform": platform.platform(),
-            "pack": _manifest(args.pack),
+            "pack": ab.manifest(args.pack),
             "engine": engine,
             "ctx": args.ctx,
             "environment": {
@@ -382,13 +287,8 @@ def _run(args):
         out.write_text(json.dumps(result, indent=2) + "\n", encoding="utf-8")
         return result
     finally:
-        if sampler is not None:
-            if original_presence is not None:
-                sampler._presence_candidates = original_presence
-            if original_host_topk is not None:
-                sampler._host_topk = original_host_topk
-        if app is not None and original_sample is not None:
-            app.state.kindi.sample = original_sample
+        if capture is not None:
+            capture.restore()
         for name, value in saved_env.items():
             if value is None:
                 os.environ.pop(name, None)

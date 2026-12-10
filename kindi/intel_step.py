@@ -226,6 +226,93 @@ def _delta_rule_numpy(qk, v, gb, gg, M, norm_w):
     return outn, M
 
 
+def _gdn_gates_numpy(xn, beta_w, alpha_w, dt_bias, ssm_a):
+    """The host GDN gate pair: beta sigmoid and the softplus/A-log decay.
+
+    Shared by the fallback single-token step and the token-axis prefill so the two
+    state machines cannot choose different gate arithmetic.
+    """
+    gb = _sigm(beta_w @ xn)
+    a = alpha_w @ xn + dt_bias
+    gg = (np.where(a > 20.0, a, np.log1p(np.exp(np.minimum(a, 20.0))))
+          .astype(np.float32) * ssm_a)
+    return gb, gg
+
+
+def _gdn_conv_step(cv, nwent, conv_w):
+    """One causal-conv tap: shift the four-tap state and return silu(conv)."""
+    CC = int(nwent.shape[0])
+    o = (cv[:CC] * conv_w[:, 0] + cv[CC:2 * CC] * conv_w[:, 1]
+         + cv[2 * CC:] * conv_w[:, 2] + nwent * conv_w[:, 3])
+    cv[:CC] = cv[CC:2 * CC].copy()
+    cv[CC:2 * CC] = cv[2 * CC:].copy()
+    cv[2 * CC:] = nwent
+    return _silu(o.astype(np.float32))
+
+
+def _gdn_state_numpy(cs, gb, gg, M, norm_w, NK, NV, HK):
+    """The host L2-normalize + delta-rule update shared by both GDN paths."""
+    qk = _l2norm_rows(cs, NK, HK).reshape(2 * NK, HK)
+    v = cs[2 * NK * HK:].reshape(NV, HK)
+    return _delta_rule_numpy(qk, v, gb, gg, M, norm_w)
+
+
+def _gdn_token_numpy(xn, nwent, cv, beta_w, alpha_w, dt_bias, ssm_a, conv_w,
+                     M, norm_w, NK, NV, HK):
+    """One host GDN token: gates, conv tap, state update; no projections or mix."""
+    gb, gg = _gdn_gates_numpy(xn, beta_w, alpha_w, dt_bias, ssm_a)
+    cs = _gdn_conv_step(cv, nwent, conv_w)
+    outn, _ = _gdn_state_numpy(cs, gb, gg, M, norm_w, NK, NV, HK)
+    return outn
+
+
+def _gdn_mix_numpy(zv, outn, NV, NK, HK):
+    """The GDN output permutation and silu gate, for one row or a token block."""
+    rep = NV // NK
+    if rep > 1:
+        grp = np.arange(NV * HK) // HK
+        hd = np.arange(NV * HK) % HK
+        src_idx = hd + HK * (grp // rep + NK * (grp % rep))
+    else:
+        src_idx = np.arange(NV * HK)
+    zv = np.asarray(zv)
+    outn = np.asarray(outn)
+    out_flat = outn.reshape(zv.shape[0], -1) if zv.ndim > 1 else outn.reshape(-1)
+    return (_silu(zv[..., src_idx]) * out_flat[..., src_idx]).astype(np.float32)
+
+
+def _qk_norm_rope_heads(qn, kr, qnw, knw, cs, sn, NH, NKV, HD, rh):
+    """The host q/k RMS-norm + partial-RoPE rows for one position.
+
+    `qn` holds the q GEMV row (Q and its gate per head); `kr` holds the K GEMV row.
+    Returns the normalized/rotated q and k rows; the caller stores the K/V cache row.
+    """
+    qr = np.empty((NH, HD), dtype=np.float32)
+    kro = np.empty((NKV, HD), dtype=np.float32)
+    for r in range(NH + NKV):
+        if r < NH:
+            tmp = _rms_rows(qn[r * 2 * HD:r * 2 * HD + HD], qnw, HD)
+            dst = qr[r]
+        else:
+            tmp = _rms_rows(kr[(r - NH) * HD:(r - NH + 1) * HD], knw, HD)
+            dst = kro[r - NH]
+        a_, b_ = tmp[:rh], tmp[rh:2 * rh]
+        dst[:rh] = a_ * cs - b_ * sn
+        dst[rh:2 * rh] = a_ * sn + b_ * cs
+        dst[2 * rh:] = tmp[2 * rh:]
+    return qr, kro
+
+
+def _attn_head_numpy(q, K, V, gate):
+    """One attention head's scores, max-shift softmax and gated V sum."""
+    sc = np.sum(K * q[None, :], axis=1).astype(np.float32) * np.float32(0.0625)
+    mx = np.max(sc)
+    ex = np.exp(sc - mx)
+    pr = (ex / np.sum(ex)).astype(np.float32)
+    acc = np.sum(V * pr[:, None], axis=0).astype(np.float32)
+    return (acc * _sigm(gate)).astype(np.float32)
+
+
 def _qk_norm_rope_numpy(src, w, cs, sn, HD, rh):
     """One qk_norm_rope row: RMS with weight, then the partial RoPE rotation.
 
@@ -2527,47 +2614,23 @@ class ArcStep(object):
         D, NV, NK, HK, CC = self.D, self.NV, self.NK, self.HK, self.CC
         p = "blk.%d." % il
         self._norm_fold(h, p + "attn_norm.weight")
-        # `use_gates`/`use_delta` are fixed for a pack, so exactly one branch below fills these;
-        # binding them first makes the one-branch-only assignment explicit (Pylint E0606) and
-        # keeps their element type an array rather than None for the type checkers.
-        empty = np.zeros(0, dtype=np.float32)
-        cs = gb = gg = zv = outn = empty
         if self.use_gates and self.use_delta:
             outn_d, zv = self._gdn_delta(il, p, CC, NV, NK, HK)
             outn = outn_d.reshape(NV, HK)
         elif self.use_gates:
             cs, gb, gg, zv = self._gdn_gates(il, p, CC, NV)
+            outn, _ = _gdn_state_numpy(cs, gb, gg, self.M[il],
+                                       self._f32(p + "ssm_norm.weight"), NK, NV, HK)
         else:
             qkv, zv = self._gemv_multi_xn([p + "attn_qkv.weight", p + "attn_gate.weight"])
-            xn = self._xn_cache
-            beta_w = self._f32(p + "ssm_beta.weight").reshape(NV, D)
-            alpha_w = self._f32(p + "ssm_alpha.weight").reshape(NV, D)
-            gb = _sigm(beta_w @ xn)
-            a = alpha_w @ xn + self._f32(p + "ssm_dt.bias")
-            gg = np.where(a > 20.0, a, np.log1p(np.exp(np.minimum(a, 20.0)))).astype(np.float32) \
-                * self._f32(p + "ssm_a")
-            conv_w = self._f32(p + "ssm_conv1d.weight").reshape(CC, 4)
-            cv = self.conv[il]
-            nwent = qkv[:CC]
-            o = cv[:CC] * conv_w[:, 0] + cv[CC:2 * CC] * conv_w[:, 1] \
-                + cv[2 * CC:] * conv_w[:, 2] + nwent * conv_w[:, 3]
-            cv[:CC] = cv[CC:2 * CC].copy()
-            cv[CC:2 * CC] = cv[2 * CC:].copy()
-            cv[2 * CC:] = nwent
-            cs = _silu(o.astype(np.float32))
-        if not (self.use_gates and self.use_delta):
-            qk = _l2norm_rows(cs, NK, HK).reshape(2 * NK, HK)
-            v = cs[2 * NK * HK:].reshape(NV, HK)
-            outn, _ = _delta_rule_numpy(qk, v, gb, gg, self.M[il],
-                                        self._f32(p + "ssm_norm.weight"))
-        rep = NV // NK
-        if rep > 1:
-            grp = np.arange(NV * HK) // HK
-            hd = np.arange(NV * HK) % HK
-            src_idx = hd + HK * (grp // rep + NK * (grp % rep))
-        else:
-            src_idx = np.arange(NV * HK)
-        m = (_silu(zv[src_idx]) * outn.reshape(-1)[src_idx]).astype(np.float32)
+            outn = _gdn_token_numpy(
+                self._xn_cache, qkv[:CC], self.conv[il],
+                self._f32(p + "ssm_beta.weight").reshape(NV, D),
+                self._f32(p + "ssm_alpha.weight").reshape(NV, D),
+                self._f32(p + "ssm_dt.bias"), self._f32(p + "ssm_a"),
+                self._f32(p + "ssm_conv1d.weight").reshape(CC, 4),
+                self.M[il], self._f32(p + "ssm_norm.weight"), NK, NV, HK)
+        m = _gdn_mix_numpy(zv, outn, NV, NK, HK)
         self._fold_only(m, NV * HK, NV * HK)
         y = self._gemv(p + "ssm_out.weight")
         return h, y
@@ -3027,6 +3090,35 @@ class ArcStep(object):
         self._gemv_queue(p + "attn_output.weight", self.ybuf)
         self._pending = self.ybuf
 
+    def _store_attn_kv(self, il, pos, kv, krow, vrow):
+        """Write one new K/V row in the configured cache format."""
+        if self.kv == "q8_0":
+            q8, d8 = q8_0_encode(krow)
+            self.Kc[il][pos, kv], self.Ks[il][pos, kv] = q8, d8
+            q8, d8 = q8_0_encode(vrow)
+            self.Vc[il][pos, kv], self.Vs[il][pos, kv] = q8, d8
+        elif self.kv == "k8v4":
+            q8, d8 = q8_0_encode(krow)
+            self.Kc[il][pos, kv], self.Ks[il][pos, kv] = q8, d8
+            q4, d4 = q4_encode(vrow)
+            self.Vc[il][pos, kv], self.Vs[il][pos, kv] = q4, d4
+        else:
+            self.Kc[il][pos, kv] = krow.astype(np.float16)
+            self.Vc[il][pos, kv] = vrow.astype(np.float16)
+
+    def _attn_kv_numpy(self, il, n, kv):
+        """Decode the visible K/V rows of one cache head to float32."""
+        if self.kv == "q8_0":
+            K = q8_0_decode(self.Kc[il][:n, kv], self.Ks[il][:n, kv])
+            V = q8_0_decode(self.Vc[il][:n, kv], self.Vs[il][:n, kv])
+        elif self.kv == "k8v4":
+            K = q8_0_decode(self.Kc[il][:n, kv], self.Ks[il][:n, kv])
+            V = q4_decode(self.Vc[il][:n, kv], self.Vs[il][:n, kv])
+        else:
+            K = self.Kc[il][:n, kv].astype(np.float32)
+            V = self.Vc[il][:n, kv].astype(np.float32)
+        return K, V
+
     def _attn(self, il, h, pos):
         NH, NKV, HD, rh = self.NH, self.NKV, self.HD, self.rh
         G = NH // NKV
@@ -3041,55 +3133,19 @@ class ArcStep(object):
             return self._attn_device(il, p, pos, NH, NKV, HD, rh, G, bufs, h)
         qn, kr, vv = self._gemv_multi([p + "attn_q.weight", p + "attn_k.weight",
                                       p + "attn_v.weight"])
-        cs_, sn_ = self.cos[pos], self.sin[pos]
-        qr = np.empty((NH, HD), dtype=np.float32)
-        kro = np.empty((NKV, HD), dtype=np.float32)
-        for r in range(NH + NKV):
-            if r < NH:
-                tmp = _rms_rows(qn[r * 2 * HD:r * 2 * HD + HD], self._f32(p + "attn_q_norm.weight"), HD)
-                dst = qr[r]
-            else:
-                tmp = _rms_rows(kr[(r - NH) * HD:(r - NH + 1) * HD], self._f32(p + "attn_k_norm.weight"), HD)
-                dst = kro[r - NH]
-            a_, b_ = tmp[:rh], tmp[rh:2 * rh]
-            dst[:rh] = a_ * cs_ - b_ * sn_
-            dst[rh:2 * rh] = a_ * sn_ + b_ * cs_
-            dst[2 * rh:] = tmp[2 * rh:]
-            if r >= NH:
-                kv = r - NH
-                if self.kv == "q8_0":
-                    q8, d8 = q8_0_encode(dst)
-                    self.Kc[il][pos, kv], self.Ks[il][pos, kv] = q8, d8
-                    q8, d8 = q8_0_encode(vv[kv * HD:(kv + 1) * HD])
-                    self.Vc[il][pos, kv], self.Vs[il][pos, kv] = q8, d8
-                elif self.kv == "k8v4":
-                    q8, d8 = q8_0_encode(dst)
-                    self.Kc[il][pos, kv], self.Ks[il][pos, kv] = q8, d8
-                    q4, d4 = q4_encode(vv[kv * HD:(kv + 1) * HD])
-                    self.Vc[il][pos, kv], self.Vs[il][pos, kv] = q4, d4
-                else:
-                    self.Kc[il][pos, kv] = dst.astype(np.float16)
-                    self.Vc[il][pos, kv] = vv[kv * HD:(kv + 1) * HD].astype(np.float16)
+        qr, kro = _qk_norm_rope_heads(qn, kr,
+                                      self._f32(p + "attn_q_norm.weight"),
+                                      self._f32(p + "attn_k_norm.weight"),
+                                      self.cos[pos], self.sin[pos], NH, NKV, HD, rh)
+        for kv in range(NKV):
+            self._store_attn_kv(il, pos, kv, kro[kv], vv[kv * HD:(kv + 1) * HD])
         n = pos + 1
         att = np.empty((NH, HD), dtype=np.float32)
         for kv in range(NKV):
-            if self.kv == "q8_0":
-                K = q8_0_decode(self.Kc[il][:n, kv], self.Ks[il][:n, kv])
-                V = q8_0_decode(self.Vc[il][:n, kv], self.Vs[il][:n, kv])
-            elif self.kv == "k8v4":
-                K = q8_0_decode(self.Kc[il][:n, kv], self.Ks[il][:n, kv])
-                V = q4_decode(self.Vc[il][:n, kv], self.Vs[il][:n, kv])
-            else:
-                K = self.Kc[il][:n, kv].astype(np.float32)
-                V = self.Vc[il][:n, kv].astype(np.float32)
+            K, V = self._attn_kv_numpy(il, n, kv)
             for hh in range(kv * G, (kv + 1) * G):
-                q = qr[hh]
-                sc = np.sum(K * q[None, :], axis=1).astype(np.float32) * np.float32(0.0625)
-                mx = np.max(sc)
-                ex = np.exp(sc - mx)
-                pr = (ex / np.sum(ex)).astype(np.float32)
-                acc = np.sum(V * pr[:, None], axis=0).astype(np.float32)
-                att[hh] = acc * _sigm(qn[hh * 2 * HD + HD:hh * 2 * HD + 2 * HD])
+                att[hh] = _attn_head_numpy(qr[hh], K, V,
+                                            qn[hh * 2 * HD + HD:hh * 2 * HD + 2 * HD])
         self._fold_only(att.reshape(-1), NH * HD, NH * HD)
         y = self._gemv(p + "attn_output.weight")
         return h, y
@@ -3264,36 +3320,16 @@ class ArcStep(object):
         for t in range(T):
             qn, kr, vv = qn_all[t], kr_all[t], vv_all[t]
             pos_t = pos + t
-            cs_, sn_ = self.cos[pos_t], self.sin[pos_t]
-            qr = np.empty((NH, HD), dtype=np.float32)
-            kro = np.empty((NKV, HD), dtype=np.float32)
-            for r in range(NH + NKV):
-                if r < NH:
-                    tmp = _rms_rows(qn[r * 2 * HD:r * 2 * HD + HD], qnw, HD)
-                    dst = qr[r]
-                else:
-                    tmp = _rms_rows(kr[(r - NH) * HD:(r - NH + 1) * HD], knw, HD)
-                    dst = kro[r - NH]
-                a_, b_ = tmp[:rh], tmp[rh:2 * rh]
-                dst[:rh] = a_ * cs_ - b_ * sn_
-                dst[rh:2 * rh] = a_ * sn_ + b_ * cs_
-                dst[2 * rh:] = tmp[2 * rh:]
-                if r >= NH:
-                    kv = r - NH
-                    self.Kc[il][pos_t, kv] = dst.astype(np.float16)
-                    self.Vc[il][pos_t, kv] = vv[kv * HD:(kv + 1) * HD].astype(np.float16)
+            qr, kro = _qk_norm_rope_heads(qn, kr, qnw, knw,
+                                          self.cos[pos_t], self.sin[pos_t], NH, NKV, HD, rh)
+            for kv in range(NKV):
+                self._store_attn_kv(il, pos_t, kv, kro[kv], vv[kv * HD:(kv + 1) * HD])
             n = pos_t + 1
             for kv in range(NKV):
-                K = self.Kc[il][:n, kv].astype(np.float32)
-                V = self.Vc[il][:n, kv].astype(np.float32)
+                K, V = self._attn_kv_numpy(il, n, kv)
                 for hh in range(kv * G, (kv + 1) * G):
-                    q = qr[hh]
-                    sc = np.sum(K * q[None, :], axis=1).astype(np.float32) * np.float32(0.0625)
-                    mx = np.max(sc)
-                    ex = np.exp(sc - mx)
-                    pr = (ex / np.sum(ex)).astype(np.float32)
-                    acc = np.sum(V * pr[:, None], axis=0).astype(np.float32)
-                    att[t, hh] = acc * _sigm(qn[hh * 2 * HD + HD:hh * 2 * HD + 2 * HD])
+                    att[t, hh] = _attn_head_numpy(qr[hh], K, V,
+                                                  qn[hh * 2 * HD + HD:hh * 2 * HD + 2 * HD])
         ya = self._fold_rows(att.reshape(T, -1), NH * HD)
         return self._batch_gemv([p + "attn_output.weight"], ya)[0]
 
@@ -3313,31 +3349,10 @@ class ArcStep(object):
         norm_w = self._f32(p + "ssm_norm.weight")
         outn = np.empty((T, NV, HK), dtype=np.float32)
         for t in range(T):
-            qkv = qkv_rows[t]
-            gb = _sigm(beta_w @ xn[t])
-            a = alpha_w @ xn[t] + dt_b
-            gg = (np.where(a > 20.0, a, np.log1p(np.exp(np.minimum(a, 20.0))))
-                  .astype(np.float32) * ssm_a)
-            cv = self.conv[il]
-            nwent = qkv[:CC]
-            o = cv[:CC] * conv_w[:, 0] + cv[CC:2 * CC] * conv_w[:, 1] \
-                + cv[2 * CC:] * conv_w[:, 2] + nwent * conv_w[:, 3]
-            cv[:CC] = cv[CC:2 * CC].copy()
-            cv[CC:2 * CC] = cv[2 * CC:].copy()
-            cv[2 * CC:] = nwent
-            cs = _silu(o.astype(np.float32))
-            qk = _l2norm_rows(cs, NK, HK).reshape(2 * NK, HK)
-            v = cs[2 * NK * HK:].reshape(NV, HK)
-            on, _ = _delta_rule_numpy(qk, v, gb, gg, self.M[il], norm_w)
-            outn[t] = on
-        rep = NV // NK
-        if rep > 1:
-            grp = np.arange(NV * HK) // HK
-            hd = np.arange(NV * HK) % HK
-            src_idx = hd + HK * (grp // rep + NK * (grp % rep))
-        else:
-            src_idx = np.arange(NV * HK)
-        m = (_silu(zv_rows[:, src_idx]) * outn.reshape(T, -1)[:, src_idx]).astype(np.float32)
+            outn[t] = _gdn_token_numpy(xn[t], qkv_rows[t][:CC], self.conv[il],
+                                       beta_w, alpha_w, dt_b, ssm_a, conv_w,
+                                       self.M[il], norm_w, NK, NV, HK)
+        m = _gdn_mix_numpy(zv_rows, outn, NV, NK, HK)
         xm = self._fold_rows(m, NV * HK)
         return self._batch_gemv([p + "ssm_out.weight"], xm)[0]
 

@@ -100,6 +100,19 @@ Result: **64 passed in 20.04 s**. The support row is separate:
 `python -m pytest tests/test_intel_support.py -k qwen4 -rs -q` gave **4 passed, 21
 deselected in 0.95 s**.
 
+Gate nodes named in this run:
+
+- `tests/test_qwen4exp_arc.py::test_routed_experts_match_the_decoded_reference`
+- `tests/test_qwen4exp_layers.py::test_the_real_unsloth_header_has_40_main_layers`
+- `tests/test_qwen4exp_layers.py::test_the_real_unsloth_reference_sets_L_to_40`
+- `tests/test_intel_q5k.py::test_device_gemv_waits_with_the_blocking_read_not_an_extra_finish`
+- `tests/test_qwen4exp_cli.py::test_json_mode_writes_only_json_to_stdout_and_the_log_to_stderr`
+
+These nodes pin the decoded expert reference, the real shard's layer count, the
+5-trit blocking-read path and CLI JSON shape. The **1.21 tok/s** value is the
+benchmark command's result; it is not a pytest assertion or a hardware CI job.
+
+
 The first combined run gave **63 passed / 1 failed**: the CLI JSON test ran after the
 real-file reference test and resolved the real `kindi.qwen4exp_ref` package attribute.
 This was a test isolation defect, not an Arc failure. The test now replaces both

@@ -25,7 +25,25 @@ def parse_args(argv=None):
     parser.add_argument("--hot-gb", type=float, default=10.0)
     parser.add_argument("--warmup", type=int, default=2)
     parser.add_argument("--runs", type=int, default=2, help="runs per arm")
-    return parser.parse_args(argv)
+    args = parser.parse_args(argv)
+    # A zero-run arm emits no rows and a negative warm-up is not a warm-up;
+    # refuse both before loading the model.  A one-token run is still useful for
+    # prompt/TTFT timing, so it is allowed even though it has no decode median.
+    if args.runs < 1:
+        parser.error("--runs must be at least 1")
+    if args.warmup < 0:
+        parser.error("--warmup must be non-negative")
+    if args.n_new < 1:
+        parser.error("--n-new must be at least 1")
+    return args
+
+
+def _row_median(row):
+    """Median of the raw token times; never trust the independently printed median."""
+    times = row.get("token_s")
+    if not times:
+        raise ValueError("row has no token_s; a benchmark row needs timed decode intervals")
+    return statistics.median(times)
 
 
 def summarize(rows):
@@ -34,10 +52,11 @@ def summarize(rows):
     The first legacy run is the post-warmup outlier the page calls out; the
     current arm is stable from its first run.  Keeping this function here means
     the tracked summary can be re-derived from ``ab.jsonl`` by a test instead of
-    being a second hand-maintained measurement.
+    being a second hand-maintained measurement.  The summary is derived from
+    ``token_s`` so a stale printed ``median`` field cannot change a claim.
     """
-    legacy = [row["median"] for row in rows if row["legacy_finish"] and row["run"] != 0]
-    current = [row["median"] for row in rows if not row["legacy_finish"]]
+    legacy = [_row_median(row) for row in rows if row["legacy_finish"] and row["run"] != 0]
+    current = [_row_median(row) for row in rows if not row["legacy_finish"]]
     if not legacy or not current:
         raise ValueError("need at least one stable row from each arm")
     legacy_s = round(statistics.median(legacy), 3)
