@@ -6,8 +6,8 @@ tok/s**, Bonsai 4B **58.93**, Bonsai 9B **38.50** and Bonsai 2.5 27B **17.55** a
 (three runs each, 8 greedy tokens).  A 4,096-token prompt prefills in **79.13 s** for the 2B
 and **320.21 s** for the 27B; the Qwen4-35B-A3B native C host path decodes at **4.89 tok/s**.
 
-The merge adds upstream's 1.0.0 release (61 files of `kindi/arc/` for B-series cards, models,
-installers, CPU/NPU work) without a measured regression on this card.  Upstream's new
+The merge adds upstream's 1.0.0 release (48 files of `kindi/arc/` for B-series cards, models,
+installers, and the NPU files) without a measured regression on this card.  Upstream's new
 `kindi/arc/` path refuses Alchemist cards such as the A770, so these runs use the fork's own
 `kindi/intel*` engine.
 
@@ -75,7 +75,7 @@ Battlemage backend, the Qwen4 higher-precision path, RDNA4 and RK3588 support, t
 word-split fix, servers/dispatch and the generated config reference.  Kept from the fork: the
 A770 `kindi/intel*` engine, Dory, the Qwen4 native C path, sessions/cache durability and the
 CPU engine; upstream's 1.0.0 CPU-kernel rewrite is not merged because the two C engines have
-incompatible ABIs.  See [`CHANGELOG.md`](../../../CHANGELOG.md).
+incompatible ABIs, and the RK3588 NPU files are present but not wired into that engine.  See [`CHANGELOG.md`](../../../CHANGELOG.md).
 
 ## What this shows and does not show
 

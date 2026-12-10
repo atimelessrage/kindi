@@ -2,9 +2,9 @@
 
 **Report snapshot 2026-12-10.** Git arithmetic, live PR state, the claims gate and the dated Arc A770 evidence. This is not a support claim for any model.
 
-- **Snapshot base:** `888ec16` on `main` (2026-12-10): **1 behind / 1,429 ahead** of `v1.0.0`. **v1.0.0 is now merged into `main` at `be9d2f8`**; the gap below is the pre-merge measurement, not the current state.
-  This refresh edits only docs on top of that base; the two newest evidence pages and their
-  claims are staged, not committed.
+- **Snapshot base:** `888ec16` on `main` (2026-12-10): **1 behind / 1,429 ahead** of `v1.0.0`. **v1.0.0 is now merged into `main` (merge commit `7de4a86`)**; the gap below is the pre-merge measurement at `888ec16`, not the current state.
+  The two newest evidence pages and their claims are committed, and the merged tree has a new
+  A770 run at `docs/benchmarks/2026-12-10-i7-8086k-arc-a770-1.0.0/` (**91 claims / 1,036 numbers**).
 - **Code/evidence tip:** `888ec16`; the staged docs add the 4,096-token attention page and the
   two-model page, so the working tree has **90 claims / 1,025 numbers** against **88 / 990** at
   the commit.
@@ -17,8 +17,8 @@
 - **New official Arc path:** 1.0.0 adds `kindi/arc/` (48 files) for **B-series (Battlemage)**
   cards and **refuses Alchemist (A-series) cards such as the A770** (`kindi/arc/ze.py`). The
   fork's Alchemist OpenCL path is still the only A770 engine here, and it is not in 1.0.0.
-- **Official merge:** `860d55b` merged 0.9.6; **1.0.0 is not merged yet** (the fork is one
-  release commit behind).
+- **Official merge:** `860d55b` merged 0.9.6; **1.0.0 is merged** (merge commit `7de4a86`);
+  the fork was one release commit behind before it.
 - **Plan / PR ledger:** [`UPSTREAM-CONTRIBUTION-PLAN.md`](UPSTREAM-CONTRIBUTION-PLAN.md),
   refreshed 2026-12-10 against 1.0.0; maintainer summary:
   [`docs/development/UPSTREAM-PR-OVERVIEW-20261207.md`](docs/development/UPSTREAM-PR-OVERVIEW-20261207.md).

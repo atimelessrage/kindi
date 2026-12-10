@@ -8,9 +8,9 @@
   changed files (+415,065/−50,876), **1,907** tracked files against 371, **217** test modules,
   **88** benchmark evidence READMEs, **35** requirements and **88 claims gates / 990 numbers**
   (**90 / 1,025** with the staged pages and this claim update). **v1.0.0 is merged into
-  `main`; the merge commit is `be9d2f8`.**
-- **Official merge:** `860d55b` merged 0.9.6; **1.0.0 is not merged yet** (one release commit /
-  147 files, +46,117/−1,617 over 0.9.6).
+  `main`; the merge commit is `7de4a86`.**
+- **Official merge:** `860d55b` merged 0.9.6; **1.0.0 is merged** (merge commit `7de4a86`;
+  one release commit / 147 files, +46,117/−1,617 over 0.9.6).
 - **Comparison:** [`UPSTREAM-COMPARISON.md`](UPSTREAM-COMPARISON.md)
 - **Maintainer overview:** [`docs/development/UPSTREAM-PR-OVERVIEW-20261207.md`](docs/development/UPSTREAM-PR-OVERVIEW-20261207.md)
   (dated 2026-12-07 snapshot; superseded by this plan)
@@ -76,7 +76,7 @@ for a later review. Nothing in 0.9.6 changes that ordering.
 | Official release | `v1.0.0`, tag object `c90422b` peels to `6167884` (tag date 2026-12-10; release commit dated 2026-12-08) |
 | `origin/main` | `6167884` — same commit as `v1.0.0` |
 | Current code tip | `888ec16` on `main`: **1 behind / 1,429 ahead**; **1,853 changed files (+415,065/−50,876)**; **1,907 tracked files against 371**; **217 test modules**; **88 benchmark evidence READMEs**; **35 requirements**; **88 claims gates / 990 numbers** (**90 / 1,025** with the staged pages and this claim update). |
-| Official merge | `860d55b` merged 0.9.6; **1.0.0 is not merged yet** (one release commit / 147 files, +46,117/−1,617 over 0.9.6) |
+| Official merge | `860d55b` merged 0.9.6; **1.0.0 is merged** (merge commit `7de4a86`; one release commit / 147 files, +46,117/−1,617 over 0.9.6) |
 | PR inventory (2026-12-10) | **15 open authored by `atimelessrage`**; **25 closed**; **0 merged**. Open: #53, #55, #66–#71, #77–#79, #87, #98, #99, #108. |
 | Live heads (2026-12-10) | #87 `789ce77`; #108 `4010960`; #53 `e3994be`; #98 `cc51409`; #99 `b6db493`; #55 `ce332bf`. |
 | GitHub state | #108/#98/#99/#55 are clean against `v1.0.0`; #87 conflicts in four files; #53 conflicts only in the generated config reference; the nine-PR #66–#71/#77–#79 stack was not re-measured and stays held. |
@@ -145,7 +145,7 @@ Official 1.0.0 is **one release commit / 147 files (+46,117/−1,617)** over 0.9
 Battlemage-only `kindi/arc/` package (48 files), an installer path that downloads signed Arc
 kernel binaries, AMD RDNA4 and RK3588 NPU support, higher-precision Qwen4 experts, the Qwen
 prompt word-split fix, and the 1.0 monitor. It deletes no 0.9.6 path and adds no test module or
-CI workflow. The fork is **one commit behind** and has not merged it yet.
+CI workflow. The fork was **one commit behind** and merged it at `7de4a86`.
 
 The tree keeps the same three 0.9.0-era folded paths and one rename described in the
 comparison: `kindi/anthropic.py` and `kindi/apierr.py` are served by `kindi/api/`,
