@@ -104,6 +104,31 @@ cheapest-first build order - is kept separately in [INTEL-ARC-KERNELS.md](INTEL-
 It is a planning review: its estimates are labelled, and the measured figures it quotes come from
 the pages below.
 
+### Qwen4 host path in C (2026-12-10, no claim)
+
+The 35B-A3B Qwen4 host path (PLE embeddings, dense products, mixers, Gated DeltaNet, QSA, router, shared expert)
+now runs in C on this host (`kindi/fnmodel.c` FM_Q4 through `kindi/qwen4moe_c.py`, portable pool in
+`kindi/fncpu_pool.c`, routed experts on the card) and measures **2.49 tok/s decode** with the same 5-id prompt,
+2.1x the Torch-host native reference; 1.99 tok/s end-to-end. The first five ids match that reference, then the
+int8-quantized dense arithmetic diverges. A 22-token sentence prompt also runs (0.82 tok/s decode). 12 logical
+threads are 5x slower than 6 physical cores, so the pool defaults to the physical core count. Numbers and commands:
+[`benchmarks/2026-12-10-i7-8086k-arc-a770-qwen4-c-host/`](benchmarks/2026-12-10-i7-8086k-arc-a770-qwen4-c-host/README.md).
+This is a native reference path, not a server or a support claim.
+
+**Q8_0 dense products on the card (2026-12-10).** `kindi/intel_q8k.py` adds a Q8_0 GEMV kernel (34-byte block:
+fp16 scale + 32 signed values, dequantized inside the dot product) and `kindi/qwen4arc_dense.py` keeps the
+Qwen4 file's Q8_0 dense group on the card: the 10 attention layers' Q/K/V/output projections and all 40 shared
+experts, 423 MB, called from `fnmodel.c` through `fm_set_dense_hook`. It is correct but **not faster**: with
+both arms alternating in one process the host path gives 2.460 tok/s decode and the card 2.349 (4.5% slower;
+a 25-token prompt: 2.443 against 2.346), because one GEMV round trip on this driver costs ~324 us, 247 us of
+it the blocking readback, and a decode token needs 120 of them. The card arm matches the Torch reference's 8
+ids where the host arm differs at steps 6 and 8. `--dense on` selects it; the default stays the host path.
+The greedy token loop also runs in C now (`fm_generate`: prompt chunks, the argmax and every later step, with
+per-step times), and its paired A/B is **2.459 against 2.445 tok/s** decode: the loop was not the bottleneck
+(the Python work it removes is ~0.06 ms of a 400 ms token). The measured per-token Python cost left in the
+step is **40.5 ms (8.4%)** inside `ArcExperts.forward`, beside 284 us per expert GEMV and 806 us per upload.
+Numbers: [`benchmarks/2026-12-10-i7-8086k-arc-a770-qwen4-c-host/`](benchmarks/2026-12-10-i7-8086k-arc-a770-qwen4-c-host/README.md).
+
 ## M2 next kernel: norm+fold and the embedding row (2026-11-26)
 
 The kernel plan (`INTEL-ARC-KERNELS.md`) put K1 `norm_fold` first - 193 calls a token, a dependency of

@@ -88,7 +88,7 @@ static void q5k_group(const __global uchar *blk, uint j, uint *dcode, uint *mcod
 /* One work-group per (row, token): lane = j*32 + k is the value's position in the 256-block. */
 __kernel __attribute__((reqd_work_group_size(Q5K_LANES, 1, 1)))
 void q5k_gemv(__global const uchar *w, __global const float *x, __global float *y,
-              uint rows, uint cols) {
+              uint rows, uint cols, uint xo, uint yo) {
     uint row = get_global_id(0) / Q5K_LANES;
     uint tok = get_global_id(1);
     uint lane = get_local_id(0);
@@ -107,7 +107,7 @@ void q5k_gemv(__global const uchar *w, __global const float *x, __global float *
         uint q = lo | (hi << 4);
         float scale = d * (float)dcode;
         float mn = dm * (float)mcode;
-        acc += (scale * (float)q - mn) * x[tok * cols + b * Q5K_LANES + lane];
+        acc += (scale * (float)q - mn) * x[xo + tok * cols + b * Q5K_LANES + lane];
     }
 
     __local float part[Q5K_LANES];
@@ -120,7 +120,7 @@ void q5k_gemv(__global const uchar *w, __global const float *x, __global float *
         barrier(CLK_LOCAL_MEM_FENCE);
     }
     if (lane == 0) {
-        y[tok * rows + row] = part[0];
+        y[yo + tok * rows + row] = part[0];
     }
 }
 """
@@ -346,6 +346,8 @@ class Q5KMatVec(object):
             _set_arg(lib, self.kernel, 2, ctypes.c_void_p(int(ybuf)))
             _set_arg(lib, self.kernel, 3, ctypes.c_uint32(rows))
             _set_arg(lib, self.kernel, 4, ctypes.c_uint32(cols))
+            _set_arg(lib, self.kernel, 5, ctypes.c_uint32(0))    # x origin (matmul_batch packs rows)
+            _set_arg(lib, self.kernel, 6, ctypes.c_uint32(0))    # y origin
             global_size = (ctypes.c_size_t * 2)(rows * LANES, tokens)
             local_size = (ctypes.c_size_t * 2)(LANES, 1)
             code = int(lib.clEnqueueNDRangeKernel(self.queue, self.kernel, 2, None,
@@ -373,6 +375,77 @@ class Q5KMatVec(object):
         finally:
             if xbuf is not None:
                 lib.clReleaseMemObject(xbuf)
+
+    def matmul_batch(self, calls):
+        """``[(key, x), ...]`` -> ``[y, ...]`` with one input and one output buffer and one read.
+
+        Each call keeps its own region of the packed input and output buffers (the kernels take
+        ``xo``/``yo`` element origins), so every launch is the same kernel with the same arithmetic
+        as :meth:`matmul`; only the blocking readback is shared, at the end.  The queue is in
+        order, so that read sees every launch.  A caller that runs many small matrix-vector
+        products (one per routed expert) removes one host round trip per call: the Qwen4 expert
+        path spent 273 us of each 283 us call waiting for a read of 2 KiB.
+        """
+        lib = self.lib
+        if lib is None:
+            raise RuntimeError("%s: the device is closed" % self.NAME)
+        if not calls:
+            return []
+        prep, x_total, y_total = [], 0, 0
+        for key, x in calls:
+            if key not in self.buffers:
+                raise KeyError("%s: tensor %r is not uploaded" % (self.NAME, key))
+            rows, cols = self.shapes[key]
+            x = np.ascontiguousarray(x, dtype=np.float32)
+            if x.ndim == 1:
+                x = x[None, :]
+            if x.ndim != 2 or x.shape[1] != cols:
+                raise ValueError("%s: x must be (T, %d), got %s" % (self.NAME, cols, x.shape))
+            tokens = int(x.shape[0])
+            prep.append((key, x, rows, cols, tokens))
+            x_total += tokens * cols
+            y_total += tokens * rows
+        packed_x = np.empty(x_total, np.float32)
+        xo, yo = 0, 0
+        for key, x, rows, cols, tokens in prep:
+            n = tokens * cols
+            packed_x[xo:xo + n] = x.reshape(-1)
+            xo += n
+        xbuf = create_buffer(lib, self.context, CL_MEM_READ_ONLY | CL_MEM_COPY_HOST_PTR, packed_x,
+                             self.report, "clCreateBufferXB")
+        try:
+            ybuf = self._scratch("ybatch", y_total * 4, CL_MEM_WRITE_ONLY, "clCreateBufferYB")
+            xo = yo = 0
+            for key, x, rows, cols, tokens in prep:
+                _set_arg(lib, self.kernel, 0, ctypes.c_void_p(int(self.buffers[key])))
+                _set_arg(lib, self.kernel, 1, ctypes.c_void_p(int(xbuf)))
+                _set_arg(lib, self.kernel, 2, ctypes.c_void_p(int(ybuf)))
+                _set_arg(lib, self.kernel, 3, ctypes.c_uint32(rows))
+                _set_arg(lib, self.kernel, 4, ctypes.c_uint32(cols))
+                _set_arg(lib, self.kernel, 5, ctypes.c_uint32(xo))
+                _set_arg(lib, self.kernel, 6, ctypes.c_uint32(yo))
+                global_size = (ctypes.c_size_t * 2)(rows * LANES, tokens)
+                local_size = (ctypes.c_size_t * 2)(LANES, 1)
+                code = int(lib.clEnqueueNDRangeKernel(self.queue, self.kernel, 2, None, global_size,
+                                                      local_size, 0, None, None))
+                self.report["returncodes"]["clEnqueueNDRangeKernelB"] = _hex(code)
+                if code != CL_SUCCESS:
+                    raise ValueError("clEnqueueNDRangeKernel(%s) returned %s"
+                                     % (self.KERNEL.decode(), _hex(code)))
+                xo += tokens * cols
+                yo += tokens * rows
+            packed = _read_back(lib, self.queue, ybuf, y_total, self.report,
+                                "clEnqueueReadBufferB", blocking=1)
+            flat = np.frombuffer(packed, dtype=np.float32)
+            out, o = [], 0
+            for key, x, rows, cols, tokens in prep:
+                n = tokens * rows
+                out.append(flat[o:o + n].reshape(tokens, rows).copy())
+                o += n
+            self.calls += len(prep)
+            return out
+        finally:
+            lib.clReleaseMemObject(xbuf)
 
     def close(self):
         """Release this kernel family's objects; safe to call twice.

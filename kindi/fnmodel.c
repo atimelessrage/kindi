@@ -6,7 +6,12 @@
    (nt <= FM_TMAX) as one job on the pool: every thread walks the layers; each product is split by rows among the
    threads (fncpu.c slices) and the steps are separated by spin barriers; the small vector steps run on thread 0, the
    Gated DeltaNet heads and the attention heads are split among the threads. */
+#ifndef _WIN32
 #include <sched.h>
+#else
+#include <windows.h>
+static inline void sched_yield(void) { SwitchToThread(); }
+#endif
 #include "fncpu.c"
 
 #ifdef FM_A3B
@@ -88,6 +93,22 @@
 
 enum { FM_STATE_ONLY = -1, FM_LAST_LOGITS = 0, FM_ALL_LOGITS = 1 };
 
+/* A routed-expert implementation outside this file (kindi.qwen4moe_c: the Qwen4 experts on the Arc card). fn runs
+   once per layer with the router rows x [nt][HD], the selected expert ids [nt][NSEL] and their weights w
+   [nt][NSEL], and writes the routed part of y [nt][HD]; it returns 0, else the forward fails. */
+typedef int (*fm_experts_fn)(void* ctx, int layer, int nt, const float* x, const int* ids, const float* w, float* y);
+
+/* Dense products outside this file (kindi.qwen4arc_dense: the Q8_0 attention and shared-expert matrices on the
+   Arc card). kind 0: the attention projections, x [nt][HD] -> q [nt][AH*2*AD], k and v [nt][AKV*AD]; kind 1:
+   the attention output projection, x [nt][AH*AD] -> y [nt][HD]; kind 2: the shared expert, x [nt][HD] ->
+   down(silu(gate x) * up x) into y [nt][HD]. Returns 0, else the forward fails with -3. */
+typedef int (*fm_dense_fn)(void* ctx, int layer, int kind, int nt, const float* x, float* y0, float* y1, float* y2);
+
+/* The output head outside this file (kindi.qwen4arc_head: the file's head matrix on the Arc card): the mixed
+   rows x [nt][HD] -> logits [nt][V].  Returns 0 on success; a nonzero return makes this file compute the head
+   itself, so a card-side head can never take the logits away. */
+typedef int (*fm_head_fn)(void* ctx, int nt, const float* x, float* logits);
+
 typedef struct { fc_tensor *down, *up, *inject; const float* norm; } fm_mix;
 typedef struct {
     int attn;
@@ -118,6 +139,9 @@ typedef struct {
     int64_t ple_mult[3], ple_off[PLE_ROWS], ple_size[PLE_ROWS]; int ple_eos;
     float eps; float inv_freq[ROPE / 2];
     int pos, prev1, prev2;
+    fm_experts_fn expert_fn; void* expert_ctx; int expert_rc;
+    fm_dense_fn dense_fn; void* dense_ctx; int dense_rc;
+    fm_head_fn head_fn; void* head_ctx; int head_rc;
     /* work buffers */
     float *h, *hn, *x, *y, *tmp, *big, *logits, *pout;
     float *probs, *topw; int* topi;
@@ -200,14 +224,14 @@ typedef struct { _Alignas(64) atomic_long cnt; char pad[56]; } fm_line;
 static fm_line fb_node[2], fb_top;
 static _Alignas(64) atomic_uint fb_gen;
 static int fb_on = 1, fb_nodes, fb_size[2], fb_n = -1;
-static __thread int fb_node_of = -1;
+static FM_TLS int fb_node_of = -1;
 static unsigned long long fb_wait[256], fb_count[256];   /* per thread: TSC cycles waiting in the barrier, barriers */
 /* KINDI_FNCPU_BARPROF=1: waiting cycles summed over threads per barrier site (source line) */
 #define FB_SITES 2048
 static int fb_prof;
 static _Atomic unsigned long long fb_site_wait[FB_SITES];
-static __thread int fb_site;
-static __thread int fb_t = -1;
+static FM_TLS int fb_site;
+static FM_TLS int fb_t = -1;
 static void fb_setup(int n) {
     fb_size[0] = fb_size[1] = 0;
     for (int t = 0; t < n; t++) fb_size[moe_pool_node_of(t) ? 1 : 0]++;
@@ -245,7 +269,7 @@ static inline void fm_barrier(int t, int n) {
 #define DYN_SLOTS 8
 static int dyn_on = 1;
 static fm_line dyn_cnt[2][DYN_SLOTS];
-static __thread long dyn_base[DYN_SLOTS];
+static FM_TLS long dyn_base[DYN_SLOTS];
 /* node nd's share [u0, u1) of U units, as slice() splits them among the node's threads */
 static inline void node_units(int U, int nd, int* u0, int* u1) {
     const int n0 = fb_size[0], n = fb_size[0] + fb_size[1];
@@ -281,7 +305,7 @@ static int gemm_2d = 1;         /* GEMM path: short-but-wide matrices split by r
 static int priv_on = 0;
 #define PRIV(M) (priv_on && !GEMM(M) && (M)->nt <= PRIV_T)
 typedef struct { int8_t* q; float *dx, *fx; } pbuf;
-static __thread int8_t* pv_q; static __thread float *pv_dx, *pv_fx;
+static FM_TLS int8_t* pv_q; static FM_TLS float *pv_dx, *pv_fx;
 #define PV_CAP (PRIV_T * HH + PRIV_T * LR)
 /* region 0: [PRIV_T * HH] values, region 1: [PRIV_T * LR] */
 static pbuf pv(int region) {
@@ -768,9 +792,9 @@ static inline __m128 hsum4x(__m256 a, __m256 b, __m256 c, __m256 d) {
 }
 static void attn_group(const fm_layer* L, const float* q, int kv, int positions, const unsigned char* visible,
                        float* dst) {
-    static __thread float *S, *O; static __thread int* vis; static __thread int cap;
+    static FM_TLS float *S, *O; static FM_TLS int* vis; static FM_TLS int cap;
     if (cap < positions) {
-        free(S); free(vis);
+        aligned_free(S); free(vis);
         cap = positions + 1024;
         S = aligned_alloc(64, sizeof(float) * AG * (size_t)cap);
         vis = malloc(sizeof(int) * (size_t)cap);
@@ -905,10 +929,10 @@ static void attn_group(const fm_layer* L, const float* q, int kv, int positions,
 #define AQ 4
 static void attn_multi(const fm_layer* L, const float* q0, long qs, int kv, int nq, const int* pos,
                        unsigned char* const* vis, float* dst, long ds) {
-    static __thread float *S, *O; static __thread int *ul; static __thread int cap;
+    static FM_TLS float *S, *O; static FM_TLS int *ul; static FM_TLS int cap;
     const int R = nq * AG, P = pos[nq - 1];
     if (cap < P) {
-        free(S); free(ul); free(O);
+        aligned_free(S); free(ul); aligned_free(O);
         cap = P + 1024;
         S = aligned_alloc(64, sizeof(float) * AQ * AG * (size_t)cap);
         ul = malloc(sizeof(int) * (size_t)cap);
@@ -1020,6 +1044,10 @@ static void attn_multi(const fm_layer* L, const float* q0, long qs, int kv, int 
 #undef QROW
 }
 
+/* layers 0 .. L-1 are the main model's; l[L] is the MTP head's own decoder layer (fm_set_mtp).  The hooks (the
+   Arc cards) own the main layers only, so the head runs this file's own products with its own tensors. */
+#define MAIN_L(M, L) ((size_t)((L) - (M)->l) < (size_t)(M)->L)
+
 static void attn(fm_model* M, int t, int n, fm_layer* L) {
     const int nt = M->nt, p0 = M->pos;
     const int priv = PRIV(M);
@@ -1029,7 +1057,12 @@ static void attn(fm_model* M, int t, int n, fm_layer* L) {
     pjob J[5] = {{L->q, 0, 0, M->qb, AH * 2 * AD, M->x, HD, P.q, P.dx, P.fx}, {L->k, 0, 0, M->kb, AKV * AD, M->x, HD, P.q, P.dx, P.fx},
                  {L->v, 0, 0, M->vb, AKV * AD, M->x, HD, P.q, P.dx, P.fx}, {L->iq, 0, 0, M->iqb, IH * ID, M->x, HD, P.q, P.dx, P.fx},
                  {L->ik, 0, 0, M->ikb, ID, M->x, HD, P.q, P.dx, P.fx}};
-    prod(M, t, n, J, 5);
+    if (M->dense_fn && MAIN_L(M, L)) {
+        T0 { if (!M->dense_rc) M->dense_rc = M->dense_fn(M->dense_ctx, (int)(L - M->l), 0, nt, M->x, M->qb, M->kb, M->vb); }
+        BAR;
+        pjob JI[2] = {J[3], J[4]};         /* the indexer's small projections stay on the host */
+        prod(M, t, n, JI, 2);
+    } else prod(M, t, n, J, 5);
     for (int k = t; k < nt; k += n) {
         const int pos = p0 + k;
         float rc[ROPE / 2], rs[ROPE / 2];
@@ -1073,7 +1106,7 @@ static void attn(fm_model* M, int t, int n, fm_layer* L) {
     BAR;
     if (GEMM(M) && attn_tiled == 2 && AG % 6 == 0) {
         /* AQ consecutive tokens a thread (attn_multi); each token's QSA selection first */
-        static __thread unsigned char* mv; static __thread float *msc, *mcp; static __thread int mcap;
+        static FM_TLS unsigned char* mv; static FM_TLS float *msc, *mcp; static FM_TLS int mcap;
         if (mcap < M->ctx) {
             free(mv); free(msc); free(mcp);
             mv = malloc((size_t)AQ * M->ctx); msc = malloc(sizeof(float) * (M->ctx / QSA_R + 1));
@@ -1102,8 +1135,8 @@ static void attn(fm_model* M, int t, int n, fm_layer* L) {
             const int select = positions > QSA_TOK;
             if (select) {
                 float* qsc = M->query_qsc ? M->query_qsc + (size_t)t * (M->ctx / QSA_R + 1) : NULL;
-                static __thread float* own_sc; static __thread float* own_cp; static __thread unsigned char* own_vis;
-                static __thread int own_cap;
+                static FM_TLS float* own_sc; static FM_TLS float* own_cp; static FM_TLS unsigned char* own_vis;
+                static FM_TLS int own_cap;
                 if (!qsc || !M->query_att) {
                     if (own_cap < M->ctx) {
                         free(own_sc); free(own_cp); free(own_vis);
@@ -1172,7 +1205,10 @@ static void attn(fm_model* M, int t, int n, fm_layer* L) {
     if (priv) P = pv_quant(M->ob, AH * AD, nt, AH * AD);
     else { quant_par(M, t, n, M->ob, AH * AD); BAR; }
     pjob O = {L->o, 0, 0, M->y, HD, M->ob, AH * AD, P.q, P.dx, P.fx};
-    prod(M, t, n, &O, 1);
+    if (M->dense_fn && MAIN_L(M, L)) {
+        T0 { if (!M->dense_rc) M->dense_rc = M->dense_fn(M->dense_ctx, (int)(L - M->l), 1, nt, M->ob, M->y, NULL, NULL); }
+        BAR;
+    } else prod(M, t, n, &O, 1);
 }
 
 #ifdef FM_A3B
@@ -1268,7 +1304,12 @@ static void moe(fm_model* M, int t, int n, fm_layer* L) {
     const int8_t* jq = priv ? P.q : NULL;
     pjob J[3] = {{L->router, 0, 0, M->probs, NE, M->x, HD, jq, P.dx, P.fx}, {L->sg, 0, 0, M->sh, 2 * FF, M->x, HD, jq, P.dx, P.fx},
                  {L->su, 0, 0, M->sh + FF, 2 * FF, M->x, HD, jq, P.dx, P.fx}};
-    if (L->router->kind == 32) {                  /* the exact router: fp32 weights and inputs */
+    const int dev = M->dense_fn != NULL && MAIN_L(M, L);          /* the shared expert runs on the card */
+    if (dev) {
+        if (L->router->kind == 32) { int r0, r1; slice(L->router, t, n, &r0, &r1); rows_f32(L->router, r0, r1, nt, M->x, M->probs, NE); }
+        else prod(M, t, n, J, 1);
+        BAR;
+    } else if (L->router->kind == 32) {           /* the exact router: fp32 weights and inputs */
         int r0, r1; slice(L->router, t, n, &r0, &r1);
         rows_f32(L->router, r0, r1, nt, M->x, M->probs, NE);
         prod(M, t, n, J + 1, 2);
@@ -1292,10 +1333,12 @@ static void moe(fm_model* M, int t, int n, fm_layer* L) {
                 M->topi[k * NSEL + j] = bi; M->topw[k * NSEL + j] = bv; tw += bv;
             }
             for (int j = 0; j < NSEL; j++) M->topw[k * NSEL + j] /= tw;
-            float* sh = M->sh + k * 2 * FF;
-            for (int i = 0; i < FF; i++) M->shd[k * FF + i] = silu(sh[i]) * sh[FF + i];
+            if (!dev) {
+                float* sh = M->sh + k * 2 * FF;
+                for (int i = 0; i < FF; i++) M->shd[k * FF + i] = silu(sh[i]) * sh[FF + i];
+            }
         }
-        if (!gemm) quant_in(M, 2, M->shd, FF, nt, FF);
+        if (!gemm && !dev) quant_in(M, 2, M->shd, FF, nt, FF);
     }
     BAR;
     /* the union of the tokens' experts: each expert's weights are read once for all its tokens (an MTP verify
@@ -1316,8 +1359,31 @@ static void moe(fm_model* M, int t, int n, fm_layer* L) {
         tier_acquire(M, L);
     }
     BAR;
+    if (dev) {                              /* gate, up, SiLU product and down on the card into M->tmp */
+        T0 { if (!M->dense_rc) M->dense_rc = M->dense_fn(M->dense_ctx, (int)(L - M->l), 2, nt, M->x, M->tmp, NULL, NULL); }
+        BAR;
+    }
+    if (M->expert_fn && MAIN_L(M, L)) {     /* the routed experts outside this file (the Arc card) */
+        T0 { M->expert_rc = M->expert_fn(M->expert_ctx, (int)(L - M->l), nt, M->x, M->topi, M->topw, M->y); }
+        BAR;
+        if (!dev) {
+            pjob SD = {L->sd, 2, 0, M->tmp, HD, M->shd, FF};  /* the shared expert's down */
+            prod(M, t, n, &SD, 1);
+        }
+        BAR;
+        T0 {
+            for (int k = 0; k < nt; k++) {
+                double d = 0; for (int i = 0; i < HD; i++) d += (double)M->x[k * HD + i] * L->shg[i];
+                const float sg = sigm((float)d);
+                for (int i = 0; i < HD; i++) M->y[k * HD + i] += sg * M->tmp[k * HD + i];
+            }
+            prof_mark(M, 4);
+        }
+        BAR;
+        return;
+    }
     /* thread-local gather buffers (tokens of one expert) */
-    static __thread int8_t* gq; static __thread float *gdx, *gfx, *go, *gu; static __thread int *gxi, *gyi;
+    static FM_TLS int8_t* gq; static FM_TLS float *gdx, *gfx, *go, *gu; static FM_TLS int *gxi, *gyi;
     if (!gq) {
         gxi = malloc(sizeof(int) * FM_TMAX); gyi = malloc(sizeof(int) * FM_TMAX);
         /* (an expert has at most one pair per token: at most FM_TMAX pairs) */
@@ -1696,10 +1762,20 @@ static void job_forward(int t, int n, void* arg) {
     /* The output mixer and head do not update the recurrent state or caches. */
     mixer(M, t, n, &M->out, M->x, NULL);
     const int out_rows = M->output == FM_ALL_LOGITS ? nt : 1;
-    T0 quant_in(M, 0, M->x + (nt - out_rows) * HD, HD, out_rows, HD);
-    BAR;
-    pjob Hd = {M->head, 0, 0, M->logits, M->V};
-    prod_rows(M, t, n, &Hd, 1, out_rows);
+    /* Every thread must take the same branch: the flag is read after the barrier into a local and
+       never written here (writing it in the branch made a late reader skip the fallback's barrier). */
+    int host_head = 1;
+    if (M->head_fn) {
+        T0 { M->head_rc = M->head_fn(M->head_ctx, out_rows, M->x + (nt - out_rows) * HD, M->logits); }
+        BAR;
+        host_head = M->head_rc != 0;
+    }
+    if (host_head) {                              /* a failed card-side head falls back to this file's */
+        T0 quant_in(M, 0, M->x + (nt - out_rows) * HD, HD, out_rows, HD);
+        BAR;
+        pjob Hd = {M->head, 0, 0, M->logits, M->V};
+        prod_rows(M, t, n, &Hd, 1, out_rows);
+    }
     T0 prof_mark(M, 5);
     BAR;
 }
@@ -1836,15 +1912,107 @@ int fm_forward(fm_model* M, int nt, const int* ids, int output, float* logits) {
     if (output != FM_STATE_ONLY && output != FM_LAST_LOGITS && output != FM_ALL_LOGITS) return -1;
     if (output == FM_ALL_LOGITS && nt > FC_TMAX) return -1;
     if (output != FM_STATE_ONLY && !logits) return -1;
-    M->nt = nt; M->ids = ids; M->output = output;
+    M->nt = nt; M->ids = ids; M->output = output; M->expert_rc = 0; M->dense_rc = 0;
     if (fb_n != moe_pool_threads()) fb_setup(moe_pool_threads());
-    moe_pool_run(job_forward, M);
-    if (output != FM_STATE_ONLY)
+    if (moe_pool_run(job_forward, M) < 0) return -1;   /* the thread group could not be created */
+    if (M->expert_rc) return -2;             /* the routed-expert hook failed */
+    if (M->dense_rc) return -3;              /* the dense-product hook failed */
+    if (output != FM_STATE_ONLY && logits != M->logits)   /* the step loop passes the model's own buffer */
         memcpy(logits, M->logits, sizeof(float) * (size_t)M->V * (output == FM_ALL_LOGITS ? nt : 1));
     M->pos += nt;
     return 0;
 }
 int fm_pos(const fm_model* M) { return M->pos; }
+
+/* Greedy decode with the step loop in C: one prompt forward, then one token at a time.  The first token
+   comes out of the prompt forward; times[i] receives the seconds of decode step i + 1 (n_new - 1 of them).
+   This is the same math as fm_forward per step; only the Python call per token (and its 1 MB logits copy)
+   goes away.  Returns 0, or the fm_forward error (-1 arguments/context, -2 experts, -3 dense). */
+static int argmax_f32(const float* v, int n) {
+    int best = 0;
+    float bv = v[0];
+    for (int i = 1; i < n; i++) if (v[i] > bv) { bv = v[i]; best = i; }   /* first maximum, as np.argmax on
+                                                                             finite logits; NaN is unsupported */
+    return best;
+}
+int fm_generate(fm_model* M, const int* ids, int n_prompt, int n_new, int* out, double* t_prompt, double* times) {
+    if (!M || !ids || !out || n_prompt < 1 || n_new < 1) return -1;
+    if (M->pos + n_prompt + (n_new - 1) > M->ctx) return -1;
+    double t0 = now_s();
+    int done = 0, rc = 0;
+    while (done < n_prompt) {          /* a prompt over FM_TMAX rows: logits only from the last chunk */
+        int c = n_prompt - done;
+        if (c > FM_TMAX) c = FM_TMAX;
+        rc = (done + c < n_prompt) ? fm_forward(M, c, ids + done, FM_STATE_ONLY, NULL)
+                                   : fm_forward(M, c, ids + done, FM_LAST_LOGITS, M->logits);
+        if (rc) break;
+        done += c;
+    }
+    if (t_prompt) *t_prompt = now_s() - t0;
+    if (rc) return rc;
+    int tok = argmax_f32(M->logits, M->V);
+    out[0] = tok;
+    for (int i = 1; i < n_new; i++) {
+        t0 = now_s();
+        rc = fm_forward(M, 1, &tok, FM_LAST_LOGITS, M->logits);
+        if (times) times[i - 1] = now_s() - t0;
+        if (rc) return rc;
+        tok = argmax_f32(M->logits, M->V);
+        out[i] = tok;
+    }
+    return 0;
+}
+/* debug (tests): the barrier's ordering under the pool (returns the count of stale views) */
+typedef struct { int rounds, bad; } fbt_arg;
+static int fbt_seen[256];
+static void fbt_job(int t, int n, void* p) {
+    fbt_arg* a = p;
+    fb_node_of = moe_pool_node_of(t) ? 1 : 0;
+    for (int r = 1; r <= a->rounds; r++) {
+        fbt_seen[t] = r;
+        fm_barrier(t, n);
+        /* a faster thread may already be in round r+1, so check the one-sided condition */
+        for (int u = 0; u < n; u++) if (fbt_seen[u] < r) a->bad++;
+    }
+}
+int fm_barrier_test(int rounds) {
+    const int n = moe_pool_threads();
+    fbt_arg a = {rounds, 0};
+    fb_setup(n);
+    for (int t = 0; t < n; t++) fbt_seen[t] = 0;
+    moe_pool_run(fbt_job, &a);
+    return a.bad;
+}
+/* debug: sums of the recurrent state parts (kindi/qwen4moe_c.py's thread-count check) */
+void fm_state_probe(fm_model* M, double* out) {
+    out[0] = (double)M->prev1; out[1] = (double)M->prev2;
+    fm_layer* L0 = M->l;
+    double s = 0; if (L0->S) for (size_t i = 0; i < (size_t)GV * GD * GD; i++) s += L0->S[i];
+    out[2] = s;
+    s = 0; if (L0->convst) for (int i = 0; i < 3 * QKVW; i++) s += L0->convst[i];
+    out[3] = s;
+    fm_layer* L3 = M->l + 3;                 /* (only the cache rows this session wrote: the tail is uninitialized) */
+    const size_t kv = (size_t)(M->pos > 0 ? M->pos : 0) * AKV * AD;
+    s = 0; if (L3->kc) for (size_t i = 0; i < kv; i++) s += L3->kc[i];
+    out[4] = s;
+    s = 0; if (L3->vc) for (size_t i = 0; i < kv; i++) s += L3->vc[i];
+    out[5] = s;
+    s = 0; if (L3->ikc) for (size_t i = 0; i < (size_t)(M->pos > 0 ? M->pos : 0) * ID; i++) s += L3->ikc[i];
+    out[6] = s;
+    fm_layer* L1 = M->l + 1;
+    s = 0; if (L1->pst) for (int i = 0; i < 9 * HH; i++) s += L1->pst[i];
+    out[7] = s;
+    s = 0; for (int i = 0; i < M->nt * HH; i++) s += (double)M->h[i] * M->h[i];
+    out[8] = s;
+    s = 0; for (int i = 0; i < M->nt * HD; i++) s += (double)M->x[i] * M->x[i];
+    out[9] = s;
+}
+/* the routed experts of every layer from fn (a NULL fn: this file's own expert products) */
+void fm_set_experts_hook(fm_model* M, fm_experts_fn fn, void* ctx) { M->expert_fn = fn; M->expert_ctx = ctx; }
+/* the attention projections, the attention output and the shared expert from fn (NULL: this file's own products) */
+void fm_set_dense_hook(fm_model* M, fm_dense_fn fn, void* ctx) { M->dense_fn = fn; M->dense_ctx = ctx; M->dense_rc = 0; }
+/* the output head from fn (NULL: this file's own int8 head) */
+void fm_set_head_hook(fm_model* M, fm_head_fn fn, void* ctx) { M->head_fn = fn; M->head_ctx = ctx; M->head_rc = 0; }
 
 /* ------------------------------------------------------------------ the MTP head and checked windows (API) */
 /* the head's own tensors (its decoder layer goes in with fm_set_t / fm_set_v at l = L); draft: the draft vocabulary's

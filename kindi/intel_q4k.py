@@ -63,7 +63,7 @@ static void q4k_group(const __global uchar *blk, uint j, uint *dcode, uint *mcod
 /* One work-group per (row, token): lane = j*32 + k is the value's position in the block. */
 __kernel __attribute__((reqd_work_group_size(Q4K_LANES, 1, 1)))
 void q4k_gemv(__global const uchar *w, __global const float *x, __global float *y,
-              uint rows, uint cols) {
+              uint rows, uint cols, uint xo, uint yo) {
     uint row = get_global_id(0) / Q4K_LANES;
     uint tok = get_global_id(1);
     uint lane = get_local_id(0);
@@ -80,7 +80,7 @@ void q4k_gemv(__global const uchar *w, __global const float *x, __global float *
         uint q = (blk[16 + (j >> 1) * 32 + k] >> (4u * (j & 1u))) & 15u;
         float scale = d * (float)dcode;
         float mn = dm * (float)mcode;
-        acc += (scale * (float)q - mn) * x[tok * cols + b * Q4K_LANES + lane];
+        acc += (scale * (float)q - mn) * x[xo + tok * cols + b * Q4K_LANES + lane];
     }
 
     __local float part[Q4K_LANES];
@@ -93,7 +93,7 @@ void q4k_gemv(__global const uchar *w, __global const float *x, __global float *
         barrier(CLK_LOCAL_MEM_FENCE);
     }
     if (lane == 0) {
-        y[tok * rows + row] = part[0];
+        y[yo + tok * rows + row] = part[0];
     }
 }
 """

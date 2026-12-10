@@ -82,6 +82,10 @@ class ArcExperts(object):
             raise ValueError("hot_gb must be non-negative, got %r" % hot_gb)
         self.budget = int(hot_gb * (1 << 30))       # GiB, like the VRAM figures
         self._closed = False
+        # One device read per expert phase (gate + up, then down) instead of one per matrix: the
+        # per-call blocking read was 273 us of a 283 us 2 KiB GEMV.  KINDI_QWEN4_EXPERT_BATCH=0
+        # keeps the per-expert read path as the A/B control.
+        self.batch = os.environ.get("KINDI_QWEN4_EXPERT_BATCH") != "0"
         self.q5 = Q5KMatVec(device_name=device_name, device=device)
         self.q4 = Q4KMatVec(share=self.q5)
         self.iq4xs = IQ4XSMatVec(share=self.q5)
@@ -189,21 +193,26 @@ class ArcExperts(object):
         for name, skey in made:
             self._kernels[KERNELS[self._meta[(layer, name)][2]]].remove(skey)
 
-    # ---- the reference hook ----------------------------------------------
-    def forward(self, layer, x, ids, weights):
-        """Routed-expert output for ``x`` (T, H), router ``ids`` (T, n_used) and ``weights``.
+    def _batch(self, layer, calls):
+        """``[((name, key), x), ...]`` -> ``[y, ...]``, one device read per kernel family."""
+        groups, order = {}, []
+        for i, ((name, skey), x) in enumerate(calls):
+            child = self._kernels[KERNELS[self._matrix(layer, name)[2]]]
+            group = groups.get(id(child))
+            if group is None:
+                group = groups[id(child)] = (child, [])
+                order.append(id(child))
+            group[1].append((i, skey, x))
+        out = [None] * len(calls)
+        for gid in order:
+            child, items = groups[gid]
+            ys = child.matmul_batch([(skey, x) for _i, skey, x in items])
+            for (i, _skey, _x), y in zip(items, ys):
+                out[i] = y
+        return out
 
-        This is the interface ``qwen4exp_ref.Model.cpu_experts`` expects.  Every selected
-        expert is computed on the card; the weighted sum keeps the reference's per-token
-        slot order.
-        """
-        if self._closed:
-            raise RuntimeError("Qwen4 Arc experts: the device is closed")
-        x = np.ascontiguousarray(x, dtype=np.float32)
-        ids = _validated_ids(ids, self._experts(layer, EXPERT_NAMES[0]))
-        weights = np.asarray(weights, dtype=np.float32)
-        if x.ndim != 2 or ids.ndim != 2 or ids.shape != weights.shape or x.shape[0] != ids.shape[0]:
-            raise ValueError("Qwen4 Arc experts: x, ids and weights must be (T, H) and two (T, n_used)")
+    def _forward_each(self, layer, x, ids, weights):
+        """The per-expert path: one blocking device read per gate, up and down matrix."""
         out = np.zeros_like(x)
         for expert in np.unique(ids).tolist():
             tok, slot = np.where(ids == expert)
@@ -218,6 +227,50 @@ class ArcExperts(object):
             finally:
                 self._release_once(layer, expert, made)
         return out
+
+    # ---- the reference hook ----------------------------------------------
+    def forward(self, layer, x, ids, weights):
+        """Routed-expert output for ``x`` (T, H), router ``ids`` (T, n_used) and ``weights``.
+
+        This is the interface ``qwen4exp_ref.Model.cpu_experts`` expects.  Every selected
+        expert is computed on the card; the weighted sum keeps the reference's per-token
+        slot order.  With ``self.batch`` all experts of the layer share one input and one
+        output buffer and one blocking read per phase (the same kernels and arithmetic);
+        without it every matrix waits for its own read.
+        """
+        if self._closed:
+            raise RuntimeError("Qwen4 Arc experts: the device is closed")
+        x = np.ascontiguousarray(x, dtype=np.float32)
+        ids = _validated_ids(ids, self._experts(layer, EXPERT_NAMES[0]))
+        weights = np.asarray(weights, dtype=np.float32)
+        if x.ndim != 2 or ids.ndim != 2 or ids.shape != weights.shape or x.shape[0] != ids.shape[0]:
+            raise ValueError("Qwen4 Arc experts: x, ids and weights must be (T, H) and two (T, n_used)")
+        if not self.batch:
+            return self._forward_each(layer, x, ids, weights)
+        experts = np.unique(ids).tolist()
+        one = sum(self._matrix(layer, name)[3] for name in EXPERT_NAMES)
+        if len(experts) * one > self.budget:
+            return self._forward_each(layer, x, ids, weights)      # one layer does not fit: stream it
+        entries = []
+        for expert in experts:
+            tok, slot = np.where(ids == expert)
+            entries.append((expert, tok, slot, self._ensure(layer, expert)))
+        try:
+            calls = []
+            for expert, tok, slot, made in entries:
+                xe = np.ascontiguousarray(x[tok])
+                calls.append((made[0], xe))
+                calls.append((made[1], xe))
+            got = self._batch(layer, calls)
+            calls = [(made[2], _silu(got[2 * i]) * got[2 * i + 1]) for i, (_e, _t, _s, made) in enumerate(entries)]
+            downs = self._batch(layer, calls)
+            out = np.zeros_like(x)
+            for i, (expert, tok, slot, made) in enumerate(entries):
+                out[tok] += downs[i] * weights[tok, slot][:, None]
+            return out
+        finally:
+            for expert, _tok, _slot, made in entries:
+                self._release_once(layer, expert, made)
 
     def stats(self):
         return {

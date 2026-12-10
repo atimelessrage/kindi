@@ -1,0 +1,2 @@
+Qwen4 C host: 40 layers, 2.5 GB repacked, 1 threads, 15 s (routed experts: hook)
+Qwen4 Arc experts: Intel(R) Arc(TM) A770 Graphics, hot set 10.0 GiB

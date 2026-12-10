@@ -93,6 +93,7 @@ present:
 | GDN, QSA, MoE, PLE, hyper-connections | `kindi/qwen4exp_ref.py`, `kindi/qwen4exp_gpu.py` | the execution model exists; the Qwen4 tensor names and a few shapes differ |
 | CPU experts | `kindi/qwen4exp_ref.py` (`cpu_experts` hook), `kindi/qx_cpu.py` | a host-side reference can keep routed experts out of f32 host RAM instead of expanding the whole model |
 | CPU server | `kindi/qwen4exp_gen.py` -> `kindi/fn_cpu.py` | `fn_cpu` knows only the separate Flash-Next names and sets `nl = block_count`; it must share the new layout adapter or Q3 cannot be a CPU server |
+| C host path (measured) | `kindi/qwen4moe_c.py`, `kindi/fncpu_pool.c`, `kindi/fnmodel.c` (FM_Q4), `tools/qwen4_arc_c_host.py` | the host PLE and dense path now runs in C on Windows with the routed experts on the Arc card: **2.49 tok/s** decode ([benchmark](benchmarks/2026-12-10-i7-8086k-arc-a770-qwen4-c-host/README.md)); first five ids match the Torch reference, then the int8-activation arithmetic diverges; a 22-token prompt also runs. The Q8_0 attention projections and the shared expert can also run on the card (`--dense on`, `kindi/intel_q8k.py`, `kindi/qwen4arc_dense.py`): measured **4.5% slower** decode (2.349 against 2.460 tok/s) because a token needs 120 latency-bound GEMV calls, so the host stays the default. The greedy token loop itself runs in C (`fm_generate`): a paired A/B measured 2.459 against 2.445 tok/s (median +0.6%, inside the run-to-run spread and **not a speed claim**), because the Python work it removes is only ~0.06 ms of a 400 ms token |
 | chat and tokenizer | `kindi/lightning_chat.py`, `kindi/lightning_tokenizer.py`, `kindi/qwen4exp_gen.py` | template rendering exists, but Qwen4's reasoning-effort values and the `qwen4` pre-tokenizer are not wired |
 | MTP | `kindi/qwen35moe_gpu.py` (`_split_eh_proj`), `kindi/a3b_cpu.py` (`_load_mtp_builtin`), `kindi/qwen4exp_ref.py` (`mtp_logits`) | there is already an in-file `nextn` block pattern to copy; Qwen4's head names differ |
 | placement | `kindi/place.py` (`a3b` entry) | a placement profile for a 35B/3B-active model exists; Qwen4 needs its own row and measured dense bytes |
@@ -349,6 +350,18 @@ MTP tests.
    and `hc_head` output mixer on the CPU before enabling drafts.
 2. Treat drafting as acceptance-only until a verified loop exists; the Flash-Next evidence is that
    an acceptance rate alone is not a wall-clock speedup.
+
+**2026-12-10 update (C host path only):** `kindi/qwen4moe_c.py` loads the converted head as layer 40
+(its own experts on the host) and `Model.generate_spec` runs the draft/check/rollback loop. On the A770
+the measured change is **+27.7%** (k = 2, 1.33 accepted drafts per pass, 5-id prompt) and **-12.1%**
+(k = 2, 0.67 per pass, 25-id prompt), with the same tokens in each A/B; see
+`docs/benchmarks/2026-12-10-i7-8086k-arc-a770-qwen4-c-host/`. The card engine's own loop and the
+support claim are unchanged.
+
+**2026-12-10 native engine wins (C host path):** the expert bridge reads once per phase instead of once
+per matrix (2.359 -> 4.291 tok/s, +81.9%) and `output.weight` runs on the A770 through
+`fm_set_head_hook` (4.575 -> 4.925, +7.7%); both A/Bs return the same eight ids, and the 12-thread
+control is 0.188 tok/s.  Evidence: the same benchmark page.
 3. Keep `KINDI_MTP=0`/plain decode exact and make the in-file head opt-in until its acceptance and
    exactness are measured.
 

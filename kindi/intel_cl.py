@@ -172,6 +172,7 @@ def _bind(lib):
     lib.clCreateBuffer.restype = ctypes.c_void_p
     lib.clCreateBuffer.argtypes = [ctypes.c_void_p, ctypes.c_ulonglong, ctypes.c_size_t,
                                    ctypes.c_void_p, ctypes.POINTER(ctypes.c_int)]
+
     lib.clReleaseMemObject.restype = ctypes.c_int
     lib.clReleaseMemObject.argtypes = [ctypes.c_void_p]
     lib.clSetKernelArg.restype = ctypes.c_int

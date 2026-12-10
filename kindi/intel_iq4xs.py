@@ -79,7 +79,7 @@ static float iq4xs_level(uint q) {
 /* One work-group per (row, token): lane = ib*32 + k is the value's position in the block. */
 __kernel __attribute__((reqd_work_group_size(IQ4XS_LANES, 1, 1)))
 void iq4xs_gemv(__global const uchar *w, __global const float *x, __global float *y,
-                uint rows, uint cols) {
+              uint rows, uint cols, uint xo, uint yo) {
     uint row = get_global_id(0) / IQ4XS_LANES;
     uint tok = get_global_id(1);
     uint lane = get_local_id(0);
@@ -96,7 +96,7 @@ void iq4xs_gemv(__global const uchar *w, __global const float *x, __global float
         uchar packed = blk[8 + ib * 16 + (k & 15u)];
         uint q = (k < 16u) ? (uint)(packed & 15u) : (uint)(packed >> 4u);
         float dl = d * ((float)ls - 32.0f);
-        acc += dl * iq4xs_level(q) * x[tok * cols + b * IQ4XS_LANES + lane];
+        acc += dl * iq4xs_level(q) * x[xo + tok * cols + b * IQ4XS_LANES + lane];
     }
 
     __local float part[IQ4XS_LANES];
@@ -109,7 +109,7 @@ void iq4xs_gemv(__global const uchar *w, __global const float *x, __global float
         barrier(CLK_LOCAL_MEM_FENCE);
     }
     if (lane == 0) {
-        y[tok * rows + row] = part[0];
+        y[yo + tok * rows + row] = part[0];
     }
 }
 """

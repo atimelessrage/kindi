@@ -57,7 +57,7 @@ static float q6k_half(ushort h) {
 /* One work-group per (row, token): lane = half*128 + part*32 + k is the value's position. */
 __kernel __attribute__((reqd_work_group_size(Q6K_LANES, 1, 1)))
 void q6k_gemv(__global const uchar *w, __global const float *x, __global float *y,
-              uint rows, uint cols) {
+              uint rows, uint cols, uint xo, uint yo) {
     uint row = get_global_id(0) / Q6K_LANES;
     uint tok = get_global_id(1);
     uint lane = get_local_id(0);
@@ -79,7 +79,7 @@ void q6k_gemv(__global const uchar *w, __global const float *x, __global float *
         if (sc > 127) sc -= 256;
         float d = q6k_half((ushort)((uint)blk[208] | ((uint)blk[209] << 8)));
         int q = (int)(low | (high << 4)) - 32;
-        float term = (d * (float)sc * (float)q) * x[tok * cols + b * Q6K_LANES + lane];
+        float term = (d * (float)sc * (float)q) * x[xo + tok * cols + b * Q6K_LANES + lane];
         /* Compensated within the lane: each lane owns one term per 256-value block. The
            local-memory tree below is a plain float reduction, so this is not a fully compensated
            dot product; the Dory gate compares tokens, not bit-exact logits. */
@@ -99,7 +99,7 @@ void q6k_gemv(__global const uchar *w, __global const float *x, __global float *
         barrier(CLK_LOCAL_MEM_FENCE);
     }
     if (lane == 0) {
-        y[tok * rows + row] = part_sum[0];
+        y[yo + tok * rows + row] = part_sum[0];
     }
 }
 """

@@ -1,0 +1,6 @@
+# Qwen4 C host, 8 greedy tokens after a warm-up generation: where the token time goes
+# wrappers around Q5KMatVec.matmul/add, so the driver and Python shares are approximate by ~1-2 us per call
+tokens [11751, 13, 561, 6511, 314, 17163, 369, 23327]
+prompt_s 1.194  decode_ms_per_token 475.6  (7 intervals)
+hook_s 3.602  matmul calls 9756 in 2.763 s (283.2 us each)  uploads 648 in 0.515 s (794.6 us each)
+python_rest_s 0.323  per_token_ms 40.4  share_of_decode_token 8.5%

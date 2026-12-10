@@ -21,9 +21,18 @@
    Threads: the pool of moe_cpu.c (moe_pool_run; one thread per physical core, split by NUMA node). Each thread owns a
    fixed slice of every matrix's rows (pairs for K4), writes that slice at load (so its pages are on the thread's
    node by first touch) and computes it in every product. */
+#ifndef _WIN32
 #define _GNU_SOURCE
+#endif
 #include <immintrin.h>
 #include <x86intrin.h>                   /* __rdtsc (GCC before 8: not through immintrin.h) */
+/* thread-local scratch: FM_TLS on gcc/clang for Linux, __declspec(thread) on Windows (kindi/qwen4moe_c.py
+   builds this file there with clang; see parts_windows in that module) */
+#ifdef _WIN32
+#define FM_TLS __declspec(thread)
+#else
+#define FM_TLS __thread
+#endif
 /* GCC before 8 (the container's Ubuntu 18.04 gcc 7.5, which builds this file at first use) has no _mm256_set_m128i /
    _mm256_setr_m128i: the same vector from two halves */
 #if defined(__GNUC__) && !defined(__clang__) && __GNUC__ < 8
@@ -36,10 +45,35 @@
 #include <stdio.h>
 #include <stdlib.h>
 #include <string.h>
+#ifndef _WIN32
 #include <sys/mman.h>
 #include <sys/syscall.h>
 #include <unistd.h>
+#else
+#include <windows.h>                     /* SwitchToThread, GetActiveProcessorCount */
+#endif
 #include <time.h>
+#ifdef _WIN32
+#include <malloc.h>
+#ifndef aligned_alloc
+#define aligned_alloc(align, size) _aligned_malloc((size), (align))
+#endif
+/* a monotonic clock for the phase timers: QueryPerformanceCounter (the UCRT has no clock_gettime) */
+#define CLOCK_MONOTONIC 1
+static inline int clock_gettime(int clk, struct timespec* ts) {
+    static LARGE_INTEGER freq;
+    LARGE_INTEGER now;
+    (void)clk;
+    if (!freq.QuadPart) QueryPerformanceFrequency(&freq);
+    QueryPerformanceCounter(&now);
+    ts->tv_sec = (time_t)(now.QuadPart / freq.QuadPart);
+    ts->tv_nsec = (long)((now.QuadPart % freq.QuadPart) * 1000000000LL / freq.QuadPart);
+    return 0;
+}
+#define aligned_free(p) _aligned_free(p)     /* _aligned_malloc memory is not freed with free() */
+#else
+#define aligned_free(p) free(p)
+#endif
 
 #define __device__ static      /* (the grids local to this file: qx_cpu.c has its own copy) */
 #include "nbq_grids.h"
@@ -251,13 +285,21 @@ static int env_huge(void) {
 }
 static void* big_alloc_h(size_t n, int huge) {
     if (!n) return NULL;
+#ifdef _WIN32
+    (void)huge;                          /* no huge-page hint; the allocator gives 64-byte alignment */
+    return _aligned_malloc(n, 64);
+#else
     void* p = mmap(NULL, n, PROT_READ | PROT_WRITE, MAP_PRIVATE | MAP_ANONYMOUS | MAP_NORESERVE, -1, 0);
     if (p == MAP_FAILED) return NULL;
     if (n >= (2u << 20)) madvise(p, n, huge ? MADV_HUGEPAGE : MADV_NOHUGEPAGE);
     return p;
+#endif
 }
 static void* big_alloc(size_t n) { return big_alloc_h(n, env_huge() != 0); }
 static void bind_here(int on) {          /* the calling (pinned) thread's allocations: its node only, or default */
+#ifdef _WIN32
+    (void)on;                            /* one NUMA policy for the process: nothing to bind here */
+#else
     static int env = -1;
     if (env < 0) { const char* e = getenv("KINDI_FNCPU_BIND"); env = !(e && strcmp(e, "0") == 0); }
     if (!env) return;
@@ -268,6 +310,7 @@ static void bind_here(int on) {          /* the calling (pinned) thread's alloca
         syscall(SYS_set_mempolicy, 2 /* MPOL_BIND */, &mask, 64UL);
     } else
         syscall(SYS_set_mempolicy, 0 /* MPOL_DEFAULT */, NULL, 0UL);
+#endif
 }
 
 /* the float matrices (BF16, F16, F32) are quantized per 32 values: d = amax / 127 (fp16), c = rint(w / d) */
@@ -384,14 +427,14 @@ static int repack_rows(fc_tensor* T, const uint8_t* src, int e, int r0, int r1) 
                 int code = crow[i];
                 if (ty != T_IQ4_NL && ty != T_IQ4_XS && ty != T_Q4_K) {
                     code = idx[(uint8_t)crow[i]];
-                    if (code < 0) { free(crow); return -2; }
+                    if (code < 0) { aligned_free(crow); return -2; }
                 }
                 uint8_t* q = dst + i;
                 *q = hi ? (uint8_t)((*q & 15) | (code << 4)) : (uint8_t)((*q & 0xF0) | code);
             }
         }
     }
-    free(crow);
+    aligned_free(crow);
     return 0;
 }
 
@@ -910,11 +953,11 @@ static int gm_tb = -1;
 static int gm_t4 = 1;           /* K4 panels decoded straight into the transposed layout (gm_decode_t4; 0: rows) */
 static void rows_gemm(const fc_tensor* T, int e, int r0, int r1, int nt, const float* x, long xs, const int* xi,
                       float* y, long ys, const int* yi, int acc) {
-    static __thread float *tmp, *Pall; static __thread size_t pcap;
+    static FM_TLS float *tmp, *Pall; static FM_TLS size_t pcap;
     if (gm_tb < 0) { const char* v = getenv("KINDI_FNCPU_GEMM_TB"); gm_tb = v && *v ? atoi(v) : 0; }
     if (!tmp) tmp = aligned_alloc(64, sizeof(float) * 16 * GM_KC);
     const int nrb = (r1 - r0 + 15) / 16;
-    if (pcap < (size_t)nrb) { free(Pall); Pall = aligned_alloc(64, sizeof(float) * 16 * GM_KC * (size_t)nrb); pcap = nrb; }
+    if (pcap < (size_t)nrb) { aligned_free(Pall); Pall = aligned_alloc(64, sizeof(float) * 16 * GM_KC * (size_t)nrb); pcap = nrb; }
     const int C = T->C, tb = gm_tb > 0 ? gm_tb : nt;
     for (int k0 = 0; k0 < C; k0 += GM_KC) {
         const int kc = C - k0 < GM_KC ? C - k0 : GM_KC;
@@ -952,11 +995,11 @@ static void rows_gemm(const fc_tensor* T, int e, int r0, int r1, int nt, const f
 /* short matrices (a few rows: the mixers' inject, the DeltaNet gates, the indexer key): each thread decodes every
    row once (fp32, thread-local) and takes a range of tokens, so no thread works on a 1-row slice */
 static void rows_short(const fc_tensor* T, int e, int t0, int t1, const float* x, long xs, float* y, long ys) {
-    static __thread float* W; static __thread size_t cap;
-    static __thread float* tmp;
+    static FM_TLS float* W; static FM_TLS size_t cap;
+    static FM_TLS float* tmp;
     const int R = T->R, C = T->C;
     if (t0 >= t1) return;
-    if (cap < (size_t)R * C) { free(W); W = aligned_alloc(64, sizeof(float) * (size_t)((R + 15) / 16 * 16) * C); cap = (size_t)R * C; }
+    if (cap < (size_t)R * C) { aligned_free(W); W = aligned_alloc(64, sizeof(float) * (size_t)((R + 15) / 16 * 16) * C); cap = (size_t)R * C; }
     if (!tmp) tmp = aligned_alloc(64, sizeof(float) * 16 * GM_KC);
     for (int r = 0; r < R; r += 16) {
         const int nr = R - r < 16 ? R - r : 16;
@@ -1070,7 +1113,7 @@ int fc_kind(const fc_tensor* T) { return T->kind; }
 static int8_t* g_q; static float *g_dx, *g_fx; static size_t g_cap;
 static void act_buf(size_t n) {
     if (n <= g_cap) return;
-    free(g_q); free(g_dx); free(g_fx);
+    aligned_free(g_q); free(g_dx); free(g_fx);
     g_q = aligned_alloc(64, (n + 63) / 64 * 64); g_dx = malloc(sizeof(float) * (n / 32 + 1)); g_fx = malloc(sizeof(float) * (n / 32 + 1));
     g_cap = n;
 }
@@ -1272,7 +1315,7 @@ static void job_parts(int t, int n, void* arg) {
     moe_pool_barrier();
     int8_t qg[FC_TMAX * 4096] __attribute__((aligned(32)));
     float dxg[FC_TMAX * 128], fxg[FC_TMAX * 128];
-    static __thread float og[FC_TMAX * 2048], ou[FC_TMAX * 2048];
+    static FM_TLS float og[FC_TMAX * 2048], ou[FC_TMAX * 2048];
     int r0, r1; slice(G, t, n, &r0, &r1);
     for (int u = 0; u < P->nu; u++) {
         const int e = P->ue[u];
@@ -1300,7 +1343,7 @@ static void job_parts(int t, int n, void* arg) {
     moe_pool_barrier();
     int8_t qd[FC_TMAX * 2048] __attribute__((aligned(32)));
     float dxd[FC_TMAX * 64], fxd[FC_TMAX * 64];
-    static __thread float part[FC_TMAX * 4096];
+    static FM_TLS float part[FC_TMAX * 4096];
     slice(D, t, n, &r0, &r1);
     for (int u = 0; u < P->nu; u++) {
         const int e = P->ue[u];

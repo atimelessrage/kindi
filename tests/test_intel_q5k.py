@@ -72,6 +72,27 @@ def test_device_gemv_matches_the_cpu_reference(q5_device):
         np.testing.assert_allclose(got, want, rtol=2e-4, atol=1e-3)
 
 
+def test_device_batch_matches_matmul_for_every_call(q5_device):
+    """One input and one output buffer with per-call origins must give each call the same values as
+    its own matmul: the routed-expert path reads the batch once instead of once per matrix."""
+    before = q5_device.calls
+    calls, want = [], []
+    for i, (rows, cols, tokens) in enumerate(((4, 512, 1), (6, 256, 1), (3, 512, 2))):
+        key = "test.batch.%d" % i
+        q5_device.add(key, q5k_raw(rows, cols, seed=20 + i), rows, cols)
+        x = ((np.arange(tokens * cols, dtype=np.float32).reshape(tokens, cols) % 7) - 3) / 16.0
+        calls.append((key, x))
+    for key, x in calls:
+        want.append(q5_device.matmul(key, x))
+    got = q5_device.matmul_batch(calls)
+    assert [g.shape for g in got] == [w.shape for w in want]
+    for g, w in zip(got, want):
+        assert np.array_equal(g, w)
+    assert q5_device.calls == before + 6          # three matmuls and three batch calls
+    with pytest.raises(KeyError):
+        q5_device.matmul_batch([("test.missing", np.zeros((1, 256), dtype=np.float32))])
+
+
 def test_device_gemv_reads_every_value_of_every_block(q5_device):
     """x = 1 checks the whole row sum: a skipped lane, wrong high bit or wrong scale group moves it."""
     rows, cols = 4, 512
