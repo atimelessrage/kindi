@@ -1,0 +1,68 @@
+{
+  "gate": "arc-a770-1.0.0-20261210",
+  "title": "Kindi 1.0.0-fork on the Arc A770: 2B 87.60, 4B 58.93, 9B 38.50, 27B 17.55 tok/s; 2B 4K 79.13 s, 27B 4K 320.21 s; Qwen4 4.89 tok/s",
+  "measured": "2026-12-10",
+  "commit": "fd4c12a",
+  "note": "Runs on the merged tree (official Kindi 1.0.0, commit 6167884, plus the fork work). The A770 uses the fork's kindi/intel* engine; upstream's kindi/arc path is Battlemage-only and refuses Alchemist.",
+  "command": "python -m kindi intel-run --resident --pack ~/.kindi/packs/bonsai-2b --prompt 'The capital of France is' --tokens 8 --ctx 2048 --device-name Arc --json (also bonsai-4b, bonsai-9b and bonsai-2.5-27b, three runs each); python tools/arc_regression.py --check 2b --pack-2b ~/.kindi/packs/bonsai-2b --fill-to 4096 --ctx 8192 --n-new 1 --expected-ids 128; ArcStep(pack, ctx=8192, device_name='Arc', resident=True) fed 4,095 ids with head=False and one headed step; python tools/qwen4_arc_c_host.py --model <IQ4_NL shard 1> --ids 760,6511,314,9338,369 --n-new 8 --runs 3 --warmup 1 --batch on --head on --json",
+  "evidence": [
+    "docs/benchmarks/2026-12-10-i7-8086k-arc-a770-1.0.0/README.md",
+    "docs/benchmarks/2026-12-10-i7-8086k-arc-a770-1.0.0/bonsai-2b-r1.json",
+    "docs/benchmarks/2026-12-10-i7-8086k-arc-a770-1.0.0/bonsai-2b-r2.json",
+    "docs/benchmarks/2026-12-10-i7-8086k-arc-a770-1.0.0/bonsai-2b-r3.json",
+    "docs/benchmarks/2026-12-10-i7-8086k-arc-a770-1.0.0/bonsai-4b-r1.json",
+    "docs/benchmarks/2026-12-10-i7-8086k-arc-a770-1.0.0/bonsai-4b-r2.json",
+    "docs/benchmarks/2026-12-10-i7-8086k-arc-a770-1.0.0/bonsai-4b-r3.json",
+    "docs/benchmarks/2026-12-10-i7-8086k-arc-a770-1.0.0/bonsai-9b-r1.json",
+    "docs/benchmarks/2026-12-10-i7-8086k-arc-a770-1.0.0/bonsai-9b-r2.json",
+    "docs/benchmarks/2026-12-10-i7-8086k-arc-a770-1.0.0/bonsai-9b-r3.json",
+    "docs/benchmarks/2026-12-10-i7-8086k-arc-a770-1.0.0/bonsai-2.5-27b-r1.json",
+    "docs/benchmarks/2026-12-10-i7-8086k-arc-a770-1.0.0/bonsai-2.5-27b-r2.json",
+    "docs/benchmarks/2026-12-10-i7-8086k-arc-a770-1.0.0/bonsai-2.5-27b-r3.json",
+    "docs/benchmarks/2026-12-10-i7-8086k-arc-a770-1.0.0/2b-4096.json",
+    "docs/benchmarks/2026-12-10-i7-8086k-arc-a770-1.0.0/27b-4096.json",
+    "docs/benchmarks/2026-12-10-i7-8086k-arc-a770-1.0.0/qwen4-native.json"
+  ],
+  "numbers": [
+    {"id": "2b-decode", "display": "87.60", "quoted_in": ["docs/benchmarks/2026-12-10-i7-8086k-arc-a770-1.0.0/README.md"],
+     "check": {"kind": "median", "values": [
+       {"file": "docs/benchmarks/2026-12-10-i7-8086k-arc-a770-1.0.0/bonsai-2b-r1.json", "pointer": "/decode_tok_s"},
+       {"file": "docs/benchmarks/2026-12-10-i7-8086k-arc-a770-1.0.0/bonsai-2b-r2.json", "pointer": "/decode_tok_s"},
+       {"file": "docs/benchmarks/2026-12-10-i7-8086k-arc-a770-1.0.0/bonsai-2b-r3.json", "pointer": "/decode_tok_s"}], "expect": 87.60}},
+    {"id": "4b-decode", "display": "58.93", "quoted_in": ["docs/benchmarks/2026-12-10-i7-8086k-arc-a770-1.0.0/README.md"],
+     "check": {"kind": "median", "values": [
+       {"file": "docs/benchmarks/2026-12-10-i7-8086k-arc-a770-1.0.0/bonsai-4b-r1.json", "pointer": "/decode_tok_s"},
+       {"file": "docs/benchmarks/2026-12-10-i7-8086k-arc-a770-1.0.0/bonsai-4b-r2.json", "pointer": "/decode_tok_s"},
+       {"file": "docs/benchmarks/2026-12-10-i7-8086k-arc-a770-1.0.0/bonsai-4b-r3.json", "pointer": "/decode_tok_s"}], "expect": 58.93}},
+    {"id": "9b-decode", "display": "38.50", "quoted_in": ["docs/benchmarks/2026-12-10-i7-8086k-arc-a770-1.0.0/README.md"],
+     "check": {"kind": "median", "values": [
+       {"file": "docs/benchmarks/2026-12-10-i7-8086k-arc-a770-1.0.0/bonsai-9b-r1.json", "pointer": "/decode_tok_s"},
+       {"file": "docs/benchmarks/2026-12-10-i7-8086k-arc-a770-1.0.0/bonsai-9b-r2.json", "pointer": "/decode_tok_s"},
+       {"file": "docs/benchmarks/2026-12-10-i7-8086k-arc-a770-1.0.0/bonsai-9b-r3.json", "pointer": "/decode_tok_s"}], "expect": 38.50}},
+    {"id": "27b-decode", "display": "17.55", "quoted_in": ["docs/benchmarks/2026-12-10-i7-8086k-arc-a770-1.0.0/README.md"],
+     "check": {"kind": "median", "values": [
+       {"file": "docs/benchmarks/2026-12-10-i7-8086k-arc-a770-1.0.0/bonsai-2.5-27b-r1.json", "pointer": "/decode_tok_s"},
+       {"file": "docs/benchmarks/2026-12-10-i7-8086k-arc-a770-1.0.0/bonsai-2.5-27b-r2.json", "pointer": "/decode_tok_s"},
+       {"file": "docs/benchmarks/2026-12-10-i7-8086k-arc-a770-1.0.0/bonsai-2.5-27b-r3.json", "pointer": "/decode_tok_s"}], "expect": 17.55}},
+    {"id": "2b-4k-prefill", "display": "79.13", "quoted_in": ["docs/benchmarks/2026-12-10-i7-8086k-arc-a770-1.0.0/README.md"],
+     "check": {"kind": "json", "file": "docs/benchmarks/2026-12-10-i7-8086k-arc-a770-1.0.0/2b-4096.json", "pointer": "/timings/prefill_s", "expect": 79.13}},
+    {"id": "2b-4k-first", "display": "0.030", "quoted_in": ["docs/benchmarks/2026-12-10-i7-8086k-arc-a770-1.0.0/README.md"],
+     "check": {"kind": "json", "file": "docs/benchmarks/2026-12-10-i7-8086k-arc-a770-1.0.0/2b-4096.json", "pointer": "/timings/first_step_s", "expect": 0.030}},
+    {"id": "27b-4k-prefill", "display": "320.21", "quoted_in": ["docs/benchmarks/2026-12-10-i7-8086k-arc-a770-1.0.0/README.md"],
+     "check": {"kind": "json", "file": "docs/benchmarks/2026-12-10-i7-8086k-arc-a770-1.0.0/27b-4096.json", "pointer": "/prefill_s", "expect": 320.21}},
+    {"id": "27b-4k-fast", "display": "66.37", "quoted_in": ["docs/benchmarks/2026-12-10-i7-8086k-arc-a770-1.0.0/README.md"],
+     "check": {"kind": "json", "file": "docs/benchmarks/2026-12-10-i7-8086k-arc-a770-1.0.0/27b-4096.json", "pointer": "/fast_bucket_ms/median", "expect": 66.37}},
+    {"id": "27b-4k-slow", "display": "89.86", "quoted_in": ["docs/benchmarks/2026-12-10-i7-8086k-arc-a770-1.0.0/README.md"],
+     "check": {"kind": "json", "file": "docs/benchmarks/2026-12-10-i7-8086k-arc-a770-1.0.0/27b-4096.json", "pointer": "/slow_bucket_ms/median", "expect": 89.86}},
+    {"id": "qwen4-decode", "display": "4.89", "quoted_in": ["docs/benchmarks/2026-12-10-i7-8086k-arc-a770-1.0.0/README.md"],
+     "check": {"kind": "median", "values": [
+       {"file": "docs/benchmarks/2026-12-10-i7-8086k-arc-a770-1.0.0/qwen4-native.json", "pointer": "/runs/0/decode_tok_s"},
+       {"file": "docs/benchmarks/2026-12-10-i7-8086k-arc-a770-1.0.0/qwen4-native.json", "pointer": "/runs/1/decode_tok_s"},
+       {"file": "docs/benchmarks/2026-12-10-i7-8086k-arc-a770-1.0.0/qwen4-native.json", "pointer": "/runs/2/decode_tok_s"}], "expect": 4.89}},
+    {"id": "qwen4-e2e", "display": "4.07", "quoted_in": ["docs/benchmarks/2026-12-10-i7-8086k-arc-a770-1.0.0/README.md"],
+     "check": {"kind": "median", "values": [
+       {"file": "docs/benchmarks/2026-12-10-i7-8086k-arc-a770-1.0.0/qwen4-native.json", "pointer": "/runs/0/e2e_tok_s"},
+       {"file": "docs/benchmarks/2026-12-10-i7-8086k-arc-a770-1.0.0/qwen4-native.json", "pointer": "/runs/1/e2e_tok_s"},
+       {"file": "docs/benchmarks/2026-12-10-i7-8086k-arc-a770-1.0.0/qwen4-native.json", "pointer": "/runs/2/e2e_tok_s"}], "expect": 4.07}}
+  ]
+}

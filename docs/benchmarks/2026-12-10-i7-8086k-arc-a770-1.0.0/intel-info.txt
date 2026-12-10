@@ -1,0 +1,29 @@
+Intel probe (read-only; no Intel backend or support claim)
+CPU: GenuineIntel Intel(R) Core(TM) i7-8086K CPU @ 4.00GHz (family unknown, model unknown, stepping unknown)
+  cores: 6 physical / 12 logical
+  features: avx2=unknown, fma=unknown, avx_vnni=unknown, amx=unknown
+Intel display devices:
+  ? [32902:56a0] Intel(R) Arc(TM) A770 Graphics arch=Xe-HPG driver=n/a render=none integrated=no source=win32
+    vram=16384 MiB, driver_version=32.0.101.9175, status=OK
+  ? [32902:3e92] Intel(R) UHD Graphics 630 arch=unknown driver=n/a render=none integrated=yes source=win32
+    driver_version=31.0.101.2145, status=OK
+Intel NPU: no (accel sysfs not available)
+oneAPI: not installed (C:\Program Files (x86)\Intel\oneAPI)
+Level Zero devices (sycl-ls --verbose): none (command not found: [WinError 2] Das System kann die angegebene Datei nicht finden)
+Level Zero runtime: loader 1.33.1
+  Intel(R) Arc(TM) A770 Graphics: driver=C:\WINDOWS\System32\DriverStore\FileRepository\iigd_dch_d.inf_amd64_c97642900856f9fd\ze_intel_gpu64.dll version=32.0.101.9175
+  Intel(R) UHD Graphics 630: driver=C:\WINDOWS\System32\DriverStore\FileRepository\iigd_dch.inf_amd64_98d08511a5a11871\ze_intel_gpu64.dll version=23.20.101.2145
+  enumeration: 2 driver(s), 2 device(s)
+OpenVINO: unavailable (Traceback (most recent call last):
+  File "<string>", line 1, in <module>
+    import json, openvino as ov; print(json.dumps({'version': getattr(ov, '__version__', None), 'devices': list(ov.Core().available_devices)}))
+    ^^^^^^^^^^^^^^^^^^^^^^^^^^^
+ModuleNotFoundError: No module named 'openvino')
+ReBAR: not read (not exposed by sysfs or the Windows display stack; capture it with `lspci -vv` (Linux) or Intel Arc Control/GPU-Z (Windows))
+command lscpu: command not found: [WinError 2] Das System kann die angegebene Datei nicht finden
+command lspci: command not found: [WinError 2] Das System kann die angegebene Datei nicht finden
+command sycl-ls: command not found: [WinError 2] Das System kann die angegebene Datei nicht finden
+command clinfo: command not found: [WinError 2] Das System kann die angegebene Datei nicht finden
+command win-video: ok
+command win-vram: ok
+command win-cpu: ok

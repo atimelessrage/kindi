@@ -7,7 +7,8 @@
 - **Code baseline:** `888ec16` on `main`; **1 behind / 1,429 ahead** of `v1.0.0`, **1,853**
   changed files (+415,065/−50,876), **1,907** tracked files against 371, **217** test modules,
   **88** benchmark evidence READMEs, **35** requirements and **88 claims gates / 990 numbers**
-  (**90 / 1,025** with the staged pages and this claim update).
+  (**90 / 1,025** with the staged pages and this claim update). **v1.0.0 is merged into
+  `main`; the merge commit is `be9d2f8`.**
 - **Official merge:** `860d55b` merged 0.9.6; **1.0.0 is not merged yet** (one release commit /
   147 files, +46,117/−1,617 over 0.9.6).
 - **Comparison:** [`UPSTREAM-COMPARISON.md`](UPSTREAM-COMPARISON.md)

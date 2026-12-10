@@ -2,7 +2,7 @@
 
 **Report snapshot 2026-12-10.** Git arithmetic, live PR state, the claims gate and the dated Arc A770 evidence. This is not a support claim for any model.
 
-- **Snapshot base:** `888ec16` on `main` (2026-12-10): **1 behind / 1,429 ahead** of `v1.0.0`.
+- **Snapshot base:** `888ec16` on `main` (2026-12-10): **1 behind / 1,429 ahead** of `v1.0.0`. **v1.0.0 is now merged into `main` at `be9d2f8`**; the gap below is the pre-merge measurement, not the current state.
   This refresh edits only docs on top of that base; the two newest evidence pages and their
   claims are staged, not committed.
 - **Code/evidence tip:** `888ec16`; the staged docs add the 4,096-token attention page and the
