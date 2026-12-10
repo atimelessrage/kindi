@@ -319,7 +319,7 @@ class Model(object):
         self.head_name = None
         self.dense_s = 0.0
         log("Qwen4 C host: %d layers, %.1f GB repacked, %s threads, %.0f s (routed experts: hook)"
-            % (self.nl, nbytes / 1e9, getattr(L, "moe_pool_threads")(), time.time() - t0))
+            % (self.nl, nbytes / 1e9, L.moe_pool_threads(), time.time() - t0))
 
     # ---- the MTP head
     def _load_mtp(self, mtp, t, kv, log):
@@ -595,9 +595,11 @@ class Model(object):
     def prefill_mtp(self, ids):
         """Read ids from a reset state, writing the head's rows for them as it goes; returns the last logits and
         the pending head input (the last position's streams)."""
+        ids = [int(v) for v in ids]
+        if not ids:
+            raise ValueError("qwen4moe_c: prefill needs at least one token")
         L = lib()
         self.reset()
-        ids = [int(v) for v in ids]
         pending, lg = None, None
         for i in range(0, len(ids), PROMPT_CHUNK):
             c = ids[i:i + PROMPT_CHUNK]
@@ -614,6 +616,7 @@ class Model(object):
             if len(c) > 1:
                 self.mtp(H[:-1], c[1:], i)
             pending = H[-1:].copy()
+        assert lg is not None                  # the guard above refused an empty list
         return lg[-1], pending
 
     def generate_spec(self, ids, n, k=2):
@@ -692,7 +695,7 @@ class Model(object):
                 if self._experts is not None else None, "dense": self.dense_name,
                 "mtp": os.path.basename(self.mtp_path) if self.mtp_path else None, "mtp_bytes": self.mtp_bytes,
                 "head": self.head_name,
-                "threads": getattr(lib(), "moe_pool_threads")()}
+                "threads": lib().moe_pool_threads()}
 
 
 class _Weights(object):

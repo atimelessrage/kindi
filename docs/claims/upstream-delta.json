@@ -1,11 +1,14 @@
 {
  "gate": "upstream-delta",
- "title": "The fork's delta against official Kindi v0.8.0 (and the earlier v0.7.x/v0.6.1 figures), re-derived from the tags",
- "measured": "2026-11-29",
- "commit": "3f0d38c",
+ "title": "The fork's delta against official Kindi v1.0.0 (and the earlier v0.8.x/v0.7.x/v0.6.1 figures), re-derived from the tags",
+ "measured": "2026-12-10",
+ "commit": "888ec16",
  "command": "git rev-list --count / git diff --shortstat / diff --name-only against official tag v0.7.1 (1cb59d2) and d58dbf0 for the no-PR figures, with v0.7.2 (22af8d4) for the newest-release gap; the no-PR figures use the tracked `snapshot` checks over the local pre-rebase PR tips (branches for the open PRs and the pr/<name>-merged tags for the merged-and-deleted ones), so a clean clone re-derives them without a moving local ref; the v0.6.1 numbers stay pinned to v0.6.1 (7fececb), its parent dce89df, v0.6.0 (179710c) and ee2ba46",
- "notes": "UPSTREAM-COMPARISON.md now reports v0.8.0 at 3f0d38c: 0 commits behind (the tag is an ancestor), 1,149 ahead, 1,324 files (+222,777/-3,184), 1,460 tracked files against 251, 31 requirements, one upstream path absent by name (kindi/reference-bonsai25-27b.json). The release itself (v0.7.2..v0.8.0) is 6 commits and 78 files (+7,662/-397): the five fork PRs #47, #51, #63, #64 and #75 plus the release commit, so those PRs are contained by content and closeable. What 0.8.0 carries that the fork does not is \u00a74.0 (upstream's vram.py bus-id Monitor, its tc_turing.py, its tp.py edits and that reference JSON). CPU-only: no CUDA device, no 0.8.0 engine pack, no Windows run. The earlier reads stay pinned to 067be84 (v0.7.2, 3 behind / 813 ahead) and d58dbf0 (v0.7.1, 0 behind).",
+ "notes": "UPSTREAM-COMPARISON.md now reports v1.0.0 at 888ec16: 1 behind / 1,429 ahead, 1,853 files (+415,065/-50,876), 1,907 tracked files against 371, 88/990 claims (90/1,025 with the staged pages). The v1.0.0 release is 1 commit / 147 files (+46,117/-1,617) over v0.9.6 and adds the Battlemage-only kindi/arc path, which refuses Alchemist (the A770); the fork's Alchemist path stays unique. The plan merges v1.0.0, then rebuilds #87/#53 and updates #108. Earlier reads stay pinned: v0.8.0 at 3f0d38c: 0 commits behind (the tag is an ancestor), 1,149 ahead, 1,324 files (+222,777/-3,184), 1,460 tracked files against 251, 31 requirements, one upstream path absent by name (kindi/reference-bonsai25-27b.json). The release itself (v0.7.2..v0.8.0) is 6 commits and 78 files (+7,662/-397): the five fork PRs #47, #51, #63, #64 and #75 plus the release commit, so those PRs are contained by content and closeable. What 0.8.0 carries that the fork does not is \u00a74.0 (upstream's vram.py bus-id Monitor, its tc_turing.py, its tp.py edits and that reference JSON). CPU-only: no CUDA device, no 0.8.0 engine pack, no Windows run. The earlier reads stay pinned to 067be84 (v0.7.2, 3 behind / 813 ahead) and d58dbf0 (v0.7.1, 0 behind).",
  "evidence": [
+  "ref:v1.0.0",
+  "ref:6167884",
+  "ref:888ec16",
   "ref:v0.6.0",
   "ref:v0.6.1",
   "ref:dce89df",
@@ -20,6 +23,84 @@
   "docs/development/upstream-delta-pr-snapshot.json"
  ],
  "numbers": [
+  {
+   "id": "v100-behind",
+   "display": "1 behind",
+   "quoted_in": ["UPSTREAM-COMPARISON.md"],
+   "check": {"kind": "git", "op": "commits", "revs": ["888ec16", "v1.0.0"], "expect": 1}
+  },
+  {
+   "id": "v100-ahead",
+   "display": "1,429 ahead",
+   "quoted_in": ["UPSTREAM-COMPARISON.md"],
+   "check": {"kind": "git", "op": "commits", "revs": ["v1.0.0", "888ec16"], "expect": 1429}
+  },
+  {
+   "id": "v100-files",
+   "display": "1,853",
+   "quoted_in": ["UPSTREAM-COMPARISON.md"],
+   "check": {"kind": "git", "op": "diffstat", "revs": ["v1.0.0", "888ec16"], "field": "files", "expect": 1853}
+  },
+  {
+   "id": "v100-insertions",
+   "display": "415,065",
+   "quoted_in": ["UPSTREAM-COMPARISON.md"],
+   "check": {"kind": "git", "op": "diffstat", "revs": ["v1.0.0", "888ec16"], "field": "insertions", "expect": 415065}
+  },
+  {
+   "id": "v100-deletions",
+   "display": "50,876",
+   "quoted_in": ["UPSTREAM-COMPARISON.md"],
+   "check": {"kind": "git", "op": "diffstat", "revs": ["v1.0.0", "888ec16"], "field": "deletions", "expect": 50876}
+  },
+  {
+   "id": "v100-tracked",
+   "display": "1,907",
+   "quoted_in": ["UPSTREAM-COMPARISON.md"],
+   "check": {"kind": "git", "op": "treefiles", "rev": "888ec16", "expect": 1907}
+  },
+  {
+   "id": "v100-upstream-tracked",
+   "display": "371",
+   "quoted_in": ["UPSTREAM-COMPARISON.md"],
+   "check": {"kind": "git", "op": "treefiles", "rev": "v1.0.0", "expect": 371}
+  },
+  {
+   "id": "v100-tests",
+   "display": "217 test modules",
+   "quoted_in": ["UPSTREAM-COMPARISON.md"],
+   "check": {"kind": "git", "op": "treefiles", "rev": "888ec16", "path": "tests", "match": "test_*.py", "expect": 217}
+  },
+  {
+   "id": "v100-arc-files",
+   "display": "48 files",
+   "quoted_in": ["UPSTREAM-COMPARISON.md"],
+   "check": {"kind": "git", "op": "treefiles", "rev": "v1.0.0", "path": "kindi/arc", "expect": 48}
+  },
+  {
+   "id": "v100-release-commits",
+   "display": "1 commit",
+   "quoted_in": ["UPSTREAM-COMPARISON.md"],
+   "check": {"kind": "git", "op": "commits", "revs": ["v0.9.6", "v1.0.0"], "expect": 1}
+  },
+  {
+   "id": "v100-release-files",
+   "display": "147 files",
+   "quoted_in": ["UPSTREAM-COMPARISON.md"],
+   "check": {"kind": "git", "op": "diffstat", "revs": ["v0.9.6", "v1.0.0"], "field": "files", "expect": 147}
+  },
+  {
+   "id": "v100-release-insertions",
+   "display": "46,117",
+   "quoted_in": ["UPSTREAM-COMPARISON.md"],
+   "check": {"kind": "git", "op": "diffstat", "revs": ["v0.9.6", "v1.0.0"], "field": "insertions", "expect": 46117}
+  },
+  {
+   "id": "v100-release-deletions",
+   "display": "1,617",
+   "quoted_in": ["UPSTREAM-COMPARISON.md"],
+   "check": {"kind": "git", "op": "diffstat", "revs": ["v0.9.6", "v1.0.0"], "field": "deletions", "expect": 1617}
+  },
   {
    "id": "v061-files",
    "display": "16 files",

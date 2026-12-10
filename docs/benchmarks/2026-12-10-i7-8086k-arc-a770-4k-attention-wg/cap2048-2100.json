@@ -1,0 +1,19 @@
+{
+  "n": 2100,
+  "ctx": 4096,
+  "pack": "C:\\Users\\ICH\\.kindi\\packs\\bonsai-2b",
+  "load_s": 1.086,
+  "fast_bucket": 2048,
+  "fast_ms_per_token": 14.506,
+  "slow_bucket": 52,
+  "slow_ms_per_token": 467.141,
+  "slow_sum_s": 24.292,
+  "prefill_s": 53.795,
+  "last_step_s": 0.474,
+  "last_token": 128,
+  "use_attn": true,
+  "use_resident": true,
+  "enqueues": 510304,
+  "device_local_mem_bytes": null,
+  "device": "Intel(R) Arc(TM) A770 Graphics"
+}

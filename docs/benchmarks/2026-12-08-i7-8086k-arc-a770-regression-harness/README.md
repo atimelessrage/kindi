@@ -78,7 +78,16 @@ absolute logit delta **1.27e-4**, Arc prefill **3,189.34 s**, CPU prefill **221.
 step of 2.01 s; `report-2b-prefill4096.json` records it, with no golden (only the CPU-oracle run
 was needed for this point).
 
-**The Arc prefill has a cliff between 2K and 4K, not a smooth curve.** Doubling 2,048 -> 4,096
+**Update (2026-12-10): the cliff was the device-attention cap and 4K is fixed.**  `attn_decode_wg`
+was capped at 2,048 keys by its local score/weight rows; past that, attention fell back to one
+work-item per head.  Raising the cap to 4,096 takes the 4,096-token prefill from **3,189.34 s to
+77.88 s (40.95x)** at the same ctx 8,192 and keeps the id `128`; the harness reports `2b PASS`.
+The post-2,048 bucket is **467.0 -> 19.0 ms/token**.  8,192 tokens now keep their first 4,096
+positions on the fast kernel and take the fallback only above that; the 8K case was not re-run,
+so its recorded 7,052.51 s predates this cap.  Evidence and the paired A/B:
+[`2026-12-10-i7-8086k-arc-a770-4k-attention-wg`](../2026-12-10-i7-8086k-arc-a770-4k-attention-wg/README.md).
+
+**The Arc prefill had a cliff between 2K and 4K, not a smooth curve.** Doubling 2,048 -> 4,096
 tokens took Arc prefill from 32.64 s to **3,189.34 s (97.7x for 2x tokens)**; doubling again
 4,096 -> 8,192 added **2.21x** (to 7,052.51 s). The CPU oracle grew smoothly (**2.55x** then
 **2.76x**; 86.92 -> 221.78 -> 611.23 s), so the cost is in the Arc path and it appears when the

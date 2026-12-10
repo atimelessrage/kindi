@@ -33,7 +33,7 @@ import time
 import numpy as np
 
 from .intel_q8k import Q8KMatVec
-from .qwen4exp_quant import Q8_0, NAMES
+from .qwen4exp_quant import NAMES, Q8_0
 
 ATT = (("attn_q", 8192), ("attn_k", 512), ("attn_v", 512))   # (name, output rows); the input is width 2048
 ATT_O = ("attn_output", 2048, 4096)                          # rows, cols
@@ -129,7 +129,7 @@ class ArcDense(object):
             layer = int(layer)
             if kind == 0:
                 x = _view(xp, nt * self.WIDTH).reshape(nt, self.WIDTH)
-                for (name, rows), out in zip(ATT, (y0p, y1p, y2p)):
+                for (name, rows), out in zip(ATT, (y0p, y1p, y2p), strict=True):
                     dst = _view(out, nt * rows).reshape(nt, rows)
                     dst[:] = self.q8.matmul(self.keys[(layer, name)], x)
             elif kind == 1:

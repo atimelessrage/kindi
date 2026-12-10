@@ -207,7 +207,7 @@ class ArcExperts(object):
         for gid in order:
             child, items = groups[gid]
             ys = child.matmul_batch([(skey, x) for _i, skey, x in items])
-            for (i, _skey, _x), y in zip(items, ys):
+            for (i, _skey, _x), y in zip(items, ys, strict=True):
                 out[i] = y
         return out
 
@@ -257,7 +257,7 @@ class ArcExperts(object):
             entries.append((expert, tok, slot, self._ensure(layer, expert)))
         try:
             calls = []
-            for expert, tok, slot, made in entries:
+            for _expert, tok, _slot, made in entries:
                 xe = np.ascontiguousarray(x[tok])
                 calls.append((made[0], xe))
                 calls.append((made[1], xe))
@@ -265,7 +265,7 @@ class ArcExperts(object):
             calls = [(made[2], _silu(got[2 * i]) * got[2 * i + 1]) for i, (_e, _t, _s, made) in enumerate(entries)]
             downs = self._batch(layer, calls)
             out = np.zeros_like(x)
-            for i, (expert, tok, slot, made) in enumerate(entries):
+            for i, (_expert, tok, slot, _made) in enumerate(entries):
                 out[tok] += downs[i] * weights[tok, slot][:, None]
             return out
         finally:

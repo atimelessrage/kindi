@@ -1,0 +1,27 @@
+{
+  "n": 2100,
+  "ctx": 4096,
+  "old": {
+    "cap": 2048,
+    "fast_ms": 14.537,
+    "slow_ms": 467.18,
+    "prefill_s": 53.895,
+    "last_step_s": 0.475,
+    "last_token": 128
+  },
+  "new": {
+    "cap": 4096,
+    "fast_ms": 14.56,
+    "slow_ms": 18.885,
+    "prefill_s": 30.908,
+    "last_step_s": 0.022,
+    "last_token": 128
+  },
+  "max_abs_logit_diff": 0.0,
+  "same_argmax": true,
+  "argmax": [
+    128,
+    128
+  ]
+}
+exit=0

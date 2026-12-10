@@ -1,0 +1,78 @@
+{
+  "gate": "arc-a770-4k-attention-wg-20261210",
+  "title": "Bonsai 2 2B on one Arc A770: 4K prefill 3,189 -> 77.88 s with the work-group attention cap at 4,096 (uncommitted on 888ec16; evidence staged)",
+  "measured": "2026-12-10",
+  "commit": "888ec16",
+  "note": "The change and its evidence are staged, not committed; commit names the base tree the run was made on.",
+  "command": "ATTN_WG_MAX 2048->4096; python tools/arc_regression.py --check 2b --pack-2b ~/.kindi/packs/bonsai-2b --fill-to 4096 --ctx 8192 --n-new 1 --expected-ids 128; paired 2,100-token ArcStep probe (cap 2048 vs 4096, argmax off)",
+  "evidence": [
+    "docs/benchmarks/2026-12-10-i7-8086k-arc-a770-4k-attention-wg/README.md",
+    "docs/benchmarks/2026-12-10-i7-8086k-arc-a770-4k-attention-wg/regression-2b-4096.json",
+    "docs/benchmarks/2026-12-10-i7-8086k-arc-a770-4k-attention-wg/regression-2b-4096.log",
+    "docs/benchmarks/2026-12-10-i7-8086k-arc-a770-4k-attention-wg/ab-2100.log",
+    "docs/benchmarks/2026-12-10-i7-8086k-arc-a770-4k-attention-wg/cap2048-2100.json",
+    "docs/benchmarks/2026-12-10-i7-8086k-arc-a770-4k-attention-wg/cap4096-2100.json",
+    "docs/benchmarks/2026-12-10-i7-8086k-arc-a770-4k-attention-wg/prefill-4096-ctx4096.json",
+    "docs/benchmarks/2026-12-10-i7-8086k-arc-a770-4k-attention-wg/prefill-4096-ctx8192.json",
+    "docs/benchmarks/2026-12-08-i7-8086k-arc-a770-regression-harness/report-2b-prefill4096.json"
+  ],
+  "numbers": [
+    {
+      "id": "prefill-4k-before",
+      "display": "3,189.34",
+      "quoted_in": ["docs/benchmarks/2026-12-10-i7-8086k-arc-a770-4k-attention-wg/README.md", "docs/ROADMAP.md", "AGENTS.md"],
+      "check": {"kind": "json", "file": "docs/benchmarks/2026-12-08-i7-8086k-arc-a770-regression-harness/report-2b-prefill4096.json", "pointer": "/timings/prefill_s", "expect": 3189.335022}
+    },
+    {
+      "id": "prefill-4k-after",
+      "display": "77.88",
+      "quoted_in": ["docs/benchmarks/2026-12-10-i7-8086k-arc-a770-4k-attention-wg/README.md", "docs/ROADMAP.md", "AGENTS.md"],
+      "check": {"kind": "json", "file": "docs/benchmarks/2026-12-10-i7-8086k-arc-a770-4k-attention-wg/regression-2b-4096.json", "pointer": "/timings/prefill_s", "expect": 77.882196}
+    },
+    {
+      "id": "prefill-4k-speedup",
+      "display": "40.95",
+      "quoted_in": ["docs/benchmarks/2026-12-10-i7-8086k-arc-a770-4k-attention-wg/README.md", "docs/ROADMAP.md", "AGENTS.md"],
+      "check": {"kind": "ratio",
+                "a": {"file": "docs/benchmarks/2026-12-08-i7-8086k-arc-a770-regression-harness/report-2b-prefill4096.json", "pointer": "/timings/prefill_s"},
+                "b": {"file": "docs/benchmarks/2026-12-10-i7-8086k-arc-a770-4k-attention-wg/regression-2b-4096.json", "pointer": "/timings/prefill_s"},
+                "expect": 40.95}
+    },
+    {
+      "id": "first-step-before",
+      "display": "2.01",
+      "quoted_in": ["docs/benchmarks/2026-12-10-i7-8086k-arc-a770-4k-attention-wg/README.md", "docs/ROADMAP.md", "AGENTS.md"],
+      "check": {"kind": "json", "file": "docs/benchmarks/2026-12-08-i7-8086k-arc-a770-regression-harness/report-2b-prefill4096.json", "pointer": "/timings/first_step_s", "expect": 2.005811, "tolerance": 0.01}
+    },
+    {
+      "id": "first-step-after",
+      "display": "0.030",
+      "quoted_in": ["docs/benchmarks/2026-12-10-i7-8086k-arc-a770-4k-attention-wg/README.md", "docs/ROADMAP.md", "AGENTS.md"],
+      "check": {"kind": "json", "file": "docs/benchmarks/2026-12-10-i7-8086k-arc-a770-4k-attention-wg/regression-2b-4096.json", "pointer": "/timings/first_step_s", "expect": 0.030122, "tolerance": 0.01}
+    },
+    {
+      "id": "ab-prefill-before",
+      "display": "53.82",
+      "quoted_in": ["docs/benchmarks/2026-12-10-i7-8086k-arc-a770-4k-attention-wg/README.md", "docs/ROADMAP.md", "AGENTS.md"],
+      "check": {"kind": "json", "file": "docs/benchmarks/2026-12-10-i7-8086k-arc-a770-4k-attention-wg/cap2048-2100.json", "pointer": "/prefill_s", "expect": 53.822}
+    },
+    {
+      "id": "ab-prefill-after",
+      "display": "30.93",
+      "quoted_in": ["docs/benchmarks/2026-12-10-i7-8086k-arc-a770-4k-attention-wg/README.md", "docs/ROADMAP.md", "AGENTS.md"],
+      "check": {"kind": "json", "file": "docs/benchmarks/2026-12-10-i7-8086k-arc-a770-4k-attention-wg/cap4096-2100.json", "pointer": "/prefill_s", "expect": 30.927}
+    },
+    {
+      "id": "ab-slow-before",
+      "display": "467",
+      "quoted_in": ["docs/benchmarks/2026-12-10-i7-8086k-arc-a770-4k-attention-wg/README.md", "docs/ROADMAP.md", "AGENTS.md"],
+      "check": {"kind": "json", "file": "docs/benchmarks/2026-12-10-i7-8086k-arc-a770-4k-attention-wg/cap2048-2100.json", "pointer": "/slow_ms_per_token", "expect": 467.002}
+    },
+    {
+      "id": "ab-slow-after",
+      "display": "19.0",
+      "quoted_in": ["docs/benchmarks/2026-12-10-i7-8086k-arc-a770-4k-attention-wg/README.md", "docs/ROADMAP.md", "AGENTS.md"],
+      "check": {"kind": "json", "file": "docs/benchmarks/2026-12-10-i7-8086k-arc-a770-4k-attention-wg/cap4096-2100.json", "pointer": "/slow_ms_per_token", "expect": 19.054, "tolerance": 0.005}
+    }
+  ]
+}

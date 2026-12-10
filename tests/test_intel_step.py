@@ -1856,8 +1856,28 @@ def test_attention_uses_the_short_context_work_group_and_falls_back(monkeypatch)
     assert launched == [("clEnqueueQkNormRope", (4 + 2) * 128, 128),
                         ("clEnqueueAttnDecode", 4 * 256, 256)]
 
+    # The boundary is inclusive: the last covered position still takes the work-group kernel.
+    # Both kernels are cached from the first call, so only the launch is observable.
+    launched.clear(), built.clear()
+    step._attn_device_resident(3, "blk.3.", intel_step.ATTN_WG_MAX - 1, 4, 2, 128, 64, 2,
+                               (1, 2, 3))
+    assert built == []
+    assert launched == [("clEnqueueQkNormRope", (4 + 2) * 128, 128),
+                        ("clEnqueueAttnDecode", 4 * 256, 256)]
+
     launched.clear(), built.clear()
     step._attn_device_resident(3, "blk.3.", intel_step.ATTN_WG_MAX, 4, 2, 128, 64, 2, (1, 2, 3))
     assert built == ["attn_decode"]
     assert launched == [("clEnqueueQkNormRope", (4 + 2) * 128, 128),
                         ("clEnqueueAttnDecode", 4, 1)]
+
+
+def test_the_workgroup_attention_covers_a_4096_token_context():
+    """4,096 keys must stay on the work-group kernel.  The one-work-item-per-head fallback
+    measured 467 ms/token just after 2,048 keys against 14.5 ms before it on the A770, which
+    is the 4K prefill cliff.  The score and weight rows are 2 x 4 bytes per key, so the cap
+    must fit a 64 KiB Xe core's local memory."""
+    assert intel_step.ATTN_WG_MAX >= 4096
+    assert 2 * 4 * intel_step.ATTN_WG_MAX <= intel_step.LOCAL_MEM_BYTES
+    assert intel_step.LOCAL_MEM_BYTES == 64 * 1024          # one Xe core, the kernel's budget
+    assert (b"-DATTN_WG_MAX=%d" % intel_step.ATTN_WG_MAX) in intel_step._attn_build_options(256)

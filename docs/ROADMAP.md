@@ -51,6 +51,31 @@ q8_0 remains the default and its kernels and arithmetic are untouched.
 
 ## Live work
 
+- **4K Arc attention fast path ([REQ-0037](development/requirements/REQ-0037.md), done
+  2026-12-10):** `ATTN_WG_MAX` 2,048 -> 4,096 keeps a 4K context on the work-group attention
+  kernel.  The one-work-item-per-head fallback cost **467 ms/token** after 2,048 keys.  Paired
+  2,100-token A/B: prefill **53.82 -> 30.93 s**, post-boundary bucket **467.0 -> 19.0 ms/token**,
+  logits bit-identical.  The tracked harness at 4,096 tokens / ctx 8,192: prefill
+  **3,189.34 -> 77.88 s (40.95x)**, first step 2.01 -> 0.030 s, `2b PASS ids=[128]`.  Evidence
+  `docs/benchmarks/2026-12-10-i7-8086k-arc-a770-4k-attention-wg/`.  Remaining: 8K keeps its first
+  4,096 keys on the fast kernel and takes the fallback above them; the tiled online-softmax
+  kernel is next.
+
+- **Two-model Arc measurement (2026-12-10):** Bonsai 2.5 27B (4-trit) **17.69 tok/s** at ctx 2K
+  (56.5 ms/token, 3 runs) and 4,096-token prefill **319.34 s**; at 2,100 tokens the 4,096 cap
+  takes its post-2,048 bucket **1,277.5 -> 77.6 ms/token (16.45x)**, prefill 200.25 -> 139.53 s.
+  Qwen4-35B-A3B native C host **4.53 tok/s**; external Vulkan IQ1_S **49.34 ± 0.05 tok/s**;
+  external IQ4_NL 8.36-9.82 today against a recorded 25.4-26.2 (cause not isolated).  Evidence
+  `docs/benchmarks/2026-12-10-i7-8086k-arc-a770-two-model-perf/`, claim `arc-a770-two-model-20261210`.
+
+- **Derived benchmark summaries ([REQ-0036](development/requirements/REQ-0036.md), done
+  2026-12-10):** `tools/qwen4_iq1_bench.py` parses the three tracked 2k `llama-bench` logs and
+  `served-2k.json`, derives `results-2k.json`, and `--check` names every drifted key; `--write`
+  reproduces the tracked file byte for byte (LF). `tests/test_qwen4_iq1_bench.py` **15 passed**. The
+  2k page table must equal the parser's cells with their spreads, so the two prefill cells that
+  drifted cannot do it again. Remaining: apply the same parser to the other hand-written
+  benchmark summaries when they change.
+
 - **Python 3.10 runtime lane ([REQ-0033](development/requirements/REQ-0033.md), done 2026-12-08):**
   a CPU-only `runtime-compat` CI job installs the server subset of the documented legacy pins
   (`fastapi==0.79.1`, `pydantic==1.9.2`, `uvicorn==0.16.0`, `jinja2==3.0.3`) on Python 3.10 and

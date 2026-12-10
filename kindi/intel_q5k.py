@@ -407,7 +407,7 @@ class Q5KMatVec(object):
             y_total += tokens * rows
         packed_x = np.empty(x_total, np.float32)
         xo, yo = 0, 0
-        for key, x, rows, cols, tokens in prep:
+        for _key, x, _rows, cols, tokens in prep:
             n = tokens * cols
             packed_x[xo:xo + n] = x.reshape(-1)
             xo += n
@@ -416,7 +416,7 @@ class Q5KMatVec(object):
         try:
             ybuf = self._scratch("ybatch", y_total * 4, CL_MEM_WRITE_ONLY, "clCreateBufferYB")
             xo = yo = 0
-            for key, x, rows, cols, tokens in prep:
+            for key, _x, rows, cols, tokens in prep:
                 _set_arg(lib, self.kernel, 0, ctypes.c_void_p(int(self.buffers[key])))
                 _set_arg(lib, self.kernel, 1, ctypes.c_void_p(int(xbuf)))
                 _set_arg(lib, self.kernel, 2, ctypes.c_void_p(int(ybuf)))
@@ -438,7 +438,7 @@ class Q5KMatVec(object):
                                 "clEnqueueReadBufferB", blocking=1)
             flat = np.frombuffer(packed, dtype=np.float32)
             out, o = [], 0
-            for key, x, rows, cols, tokens in prep:
+            for _key, _x, rows, _cols, tokens in prep:
                 n = tokens * rows
                 out.append(flat[o:o + n].reshape(tokens, rows).copy())
                 o += n

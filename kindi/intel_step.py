@@ -90,7 +90,15 @@ from .trit5 import check_pack, expected_codes_bytes, row5
 CODES_CHUNK = 2 << 30
 
 DEFAULT_STEPS = 4
-ATTN_WG_MAX = 2048               # work-group attention's local score/weight capacity
+LOCAL_MEM_BYTES = 64 * 1024       # one Xe core's local memory budget
+# The work-group attention rows are two float32 arrays of ATTN_WG_MAX entries.
+ATTN_WG_MAX = 4096
+if 2 * 4 * ATTN_WG_MAX > LOCAL_MEM_BYTES:
+    raise ValueError("ATTN_WG_MAX %d needs %d bytes of local memory; the device budget is %d"
+                     % (ATTN_WG_MAX, 2 * 4 * ATTN_WG_MAX, LOCAL_MEM_BYTES))
+# 2 x 4 bytes x 4,096 = 32 KiB: the 4K context (the first length past the old 2,048 cap)
+# stays off the one-work-item-per-head fallback, which measured 467 ms/token against
+# 14-30 ms for the work-group kernel (see the 2026-12-10 audit page).
 
 
 def _env_on(name, default=False):

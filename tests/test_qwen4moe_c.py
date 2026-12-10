@@ -82,7 +82,8 @@ def test_the_reference_prompt_reaches_the_recorded_recurrent_state():
     probe = np.zeros(10, np.float64)
     L.fm_state_probe(m.m, probe.ctypes.data)
     assert (probe[0], probe[1]) == (PROMPT[-1], PROMPT[-2])         # the n-gram history
-    for got, want, name in zip(probe[[2, 3, 7, 8]], STATE, ("S0", "convst0", "pst1", "h2")):
+    for got, want, name in zip(probe[[2, 3, 7, 8]], STATE, ("S0", "convst0", "pst1", "h2"),
+                                strict=True):
         assert got == pytest.approx(want, rel=1e-5, abs=1e-5), name
 
 
@@ -145,6 +146,14 @@ def test_the_head_hook_is_used_and_a_failure_falls_back_to_the_same_logits():
     m.set_head_hook(None)
     assert seen == [1]                                 # one row, one call
     assert np.array_equal(got, want)                   # the fallback recomputed the whole row
+
+
+def test_a_prefill_refuses_an_empty_token_list_before_it_touches_the_state():
+    """An empty prompt left ``lg`` as None and the return subscript raised TypeError; the guard
+    runs before the engine loads or resets, so a bare object proves it and no model is needed."""
+    m = object.__new__(qwen4moe_c.Model)
+    with pytest.raises(ValueError, match="at least one token"):
+        m.prefill_mtp([])
 
 
 @pytest.mark.skipif(not REAL, reason="set KINDI_QWEN4_TEST_FILE to a Qwen4 shard")

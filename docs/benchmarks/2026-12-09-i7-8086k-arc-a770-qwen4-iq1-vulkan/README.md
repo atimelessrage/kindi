@@ -87,7 +87,9 @@ The rows above start from an empty cache.  This run starts from a **2,048-token 
 | `q8_0` | **51.16 ± 0.15 tok/s** | 197.38 ± 2.46 tok/s |
 | `q4_0` | **51.43 ± 0.12 tok/s** | 185.13 ± 2.29 tok/s |
 
-The K/V type is the measured difference here: q8_0 holds half the f16 bytes and q4_0 a quarter,
+The table and [`results-2k.json`](results-2k.json) are re-derived from the three tracked logs and
+[`served-2k.json`](served-2k.json) by `tools/qwen4_iq1_bench.py --check`; a drifted cell fails
+that command.  The K/V type is the measured difference here: q8_0 holds half the f16 bytes and q4_0 a quarter,
 and both cross 50 where f16 does not.  This run does not split the gain between cache traffic and
 kernel time.  The same placement serves a 1,895-token prompt through `/v1/completions`
 (128 tokens, q8_0 K/V) at **48.41 tok/s** with an 8.68 s prefill (218 tok/s), about 6% below the

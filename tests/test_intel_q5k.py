@@ -86,7 +86,7 @@ def test_device_batch_matches_matmul_for_every_call(q5_device):
         want.append(q5_device.matmul(key, x))
     got = q5_device.matmul_batch(calls)
     assert [g.shape for g in got] == [w.shape for w in want]
-    for g, w in zip(got, want):
+    for g, w in zip(got, want, strict=True):
         assert np.array_equal(g, w)
     assert q5_device.calls == before + 6          # three matmuls and three batch calls
     with pytest.raises(KeyError):

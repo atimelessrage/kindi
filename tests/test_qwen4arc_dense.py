@@ -84,7 +84,8 @@ def buffers(*arrays):
         data = np.ascontiguousarray(a, dtype=np.float32).ravel()
         h = (ctypes.c_float * data.size)(*data)
         holders.append(h)
-    return holders, [np.frombuffer(h, dtype=np.float32).reshape(a.shape) for h, a in zip(holders, arrays)]
+    return holders, [np.frombuffer(h, dtype=np.float32).reshape(a.shape)
+                     for h, a in zip(holders, arrays, strict=True)]
 
 
 def test_arc_dense_uploads_only_the_dense_q8_0_tensors():

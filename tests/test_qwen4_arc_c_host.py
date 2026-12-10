@@ -16,13 +16,13 @@ HERE = os.path.dirname(os.path.dirname(os.path.abspath(__file__)))
 if HERE not in sys.path:
     sys.path.insert(0, HERE)
 
-from kindi import qwen4exp_arc, qwen4moe_c      # noqa: E402
+from kindi import qwen4exp_arc, qwen4moe_c  # noqa: E402
 
 TOOLS = os.path.join(HERE, "tools")
 if TOOLS not in sys.path:
     sys.path.insert(0, TOOLS)
 
-import qwen4_arc_c_host as tool                 # noqa: E402
+import qwen4_arc_c_host as tool  # noqa: E402
 
 EVENTS = []
 
