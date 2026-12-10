@@ -72,6 +72,10 @@ the served rate.
 The IQ2_XXS control was also swept: 1 CPU thread gave 47.50 tok/s against 46.20 at the default
 6 threads, and `--poll 75` gave 47.60. It still did not reach 50.
 
+The 1-bit file is the difference that crosses the line. The saved bytes are the reason: the
+main shard falls from 11.88 GB (IQ2_XXS) to 9.75 GB (IQ1_S), and no expert layer needs the
+CPU.
+
 ### 2k context (2026-12-10)
 
 The rows above start from an empty cache.  This run starts from a **2,048-token prompt**
@@ -80,19 +84,15 @@ The rows above start from an empty cache.  This run starts from a **2,048-token 
 | K/V cache | Generation, 128 tokens | Prefill at 2,048 |
 |---|---:|---:|
 | f16 (the tool default) | 49.16 ± 0.11 tok/s | 194.33 ± 2.57 tok/s |
-| `q8_0` | **51.16 ± 0.15 tok/s** | 197.40 ± 2.49 tok/s |
-| `q4_0` | **51.43 ± 0.12 tok/s** | 185.39 ± 2.25 tok/s |
+| `q8_0` | **51.16 ± 0.15 tok/s** | 197.38 ± 2.46 tok/s |
+| `q4_0` | **51.43 ± 0.12 tok/s** | 185.13 ± 2.29 tok/s |
 
-The quantized K/V cache is the whole difference: at 2k the f16 cache reads about four times the
-bytes per token, and the attention read, not the math, is the last cost above 50.  The same
-placement serves a 1,895-token prompt through `/v1/completions` (128 tokens, q8_0 K/V) at **48.41
-tok/s** with an 8.68 s prefill (218 tok/s); it is 3-4% below the raw benchmark because of the
-server's per-token sampler and response work, so the HTTP path does not cross 50 at 2k.  The reply
-is correct: ` Paris.` followed by a coherent continuation of the prompt.
-
-The 1-bit file is the difference that crosses the line. The saved bytes are the reason: the
-main shard falls from 11.88 GB (IQ2_XXS) to 9.75 GB (IQ1_S), and no expert layer needs the
-CPU.
+The K/V type is the measured difference here: q8_0 holds half the f16 bytes and q4_0 a quarter,
+and both cross 50 where f16 does not.  This run does not split the gain between cache traffic and
+kernel time.  The same placement serves a 1,895-token prompt through `/v1/completions`
+(128 tokens, q8_0 K/V) at **48.41 tok/s** with an 8.68 s prefill (218 tok/s), about 6% below the
+raw benchmark, so the HTTP path does not cross 50 at 2k.  The reply is correct: ` Paris.` followed
+by a coherent continuation of the prompt.
 
 ## Correctness spot check
 
@@ -171,7 +171,7 @@ this IQ1_S claim.
   backend, pack, catalog entry, route or `kindi verify` gate.
 - **Served rate is below 50.** The 64-token benchmark crosses 50, but 128- and 256-token warm
   completions are 49.6-49.7, and at 2k context the raw benchmark crosses 50 only with a quantized
-  K/V cache (the HTTP path measures 47.7-48.4). Do not quote the benchmark as a long-reply serving
+  K/V cache while the HTTP path measures 48.41. Do not quote the benchmark as a long-reply serving
   rate.
 - **Quality is reduced.** The file is 1.5625 bpw. Only two prompts were checked; no quality
   benchmark, token-exact gate or long-context test was run.
