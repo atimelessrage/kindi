@@ -13,6 +13,10 @@ quality claim.
 The same placement with the larger `UD-IQ2_XXS` file (2.0625 bpw) measures **46.20 ± 0.06
 tok/s**. IQ1_S is the first quant in this set that crosses 50.
 
+**At 2,048-token context (2026-12-10)** generation measures **51.16 ± 0.15 tok/s with a q8_0 K/V
+cache and 51.43 ± 0.12 with q4_0** (`llama-bench -p 2048 -n 128`), against 49.16 ± 0.11 with the
+f16 default; see *2k context* below.
+
 This is the **external llama.cpp b13065 Vulkan path**, not Kindi's native Arc engine. No
 `kindi serve`, pack, catalog entry or support claim is added.
 
@@ -67,6 +71,24 @@ the served rate.
 
 The IQ2_XXS control was also swept: 1 CPU thread gave 47.50 tok/s against 46.20 at the default
 6 threads, and `--poll 75` gave 47.60. It still did not reach 50.
+
+### 2k context (2026-12-10)
+
+The rows above start from an empty cache.  This run starts from a **2,048-token prompt**
+(`-p 2048 -n 128`, three repetitions, same placement) and measures generation at that context:
+
+| K/V cache | Generation, 128 tokens | Prefill at 2,048 |
+|---|---:|---:|
+| f16 (the tool default) | 49.16 ± 0.11 tok/s | 194.33 ± 2.57 tok/s |
+| `q8_0` | **51.16 ± 0.15 tok/s** | 197.40 ± 2.49 tok/s |
+| `q4_0` | **51.43 ± 0.12 tok/s** | 185.39 ± 2.25 tok/s |
+
+The quantized K/V cache is the whole difference: at 2k the f16 cache reads about four times the
+bytes per token, and the attention read, not the math, is the last cost above 50.  The same
+placement serves a 1,895-token prompt through `/v1/completions` (128 tokens, q8_0 K/V) at **48.41
+tok/s** with an 8.68 s prefill (218 tok/s); it is 3-4% below the raw benchmark because of the
+server's per-token sampler and response work, so the HTTP path does not cross 50 at 2k.  The reply
+is correct: ` Paris.` followed by a coherent continuation of the prompt.
 
 The 1-bit file is the difference that crosses the line. The saved bytes are the reason: the
 main shard falls from 11.88 GB (IQ2_XXS) to 9.75 GB (IQ1_S), and no expert layer needs the
@@ -137,6 +159,10 @@ this IQ1_S claim.
   [`server-128-3.json`](server-128-3.json): the three warm 128-token responses.
 - [`server-256.json`](server-256.json): the warm 256-token response.
 - [`paris.json`](paris.json): the Paris chat response.
+- [`bench-2k-f16.txt`](bench-2k-f16.txt), [`bench-2k-q8_0.txt`](bench-2k-q8_0.txt) and
+  [`bench-2k-q4_0.txt`](bench-2k-q4_0.txt): the three 2,048-token runs, three repetitions each.
+- [`served-2k.json`](served-2k.json): the 1,895-token `/v1/completions` response with its timings.
+- [`results-2k.json`](results-2k.json): the derived 2k numbers used by the claim.
 - [`results.json`](results.json): the derived numbers used by the claim.
 
 ## Limits
@@ -144,7 +170,9 @@ this IQ1_S claim.
 - **External path.** This is llama.cpp, not Kindi's native Arc engine. It adds no Kindi
   backend, pack, catalog entry, route or `kindi verify` gate.
 - **Served rate is below 50.** The 64-token benchmark crosses 50, but 128- and 256-token warm
-  completions are 49.6-49.7. Do not quote the benchmark as a long-reply serving rate.
+  completions are 49.6-49.7, and at 2k context the raw benchmark crosses 50 only with a quantized
+  K/V cache (the HTTP path measures 47.7-48.4). Do not quote the benchmark as a long-reply serving
+  rate.
 - **Quality is reduced.** The file is 1.5625 bpw. Only two prompts were checked; no quality
   benchmark, token-exact gate or long-context test was run.
 - **Quant-specific fit.** `-ncmoe 0` applies to this 9.75 GB shard on this 16 GB card. A

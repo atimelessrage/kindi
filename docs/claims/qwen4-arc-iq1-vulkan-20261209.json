@@ -15,7 +15,12 @@
     "docs/benchmarks/2026-12-09-i7-8086k-arc-a770-qwen4-iq1-vulkan/server-128-3.json",
     "docs/benchmarks/2026-12-09-i7-8086k-arc-a770-qwen4-iq1-vulkan/server-256.json",
     "docs/benchmarks/2026-12-09-i7-8086k-arc-a770-qwen4-iq1-vulkan/request-128.json",
-    "docs/benchmarks/2026-12-09-i7-8086k-arc-a770-qwen4-iq1-vulkan/paris.json"
+    "docs/benchmarks/2026-12-09-i7-8086k-arc-a770-qwen4-iq1-vulkan/paris.json",
+    "docs/benchmarks/2026-12-09-i7-8086k-arc-a770-qwen4-iq1-vulkan/results-2k.json",
+    "docs/benchmarks/2026-12-09-i7-8086k-arc-a770-qwen4-iq1-vulkan/bench-2k-f16.txt",
+    "docs/benchmarks/2026-12-09-i7-8086k-arc-a770-qwen4-iq1-vulkan/bench-2k-q8_0.txt",
+    "docs/benchmarks/2026-12-09-i7-8086k-arc-a770-qwen4-iq1-vulkan/bench-2k-q4_0.txt",
+    "docs/benchmarks/2026-12-09-i7-8086k-arc-a770-qwen4-iq1-vulkan/served-2k.json"
   ],
   "numbers": [
     {
@@ -47,6 +52,30 @@
       "display": "46.20",
       "quoted_in": ["docs/benchmarks/2026-12-09-i7-8086k-arc-a770-qwen4-iq1-vulkan/README.md", "AGENTS.md"],
       "check": {"kind": "json", "file": "docs/benchmarks/2026-12-09-i7-8086k-arc-a770-qwen4-iq1-vulkan/results.json", "pointer": "/bench/iq2xxs_tg64_tok_s", "expect": 46.2}
+    },
+    {
+      "id": "tg128-2k-q8-0",
+      "display": "51.16",
+      "quoted_in": ["docs/benchmarks/2026-12-09-i7-8086k-arc-a770-qwen4-iq1-vulkan/README.md", "AGENTS.md"],
+      "check": {"kind": "json", "file": "docs/benchmarks/2026-12-09-i7-8086k-arc-a770-qwen4-iq1-vulkan/results-2k.json", "pointer": "/bench/tg128_q8_0_tok_s", "expect": 51.16}
+    },
+    {
+      "id": "tg128-2k-q4-0",
+      "display": "51.43",
+      "quoted_in": ["docs/benchmarks/2026-12-09-i7-8086k-arc-a770-qwen4-iq1-vulkan/README.md", "AGENTS.md"],
+      "check": {"kind": "json", "file": "docs/benchmarks/2026-12-09-i7-8086k-arc-a770-qwen4-iq1-vulkan/results-2k.json", "pointer": "/bench/tg128_q4_0_tok_s", "expect": 51.43}
+    },
+    {
+      "id": "tg128-2k-f16",
+      "display": "49.16",
+      "quoted_in": ["docs/benchmarks/2026-12-09-i7-8086k-arc-a770-qwen4-iq1-vulkan/README.md", "AGENTS.md"],
+      "check": {"kind": "json", "file": "docs/benchmarks/2026-12-09-i7-8086k-arc-a770-qwen4-iq1-vulkan/results-2k.json", "pointer": "/bench/tg128_f16_tok_s", "expect": 49.16}
+    },
+    {
+      "id": "served-2k",
+      "display": "48.41",
+      "quoted_in": ["docs/benchmarks/2026-12-09-i7-8086k-arc-a770-qwen4-iq1-vulkan/README.md", "AGENTS.md"],
+      "check": {"kind": "json", "file": "docs/benchmarks/2026-12-09-i7-8086k-arc-a770-qwen4-iq1-vulkan/results-2k.json", "pointer": "/served/predicted_per_second", "expect": 48.41}
     }
   ]
 }
