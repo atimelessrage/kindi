@@ -57,9 +57,10 @@ q8_0 remains the default and its kernels and arithmetic are untouched.
   2,100-token A/B: prefill **53.82 -> 30.93 s**, post-boundary bucket **467.0 -> 19.0 ms/token**,
   logits bit-identical.  The tracked harness at 4,096 tokens / ctx 8,192: prefill
   **3,189.34 -> 77.88 s (40.95x)**, first step 2.01 -> 0.030 s, `2b PASS ids=[128]`.  Evidence
-  `docs/benchmarks/2026-12-10-i7-8086k-arc-a770-4k-attention-wg/`.  Remaining: 8K keeps its first
-  4,096 keys on the fast kernel and takes the fallback above them; the tiled online-softmax
-  kernel is next.
+  `docs/benchmarks/2026-12-10-i7-8086k-arc-a770-4k-attention-wg/`.  **8K done (2026-12-11):**
+  `ATTN_WG_MAX` 4,096 -> 8,192 (64 KiB local) keeps 8,192 keys on the work-group kernel: 2B 8K
+  prefill **227.60 s** (id 128), 5,120 **1,126.18 -> 110.61 s (10.18x)**, 4K unchanged at
+  **77.56 s**; above 8,192 still falls back, and the tiled online-softmax kernel is next.
 
 - **Two-model Arc measurement (2026-12-10):** Bonsai 2.5 27B (4-trit) **17.69 tok/s** at ctx 2K
   (56.5 ms/token, 3 runs) and 4,096-token prefill **319.34 s**; at 2,100 tokens the 4,096 cap
