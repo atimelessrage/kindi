@@ -92,13 +92,14 @@ CODES_CHUNK = 2 << 30
 DEFAULT_STEPS = 4
 LOCAL_MEM_BYTES = 64 * 1024       # one Xe core's local memory budget
 # The work-group attention rows are two float32 arrays of ATTN_WG_MAX entries.
-ATTN_WG_MAX = 4096
+ATTN_WG_MAX = 8192
 if 2 * 4 * ATTN_WG_MAX > LOCAL_MEM_BYTES:
     raise ValueError("ATTN_WG_MAX %d needs %d bytes of local memory; the device budget is %d"
                      % (ATTN_WG_MAX, 2 * 4 * ATTN_WG_MAX, LOCAL_MEM_BYTES))
-# 2 x 4 bytes x 4,096 = 32 KiB: the 4K context (the first length past the old 2,048 cap)
-# stays off the one-work-item-per-head fallback, which measured 467 ms/token against
-# 14-30 ms for the work-group kernel (see the 2026-12-10 audit page).
+# 2 x 4 bytes x 8,192 = 64 KiB: the full 8K context stays off the one-work-item-per-head
+# fallback, which measured 467 ms/token against 14-30 ms for the work-group kernel.  The
+# 4K row was 32 KiB; the 8K row uses the whole Xe core budget and was measured on the A770
+# (see docs/benchmarks/2026-12-11-i7-8086k-arc-a770-8k-attention-wg/).
 
 
 def _env_on(name, default=False):
