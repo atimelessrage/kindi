@@ -1,0 +1,1 @@
+{"measured": "2026-12-11", "pack": "C:/Users/ICH/.kindi/packs/bonsai-2.5-27b", "ctx": 8192, "prefix_len": 4096, "prefill_steps": 4095, "prefill_s": 317.218, "fast_bucket_ms": {"mean": 65.954, "median": 65.745}, "slow_bucket_ms": {"mean": 88.976, "median": 88.933}, "last_step_ms": 100.25, "head_ms": 3.848, "got_id": 128, "enqueues": 2633736}

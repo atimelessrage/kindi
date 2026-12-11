@@ -1,18 +1,26 @@
 {
   "gate": "arc-a770-27b-5trit-20261211",
-  "title": "Bonsai 2.5 27B 5-trit on the Arc A770: 20.10 tok/s and 291.28 s for 4,096 tokens",
+  "title": "Bonsai 2.5 27B 5-trit on the Arc A770: 20.10 tok/s, 291.28 s for 4,096 ids",
   "measured": "2026-12-11",
-  "commit": "7a59bcf",
-  "note": "The 5-trit pack is rebuilt from the same PTQ1_0 source with the 1.0.0-fork converter; the pack lives outside the repository at T:/kindi-packs/bonsai-2.5-27b-trit5.",
-  "command": "python -m kindi convert ~/.kindi/models/Ternary-Bonsai-2.5-27B-PTQ1_0.gguf --out T:/kindi-packs/bonsai-2.5-27b-trit5 --trit-pack 5 --force; python -m kindi intel-run --resident --pack T:/kindi-packs/bonsai-2.5-27b-trit5 --prompt 'The capital of France is' --tokens 8 --ctx 2048 --device-name Arc --json; ArcStep(pack, ctx=8192, device_name='Arc', resident=True) fed 4,095 ids with head=False and one headed step",
+  "commit": "76be3bb",
+  "note": "The 5-trit pack is rebuilt from the same PTQ1_0 source with the 1.0.0-fork converter; the pack lives outside the repository at T:/kindi-packs/bonsai-2.5-27b-trit5. The 4-trit control runs at the same engine commit (git diff 7a59bcf..76be3bb -- kindi/ tools/ is empty).",
+  "command": "See docs/benchmarks/2026-12-11-i7-8086k-arc-a770-27b-5trit/README.md: kindi convert --trit-pack 5 --force; kindi intel-run --resident ... --tokens 8 --ctx 2048; probe-4k.py PACK OUT at ctx 8192",
   "evidence": [
     "docs/benchmarks/2026-12-11-i7-8086k-arc-a770-27b-5trit/README.md",
     "docs/benchmarks/2026-12-11-i7-8086k-arc-a770-27b-5trit/convert.txt",
     "docs/benchmarks/2026-12-11-i7-8086k-arc-a770-27b-5trit/intel-support.txt",
+    "docs/benchmarks/2026-12-11-i7-8086k-arc-a770-27b-5trit/kindi_pack.json",
+    "docs/benchmarks/2026-12-11-i7-8086k-arc-a770-27b-5trit/probe-4k.py",
     "docs/benchmarks/2026-12-11-i7-8086k-arc-a770-27b-5trit/5trit-short-r1.json",
     "docs/benchmarks/2026-12-11-i7-8086k-arc-a770-27b-5trit/5trit-short-r2.json",
     "docs/benchmarks/2026-12-11-i7-8086k-arc-a770-27b-5trit/5trit-short-r3.json",
-    "docs/benchmarks/2026-12-11-i7-8086k-arc-a770-27b-5trit/5trit-4k.json"
+    "docs/benchmarks/2026-12-11-i7-8086k-arc-a770-27b-5trit/5trit-4k.json",
+    "docs/benchmarks/2026-12-11-i7-8086k-arc-a770-27b-5trit/5trit-4k.txt",
+    "docs/benchmarks/2026-12-11-i7-8086k-arc-a770-27b-5trit/4trit-control-r1.json",
+    "docs/benchmarks/2026-12-11-i7-8086k-arc-a770-27b-5trit/4trit-control-r2.json",
+    "docs/benchmarks/2026-12-11-i7-8086k-arc-a770-27b-5trit/4trit-control-r3.json",
+    "docs/benchmarks/2026-12-11-i7-8086k-arc-a770-27b-5trit/4trit-4k.json",
+    "docs/benchmarks/2026-12-11-i7-8086k-arc-a770-27b-5trit/4trit-4k.txt"
   ],
   "numbers": [
     {"id": "5trit-decode", "display": "20.10", "quoted_in": ["docs/benchmarks/2026-12-11-i7-8086k-arc-a770-27b-5trit/README.md"],
@@ -20,15 +28,22 @@
        {"file": "docs/benchmarks/2026-12-11-i7-8086k-arc-a770-27b-5trit/5trit-short-r1.json", "pointer": "/decode_tok_s"},
        {"file": "docs/benchmarks/2026-12-11-i7-8086k-arc-a770-27b-5trit/5trit-short-r2.json", "pointer": "/decode_tok_s"},
        {"file": "docs/benchmarks/2026-12-11-i7-8086k-arc-a770-27b-5trit/5trit-short-r3.json", "pointer": "/decode_tok_s"}], "expect": 20.10}},
+    {"id": "4trit-control-decode", "display": "17.56", "quoted_in": ["docs/benchmarks/2026-12-11-i7-8086k-arc-a770-27b-5trit/README.md"],
+     "check": {"kind": "median", "values": [
+       {"file": "docs/benchmarks/2026-12-11-i7-8086k-arc-a770-27b-5trit/4trit-control-r1.json", "pointer": "/decode_tok_s"},
+       {"file": "docs/benchmarks/2026-12-11-i7-8086k-arc-a770-27b-5trit/4trit-control-r2.json", "pointer": "/decode_tok_s"},
+       {"file": "docs/benchmarks/2026-12-11-i7-8086k-arc-a770-27b-5trit/4trit-control-r3.json", "pointer": "/decode_tok_s"}], "expect": 17.56}},
     {"id": "5trit-4k-prefill", "display": "291.28", "quoted_in": ["docs/benchmarks/2026-12-11-i7-8086k-arc-a770-27b-5trit/README.md"],
      "check": {"kind": "json", "file": "docs/benchmarks/2026-12-11-i7-8086k-arc-a770-27b-5trit/5trit-4k.json", "pointer": "/prefill_s", "expect": 291.28}},
+    {"id": "4trit-control-4k", "display": "317.22", "quoted_in": ["docs/benchmarks/2026-12-11-i7-8086k-arc-a770-27b-5trit/README.md"],
+     "check": {"kind": "json", "file": "docs/benchmarks/2026-12-11-i7-8086k-arc-a770-27b-5trit/4trit-4k.json", "pointer": "/prefill_s", "expect": 317.22}},
     {"id": "5trit-4k-fast", "display": "59.49", "quoted_in": ["docs/benchmarks/2026-12-11-i7-8086k-arc-a770-27b-5trit/README.md"],
      "check": {"kind": "json", "file": "docs/benchmarks/2026-12-11-i7-8086k-arc-a770-27b-5trit/5trit-4k.json", "pointer": "/fast_bucket_ms/median", "expect": 59.49}},
     {"id": "5trit-4k-slow", "display": "82.94", "quoted_in": ["docs/benchmarks/2026-12-11-i7-8086k-arc-a770-27b-5trit/README.md"],
      "check": {"kind": "json", "file": "docs/benchmarks/2026-12-11-i7-8086k-arc-a770-27b-5trit/5trit-4k.json", "pointer": "/slow_bucket_ms/median", "expect": 82.94}},
     {"id": "5trit-code-bytes", "display": "5,457,920,000", "quoted_in": ["docs/benchmarks/2026-12-11-i7-8086k-arc-a770-27b-5trit/README.md"],
-     "check": {"kind": "text", "file": "docs/benchmarks/2026-12-11-i7-8086k-arc-a770-27b-5trit/README.md", "needle": "5,457,920,000"}},
+     "check": {"kind": "json", "file": "docs/benchmarks/2026-12-11-i7-8086k-arc-a770-27b-5trit/kindi_pack.json", "pointer": "/bcodes_bytes", "expect": 5457920000}},
     {"id": "5trit-pack-mb", "display": "5,983", "quoted_in": ["docs/benchmarks/2026-12-11-i7-8086k-arc-a770-27b-5trit/README.md"],
-     "check": {"kind": "text", "file": "docs/benchmarks/2026-12-11-i7-8086k-arc-a770-27b-5trit/README.md", "needle": "5,983 MB"}}
+     "check": {"kind": "text", "file": "docs/benchmarks/2026-12-11-i7-8086k-arc-a770-27b-5trit/convert.txt", "needle": "5983 MB"}}
   ]
 }
