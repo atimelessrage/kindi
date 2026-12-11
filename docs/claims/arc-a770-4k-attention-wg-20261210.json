@@ -3,7 +3,7 @@
   "title": "Bonsai 2 2B on one Arc A770: 4K prefill 3,189 -> 77.88 s with the work-group attention cap at 4,096 (uncommitted on 888ec16; evidence staged)",
   "measured": "2026-12-10",
   "commit": "888ec16",
-  "note": "The change and its evidence are staged, not committed; commit names the base tree the run was made on.",
+  "note": "The change is committed in 4af9dd0 and the evidence in 3d1a0ea; commit names the base tree the run was made on.",
   "command": "ATTN_WG_MAX 2048->4096; python tools/arc_regression.py --check 2b --pack-2b ~/.kindi/packs/bonsai-2b --fill-to 4096 --ctx 8192 --n-new 1 --expected-ids 128; paired 2,100-token ArcStep probe (cap 2048 vs 4096, argmax off)",
   "evidence": [
     "docs/benchmarks/2026-12-10-i7-8086k-arc-a770-4k-attention-wg/README.md",

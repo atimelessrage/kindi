@@ -4,7 +4,7 @@
 
 - **Snapshot base:** `888ec16` on `main` (2026-12-10): **1 behind / 1,429 ahead** of `v1.0.0`. **v1.0.0 is now merged into `main` (merge commit `7de4a86`)**; the gap below is the pre-merge measurement at `888ec16`, not the current state.
   The two newest evidence pages and their claims are committed, and the merged tree has a new
-  A770 run at `docs/benchmarks/2026-12-10-i7-8086k-arc-a770-1.0.0/` (**91 claims / 1,036 numbers**).
+  A770 run at `docs/benchmarks/2026-12-10-i7-8086k-arc-a770-1.0.0/` (**92 claims / 1,044 numbers**).
 - **Code/evidence tip:** `888ec16`; the staged docs add the 4,096-token attention page and the
   two-model page, so the working tree has **90 claims / 1,025 numbers** against **88 / 990** at
   the commit.

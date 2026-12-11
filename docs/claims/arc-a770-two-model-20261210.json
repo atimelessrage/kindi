@@ -3,7 +3,7 @@
   "title": "Bonsai 2.5 27B at 17.69 tok/s and Qwen4-35B-A3B at 4.53 tok/s on one Arc A770 (measured on 888ec16 plus the staged 4,096 attention cap)",
   "measured": "2026-12-10",
   "commit": "888ec16",
-  "note": "The 4,096 cap and this evidence are staged, not committed; commit names the base tree the runs were made on.",
+  "note": "The 4,096 cap is committed in 4af9dd0 and this evidence in 3d1a0ea; commit names the base tree the runs were made on.",
   "command": "python -m kindi intel-run --resident --pack ~/.kindi/packs/bonsai-2.5-27b --prompt 'The capital of France is' --tokens 8 --ctx 2048 --device-name Arc --json; ArcStep(pack, ctx=4096, device_name='Arc', resident=True) fed ids with head=False and one head=True step (2,100 ids; the 2,048 arm sets intel_step.ATTN_WG_MAX=2048 before construction), and the same probe with 4,096 ids at ctx 8,192; python tools/qwen4_arc_c_host.py --model <IQ4_NL shard 1> --ids 760,6511,314,9338,369 --n-new 8 --runs 3 --warmup 1 --batch on --head on --json; llama-bench -m <IQ1_S shard 1> -dev Vulkan0 -ngl 99 -ncmoe 0 -ot per_layer_token_embd=CPU -lm mmap -lzm on -fa on -p 0 -n 64 -r 3 -t 1 --poll 75",
   "evidence": [
     "docs/benchmarks/2026-12-10-i7-8086k-arc-a770-two-model-perf/README.md",

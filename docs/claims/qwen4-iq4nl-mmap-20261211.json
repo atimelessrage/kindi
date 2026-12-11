@@ -1,6 +1,6 @@
 {
   "gate": "qwen4-iq4nl-mmap-20261211",
-  "title": "Qwen4 IQ4_NL on the Arc A770: 27.69 tok/s with locked pages; the 8-12 tok/s rows are host-memory pressure",
+  "title": "Qwen4 IQ4_NL on the Arc A770: 27.69 tok/s with locked pages; the 8-12 tok/s rows track host-memory pressure",
   "measured": "2026-12-11",
   "commit": "95455fb",
   "note": "External llama.cpp b13065 Vulkan. The 30.8 GiB IQ4_NL file maps 15.9 GiB of host tensors and copies 14.74 GiB to the A770; plain mmap pages can be evicted, mmap+mlock pins them.",

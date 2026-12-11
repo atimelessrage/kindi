@@ -9,8 +9,8 @@ and a 4,096-token prompt prefills in **319.34 s**.  The same pack, at 2,100 toke
 The Qwen4-35B-A3B native path (C host, routed experts and output head on the card) decodes at
 **4.53 tok/s** on the same card.  The external llama.cpp b13065 Vulkan path with the 1.5625 bpw
 IQ1_S file measures **49.34 ± 0.05 tok/s** generation.  The external IQ4_NL path with 12 expert layers on the CPU measured **9.82** and **8.36 tok/s** on
-2026-12-10.  A controlled re-run on 2026-12-11 shows the cause: host-memory pressure evicts the
-mapped expert pages.  With `-lm mmap+mlock` the same command measures **27.69 tok/s** (see below).
+2026-12-10.  A controlled re-run on 2026-12-11 points to host-memory pressure: the mapped
+expert pages are evicted, and `-lm mmap+mlock` restores **27.69 tok/s** (see below).
 
 ## Hardware and models
 
@@ -94,7 +94,7 @@ The 1.5625 bpw `UD-IQ1_S` file, all 40 main layers' experts on the card, PLE on 
 (`-ncmoe 0 -ot per_layer_token_embd=CPU`), 64-token generation, three repetitions:
 **49.34 ± 0.05 tok/s**.  Recorded 2026-12-09 value: 50.34 ± 0.12.
 
-### External IQ4_NL: the 8-10 rows were host-memory pressure
+### External IQ4_NL: the 8-10 rows track host-memory pressure
 
 The same 30.82 GiB IQ4_NL file with 12 expert layers on the CPU (`-ncmoe 12`) measured
 **9.82 ± 3.57** and then **8.36 ± 2.77 tok/s** on 2026-12-10, against the recorded 25.43 and
@@ -104,23 +104,27 @@ memory:
 
 | Test (2026-12-11) | Host state | Samples (tok/s) | Mean |
 |---|---|---:|---:|
+| `-lm mmap`, 3 runs, first process after a gap | 21.6 GB free | mean ± sd: 11.96 ± 4.89 (not kept) | **11.96** |
 | `-lm mmap`, 5 runs | 21.6 GB free | 25.33 / 27.15 / 27.23 / 21.28 / 21.14 | **24.43** |
 | `-lm mmap`, 10 runs | 21.6 GB free | 25.25 / 27.04 / 27.34 / 27.88 / 27.78 / 24.80 / 25.02 / 26.12 / 26.63 / 26.43 | **26.43** |
 | `-lm mmap+mlock`, 5 runs | 21.6 GB free | 26.80 / 27.61 / 27.81 / 28.12 / 28.10 | **27.69** |
 | `-lm mmap`, 3 runs, 8 GB held | 13.4 GB free | 6.27 / 13.52 / 15.29 | **11.70** |
 | `-lm mmap`, 3 runs, 14 GB held | 7.1 GB free | load failed: `ErrorOutOfDeviceMemory` | - |
 
-The control holds 8 GB in a Python process and touches it, so free host RAM falls from 21.6
-to 13.4 GB.  The model still loads, but the first token runs at **6.27 tok/s** and the run
-climbs to **15.29** as pages warm: **11.70** mean, the 8-10 state.  A 14 GB hold (7.1 GB free)
-makes the load fail on a **1,071,681,280-byte Vulkan allocation**
-(`vk::Device::allocateMemory: ErrorOutOfDeviceMemory`).  So the low rows were a host-RAM
-state, not a GPU or binary regression.
+The 11.96 row is the first process after a long gap, with the same 21.6 GB free; the next two
+processes on the same command were fast.  Free RAM alone is therefore not a threshold, but the
+controls below show it is the variable that moves the rate.  The 8 GB hold in a Python process
+takes free host RAM from 21.6 to 13.4 GB: the model still loads, but the first 64-token run
+measures **6.27 tok/s** and the run climbs to **15.29** as pages warm: **11.70** mean, inside
+the observed 8-12 slow range.  A 14 GB hold (7.1 GB free) makes the load fail on a
+**1,071,681,280-byte Vulkan allocation** (`vk::Device::allocateMemory:
+ErrorOutOfDeviceMemory`).  The card and build are not the cause.
 
 Why: the 30.8 GiB file maps **15.9 GiB of host tensors** (10,986.57 MiB for the 12 CPU expert
-layers plus 4.9 GiB of other buffers) and copies **14,740.29 MiB** to the A770.  With plain
-`mmap` the OS may evict those expert pages under pressure; every routed expert then reads
-from the SATA SSD instead of RAM.  `mmap+mlock` pins the mapped pages: 26.80-28.10 tok/s,
+layers plus 5.14 GiB of other buffers) and copies **14,740.29 MiB** to the A770.  With plain
+`mmap` the OS may evict those expert pages under pressure; the routed experts are then likely
+read back from the SATA SSD instead of RAM.  No disk counter or memory-type log was taken, so
+this read path is inferred, not traced.  `mmap+mlock` pins the mapped pages: 26.80-28.10 tok/s,
 no warm-up, and above the recorded 25-26.  The card, driver and build are unchanged.
 
 **What to do:** use `-lm mmap+mlock` for this file when about 16 GB of host RAM is free.
@@ -160,9 +164,9 @@ The 2,100 pair patches `kindi.intel_step.ATTN_WG_MAX` before construction.
   and the external IQ1_S path is 49.34 tok/s.
 - **Does not show:** a 27B server or long-reply rate, a Qwen4 4K/8K prompt, Qwen4 token-exact
   agreement beyond five ids, a quality claim, or a measured 4K **before** time for the 27B.
-  The IQ4_NL drop is isolated to host-page eviction: 8-12 tok/s with free RAM at 13 GB,
-  24-28 with 21 GB free or `mmap+mlock`, and a load failure at 7 GB free.  One host, one
-  driver, one prompt.
+  The IQ4_NL drop is consistent with host-memory pressure: 8-12 tok/s with free RAM at 13 GB,
+  24-28 with 21 GB free or `mmap+mlock`, and a load failure at 7 GB free; the read path was
+  not traced, and the 11.96 run kept no per-sample data.  One host, one driver, one prompt.
 - The 27B uses the 4-trit pack; the faster recorded 5-trit pack is not installed.
 
 ## Raw evidence
