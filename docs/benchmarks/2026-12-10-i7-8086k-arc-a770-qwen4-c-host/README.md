@@ -11,6 +11,10 @@ prompt measures **4.925 tok/s** (`--batch on --head on`) and **4.291 tok/s** wit
 The old per-matrix read was 2.359 tok/s, so the expert batching alone is **+81.9%**.  Both A/Bs return the
 same eight ids (see *The two native wins* below).  A 22-token sentence prompt also runs end to end.
 
+**2K prompt (2026-12-11):** with the default host head, a 2,048-token prompt measures **4.93
+prompt tok/s** (415.42 s) and 8 tokens at **1.06 tok/s** ([page](../2026-12-11-i7-8086k-arc-a770-qwen4-native-2k/README.md));
+the 5-id head-off control is 4.291 tok/s.
+
 Eight greedy ids: `[11751, 13, 561, 6511, 314, 17163, 369, 23327]`. The Torch reference gives
 `[11751, 13, 561, 6511, 314, 9564, 369, 19241]` for the same 5-id prompt: the first **five** ids match, then the
 greedy choice diverges (see *Token agreement* below). One prompt and eight tokens is a plausibility check,

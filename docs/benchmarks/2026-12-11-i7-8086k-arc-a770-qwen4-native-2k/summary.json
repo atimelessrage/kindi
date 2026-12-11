@@ -1,0 +1,56 @@
+{
+ "measured": "2026-12-11",
+ "prompt_tokens": 2048,
+ "n_new": 8,
+ "threads": 6,
+ "host_load_s": 30.827,
+ "prompt_s": 415.421,
+ "prompt_tok_s": 4.93,
+ "wall_s": 422.031,
+ "decode_tok_s": 1.06,
+ "median_interval_s": 0.604,
+ "median_tok_s": 1.65,
+ "min_interval_s": 0.431,
+ "max_interval_s": 3.034,
+ "intervals_s": [
+  0.748,
+  0.708,
+  0.431,
+  0.604,
+  0.547,
+  0.529,
+  3.034
+ ],
+ "e2e_tok_s": 0.019,
+ "tokens": [
+  561,
+  6511,
+  314,
+  9338,
+  369,
+  11751,
+  13,
+  271
+ ],
+ "text": " The capital of France is Paris.",
+ "hot": {
+  "bytes": 10736238592,
+  "device": "Intel(R) Arc(TM) A770 Graphics",
+  "evictions": 40483,
+  "experts": 5993,
+  "hits": 6865,
+  "hot_gb": 10.0,
+  "misses": 46476,
+  "uploads": 139428
+ },
+ "prof_s": {
+  "attention": 8.92,
+  "embed+head": 0.23,
+  "experts": 385.66,
+  "gdn": 14.65,
+  "gdn_recur": 3.06,
+  "mixers": 6.99,
+  "ple": 0.84,
+  "router+shared": 1.6
+ }
+}

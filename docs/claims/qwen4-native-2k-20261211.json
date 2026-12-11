@@ -1,0 +1,37 @@
+{
+  "gate": "qwen4-native-2k-20261211",
+  "title": "Native Qwen4-35B-A3B on the Arc A770: 4.93 prompt tok/s and 1.06 decode tok/s at 2,048 tokens",
+  "measured": "2026-12-11",
+  "commit": "76be3bb",
+  "note": "One fresh process and one measured run, no separate warm-up: the 2,048-token prompt fills the expert cache. The native path is a reference, not a server or support claim.",
+  "command": "python tools/qwen4_arc_c_host.py --model T:/qwen4-models/Qwen4-35B-A3B-UD-IQ4_NL-00001-of-00002.gguf --device Arc --hot-gb 10 --ids $(cat prompt-2k.ids) --n-new 8 --runs 1 --warmup 0 --json",
+  "evidence": [
+    "docs/benchmarks/2026-12-11-i7-8086k-arc-a770-qwen4-native-2k/README.md",
+    "docs/benchmarks/2026-12-11-i7-8086k-arc-a770-qwen4-native-2k/prompt-2k.py",
+    "docs/benchmarks/2026-12-11-i7-8086k-arc-a770-qwen4-native-2k/prompt-2k.json",
+    "docs/benchmarks/2026-12-11-i7-8086k-arc-a770-qwen4-native-2k/prompt-2k.ids",
+    "docs/benchmarks/2026-12-11-i7-8086k-arc-a770-qwen4-native-2k/prompt-2k.txt",
+    "docs/benchmarks/2026-12-11-i7-8086k-arc-a770-qwen4-native-2k/native-2k.json",
+    "docs/benchmarks/2026-12-11-i7-8086k-arc-a770-qwen4-native-2k/native-2k.txt",
+    "docs/benchmarks/2026-12-11-i7-8086k-arc-a770-qwen4-native-2k/summarize.py",
+    "docs/benchmarks/2026-12-11-i7-8086k-arc-a770-qwen4-native-2k/summary.json"
+  ],
+  "numbers": [
+    {"id": "prompt-tokens", "display": "2,048", "quoted_in": ["docs/benchmarks/2026-12-11-i7-8086k-arc-a770-qwen4-native-2k/README.md", "AGENTS.md", "docs/ROADMAP.md"],
+     "check": {"kind": "json", "file": "docs/benchmarks/2026-12-11-i7-8086k-arc-a770-qwen4-native-2k/summary.json", "pointer": "/prompt_tokens", "expect": 2048}},
+    {"id": "prompt-s", "display": "415.42", "quoted_in": ["docs/benchmarks/2026-12-11-i7-8086k-arc-a770-qwen4-native-2k/README.md", "AGENTS.md", "docs/ROADMAP.md"],
+     "check": {"kind": "json", "file": "docs/benchmarks/2026-12-11-i7-8086k-arc-a770-qwen4-native-2k/summary.json", "pointer": "/prompt_s", "expect": 415.42}},
+    {"id": "prompt-tok-s", "display": "4.93", "quoted_in": ["docs/benchmarks/2026-12-11-i7-8086k-arc-a770-qwen4-native-2k/README.md", "AGENTS.md", "docs/ROADMAP.md"],
+     "check": {"kind": "json", "file": "docs/benchmarks/2026-12-11-i7-8086k-arc-a770-qwen4-native-2k/summary.json", "pointer": "/prompt_tok_s", "expect": 4.93}},
+    {"id": "decode-tok-s", "display": "1.06", "quoted_in": ["docs/benchmarks/2026-12-11-i7-8086k-arc-a770-qwen4-native-2k/README.md", "AGENTS.md", "docs/ROADMAP.md"],
+     "check": {"kind": "json", "file": "docs/benchmarks/2026-12-11-i7-8086k-arc-a770-qwen4-native-2k/summary.json", "pointer": "/decode_tok_s", "expect": 1.06}},
+    {"id": "median-tok-s", "display": "1.65", "quoted_in": ["docs/benchmarks/2026-12-11-i7-8086k-arc-a770-qwen4-native-2k/README.md"],
+     "check": {"kind": "json", "file": "docs/benchmarks/2026-12-11-i7-8086k-arc-a770-qwen4-native-2k/summary.json", "pointer": "/median_tok_s", "expect": 1.65}},
+    {"id": "e2e-tok-s", "display": "0.019", "quoted_in": ["docs/benchmarks/2026-12-11-i7-8086k-arc-a770-qwen4-native-2k/README.md"],
+     "check": {"kind": "json", "file": "docs/benchmarks/2026-12-11-i7-8086k-arc-a770-qwen4-native-2k/summary.json", "pointer": "/e2e_tok_s", "expect": 0.019}},
+    {"id": "hot-misses", "display": "46,476", "quoted_in": ["docs/benchmarks/2026-12-11-i7-8086k-arc-a770-qwen4-native-2k/README.md", "AGENTS.md"],
+     "check": {"kind": "json", "file": "docs/benchmarks/2026-12-11-i7-8086k-arc-a770-qwen4-native-2k/summary.json", "pointer": "/hot/misses", "expect": 46476}},
+    {"id": "experts-s", "display": "385.66", "quoted_in": ["docs/benchmarks/2026-12-11-i7-8086k-arc-a770-qwen4-native-2k/README.md"],
+     "check": {"kind": "json", "file": "docs/benchmarks/2026-12-11-i7-8086k-arc-a770-qwen4-native-2k/summary.json", "pointer": "/prof_s/experts", "expect": 385.66}}
+  ]
+}

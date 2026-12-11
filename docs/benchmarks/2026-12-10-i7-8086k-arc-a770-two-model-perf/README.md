@@ -85,6 +85,11 @@ threads, 5-id prompt, 8 greedy tokens, one warm-up then three runs:
 | r3 | 4.687 | 4.054 | 0.476 s | same |
 | **median** | **4.53** | **3.90** | **0.476 s** | same |
 
+**2K prompt (2026-12-11):** with the default host head, the same path reads 2,048 tokens at
+**4.93 prompt tok/s** (415.42 s) and decodes 8 tokens at **1.06 tok/s**
+([page](../2026-12-11-i7-8086k-arc-a770-qwen4-native-2k/README.md)); the head-on 5-id row above
+is 4.53 tok/s.
+
 The hot set held 1,528 experts (2.53 GiB on 10 GiB budget), 0 evictions; the Q6_K head
 (248,320 x 2,048) measured 10.2 ms per call.  The four runs' phase counters sum to 1.966 s:
 experts 1.192 s, GDN 0.373 s, mixers 0.141 s, attention 0.104 s, head 0.074 s.  The expert
