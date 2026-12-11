@@ -158,8 +158,7 @@ no `nextn` row and is unchanged. The MTP block is not run by this path (the 0.9.
 
 The file's routed experts use Q4_K, IQ4_XS and Q5_K blocks (17.0 GiB; the MTP block adds 0.5 GiB). On an Arc A770, the Qwen4 reference can run
 those expert matvecs on the card with a device-sized hot set (13 GiB on a 16 GiB A770), while the dense path,
-attention, the shared expert and the
-10.7 GiB per-layer embedding table stay in host memory:
+attention, the shared expert and the 10.7 GiB per-layer embedding table stay in host memory:
 
 ```bash
 python tools/qwen4_arc_reference.py \

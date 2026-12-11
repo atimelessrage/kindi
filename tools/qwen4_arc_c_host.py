@@ -8,7 +8,7 @@ the routed experts to :class:`kindi.qwen4exp_arc.ArcExperts`, which keeps a boun
 five-id prompt and eight greedy tokens as the Torch-reference benchmark are the default, so the two numbers compare.
 
     python tools/qwen4_arc_c_host.py --model /path/Qwen4-35B-A3B-UD-IQ4_NL-00001-of-00002.gguf \\
-        --device Arc --hot-gb 10 --ids 760,6511,314,9338,369 --n-new 8 --runs 3
+        --device Arc --ids 760,6511,314,9338,369 --n-new 8 --runs 3
 
 The routed experts stay off the host: this engine loads 2.5 GB of dense weights, not the file's 17.00 GiB of experts.
 
@@ -52,7 +52,8 @@ def main(argv=None):
     ap.add_argument("--model", required=True, help="any shard of the Qwen4 GGUF")
     ap.add_argument("--device", default="Arc", help="Intel OpenCL device name (default: Arc)")
     ap.add_argument("--hot-gb", type=float, default=None,
-                    help="expert hot-set budget in GiB (default: KINDI_QWEN4_HOT_GB or 10)")
+                    help="expert hot-set budget in GiB (default: device memory - 2 GiB, max 13; "
+                         "KINDI_QWEN4_HOT_GB overrides)")
     ap.add_argument("--prompt", default=None, help="raw prompt text (no chat template)")
     ap.add_argument("--ids", default=None, help="comma-separated token ids; overrides --prompt")
     ap.add_argument("--n-new", type=int, default=8, help="greedy tokens to generate (default: 8)")

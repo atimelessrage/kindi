@@ -2,8 +2,8 @@
   "gate": "qwen4-hot-auto-20261211",
   "title": "Qwen4 on the Arc A770: device-sized 13 GiB hot set, 4.45x fewer expert misses",
   "measured": "2026-12-11",
-  "commit": "e778b9a",
-  "note": "Paired 2K-prompt runs: 10 GiB control 510.89 s and auto 13 GiB 288.97 s (1.77x), same ids; a repeat auto run is 489.60 s, so the page reports the time spread and the stable cache counters. One fresh process per run.",
+  "commit": "accdcb5",
+  "note": "The stable result is the 4.45x cut in expert misses and uploads; the paired 2K prompt is 510.89 s at 10 GiB and 288.97 s at 13 GiB (1.77x) with the same ids, but a repeat auto run is 489.60 s, so the page reports the time spread. One fresh process per run.",
   "command": "IDS=$(cat docs/benchmarks/2026-12-11-i7-8086k-arc-a770-qwen4-native-2k/prompt-2k.ids); python tools/qwen4_arc_c_host.py --model T:/qwen4-models/Qwen4-35B-A3B-UD-IQ4_NL-00001-of-00002.gguf --device Arc --ids \"$IDS\" --n-new 8 --runs 1 --warmup 0 --json",
   "evidence": [
     "docs/benchmarks/2026-12-11-i7-8086k-arc-a770-qwen4-hot-auto/README.md",

@@ -120,9 +120,57 @@ def test_the_default_hot_set_follows_the_device_memory():
     assert arc.auto_hot_gb(15932) == 13.0
     assert arc.auto_hot_gb(8192) == 6.0
     assert arc.auto_hot_gb(4096) == 2.0
-    assert arc.auto_hot_gb(1024) == 1.0
+    assert arc.auto_hot_gb(2048) == 0.0          # no room: stream every expert
+    assert arc.auto_hot_gb(1024) == 0.0
     assert arc.auto_hot_gb(65536) == 13.0
     assert arc.auto_hot_gb(None) == arc.DEFAULT_HOT_GB
+
+
+def test_a_bad_hot_env_closes_the_device(monkeypatch):
+    class FakeQ5(object):
+        made = []
+
+        def __init__(self, *a, **k):
+            self.info = {"global_mem_mib": 15932}
+            self.device_name = "fake Arc"
+            self.closed = False
+            FakeQ5.made.append(self)
+
+        def close(self):
+            self.closed = True
+
+    class FakeKernel(object):
+        def __init__(self, *a, **k):
+            pass
+
+    class Model(object):
+        w = {}
+
+    monkeypatch.setattr(arc, "Q5KMatVec", FakeQ5)
+    monkeypatch.setattr(arc, "Q4KMatVec", FakeKernel)
+    monkeypatch.setattr(arc, "IQ4XSMatVec", FakeKernel)
+    monkeypatch.setattr(arc, "Q6KMatVec", FakeKernel)
+    log = lambda *a: None
+
+    monkeypatch.delenv("KINDI_QWEN4_HOT_GB", raising=False)
+    dev = arc.ArcExperts(Model(), hot_gb=None, log=log)
+    assert dev.budget == 13 * (1 << 30) and dev.hot_auto
+    dev.close()
+
+    monkeypatch.setenv("KINDI_QWEN4_HOT_GB", "1.5")
+    dev = arc.ArcExperts(Model(), hot_gb=None, log=log)
+    assert dev.budget == int(1.5 * (1 << 30)) and not dev.hot_auto
+    dev.close()
+
+    dev = arc.ArcExperts(Model(), hot_gb=4, log=log)
+    assert dev.budget == 4 * (1 << 30) and not dev.hot_auto
+    dev.close()
+
+    monkeypatch.setenv("KINDI_QWEN4_HOT_GB", "bad")
+    before = len(FakeQ5.made)
+    with pytest.raises(ValueError, match="hot_gb must be a number"):
+        arc.ArcExperts(Model(), hot_gb=None, log=log)
+    assert FakeQ5.made[before].closed
 
 
 def test_routed_experts_match_the_decoded_reference(tmp_path, device_name):

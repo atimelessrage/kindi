@@ -15,7 +15,7 @@ capacity, not a tok/s claim.  The kernels are the same dequantizing GEMVs as
 
     from kindi.qwen4exp_arc import ArcExperts
     model = qwen4exp_ref.Model(path)
-    model.cpu_experts = ArcExperts(model, device_name="Arc", hot_gb=10)
+    model.cpu_experts = ArcExperts(model, device_name="Arc")   # auto: 13 GiB on the A770
     tokens, t_prompt, times = model.generate(ids, 4)
 """
 import os
@@ -48,7 +48,9 @@ def auto_hot_gb(global_mem_mib):
     if not global_mem_mib:
         return DEFAULT_HOT_GB
     total = float(global_mem_mib) / 1024.0
-    return max(1.0, min(HOT_GB_MAX, total - HOT_GB_RESERVE))
+    if total <= HOT_GB_RESERVE:
+        return 0.0                     # no room for a hot set; stream every expert
+    return min(HOT_GB_MAX, total - HOT_GB_RESERVE)
 
 
 def _silu(x):
@@ -90,14 +92,14 @@ class ArcExperts(object):
         self.log = log or (lambda *a: None)
         self.q5 = Q5KMatVec(device_name=device_name, device=device)
         auto = False
-        if hot_gb is None:
-            raw = os.environ.get("KINDI_QWEN4_HOT_GB")
-            if raw:
-                hot_gb = float(raw)
-            else:
-                hot_gb = auto_hot_gb(self.q5.info.get("global_mem_mib"))
-                auto = True
         try:
+            if hot_gb is None:
+                raw = os.environ.get("KINDI_QWEN4_HOT_GB")
+                if raw:
+                    hot_gb = float(raw)
+                else:
+                    hot_gb = auto_hot_gb(self.q5.info.get("global_mem_mib"))
+                    auto = True
             hot_gb = float(hot_gb)
         except (TypeError, ValueError):
             self.q5.close()
@@ -335,4 +337,4 @@ class ArcExperts(object):
             pass
 
 
-__all__ = ["ArcExperts", "EXPERT_NAMES", "KERNELS", "DEFAULT_HOT_GB"]
+__all__ = ["ArcExperts", "EXPERT_NAMES", "KERNELS", "DEFAULT_HOT_GB", "auto_hot_gb"]

@@ -72,9 +72,9 @@ q8_0 remains the default and its kernels and arithmetic are untouched.
   recreated 5-trit pack (2026-12-11) measures **20.10 tok/s** and 4,096-token prefill **291.28 s**
   with the same ids (claim `arc-a770-27b-5trit-20261211`).  Native Qwen4 with a 2,048-token prompt
   (2026-12-11): **4.93 prompt tok/s** (**415.42 s**) and **1.06 decode tok/s** (claim `qwen4-native-2k-20261211`).
-  The hot set now sizes itself from the device (13 GiB on the 16 GiB A770): paired 2K prompt
-  **510.89 -> 288.97 s (1.77x)** with **46,476 -> 10,435 misses (4.45x)** and the same ids; a
-  repeat auto run is 489.60 s (host variance), claim `qwen4-hot-auto-20261211`.
+  The hot set now sizes itself from the device (13 GiB on the 16 GiB A770): 2K prompt misses
+  **46,476 -> 10,435 (4.45x)** with the same ids; the paired prompt is **510.89 -> 288.97 s
+  (1.77x)**, but a repeat auto run is 489.60 s (host variance), claim `qwen4-hot-auto-20261211`.
 
 - **Derived benchmark summaries ([REQ-0036](development/requirements/REQ-0036.md), done
   2026-12-10):** `tools/qwen4_iq1_bench.py` parses the three tracked 2k `llama-bench` logs and
