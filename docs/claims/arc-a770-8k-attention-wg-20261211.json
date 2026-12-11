@@ -14,7 +14,9 @@
     "docs/benchmarks/2026-12-11-i7-8086k-arc-a770-8k-attention-wg/regression-2b-5120-cap8192.json",
     "docs/benchmarks/2026-12-11-i7-8086k-arc-a770-8k-attention-wg/regression-2b-5120-cap8192.txt",
     "docs/benchmarks/2026-12-11-i7-8086k-arc-a770-8k-attention-wg/regression-2b-4096-cap8192.json",
-    "docs/benchmarks/2026-12-11-i7-8086k-arc-a770-8k-attention-wg/regression-2b-4096-cap8192.txt"
+    "docs/benchmarks/2026-12-11-i7-8086k-arc-a770-8k-attention-wg/regression-2b-4096-cap8192.txt",
+    "docs/benchmarks/2026-12-11-i7-8086k-arc-a770-8k-attention-wg/regression-2b-4096-final-cap8192.json",
+    "docs/benchmarks/2026-12-11-i7-8086k-arc-a770-8k-attention-wg/regression-2b-4096-final-cap8192.txt"
   ],
   "numbers": [
     {"id": "8k-prefill", "display": "227.60", "quoted_in": ["docs/benchmarks/2026-12-11-i7-8086k-arc-a770-8k-attention-wg/README.md", "AGENTS.md", "docs/ROADMAP.md"],

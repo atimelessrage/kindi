@@ -1448,6 +1448,18 @@ __kernel void argmax_row(__global const float *row, uint n, __global uint *out) 
 """
 
 
+def _attn_cap_for(local_mem_kib):
+    """The largest work-group attention cap the device's local memory holds.
+
+    The kernel keeps two float32 rows per key (8 bytes), so 64 KiB fits 8,192 keys
+    and 32 KiB keeps 4,096.  An unknown budget keeps the module maximum; the A770
+    reports 64 KiB and was measured at 8,192.
+    """
+    if not local_mem_kib:
+        return ATTN_WG_MAX
+    return min(ATTN_WG_MAX, (int(local_mem_kib) * 1024) // 8)
+
+
 def _attn_build_options(hd):
     """The attn kernels' build option for a pack with this head_dim.
 
@@ -1516,6 +1528,16 @@ class _Device(object):
         report["device"] = info
         report["fp64"] = "cl_khr_fp64" in (info.get("extensions") or "")
         report["fp16"] = "cl_khr_fp16" in (info.get("extensions") or "")
+        # The kernel's local-memory rows are 8 bytes per key, so a device with less
+        # than 64 KiB keeps a smaller cap instead of failing the eager gates-program
+        # build.  The build option and the dispatch bound move together.
+        self.attn_cap = _attn_cap_for(info.get("local_mem_kib"))
+        if self.attn_options:
+            parts = [p for p in self.attn_options.split()
+                     if not p.startswith(b"-DATTN_WG_MAX=")]
+            parts.append(b"-DATTN_WG_MAX=%d" % self.attn_cap)
+            self.attn_options = b" ".join(parts)
+        report["attn_wg_max"] = self.attn_cap
         report["attn_half8"] = (bool(report["fp16"])
                                 and b"KINDI_NO_HALF8" not in (self.attn_options or b""))
         if "arc" not in (info.get("name") or "").lower():
@@ -3027,7 +3049,8 @@ class ArcStep(object):
             _launch(lib, dev.queue, qk, NH + NKV, 1, self.report, "clEnqueueQkNormRope")
         dev.enqueues += 1
         ads = self.__dict__.setdefault("_attn_kernels", {})
-        fast = (getattr(dev, "attndec_wg", None) is not None and pos + 1 <= ATTN_WG_MAX
+        cap = getattr(dev, "attn_cap", ATTN_WG_MAX)
+        fast = (getattr(dev, "attndec_wg", None) is not None and pos + 1 <= cap
                 and HD <= 256)
         aname = "attn_decode_wg" if fast else "attn_decode"
         attn = ads.get((il, fast))

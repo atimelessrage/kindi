@@ -1875,10 +1875,18 @@ def test_attention_uses_the_short_context_work_group_and_falls_back(monkeypatch)
 def test_the_workgroup_attention_covers_an_8192_token_context():
     """8,192 keys must stay on the work-group kernel.  The one-work-item-per-head fallback
     measured 467 ms/token just after 2,048 keys against 14.5 ms before it on the A770, which
-    is the prefill cliff; at 5,120 keys the 4,096 cap costs 1,126.18 s against 227.60 s for
-    the full 8K case on the 8,192 cap.  The score and weight rows are 2 x 4 bytes per key, so
-    the 8K cap uses the whole 64 KiB Xe core local-memory budget."""
+    is the prefill cliff; at 5,120 keys the 4,096 cap costs 1,126.18 s against 110.61 s on the
+    8,192 cap, and the full 8,192-token case is 227.60 s.  The score and weight rows are
+    2 x 4 bytes per key, so the 8K cap uses the whole 64 KiB Xe core local-memory budget."""
     assert intel_step.ATTN_WG_MAX >= 8192
     assert 2 * 4 * intel_step.ATTN_WG_MAX <= intel_step.LOCAL_MEM_BYTES
     assert intel_step.LOCAL_MEM_BYTES == 64 * 1024          # one Xe core, the kernel's budget
     assert (b"-DATTN_WG_MAX=%d" % intel_step.ATTN_WG_MAX) in intel_step._attn_build_options(256)
+
+
+def test_the_attention_cap_follows_the_device_local_memory():
+    """A smaller local-memory budget keeps a smaller cap instead of failing the eager build."""
+    assert intel_step._attn_cap_for(64) == 8192
+    assert intel_step._attn_cap_for(32) == 4096
+    assert intel_step._attn_cap_for(16) == 2048
+    assert intel_step._attn_cap_for(None) == intel_step.ATTN_WG_MAX

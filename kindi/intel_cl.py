@@ -39,6 +39,7 @@ CL_DEVICE_MAX_WORK_GROUP_SIZE = 0x1004
 CL_DEVICE_MAX_CLOCK_FREQUENCY = 0x100C
 CL_DEVICE_MAX_MEM_ALLOC_SIZE = 0x1010
 CL_DEVICE_GLOBAL_MEM_SIZE = 0x101F
+CL_DEVICE_LOCAL_MEM_SIZE = 0x1023
 CL_DEVICE_NAME = 0x102B
 CL_DEVICE_VENDOR = 0x102C
 CL_DRIVER_VERSION = 0x102D
@@ -283,6 +284,7 @@ def _device_report(lib, device):
     opencl_c, _ = _query(lib.clGetDeviceInfo, device, CL_DEVICE_OPENCL_C_VERSION)
     memory = _scalar(lib, device, CL_DEVICE_GLOBAL_MEM_SIZE, ctypes.c_uint64)
     max_alloc = _scalar(lib, device, CL_DEVICE_MAX_MEM_ALLOC_SIZE, ctypes.c_uint64)
+    local_mem = _scalar(lib, device, CL_DEVICE_LOCAL_MEM_SIZE, ctypes.c_uint64)
     return {
         "name": name,
         "vendor": vendor,
@@ -300,6 +302,8 @@ def _device_report(lib, device):
         "max_mem_alloc_mib": None if max_alloc is None else max_alloc // (1024 * 1024),
         "max_work_group_size": _scalar(lib, device, CL_DEVICE_MAX_WORK_GROUP_SIZE,
                                        ctypes.c_size_t),
+        # the work-group attention cap is derived from this at device open
+        "local_mem_kib": None if local_mem is None else local_mem // 1024,
     }
 
 
