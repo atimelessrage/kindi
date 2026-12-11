@@ -7,6 +7,7 @@ Takes the first context tokens from docs/BENCHMARKS.md and ends the prompt with
 a short question, so the reply is a real answer and the prompt is exactly 2,048
 token ids.
 """
+import hashlib
 import json
 import os
 import sys
@@ -35,7 +36,8 @@ assert len(ids) == N
 text = tok.decode(ids)
 with open(OUT, "w", encoding="utf-8") as f:
     json.dump({"prompt_tokens": len(ids), "question": QUESTION,
-               "context_source": "docs/BENCHMARKS.md", "ids": ids,
-               "tail_text": text[-300:]}, f)
+               "context_source": "docs/BENCHMARKS.md",
+               "context_sha256": hashlib.sha256(context.encode("utf-8")).hexdigest(),
+               "ids": ids, "tail_text": text[-300:]}, f)
 print(",".join(str(i) for i in ids))
 print("tokens=%d question_tokens=%d" % (len(ids), len(qids)), file=sys.stderr)

@@ -3,8 +3,8 @@
   "title": "Native Qwen4-35B-A3B on the Arc A770: 4.93 prompt tok/s and 1.06 decode tok/s at 2,048 tokens",
   "measured": "2026-12-11",
   "commit": "76be3bb",
-  "note": "One fresh process and one measured run, no separate warm-up: the 2,048-token prompt fills the expert cache. The native path is a reference, not a server or support claim.",
-  "command": "python tools/qwen4_arc_c_host.py --model T:/qwen4-models/Qwen4-35B-A3B-UD-IQ4_NL-00001-of-00002.gguf --device Arc --hot-gb 10 --ids $(cat prompt-2k.ids) --n-new 8 --runs 1 --warmup 0 --json",
+  "note": "One fresh process and one measured run, no separate warm-up: the 2,048-token prompt loads the hot set. The native path is a reference, not a server or support claim.",
+  "command": "IDS=$(cat docs/benchmarks/2026-12-11-i7-8086k-arc-a770-qwen4-native-2k/prompt-2k.ids); python tools/qwen4_arc_c_host.py --model T:/qwen4-models/Qwen4-35B-A3B-UD-IQ4_NL-00001-of-00002.gguf --device Arc --hot-gb 10 --ids \"$IDS\" --n-new 8 --runs 1 --warmup 0 --json",
   "evidence": [
     "docs/benchmarks/2026-12-11-i7-8086k-arc-a770-qwen4-native-2k/README.md",
     "docs/benchmarks/2026-12-11-i7-8086k-arc-a770-qwen4-native-2k/prompt-2k.py",
