@@ -3,7 +3,7 @@
 **Result (2026-12-11):** the 5-trit Bonsai 2.5 27B pack is rebuilt from the same
 `Ternary-Bonsai-2.5-27B-PTQ1_0.gguf` source with the current `1.0.0-fork` converter.  It decodes
 at **20.10 tok/s** (median of 19.46 / 20.10 / 20.20) at ctx 2,048, against **17.55 tok/s** for
-the 4-trit pack in the same session (**+14.5%**).  A 4,096-token prompt prefills in **291.28 s**,
+the 4-trit pack in the 2026-12-10 1.0.0 run (**+14.5%**).  A 4,096-token prompt prefills in **291.28 s**,
 against **320.21 s** for the 4-trit pack (**9.0% shorter**).
 
 Every run returns the same ids as the 4-trit pack: `[11751, 13, 248046]` (` Paris.<|im_end|>`,
@@ -52,9 +52,10 @@ processes.
 | r3 | 20.20 | 0.307 s | same |
 | **median** | **20.10** | **0.306 s** | same |
 
-The 4-trit control on the same merged engine is 17.55 tok/s (17.56 / 17.54 / 17.55); the 5-trit
-pack is 2.55 tok/s higher (+14.5%).  The recorded 5-trit value from 2026-12-09 is 20.08 tok/s,
-so the rebuilt pack and the current engine reproduce it.
+The 4-trit control on the same merged engine is 17.55 tok/s (17.56 / 17.54 / 17.55, from the
+[1.0.0 run](../2026-12-10-i7-8086k-arc-a770-1.0.0/README.md)); the 5-trit pack is 2.55 tok/s
+higher (+14.5%).  The recorded 5-trit value from 2026-12-09 is 20.08 tok/s, so the rebuilt pack
+and the current engine reproduce it.
 
 ## 4,096-token prefill
 
@@ -69,7 +70,7 @@ Resident probe: 4,096 ids from the repeated seed `128, 2562, 2027, 31823`, ctx 8
 
 The 4-trit row is the 2026-12-11 probe from
 [`../2026-12-10-i7-8086k-arc-a770-1.0.0/27b-4096.json`](../2026-12-10-i7-8086k-arc-a770-1.0.0/27b-4096.json);
-both runs use the same prompt, context and probe code.
+both runs use the same prompt, context and probe pattern.
 
 ## What this shows and does not show
 
