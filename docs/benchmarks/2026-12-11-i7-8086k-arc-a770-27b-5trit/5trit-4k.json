@@ -1,0 +1,19 @@
+{
+ "measured": "2026-12-11",
+ "pack": "T:/kindi-packs/bonsai-2.5-27b-trit5",
+ "ctx": 8192,
+ "prefix_len": 4096,
+ "prefill_s": 291.283,
+ "fast_bucket_ms": {
+  "mean": 59.661,
+  "median": 59.494
+ },
+ "slow_bucket_ms": {
+  "mean": 82.602,
+  "median": 82.94
+ },
+ "last_step_ms": 93.534,
+ "head_ms": 3.903,
+ "got_id": 128,
+ "enqueues": 2633736
+}

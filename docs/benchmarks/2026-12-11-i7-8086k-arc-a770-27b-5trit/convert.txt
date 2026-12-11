@@ -1,0 +1,25 @@
+[kindi 01:09:50]   40 / 851 tensors
+[kindi 01:10:02]   80 / 851 tensors
+[kindi 01:10:13]   120 / 851 tensors
+[kindi 01:10:24]   160 / 851 tensors
+[kindi 01:10:37]   200 / 851 tensors
+[kindi 01:10:48]   240 / 851 tensors
+[kindi 01:11:00]   280 / 851 tensors
+[kindi 01:11:12]   320 / 851 tensors
+[kindi 01:11:23]   360 / 851 tensors
+[kindi 01:11:35]   400 / 851 tensors
+[kindi 01:11:47]   440 / 851 tensors
+[kindi 01:11:59]   480 / 851 tensors
+[kindi 01:12:11]   520 / 851 tensors
+[kindi 01:12:23]   560 / 851 tensors
+[kindi 01:12:35]   600 / 851 tensors
+[kindi 01:12:48]   640 / 851 tensors
+[kindi 01:12:59]   680 / 851 tensors
+[kindi 01:13:12]   720 / 851 tensors
+[kindi 01:13:24]   760 / 851 tensors
+[kindi 01:13:36]   800 / 851 tensors
+[kindi 01:13:49]   840 / 851 tensors
+[kindi 01:13:53] hashing the source file ...
+[kindi 01:14:06] hashing bcodes.bin ...
+[kindi 01:14:19] pack written to T:\kindi-packs\bonsai-2.5-27b-trit5.tmp-21d6b080 (5983 MB) in 316s
+[kindi 01:14:19] next: kindi verify

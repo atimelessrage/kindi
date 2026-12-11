@@ -1,0 +1,8 @@
+Intel Arc model readiness (metadata only; not a support claim)
+device: Intel(R) Arc(TM) A770 Graphics, 15932 MiB, max allocation 4095 MiB
+Ternary-Bonsai-2.5-27B [server]: ArcEngine serves the measured Bonsai 2.5 27B pack
+  weights: 5.57 GiB (codes 5.08 + scales 0.39 + f32 0.10), codes chunked
+  host K/V at 24576: f16 1.50 GiB, q8_0 0.80 GiB, k8v4 0.61 GiB
+  fit: yes, headroom 9.49 GiB
+  warning: f16 K/V at this context is 1.50 GiB per request; q8_0 is 0.80 GiB but saved openings/turns do not store its scale rows yet
+  command: set "KINDI_DEVICE=intel" && C:\Users\ICH\AppData\Local\Programs\Python\Python313\python.exe -m kindi --pack T:\kindi-packs\bonsai-2.5-27b-trit5 --ctx 24576 serve

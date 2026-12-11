@@ -24,8 +24,10 @@ expert pages are evicted, and `-lm mmap+mlock` restores **27.69 tok/s** (see bel
 | Qwen4 file | `T:/qwen4-models/Qwen4-35B-A3B-UD-IQ4_NL-00001-of-00002.gguf` + shard 2, 40 main layers |
 | External runtime | llama.cpp b13065 (`5bc3f57a4`), Windows x64 Vulkan build |
 
-The 5-trit 27B pack (`bonsai25-27b-5trit`) is no longer in `~/.kindi/packs`, so this page
-measures the 4-trit pack; the 2026-12-09 page recorded 20.08 tok/s for the 5-trit pack.
+The 27B rows below use the 4-trit pack, which is the control.  The 5-trit pack is not in
+`~/.kindi/packs`; it is rebuilt on 2026-12-11 at `T:/kindi-packs/bonsai-2.5-27b-trit5` and
+measures **20.10 tok/s** and **291.28 s** for 4,096 tokens, with the same ids
+([page](../2026-12-11-i7-8086k-arc-a770-27b-5trit/README.md)).
 
 ## Bonsai 2.5 27B
 
@@ -161,13 +163,15 @@ The 2,100 pair patches `kindi.intel_step.ATTN_WG_MAX` before construction.
 - **Shows:** both models run on one A770 through Kindi; the 27B decodes at 17.69 tok/s at
   short context and prefills 4,096 tokens in 319.34 s; the 4,096 cap removes the 27B's
   1.28 s/token fallback (16.45x on the post-2,048 bucket); Qwen4's native path is 4.53 tok/s
-  and the external IQ1_S path is 49.34 tok/s.
+  and the external IQ1_S path is 49.34 tok/s.  The recreated 5-trit pack reaches **20.10**
+  tok/s and **291.28 s** with the same ids.
 - **Does not show:** a 27B server or long-reply rate, a Qwen4 4K/8K prompt, Qwen4 token-exact
   agreement beyond five ids, a quality claim, or a measured 4K **before** time for the 27B.
   The IQ4_NL drop is consistent with host-memory pressure: 8-12 tok/s with free RAM at 13 GB,
   24-28 with 21 GB free or `mmap+mlock`, and a load failure at 7 GB free; the read path was
   not traced, and the 11.96 run kept no per-sample data.  One host, one driver, one prompt.
-- The 27B uses the 4-trit pack; the faster recorded 5-trit pack is not installed.
+- The 27B rows here use the 4-trit pack; the recreated 5-trit pack is measured on the
+  2026-12-11 page (20.10 tok/s, 291.28 s, same ids).
 
 ## Raw evidence
 

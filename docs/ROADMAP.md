@@ -67,7 +67,9 @@ q8_0 remains the default and its kernels and arithmetic are untouched.
   Qwen4-35B-A3B native C host **4.53 tok/s**; external Vulkan IQ1_S **49.34 ± 0.05 tok/s**;
   external IQ4_NL 8.36-9.82 on 2026-12-10, traced to host-memory pressure: **27.69 tok/s** with
   `mmap+mlock` (claim `qwen4-iq4nl-mmap-20261211`).  Evidence
-  `docs/benchmarks/2026-12-10-i7-8086k-arc-a770-two-model-perf/`, claim `arc-a770-two-model-20261210`.
+  `docs/benchmarks/2026-12-10-i7-8086k-arc-a770-two-model-perf/`, claim `arc-a770-two-model-20261210`.  The
+  recreated 5-trit pack (2026-12-11) measures **20.10 tok/s** and 4,096-token prefill **291.28 s**
+  with the same ids (claim `arc-a770-27b-5trit-20261211`).
 
 - **Derived benchmark summaries ([REQ-0036](development/requirements/REQ-0036.md), done
   2026-12-10):** `tools/qwen4_iq1_bench.py` parses the three tracked 2k `llama-bench` logs and
