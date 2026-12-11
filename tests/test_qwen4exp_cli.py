@@ -36,7 +36,7 @@ def test_json_mode_writes_only_json_to_stdout_and_the_log_to_stderr(monkeypatch,
 
     class FakeExperts(object):
         def __init__(self, model, device_name=None, hot_gb=None, log=None):
-            assert device_name == "Arc" and hot_gb == 10
+            assert device_name == "Arc" and hot_gb is None   # ArcExperts sizes it from the device
             assert callable(log)
             log("Qwen4 Arc experts: fake, hot set 10.0 GiB")
 

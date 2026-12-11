@@ -1,0 +1,31 @@
+{
+  "prompt_tokens": 2048,
+  "auto": {
+    "prompt_s": 288.974,
+    "prompt_tok_s": 7.087,
+    "decode_tok_s": 2.154,
+    "misses": 10435,
+    "uploads": 31305
+  },
+  "control": {
+    "prompt_s": 510.886,
+    "prompt_tok_s": 4.009,
+    "decode_tok_s": 1.849,
+    "misses": 46476,
+    "uploads": 139428
+  },
+  "repeat_auto": {
+    "prompt_s": 489.599,
+    "decode_tok_s": 2.223,
+    "misses": 10435
+  },
+  "explicit_13": {
+    "prompt_s": 200.876,
+    "prompt_tok_s": 10.195,
+    "decode_tok_s": 2.64,
+    "misses": 10435
+  },
+  "speedup": 1.768,
+  "miss_ratio": 4.454,
+  "reply_ids": [561, 6511, 314, 9338, 369, 11751, 13, 271]
+}

@@ -1,0 +1,42 @@
+{
+  "gate": "qwen4-hot-auto-20261211",
+  "title": "Qwen4 on the Arc A770: device-sized 13 GiB hot set, 4.45x fewer expert misses",
+  "measured": "2026-12-11",
+  "commit": "e778b9a",
+  "note": "Paired 2K-prompt runs: 10 GiB control 510.89 s and auto 13 GiB 288.97 s (1.77x), same ids; a repeat auto run is 489.60 s, so the page reports the time spread and the stable cache counters. One fresh process per run.",
+  "command": "IDS=$(cat docs/benchmarks/2026-12-11-i7-8086k-arc-a770-qwen4-native-2k/prompt-2k.ids); python tools/qwen4_arc_c_host.py --model T:/qwen4-models/Qwen4-35B-A3B-UD-IQ4_NL-00001-of-00002.gguf --device Arc --ids \"$IDS\" --n-new 8 --runs 1 --warmup 0 --json",
+  "evidence": [
+    "docs/benchmarks/2026-12-11-i7-8086k-arc-a770-qwen4-hot-auto/README.md",
+    "docs/benchmarks/2026-12-11-i7-8086k-arc-a770-qwen4-hot-auto/summary.json",
+    "docs/benchmarks/2026-12-11-i7-8086k-arc-a770-qwen4-hot-auto/auto-2k.json",
+    "docs/benchmarks/2026-12-11-i7-8086k-arc-a770-qwen4-hot-auto/auto-2k.txt",
+    "docs/benchmarks/2026-12-11-i7-8086k-arc-a770-qwen4-hot-auto/auto-2k-run2.json",
+    "docs/benchmarks/2026-12-11-i7-8086k-arc-a770-qwen4-hot-auto/auto-2k-run2.txt",
+    "docs/benchmarks/2026-12-11-i7-8086k-arc-a770-qwen4-hot-auto/auto-10gib-control.json",
+    "docs/benchmarks/2026-12-11-i7-8086k-arc-a770-qwen4-hot-auto/auto-10gib-control.txt",
+    "docs/benchmarks/2026-12-11-i7-8086k-arc-a770-qwen4-hot-auto/explicit-13gib.json",
+    "docs/benchmarks/2026-12-11-i7-8086k-arc-a770-qwen4-hot-auto/explicit-13gib.txt"
+  ],
+  "numbers": [
+    {"id": "prompt-tokens", "display": "2,048", "quoted_in": ["docs/benchmarks/2026-12-11-i7-8086k-arc-a770-qwen4-hot-auto/README.md"],
+     "check": {"kind": "json", "file": "docs/benchmarks/2026-12-11-i7-8086k-arc-a770-qwen4-hot-auto/summary.json", "pointer": "/prompt_tokens", "expect": 2048}},
+    {"id": "prompt-s-auto", "display": "288.97", "quoted_in": ["docs/benchmarks/2026-12-11-i7-8086k-arc-a770-qwen4-hot-auto/README.md", "AGENTS.md", "docs/ROADMAP.md"],
+     "check": {"kind": "json", "file": "docs/benchmarks/2026-12-11-i7-8086k-arc-a770-qwen4-hot-auto/summary.json", "pointer": "/auto/prompt_s", "expect": 288.974}},
+    {"id": "prompt-s-control", "display": "510.89", "quoted_in": ["docs/benchmarks/2026-12-11-i7-8086k-arc-a770-qwen4-hot-auto/README.md", "AGENTS.md", "docs/ROADMAP.md"],
+     "check": {"kind": "json", "file": "docs/benchmarks/2026-12-11-i7-8086k-arc-a770-qwen4-hot-auto/summary.json", "pointer": "/control/prompt_s", "expect": 510.886}},
+    {"id": "speedup", "display": "1.77", "quoted_in": ["docs/benchmarks/2026-12-11-i7-8086k-arc-a770-qwen4-hot-auto/README.md", "AGENTS.md", "docs/ROADMAP.md"],
+     "check": {"kind": "json", "file": "docs/benchmarks/2026-12-11-i7-8086k-arc-a770-qwen4-hot-auto/summary.json", "pointer": "/speedup", "expect": 1.768}},
+    {"id": "misses-auto", "display": "10,435", "quoted_in": ["docs/benchmarks/2026-12-11-i7-8086k-arc-a770-qwen4-hot-auto/README.md", "AGENTS.md", "docs/ROADMAP.md"],
+     "check": {"kind": "json", "file": "docs/benchmarks/2026-12-11-i7-8086k-arc-a770-qwen4-hot-auto/summary.json", "pointer": "/auto/misses", "expect": 10435}},
+    {"id": "misses-control", "display": "46,476", "quoted_in": ["docs/benchmarks/2026-12-11-i7-8086k-arc-a770-qwen4-hot-auto/README.md", "AGENTS.md", "docs/ROADMAP.md"],
+     "check": {"kind": "json", "file": "docs/benchmarks/2026-12-11-i7-8086k-arc-a770-qwen4-hot-auto/summary.json", "pointer": "/control/misses", "expect": 46476}},
+    {"id": "miss-ratio", "display": "4.45", "quoted_in": ["docs/benchmarks/2026-12-11-i7-8086k-arc-a770-qwen4-hot-auto/README.md", "AGENTS.md", "docs/ROADMAP.md"],
+     "check": {"kind": "json", "file": "docs/benchmarks/2026-12-11-i7-8086k-arc-a770-qwen4-hot-auto/summary.json", "pointer": "/miss_ratio", "expect": 4.454}},
+    {"id": "prompt-tok-s-auto", "display": "7.09", "quoted_in": ["docs/benchmarks/2026-12-11-i7-8086k-arc-a770-qwen4-hot-auto/README.md"],
+     "check": {"kind": "json", "file": "docs/benchmarks/2026-12-11-i7-8086k-arc-a770-qwen4-hot-auto/summary.json", "pointer": "/auto/prompt_tok_s", "expect": 7.087}},
+    {"id": "decode-tok-s-auto", "display": "2.15", "quoted_in": ["docs/benchmarks/2026-12-11-i7-8086k-arc-a770-qwen4-hot-auto/README.md"],
+     "check": {"kind": "json", "file": "docs/benchmarks/2026-12-11-i7-8086k-arc-a770-qwen4-hot-auto/summary.json", "pointer": "/auto/decode_tok_s", "expect": 2.154}},
+    {"id": "repeat-prompt-s", "display": "489.60", "quoted_in": ["docs/benchmarks/2026-12-11-i7-8086k-arc-a770-qwen4-hot-auto/README.md", "AGENTS.md", "docs/ROADMAP.md"],
+     "check": {"kind": "json", "file": "docs/benchmarks/2026-12-11-i7-8086k-arc-a770-qwen4-hot-auto/summary.json", "pointer": "/repeat_auto/prompt_s", "expect": 489.599}}
+  ]
+}

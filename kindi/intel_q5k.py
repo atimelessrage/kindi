@@ -198,6 +198,7 @@ class Q5KMatVec(object):
                 self.queue = share.queue
                 self._device_handle = share._device_handle
                 self.device_name = share.device_name
+                self.info = share.info
                 self._parent = share
                 share._children.add(self)
             else:
@@ -213,6 +214,7 @@ class Q5KMatVec(object):
                     raise RuntimeError(("device-name: " if device_name else "device: ")
                                        + (error or "the selected device could not be read"))
                 platform, self._device_handle, _entry = devices[index]
+                self.info = info
                 self.device_name = info.get("name") or "?"
                 if int(info.get("max_work_group_size") or 0) < LANES:
                     raise RuntimeError("%s reports max_work_group_size %s, need %d"

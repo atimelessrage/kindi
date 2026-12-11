@@ -324,7 +324,8 @@ def _qwen4(path, g, ctx, device):
     max_ctx = int(kv.get(arch + ".context_length", 0) or 0)
     warnings = ["the fit line is the device hot-set ceiling only; the fp32 dense path, "
                 "the shared expert, attention and the PLE table stay in host memory"]
-    hot_setting = 10.0
+    from .qwen4exp_arc import auto_hot_gb
+    hot_setting = auto_hot_gb(device.get("global_mem_mib"))
     raw_hot = os.environ.get("KINDI_QWEN4_HOT_GB")
     if raw_hot:
         try:
@@ -332,9 +333,9 @@ def _qwen4(path, g, ctx, device):
             if hot_setting < 0:
                 raise ValueError
         except ValueError:
-            warnings.append("KINDI_QWEN4_HOT_GB=%r is not a non-negative number; using 10 GiB"
+            warnings.append("KINDI_QWEN4_HOT_GB=%r is not a non-negative number; using the device default"
                             % raw_hot)
-            hot_setting = 10.0
+            hot_setting = auto_hot_gb(device.get("global_mem_mib"))
     budget = max(0, int(device.get("global_mem_mib") or 0) - RESERVE_MIB) * 1024 * 1024
     hot = min(int(hot_setting * (1 << 30)), expert_bytes)
     if budget:

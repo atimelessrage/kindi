@@ -63,7 +63,8 @@ source test (no CUDA compiler on this host).
 **Qwen4-35B-A3B (2026-12-05).** Unsloth's 2-part `UD-IQ4_NL` file (30.8 GiB, 41 blocks) now has a Qwen4 expert path:
 `tools/qwen4_arc_reference.py --device Arc` runs the routed Q4_K/IQ4_XS/Q5_K gate/up/down matvecs on the A770 through
 `kindi/intel_q4k.py`, `kindi/intel_iq4xs.py` (next to the existing Q5_K/Q6_K kernels) and
-`kindi/qwen4exp_arc.py`, with a 10 GiB LRU hot set over whole experts. The dense layers, attention, the shared expert
+`kindi/qwen4exp_arc.py`, with an auto-sized LRU hot set over whole experts (two GiB below the device
+memory, capped at 13 GiB; the 16 GiB A770 keeps 13 GiB). The dense layers, attention, the shared expert
 and the 10.7 GiB per-layer embedding table stay in the fp32/host reference. `blk.40` is the file's MTP block
 (`nextn_predict_layers=1`), so the reference and CPU engines run 40 main layers, not 41. This is a reference forward,
 not a serving engine: no OpenAI server, batched prefill, prompt cache or tok/s claim, and no full-device residency

@@ -119,10 +119,9 @@ def main(argv=None):
     if spec_k and not model.has_mtp:
         ap.error("--spec needs the MTP head file (git/hf download: MTP/mtp-*.gguf beside the model, or --mtp)")
     t_load = time.time() - t0
-    hot = a.hot_gb
-    if hot is None:
-        hot = float(os.environ.get("KINDI_QWEN4_HOT_GB", "10"))
-    experts = ArcExperts(model, device_name=a.device, hot_gb=hot, log=log)
+    # None lets ArcExperts size the hot set from the device memory (13 GiB on a 16 GiB
+    # A770); an explicit flag or KINDI_QWEN4_HOT_GB still wins.
+    experts = ArcExperts(model, device_name=a.device, hot_gb=a.hot_gb, log=log)
     experts.batch = a.batch != "off" if a.batch != "ab" else True
     model.set_experts_hook(experts.forward, name="Arc: " + experts.q5.device_name)
     result = {"model": os.path.abspath(a.model), "layers": model.nl, "prompt_ids": list(ids), "host_load_s": round(t_load, 3),

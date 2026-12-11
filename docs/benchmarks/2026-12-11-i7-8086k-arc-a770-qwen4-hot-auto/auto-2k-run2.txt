@@ -1,0 +1,3 @@
+Qwen4 C host: MTP head mtp-Qwen4-35B-A3B-Q4_K.gguf, layer 40, draft vocabulary 40960 tokens (0.6 GB)
+Qwen4 C host: 40 layers, 2.5 GB repacked, 6 threads, 24 s (routed experts: hook)
+Qwen4 Arc experts: Intel(R) Arc(TM) A770 Graphics, hot set 13.0 GiB (auto, device 15.6 GiB)

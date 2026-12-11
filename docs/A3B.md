@@ -157,13 +157,14 @@ would run `blk.40` as a main layer and the CPU engine would write past its layer
 no `nextn` row and is unchanged. The MTP block is not run by this path (the 0.9.5 engine's MTP is a separate feature).
 
 The file's routed experts use Q4_K, IQ4_XS and Q5_K blocks (17.0 GiB; the MTP block adds 0.5 GiB). On an Arc A770, the Qwen4 reference can run
-those expert matvecs on the card with a bounded hot set, while the dense path, attention, the shared expert and the
+those expert matvecs on the card with a device-sized hot set (13 GiB on a 16 GiB A770), while the dense path,
+attention, the shared expert and the
 10.7 GiB per-layer embedding table stay in host memory:
 
 ```bash
 python tools/qwen4_arc_reference.py \
   --model /path/Qwen4-35B-A3B-UD-IQ4_NL-00001-of-00002.gguf \
-  --device Arc --hot-gb 10 --prompt "The capital of France is" --n-new 4
+  --device Arc --prompt "The capital of France is" --n-new 4
 ```
 
 This is a **reference path, not a serving engine**: there is no `kindi serve`, prompt cache, batched prefill or speed

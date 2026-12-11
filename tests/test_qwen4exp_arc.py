@@ -115,6 +115,16 @@ def _experts(model, device_name, hot_gb):
         pytest.skip("Intel OpenCL device %r unavailable: %s" % (device_name, exc))
 
 
+def test_the_default_hot_set_follows_the_device_memory():
+    # Two GiB stay for the context, kernels and display; 13 GiB is the measured A770 cap.
+    assert arc.auto_hot_gb(15932) == 13.0
+    assert arc.auto_hot_gb(8192) == 6.0
+    assert arc.auto_hot_gb(4096) == 2.0
+    assert arc.auto_hot_gb(1024) == 1.0
+    assert arc.auto_hot_gb(65536) == 13.0
+    assert arc.auto_hot_gb(None) == arc.DEFAULT_HOT_GB
+
+
 def test_routed_experts_match_the_decoded_reference(tmp_path, device_name):
     model = _files(tmp_path, seed=3)
     x = np.random.default_rng(4).standard_normal((2, H)).astype(np.float32)

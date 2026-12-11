@@ -43,7 +43,8 @@ def main(argv=None):
     ap.add_argument("--model", required=True, help="any shard of the Qwen4 GGUF")
     ap.add_argument("--device", default="Arc", help="Intel OpenCL device name (default: Arc)")
     ap.add_argument("--hot-gb", type=float, default=None,
-                    help="expert hot-set budget in GiB (default: KINDI_QWEN4_HOT_GB or 10)")
+                    help="expert hot-set budget in GiB (default: device memory - 2 GiB, max 13; "
+                         "KINDI_QWEN4_HOT_GB overrides)")
     ap.add_argument("--prompt", default=None, help="raw prompt text (no chat template)")
     ap.add_argument("--ids", default=None, help="comma-separated token ids; overrides --prompt")
     ap.add_argument("--n-new", type=int, default=4, help="greedy tokens to generate (default: 4)")
@@ -69,11 +70,8 @@ def main(argv=None):
     t0 = time.time()
     model = qwen4exp_ref.Model(a.model)
     t_load = time.time() - t0
-    hot = a.hot_gb
-    if hot is None:
-        hot = float(os.environ.get("KINDI_QWEN4_HOT_GB", "10"))
     from kindi.qwen4exp_arc import ArcExperts
-    experts = ArcExperts(model, device_name=a.device, hot_gb=hot,
+    experts = ArcExperts(model, device_name=a.device, hot_gb=a.hot_gb,
                          log=lambda *line: print(*line, file=sys.stderr))
     object.__setattr__(model, "cpu_experts", experts)
     try:

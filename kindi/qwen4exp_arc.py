@@ -34,6 +34,21 @@ EXPERT_NAMES = ("ffn_gate_exps.weight", "ffn_up_exps.weight", "ffn_down_exps.wei
 # type id -> the kernel family that reads its blocks
 KERNELS = {Q.Q4_K: "q4", Q.IQ4_XS: "iq4xs", Q.Q5_K: "q5", Q.Q6_K: "q6"}
 DEFAULT_HOT_GB = 10.0
+HOT_GB_MAX = 13.0
+HOT_GB_RESERVE = 2.0
+
+
+def auto_hot_gb(global_mem_mib):
+    """The expert budget a device can hold with room for the other buffers.
+
+    The A770 reports 15,932 MiB; 13 GiB of experts is the largest set this code has run
+    there.  Two GiB stay for the context, kernels and display.  An unknown device keeps
+    the old 10 GiB default.
+    """
+    if not global_mem_mib:
+        return DEFAULT_HOT_GB
+    total = float(global_mem_mib) / 1024.0
+    return max(1.0, min(HOT_GB_MAX, total - HOT_GB_RESERVE))
 
 
 def _silu(x):
@@ -61,32 +76,42 @@ def _validated_ids(ids, n_expert):
 class ArcExperts(object):
     """The routed-expert path of a Qwen4 reference model, on one Intel GPU.
 
-    ``hot_gb`` is the device budget for expert weights.  The hot set is an LRU over whole
-    experts (gate, up and down together); an expert larger than the budget is uploaded,
-    used and released in the same call, so the cache never grows past the budget because
-    of one entry.  ``KINDI_QWEN4_HOT_GB`` sets the default when ``hot_gb`` is None.
+    ``hot_gb`` is the device budget for expert weights.  When it is None, the budget is
+    two GiB below the device's total memory, capped at 13 GiB (the A770 keeps 13 GiB);
+    ``KINDI_QWEN4_HOT_GB`` overrides that.  The hot set is an LRU over whole experts
+    (gate, up and down together); an expert larger than the budget is uploaded, used and
+    released in the same call, so the cache never grows past the budget because of one
+    entry.
     """
 
     def __init__(self, model, device_name=None, device=0, hot_gb=None, log=print):
         self.model = model
         self.W = model.w
         self.log = log or (lambda *a: None)
+        self.q5 = Q5KMatVec(device_name=device_name, device=device)
+        auto = False
         if hot_gb is None:
             raw = os.environ.get("KINDI_QWEN4_HOT_GB")
-            hot_gb = DEFAULT_HOT_GB if not raw else float(raw)
+            if raw:
+                hot_gb = float(raw)
+            else:
+                hot_gb = auto_hot_gb(self.q5.info.get("global_mem_mib"))
+                auto = True
         try:
             hot_gb = float(hot_gb)
         except (TypeError, ValueError):
+            self.q5.close()
             raise ValueError("hot_gb must be a number of gigabytes, got %r" % (hot_gb,)) from None
         if hot_gb < 0:
+            self.q5.close()
             raise ValueError("hot_gb must be non-negative, got %r" % hot_gb)
         self.budget = int(hot_gb * (1 << 30))       # GiB, like the VRAM figures
+        self.hot_auto = auto
         self._closed = False
         # One device read per expert phase (gate + up, then down) instead of one per matrix: the
         # per-call blocking read was 273 us of a 283 us 2 KiB GEMV.  KINDI_QWEN4_EXPERT_BATCH=0
         # keeps the per-expert read path as the A/B control.
         self.batch = os.environ.get("KINDI_QWEN4_EXPERT_BATCH") != "0"
-        self.q5 = Q5KMatVec(device_name=device_name, device=device)
         self.q4 = Q4KMatVec(share=self.q5)
         self.iq4xs = IQ4XSMatVec(share=self.q5)
         self.q6 = Q6KMatVec(share=self.q5)
@@ -95,7 +120,10 @@ class ArcExperts(object):
         self.bytes = 0
         self.hits = self.misses = self.uploads = self.evictions = 0
         self._meta = {}                     # (layer, name) -> (rows, cols, type, nbytes, mm, base)
-        self.log("Qwen4 Arc experts: %s, hot set %.1f GiB" % (self.q5.device_name, hot_gb))
+        self.log("Qwen4 Arc experts: %s, hot set %.1f GiB%s"
+                 % (self.q5.device_name, hot_gb,
+                    " (auto, device %.1f GiB)" % (self.q5.info.get("global_mem_mib", 0) / 1024.0)
+                    if auto else ""))
 
     # ---- tensor metadata -------------------------------------------------
     def _matrix(self, layer, name):
@@ -276,6 +304,7 @@ class ArcExperts(object):
         return {
             "device": self.q5.device_name,
             "hot_gb": round(self.budget / (1 << 30), 3),
+            "hot_auto": self.hot_auto,
             "experts": len(self.cache),
             "bytes": self.bytes,
             "hits": self.hits,
