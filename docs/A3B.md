@@ -157,7 +157,8 @@ would run `blk.40` as a main layer and the CPU engine would write past its layer
 no `nextn` row and is unchanged. The MTP block is not run by this path (the 0.9.5 engine's MTP is a separate feature).
 
 The file's routed experts use Q4_K, IQ4_XS and Q5_K blocks (17.0 GiB; the MTP block adds 0.5 GiB). On an Arc A770, the Qwen4 reference can run
-those expert matvecs on the card with a device-sized hot set (13 GiB on a 16 GiB A770), while the dense path,
+those expert matvecs on the card with a device-sized hot set (11.7 GiB auto on a 16 GiB A770
+after the 2026-12-11 S2 reserve fix; the recorded 13 GiB rows use the old rule or an explicit budget), while the dense path,
 attention, the shared expert and the 10.7 GiB per-layer embedding table stay in host memory:
 
 ```bash

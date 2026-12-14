@@ -214,6 +214,70 @@ def test_feed_batch_falls_back_to_single_token_feed_when_unsupported(tmp_path):
     assert len(step.m_before) == 3
 
 
+def _resident_step(heads):
+    step = _FakeStep()
+    step.NH = heads
+    step.use_resident = True
+    step.attn_split = 0
+    step.read_kv_mirror = lambda n=None: None
+    step.write_kv_mirror = lambda n=None: None
+    return step
+
+
+def test_the_server_engine_defaults_to_auto_split_k(tmp_path, monkeypatch):
+    """The measured split-K path is the server default for resident, unfused packs."""
+    monkeypatch.delenv("KINDI_INTEL_ATTN_SPLIT", raising=False)
+    step = _resident_step(8)
+    eng = _engine(tmp_path, step)
+    assert step.attn_split == 8
+    assert step.report["attn_split"] == 8
+    assert step.report["attn_split_auto"] is True
+    eng.close()
+    # 8 heads measured K=8 at 2K/4K/8K (18.67/37.11/92.91 s at K=4).
+    # 16 heads measured K=4 at 4K (58.08 s against 69.89 s at K=2).
+    step = _resident_step(16)
+    eng = _engine(tmp_path, step)
+    assert step.attn_split == 4
+    assert step.report["attn_split"] == 4
+    assert step.report["attn_split_auto"] is True
+    eng.close()
+    # 24 heads measured K=16 at 2,049 keys (79.18 -> 62.64 ms/token), so auto splits it.
+    step = _resident_step(24)
+    eng = _engine(tmp_path, step)
+    assert step.attn_split == 16
+    eng.close()
+    # An explicit 0 stays off, and a fused step keeps the fused kernel.
+    monkeypatch.setenv("KINDI_INTEL_ATTN_SPLIT", "0")
+    step = _resident_step(8)
+    eng = _engine(tmp_path, step)
+    assert step.attn_split == 0
+    eng.close()
+    monkeypatch.delenv("KINDI_INTEL_ATTN_SPLIT", raising=False)
+    fused = _resident_step(8)
+    fused.use_attn_fused = True
+    eng = _engine(tmp_path, fused)
+    assert fused.attn_split == 0
+    eng.close()
+
+
+def test_feed_batch_keeps_the_split_k_decode_path(tmp_path):
+    """A split-K step batches its prompt: the prefill path does not launch the split kernel.
+
+    Split-K only replaces the per-token decode attention.  A batch prefill writes the
+    host K/V mirror, `state_restored` uploads it, and the following decode steps use the
+    split kernel, so `feed_batch` must not refuse the combination.
+    """
+    step = _FakeStep()
+    step.attn_split = 4
+    eng = _engine(tmp_path, step)
+    eng.feed_batch([1, 2, 3], 0)
+    assert step.prefill_batches == [([1, 2], 0), ([3], 2)]
+    assert eng._restore_error is None
+    # The device sees the batched state before the first split decode step.
+    assert float(step.dev.bufs["Mdev"][0]) == 3.0
+    assert eng.step(7, 3) == 3
+
+
 def test_feed_batch_refuses_a_chunk_outside_the_context(tmp_path):
     step = _FakeStep()
     eng = _engine(tmp_path, step)
@@ -748,6 +812,28 @@ def test_the_27b_gate_requires_a_measured_source_and_layout():
     refused = dict(five_trit, source_sha256=intel_gate.SERVER_27B_MTP_SOURCE_SHA256)
     assert not intel_gate.server_supported(refused)
     assert "base-source 5-trit" in intel_gate.server_refusal(refused)
+
+
+def test_the_4b_and_9b_gate_requires_the_measured_source():
+    from kindi import intel_gate
+
+    for model, width, layers, sha, label in (
+            ("Ternary-Bonsai-2-4B", 2560, 32, intel_gate.SERVER_4B_SOURCE_SHA256,
+             intel_gate.SERVER_4B_MODEL),
+            ("Ternary-Bonsai-2-9B", 4096, 32, intel_gate.SERVER_9B_SOURCE_SHA256,
+             intel_gate.SERVER_9B_MODEL)):
+        man = {"model": model, "source_format": "PTQ1_0", "source_sha256": sha,
+               "trit_pack": None, "dimensions": {"width": width, "layers": layers}}
+        assert intel_gate.server_name(man) == label
+        for fmt in ("PQ2_0", "Q2_0"):
+            other = dict(man, source_format=fmt)
+            assert not intel_gate.server_supported(other), fmt
+            assert label in intel_gate.server_refusal(other)
+        assert not intel_gate.server_supported(dict(man, source_sha256="0" * 64))
+        assert not intel_gate.server_supported(dict(man, dimensions={"width": width + 1,
+                                                                     "layers": layers}))
+        assert not intel_gate.server_supported(dict(man, model="other-4b"))
+        assert not intel_gate.server_supported(dict(man, trit_pack=5))
 
 
 def test_a_failed_upload_blocks_decode_until_reset(tmp_path):

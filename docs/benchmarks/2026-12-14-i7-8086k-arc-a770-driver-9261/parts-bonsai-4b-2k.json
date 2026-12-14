@@ -1,0 +1,56 @@
+{
+  "pack": "bonsai-4b",
+  "ctx": 8192,
+  "fill": 2048,
+  "steps_per_block": 6,
+  "rounds": 3,
+  "load_s": 1.38,
+  "prefill_s": 37.176,
+  "profile_warm_s": 0.0,
+  "arms": {
+    "24": {
+      "median_ms": 17.832,
+      "mean_ms": 17.902,
+      "min_ms": 17.391,
+      "n": 18,
+      "tok_s": 56.08
+    },
+    "28": {
+      "median_ms": 18.332,
+      "mean_ms": 18.585,
+      "min_ms": 17.49,
+      "n": 18,
+      "tok_s": 54.55
+    },
+    "30": {
+      "median_ms": 18.773,
+      "mean_ms": 19.031,
+      "min_ms": 17.564,
+      "n": 18,
+      "tok_s": 53.27
+    },
+    "32": {
+      "median_ms": 17.362,
+      "mean_ms": 17.559,
+      "min_ms": 16.26,
+      "n": 18,
+      "tok_s": 57.6
+    },
+    "36": {
+      "median_ms": 17.423,
+      "mean_ms": 17.991,
+      "min_ms": 16.637,
+      "n": 18,
+      "tok_s": 57.39
+    },
+    "40": {
+      "median_ms": 17.364,
+      "mean_ms": 17.414,
+      "min_ms": 16.357,
+      "n": 18,
+      "tok_s": 57.59
+    }
+  },
+  "attn_split": 4,
+  "enqueues": null
+}

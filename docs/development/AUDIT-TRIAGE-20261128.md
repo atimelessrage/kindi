@@ -1819,3 +1819,34 @@ new summary reproduces the tracked `ab_summary.json` values from raw times. `com
 **Cause versus symptom:** the harness now computes from the raw timings and rejects an empty
 benchmark shape before model setup; the docs point at the exact gate nodes. The remaining
 tool-test gap is explicit debt, not hidden by a passing summary test.
+
+
+## 2026-12-14 Qwen4 performance audit (`MistralLarge4_ReviewAudit_202612141237.txt`)
+
+The report is a read-only backlog at HEAD `f2e5421`. It states that the tree is unchanged since
+`MistralLarge4_ReviewAudit_202612111610.txt`, so this pass triages both reports together. The
+report has no claimed defect and ran no test, build or model. Every row was checked against this
+tree.
+
+| row | verdict |
+|---|---|
+| P-QW-1 (pin the expert file in host RAM) | **deferred**: `mlock`/pre-fault needs a host-memory A/B on the c-host harness. The 3x page-cache effect is quoted from `qwen4-iq4nl-mmap-20261211`, not reproduced here. |
+| P-QW-2 (give the hot set the auto budget) | **already fixed in the two named tools** (`qwen4_arc_reference.py` and `qwen4_arc_c_host.py` already default `--hot-gb` to `None`); **fixed the two stale callers**: `tools/qwen4_arc_finish_ab.py` and `tools/arc_regression.py` defaulted to `10.0` and silently halved the budget. Both now default to `None` (device auto-size), and `arc_regression` omits `--hot-gb` unless the operator sets it. `ArcExperts` already logs the chosen budget. Pinned by `test_qwen4_arc_finish_ab.py` and `test_arc_regression.py`. |
+| P-QW-3 (cross-layer expert batching) | **deferred**: needs a device A/B. `pack_gemv*_group` exists, but the report's own negative (`persist` +36.8%) says measure first. |
+| P-QW-4 (q8_0 K/V on Qwen4) | **deferred**: the C host keeps its own f16 K/V; `KINDI_KV` is the Bonsai host-attention path. Wiring it changes the Qwen4 math path, so it needs a fixed-id plus speed A/B on the card. |
+| P-H1..P-H5, P-S1..P-S3 | **deferred, design**: the resident dense layer, the 2-bit expert pack, card prefill, MTP acceptance and the server route are multi-day, hardware-bound work. The 50 tok/s budget stays open; no speed claim is made. |
+
+Two defects found while verifying the two named tools:
+
+- `tools/qwen4_arc_c_host.py`: the default text summary (no `--json`) referenced an undefined
+  `hot`, so a full run ended in `NameError` after the model work. It now prints
+  `result["hot"]["hot_gb"]`; `test_the_default_text_summary_prints_the_hot_set` runs the text path.
+- The same tool accepted `--n-new 1` but `summary()` then took the median of an empty decode list
+  (`statistics.StatisticsError`). It now reports `None` (printed as `-`) and the same test pins it.
+
+### Verification for this round
+
+`tests/test_qwen4_arc_c_host.py tests/test_qwen4_arc_finish_ab.py tests/test_arc_regression.py`
+**46 passed / 1 skipped**; `compileall` on the three tools, `tools/check_claims.py` (96 gates,
+1,076 numbers) and `git diff --check` passed. No GPU, model pack, host-memory run or full suite was
+run.

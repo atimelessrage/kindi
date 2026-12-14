@@ -907,6 +907,11 @@ class Kindi(GrammarPrewarm):
                 getattr(self, "log", lambda *a: None)(
                     "saved turns: the write queue did not drain in %g s; the newest turn may not be on disk"
                     % CLOSE_TURN_WAIT_S)
+            openings = getattr(owner, "openings", None)
+            if hasattr(openings, "wait") and not openings.wait(CLOSE_TURN_WAIT_S):
+                getattr(self, "log", lambda *a: None)(
+                    "saved openings: an in-flight opening did not finish in %g s; the newest opening may not be on disk"
+                    % CLOSE_TURN_WAIT_S)
         if cv is not None and getattr(self, "_turn_saves", 0):
             active = self.cancel_streams()
             getattr(self, "log", lambda *a: None)(
@@ -2093,6 +2098,7 @@ async def relay_sse(produce, prio, progress_note, cancel, gate, keepalive_s=None
         _pump_to_queue(loop, q, produce(), END, gate, cancel=cancel, space=space)
     fut = None
     error = None
+    done_sent = False
     try:
         fut = asyncio.wrap_future(sched.submit(pump, prio))
         while True:
@@ -2104,6 +2110,8 @@ async def relay_sse(produce, prio, progress_note, cancel, gate, keepalive_s=None
                 continue
             if item is END:
                 break
+            if isinstance(item, str) and item.strip() == "data: [DONE]":
+                done_sent = True
             yield item
     finally:
         cancel.set()
@@ -2116,10 +2124,12 @@ async def relay_sse(produce, prio, progress_note, cancel, gate, keepalive_s=None
     if error is not None:
         # The response already started; keep the failure observable instead of dropping it on an
         # unretrieved future. The producer normally reports its own error event, so this is the
-        # fallback for a relay/worker failure before or after that point.
+        # fallback for a relay/worker failure before or after that point. A [DONE] marker is
+        # terminal for SSE clients: never append a second event after it.
         print("[kindi] stream worker failed: %r" % error, flush=True)
-        yield "data: " + json.dumps({"error": {"message": "internal server error",
-                                                "type": "server_error"}}) + "\n\n"
+        if not done_sent:
+            yield "data: " + json.dumps({"error": {"message": "internal server error",
+                                                    "type": "server_error"}}) + "\n\n"
 
 def create_app(cfg, log=print):
     from fastapi import FastAPI, Request
@@ -2133,6 +2143,9 @@ def create_app(cfg, log=print):
     if not cfg.get("api_key") and not is_loopback(host):
         log("warning: serving on %s without api_key because KINDI_ALLOW_NO_AUTH=1; every session and "
             "completion route is open" % host)
+    if not is_loopback(host) and not int(cfg.get("session_max") or 0) and not int(cfg.get("session_disk_mb") or 0):
+        log("warning: session_max and session_disk_mb are unlimited; a client can fill the state disk "
+            "(set both in kindi.conf for a shared server)")
     log("[kindi] building engine for %s ..." % cfg.get("model_name", "model"))
     try:
         K = GPU_THREAD.submit(_make_engine, cfg, log).result()
@@ -2562,7 +2575,13 @@ def create_app(cfg, log=print):
         except Exception:  # noqa: BLE001 - telemetry only
             pass
 
-    def _busy(b):
+    def _activity(b):
+        """The /health view of the active request, or None when the engine is idle.
+
+        Do not name this `_busy`: the 429 helper above has that name, and a second
+        definition in create_app silently replaced it (all QueueFull rejections then
+        raised TypeError and became 500s).
+        """
         if not b["active"]:
             return None
         return {"phase": b["phase"], "elapsed_s": round(time.time() - b["started"]),
@@ -2585,11 +2604,14 @@ def create_app(cfg, log=print):
         if on_gpu:
             now = time.time()
             if now - mem[0] >= 1.0:
-                mem[1], mem[2] = K.cp.cuda.runtime.memGetInfo()
+                try:
+                    mem[1], mem[2] = K.cp.cuda.runtime.memGetInfo()
+                except Exception:  # noqa: BLE001 - telemetry; an Arc/no-driver host has no CUDA
+                    mem[1] = mem[2] = 0
                 mem[0] = now
             free, total = mem[1], mem[2]
         views = getattr(K, "slot_views", None) or [K]
-        each = [_busy(v.busy) for v in views]
+        each = [_activity(v.busy) for v in views]
         busy = next((e for e in each if e), None)
         bv = next((v.busy for v in views if v.busy.get("active")), None)
         # live progress with the DeepSeek server's names: the prompt's tokens, those read so far, those reused

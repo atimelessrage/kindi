@@ -11,7 +11,9 @@ import os
 import pytest
 
 from kindi import cards, intel_support
-from kindi.intel_gate import SERVER_2B_SOURCE_SHA256, SERVER_27B_MTP_SOURCE_SHA256, SERVER_27B_SOURCE_SHA256
+from kindi.intel_gate import (SERVER_2B_SOURCE_SHA256, SERVER_27B_MTP_SOURCE_SHA256,
+                               SERVER_27B_SOURCE_SHA256, SERVER_4B_SOURCE_SHA256,
+                               SERVER_9B_SOURCE_SHA256)
 
 DEVICE = {"result": "pass", "device_index": 0, "device": {
     "name": "Intel(R) Arc(TM) A770 Graphics", "driver_version": "32.0.101.9175",
@@ -99,9 +101,10 @@ def test_the_catalog_arc_artifacts_are_the_gate_measured_sources():
     """`kindi models` labels catalog rows; each must name the exact source file
     the server gate was measured on, not just a shape."""
     from kindi.catalog import MODELS
-    from kindi.intel_gate import SERVER_2B_SOURCE_SHA256, SERVER_27B_MTP_SOURCE_SHA256, SERVER_27B_SOURCE_SHA256
 
     assert MODELS["bonsai-2b"]["sha"] == SERVER_2B_SOURCE_SHA256
+    assert MODELS["bonsai-4b"]["sha"] == SERVER_4B_SOURCE_SHA256
+    assert MODELS["bonsai-9b"]["sha"] == SERVER_9B_SOURCE_SHA256
     assert MODELS["bonsai-2.5-27b"]["sha"] == SERVER_27B_SOURCE_SHA256
     assert MODELS["bonsai25-27b"]["sha"] == SERVER_27B_SOURCE_SHA256
     assert MODELS["bonsai-2.5-27b-mtp"]["sha"] == SERVER_27B_MTP_SOURCE_SHA256
@@ -129,6 +132,21 @@ def test_a_five_trit_2b_pack_stays_a_probe(tmp_path):
     model = intel_support.inspect_path(tmp_path, caps=DEVICE)["model"]
     assert model["path_kind"] == "probe"
     assert "intel-step" in model["command"]
+
+
+def test_the_measured_4b_and_9b_packs_are_server_paths(tmp_path):
+    for model, width, sha, label in (
+            ("Ternary-Bonsai-2-4B", 2560, SERVER_4B_SOURCE_SHA256, "Bonsai 2 4B"),
+            ("Ternary-Bonsai-2-9B", 4096, SERVER_9B_SOURCE_SHA256, "Bonsai 2 9B")):
+        manifest = json.loads((_pack(tmp_path) / "kindi_pack.json").read_text(encoding="utf-8"))
+        manifest["model"] = model
+        manifest["source_sha256"] = sha
+        manifest["dimensions"].update(width=width, layers=32)
+        (tmp_path / "kindi_pack.json").write_text(json.dumps(manifest), encoding="utf-8")
+        model_report = intel_support.inspect_path(tmp_path, caps=DEVICE)["model"]
+        assert model_report["path_kind"] == "server"
+        assert label in model_report["reason"]
+        assert "serve" in model_report["command"]
 
 
 def test_the_measured_five_trit_27b_is_a_server_path(tmp_path):

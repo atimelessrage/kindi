@@ -22,6 +22,7 @@ import numpy as np
 import pytest
 
 PACK = os.environ.get("KINDI_ARC_PACK")
+PACK_NAME = os.path.basename(os.path.normpath(PACK)) if PACK else "arc"
 pytestmark = [pytest.mark.hardware,
               pytest.mark.skipif(not PACK, reason="set KINDI_ARC_PACK to a measured Bonsai pack on an Arc host")]
 
@@ -62,7 +63,7 @@ def arc_app(tmp_path_factory):
         os.environ.pop(name, None)
     try:
         cfg = dict(DEFAULTS)
-        cfg.update(pack=PACK, model_name="bonsai2-2b", ctx=1024, host="127.0.0.1",
+        cfg.update(pack=PACK, model_name=PACK_NAME, ctx=1024, host="127.0.0.1",
                    port=8094, api_key="", state_dir=str(tmp_path_factory.mktemp("arc-state")),
                    head="exact", max_tokens=8, temperature=0.0, top_p=1.0, top_k=0)
         app = server.create_app(cfg, log=_quiet)
@@ -97,6 +98,7 @@ def test_the_arc_http_route_streams_the_same_reply_and_counts_metrics(arc_app):
 
     health = arc_app.get("/health").json()
     assert health["runtime"]["engine"] == "ArcEngine"
+    assert health["model"] == PACK_NAME
     assert health["stats"]["requests"] == 2
     assert health["stats"]["completion_tokens"] == usage["completion_tokens"] * 2
     assert health["stats"]["errors"] == 0
@@ -303,7 +305,7 @@ def test_the_arc_server_branch_restores_the_boundary_checkpoint(tmp_path):
            "checkpoint_budget_mb": 0, "state_dir": str(tmp_path / "state"),
            "turn_save": 0, "turn_keep": 0, "turn_disk_mb": 1, "turn_min": 64}
     try:
-        runner = cache.Runner(eng, cfg, "arc-27b", _quiet)
+        runner = cache.Runner(eng, cfg, PACK_NAME, _quiet)
         first = [128, 2562, 2027, 31823]
         boundary = len(first) - 1
         runner.prepare(first, boundary, boundary)
@@ -332,7 +334,7 @@ def test_the_arc_server_park_resume_reuploads_the_parked_kv(tmp_path):
            "checkpoint_budget_mb": 0, "state_dir": str(tmp_path / "state"),
            "turn_save": 0, "turn_keep": 0, "turn_disk_mb": 1, "turn_min": 64}
     try:
-        runner = cache.Runner(eng, cfg, "arc-27b", _quiet)
+        runner = cache.Runner(eng, cfg, PACK_NAME, _quiet)
         first = [128, 2562, 2027, 31823]
         boundary = len(first) - 1
         runner.prepare(first, boundary, boundary)

@@ -156,6 +156,187 @@ def test_saved_opening_restores_kv_prefix_through_the_cupy_set_path(tmp_path):
     assert eng.Kc[0].set_calls == 1 and eng.Vc[0].set_calls == 1
 
 
+@pytest.mark.skipif(os.name == "nt", reason="POSIX mode bits")
+def test_saved_openings_and_their_files_are_private(tmp_path):
+    """Prompt tokens and K/V state must not be readable by other local users."""
+    import stat
+
+    eng = _FakeOpeningEngine()
+    root = tmp_path / "openings"
+    openings = cache.Openings(eng, str(root), 4, lambda *a: None)
+    assert stat.S_IMODE(root.stat().st_mode) == 0o700
+    openings.save([11, 12, 13], [np.array([7], dtype=np.float32)], [np.array([8], dtype=np.float32)])
+    entry = root / openings.key_of([11, 12, 13])
+    assert stat.S_IMODE(entry.stat().st_mode) == 0o700
+    for name in ("state.npz", "tokens.npy", "meta.json"):
+        assert stat.S_IMODE((entry / name).stat().st_mode) == 0o600
+
+
+@pytest.mark.skipif(os.name == "nt", reason="POSIX mode bits")
+def test_saved_turns_and_their_kv_blocks_are_private(tmp_path):
+    """A saved turn holds prompt tokens and K/V rows; only this user may read them."""
+    import stat
+
+    eng = SimpleNamespace(ctx=64, Kc=[np.zeros((64, 2), np.float32)], Vc=[np.zeros((64, 2), np.float32)],
+                          M=[np.zeros(2, np.float32)], conv=[np.zeros(2, np.float32)])
+    root = tmp_path / "turns"
+    turns = cache.Turns(eng, str(root), keep=4, disk_mb=8, log=lambda *a, **k: None)
+    turns.B = 4                                   # one full block plus a tail, without 1,024 tokens
+    tokens = list(range(6))
+    assert turns.capture(tokens) is True
+    assert turns.wait(5.0) is True
+    entry = root / "turns" / turns.key_of(tokens)
+
+    for path in (root, root / "blocks", root / "turns", entry):
+        assert stat.S_IMODE(path.stat().st_mode) == 0o700, path
+    for name in ("state.npz", "tail.npz", "tokens.npy", "meta.json"):
+        assert stat.S_IMODE((entry / name).stat().st_mode) == 0o600, name
+    blocks = list((root / "blocks").glob("*.npz"))
+    assert blocks, "the turn wrote no K/V block"
+    for path in blocks:
+        assert stat.S_IMODE(path.stat().st_mode) == 0o600, path
+
+
+def test_turn_writes_mark_the_state_and_kv_blocks_private(tmp_path, monkeypatch):
+    """The block file is written outside the turn directory, so it needs its own private mode.
+
+    This half runs on every platform: it checks the paths `Turns._write` marks, while the
+    POSIX test above checks the mode bits that result.
+    """
+    marked = []
+    monkeypatch.setattr(cache, "_private_file", lambda path: marked.append(os.fspath(path)))
+    eng = SimpleNamespace(ctx=64, Kc=[np.zeros((64, 2), np.float32)], Vc=[np.zeros((64, 2), np.float32)],
+                          M=[np.zeros(2, np.float32)], conv=[np.zeros(2, np.float32)])
+    turns = cache.Turns(eng, str(tmp_path / "turns"), keep=4, disk_mb=8, log=lambda *a, **k: None)
+    turns.B = 4
+    tokens = list(range(6))
+    assert turns.capture(tokens) is True
+    assert turns.wait(5.0) is True
+
+    names = {os.path.basename(path) for path in marked}
+    assert {"state.npz", "tail.npz", "tokens.npy", "meta.json"} <= names, names
+    assert any(os.path.basename(path).endswith(".tmp.npz") and "blocks" in path for path in marked), marked
+
+
+def test_a_background_opening_save_finishes_and_can_be_loaded(tmp_path):
+    eng = _FakeOpeningEngine()
+    openings = cache.Openings(eng, str(tmp_path / "openings"), 4, lambda *a: None)
+    tokens = [21, 22, 23]
+    openings.save(tokens, [np.array([7], dtype=np.float32)], [np.array([8], dtype=np.float32)],
+                  background=True)
+    assert openings.has(tokens)
+    assert openings.wait(5)
+    p, Ms, Cs = openings.load(openings.key_of(tokens))
+    assert p == 3 and Ms[0][0] == 7 and Cs[0][0] == 8
+
+
+def test_kindi_close_drains_a_pending_background_opening_save(tmp_path, monkeypatch):
+    """A graceful stop must wait for the opening writer thread, not only the turn writer.
+
+    `save(background=True)` takes the host snapshot on the request thread and then
+    writes on a daemon thread.  Without the close-time `openings.wait`, a SIGINT path
+    kills that daemon thread mid-write and the opening never reaches disk.
+    """
+    from kindi import server
+
+    eng = _FakeOpeningEngine()
+    openings = cache.Openings(eng, str(tmp_path / "openings"), 4, lambda *a: None)
+    tokens = [31, 32, 33]
+    started, release = threading.Event(), threading.Event()
+    real_savez = cache.np.savez
+
+    def blocked_savez(path, **arrays):
+        started.set()
+        assert release.wait(5), "the test did not release the opening writer"
+        return real_savez(path, **arrays)
+
+    monkeypatch.setattr(cache.np, "savez", blocked_savez)
+    openings.save(tokens, [np.array([7], dtype=np.float32)], [np.array([8], dtype=np.float32)],
+                  background=True)
+    assert started.wait(2)
+    entry = os.path.join(openings.root, openings.key_of(tokens))
+    assert not os.path.exists(entry)                    # the write is still in flight
+
+    waited = threading.Event()
+    real_wait = openings.wait
+
+    def spy_wait(timeout=None):
+        waited.set()
+        return real_wait(timeout)
+
+    openings.wait = spy_wait
+    turns = SimpleNamespace(wait=lambda timeout=None: True)
+    obj = SimpleNamespace(eng=None, runner=SimpleNamespace(turns=turns, openings=openings))
+    closer = threading.Thread(target=server.Kindi.close, args=(obj,))
+    closer.start()
+    try:
+        assert waited.wait(2), "close did not call openings.wait"
+        assert closer.is_alive(), "close returned before the pending opening save drained"
+        assert not os.path.exists(entry)
+    finally:
+        release.set()
+    closer.join(5)
+    assert not closer.is_alive()
+    assert os.path.isdir(entry)                         # the drained save reached disk
+    assert openings.wait(5)
+    p, Ms, Cs = openings.load(openings.key_of(tokens))
+    assert p == 3 and Ms[0][0] == 7 and Cs[0][0] == 8
+    assert obj.runner is None
+
+
+def test_a_saved_opening_load_cannot_race_a_gc_that_removes_it(tmp_path, monkeypatch):
+    """`Openings.load` holds the cache lock while it reads an entry's files.
+
+    A save adds its entry and then calls `_gc()`, which can remove an older entry: its
+    index row and its directory.  A load that reads the index just before that GC and
+    state.npz just after it fails with FileNotFoundError.  Pausing the load between the
+    two reads used to make that window deterministic; with the lock the save waits.
+    """
+    eng = _FakeOpeningEngine()
+    openings = cache.Openings(eng, str(tmp_path / "openings"), 1, lambda *a: None)
+    old = [11, 12, 13]
+    openings.save(old, [np.array([7], dtype=np.float32)], [np.array([8], dtype=np.float32)])
+    old_key = openings.key_of(old)
+    started, release = threading.Event(), threading.Event()
+    real_load = np.load
+
+    def blocked_load(path, *args, **kwargs):
+        if os.path.basename(str(path)) == "state.npz" and not started.is_set():
+            started.set()
+            assert release.wait(5), "the test did not release the opening reader"
+        return real_load(path, *args, **kwargs)
+
+    monkeypatch.setattr(cache.np, "load", blocked_load)
+    loaded, errors = [], []
+
+    def read_old():
+        try:
+            loaded.append(openings.load(old_key))
+        except BaseException as e:       # noqa: BLE001 - the assertion below reports it
+            errors.append(e)
+
+    reader = threading.Thread(target=read_old)
+    reader.start()
+    assert started.wait(2)                            # the reader holds the cache lock here
+
+    new = [21, 22, 23]
+    saver = threading.Thread(target=lambda: openings.save(
+        new, [np.array([7], dtype=np.float32)], [np.array([8], dtype=np.float32)]))
+    saver.start()
+    try:
+        saver.join(0.2)
+        assert saver.is_alive(), "the save ran while the load held the cache lock"
+        assert os.path.isdir(os.path.join(openings.root, old_key))
+    finally:
+        release.set()
+    reader.join(5)
+    saver.join(5)
+    assert not errors, errors
+    assert loaded[0][0] == 3
+    assert not os.path.exists(os.path.join(openings.root, old_key))   # GC ran after the load
+    assert openings.key_of(new) in openings.entries and old_key not in openings.entries
+
+
 def test_loading_a_saved_opening_does_not_fsync_its_recency_stamp(tmp_path, monkeypatch):
     """A cache hit must not add a disk flush just to update `used`."""
     eng = _FakeOpeningEngine()
@@ -168,6 +349,18 @@ def test_loading_a_saved_opening_does_not_fsync_its_recency_stamp(tmp_path, monk
 
     monkeypatch.setattr(cache.os, "fsync", no_fsync)
     assert openings.load(openings.key_of(tokens))[0] == 3
+
+
+def test_the_opening_byte_budget_drops_the_oldest_entry(tmp_path, monkeypatch):
+    """Eight long openings can be far more than a small disk budget; count bytes too."""
+    eng = _FakeOpeningEngine()
+    openings = cache.Openings(eng, str(tmp_path / "openings"), 8, lambda *a: None)
+    openings.limit = 100
+    monkeypatch.setattr(cache, "_dir_bytes", lambda path: 80)
+    openings.save([1], [np.array([7], dtype=np.float32)], [np.array([8], dtype=np.float32)])
+    openings.save([2], [np.array([7], dtype=np.float32)], [np.array([8], dtype=np.float32)])
+    assert len(openings.entries) == 1
+    assert openings.has([2]) and not openings.has([1])
 
 
 def test_saved_opening_save_refuses_a_copy_that_does_not_fit_host_ram(monkeypatch, tmp_path):

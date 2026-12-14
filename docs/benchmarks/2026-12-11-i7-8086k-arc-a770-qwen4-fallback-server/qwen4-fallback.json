@@ -1,0 +1,35 @@
+{
+  "device": "Arc",
+  "hot": {
+    "bytes": 0,
+    "device": "Intel(R) Arc(TM) A770 Graphics",
+    "evictions": 0,
+    "experts": 0,
+    "hits": 0,
+    "hot_auto": false,
+    "hot_gb": 0.0,
+    "misses": 1326,
+    "oom_fallbacks": 2,
+    "uploads": 3972
+  },
+  "injected_failures": 2,
+  "load_s": 6.441,
+  "model": "T:\\qwen4-models\\Qwen4-35B-A3B-UD-IQ4_NL-00001-of-00002.gguf",
+  "ok": true,
+  "prompt_ids": [
+    760,
+    6511,
+    314,
+    9338,
+    369
+  ],
+  "prompt_s": 22.288,
+  "text": " Paris.",
+  "token_s": [
+    2.127
+  ],
+  "tokens": [
+    11751,
+    13
+  ]
+}

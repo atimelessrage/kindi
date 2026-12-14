@@ -7,7 +7,7 @@ loaded, no kernel is compiled and no support claim is made.  The three paths it
 names are the ones the tree actually has:
 
 * **Bonsai dense packs** - ``KINDI_DEVICE=intel`` builds ``ArcEngine`` for the
-  measured 2.5 27B and Bonsai 2 2B packs; the other packs (including a
+  measured 2.5 27B and Bonsai 2 2B, 4B and 9B packs; the other packs (including a
   same-shaped Bonsai 2 27B and a 2B pack from another source quantization)
   remain ``intel-step`` probes.  The report
   prices the resident ternary weights and the host K/V cache, including the q8_0
@@ -177,8 +177,8 @@ def _bonsai(path, ctx, device):
         "headroom_bytes": headroom,
         "path_kind": "server" if server else "probe",
         "reason": ("ArcEngine serves the measured %s pack" % measured if server else
-                   "ArcEngine is gated to the measured Bonsai 2.5 27B and Bonsai 2 2B "
-                   "packs; use intel-step for this pack"),
+                   "ArcEngine is gated to the measured Bonsai 2.5 27B and Bonsai 2 "
+                   "2B, 4B and 9B packs; use intel-step for this pack"),
         "command": (_intel_prefix() + _pasteable(
                          [sys.executable, "-m", "kindi", "--pack", os.path.abspath(path),
                           "--ctx", str(ctx), "serve"])

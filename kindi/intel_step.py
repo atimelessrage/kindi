@@ -1288,6 +1288,97 @@ __kernel void attn_decode_wg(__global const float *qr,
     }
 }
 
+/// `attn_split` (audit B1 prototype) computes one key slice of one head: the same
+/// per-key score and full max-shift softmax as `attn_decode_wg`, but over
+/// [slice*n/K, (slice+1)*n/K) and writing its partial max, sum and weighted V.
+/// One work-group per (head, slice); a second kernel combines the K partials.
+/// The slices make the score passes of K heads run on K times more work-groups.
+__kernel void attn_split(__global const float *qr,
+                         __global const ushort *Kdev, __global const ushort *Vdev,
+                         uint moff, __global float *pmax, __global float *psum,
+                         __global float *pacc,
+                         uint NH, uint G, uint NKV, uint HD, uint n, uint K) {
+    uint gid = get_group_id(0), t = get_local_id(0);
+    uint hh = gid / K, slice = gid % K;
+    if (hh >= NH) return;
+    uint kv = hh / G;
+    uint start = (uint)(((ulong)slice * (ulong)n) / (ulong)K);
+    uint stop = (uint)(((ulong)(slice + 1u) * (ulong)n) / (ulong)K);
+    uint len = stop - start;
+    __local float sc[ATTN_WG_MAX];
+    __local float pt[ATTN_WG_MAX];
+    __global const float *q = qr + (size_t)hh * HD;
+    for (uint i = t; i < len; i += 256u) {
+        uint tt = start + i;
+        size_t base = moff + ((size_t)tt * NKV + kv) * HD;
+        float a = 0.0f;
+        for (uint j = 0; j < HD;) {
+#if HAVE_HALF8
+            if (j + 8u <= HD) {
+                float8 kf = vload_half8((base + j) >> 3, (const __global half *)Kdev);
+                float8 qv = vload8(0, q + j);
+                float8 pr = kf * qv;
+                a += pr.s0; a += pr.s1; a += pr.s2; a += pr.s3;
+                a += pr.s4; a += pr.s5; a += pr.s6; a += pr.s7;
+                j += 8u;
+                continue;
+            }
+#endif
+            a += vload_half(base + j, (const __global half *)Kdev) * q[j];
+            j++;
+        }
+        sc[i] = a * 0.0625f;
+    }
+    barrier(CLK_LOCAL_MEM_FENCE);
+    if (t == 0) {
+        float mx = -1e30f;
+        for (uint i = 0; i < len; i++) mx = fmax(mx, sc[i]);
+        float tot = 0.0f;
+        for (uint i = 0; i < len; i++) tot += exp(sc[i] - mx);
+        for (uint i = 0; i < len; i++) pt[i] = exp(sc[i] - mx);
+        pmax[gid] = mx;
+        psum[gid] = tot;
+    }
+    barrier(CLK_LOCAL_MEM_FENCE);
+    if (t < HD) {
+        float acc = 0.0f;
+        for (uint i = 0; i < len; i++) {
+            size_t vb = moff + ((size_t)(start + i) * NKV + kv) * HD;
+            acc += pt[i] * vload_half(vb + t, (const __global half *)Vdev);
+        }
+        pacc[(size_t)gid * HD + t] = acc;
+    }
+}
+
+/// Combine the K partials of each head: lane 0 rescales each partial sum by
+/// exp(partial_max - global_max), lanes 0..HD-1 sum the weighted V the same way,
+/// then the gated output matches `attn_decode_wg`.
+__kernel void attn_split_combine(__global const float *pmax, __global const float *psum,
+                                 __global const float *pacc, __global const float *qn,
+                                 __global float *hout, uint NH, uint K, uint HD) {
+    uint hh = get_group_id(0), t = get_local_id(0);
+    if (hh >= NH) return;
+    __local float lmax, lsum;
+    if (t == 0) {
+        float mx = -1e30f;
+        for (uint s = 0; s < K; s++) mx = fmax(mx, pmax[hh * K + s]);
+        float tot = 0.0f;
+        for (uint s = 0; s < K; s++)
+            tot += psum[hh * K + s] * exp(pmax[hh * K + s] - mx);
+        lmax = mx;
+        lsum = tot;
+    }
+    barrier(CLK_LOCAL_MEM_FENCE);
+    if (t < HD) {
+        float acc = 0.0f;
+        for (uint s = 0; s < K; s++)
+            acc += pacc[((size_t)hh * K + s) * HD + t]
+                   * exp(pmax[hh * K + s] - lmax);
+        __global const float *gate = qn + (size_t)hh * 2u * HD + HD;
+        hout[(size_t)hh * HD + t] = acc / lsum / (1.0f + exp(-gate[t]));
+    }
+}
+
 /// `attn_fused` (ARC-1f) runs one attention layer's head prep (K9) and decode (K10) in a
 /// single launch: one work-group of NH items, each item norms + RoPE-rotates its own q
 /// row into a private array (the `qr` global round-trip is gone), the first item of each
@@ -1458,6 +1549,60 @@ def _attn_cap_for(local_mem_kib):
     if not local_mem_kib:
         return ATTN_WG_MAX
     return min(ATTN_WG_MAX, (int(local_mem_kib) * 1024) // 8)
+
+
+ATTN_SPLIT_TARGET = 32   # A770 Xe cores; the fallback group count for other head counts
+
+
+def _attn_split_auto(nh):
+    """The measured best K per head count, or 0 for no split.
+
+    The A770 has 32 Xe cores, but the measured K is not capped at 32 groups.
+    Eight heads take K=8 (64 groups): the 2B prefill is 18.67/37.11/92.91 s at
+    K=4 and 17.21/32.66/74.80 s at K=8 for 2K/4K/8K, same ids.  Sixteen heads
+    take K=4: at 4K it took 58.08/92.10 s against 69.89/104.20 s at K=2 and
+    93.54/127.33 s at K=0, and K=8 did not beat it at 4K (58.46/92.34 s) or 8K
+    (140.50 vs 140.01 s on the 4B).  A 24-head 27B already has 24 groups and K=2
+    did not finish in 10 minutes against a 285 s reference, so auto leaves it on
+    the existing kernel.
+    """
+    nh = max(1, int(nh))
+    if nh >= 17:
+        # The 24-head 27B spent 34% of its step in attention (16 layers, n=2,049) with
+        # one work-group per head: 24 groups on 32 cores, and every group walked all
+        # 2,049 keys one lane at a time in its V pass.  K=16 cuts that walk to 128 keys
+        # per group: 79.18 -> 62.64 ms/token at 2,049 keys, and K=8/12/24/32 are within
+        # 1.5% of it (2026-12-14 A770 page).  The measured K=2 that did not finish was
+        # the CPU oracle's time, not the split path.
+        return 16
+    if nh == 8:
+        return 8
+    if nh == 16:
+        return 4
+    groups = ATTN_SPLIT_TARGET // nh
+    if groups < 2:
+        return 0
+    return min(16, groups)
+
+
+def _attn_split_k():
+    """Keys per split attention group, or 0 for the existing K10 kernel.
+
+    ``KINDI_INTEL_ATTN_SPLIT=4`` launches four groups per head, each over one
+    quarter of the key range, and combines their partial max/sum/weighted V.
+    ``auto`` picks K after the pack's head count is known (see
+    `_attn_split_auto`).  Unset, empty or out of range keeps the proven path.
+    """
+    raw = os.environ.get("KINDI_INTEL_ATTN_SPLIT")
+    if not raw:
+        return 0
+    if raw.strip().lower() == "auto":
+        return -1
+    try:
+        k = int(raw)
+    except ValueError:
+        return 0
+    return k if 2 <= k <= 16 else 0
 
 
 def _attn_build_options(hd):
@@ -1713,6 +1858,22 @@ class _Device(object):
         self.buffers.append(buf)
         return buf
 
+    def flush(self):
+        """Submit the queued commands without waiting for them.
+
+        The Intel driver does not start a step's kernels until the host submits the
+        queue, so a step that only enqueues lets the card idle while Python builds all
+        645 launches.  One flush per layer overlaps the two: the GPU runs layer L while
+        the host queues layer L+1.  `clFlush` never waits; the blocking read at the end
+        of the step still drains everything.
+        """
+        queue = self.queue
+        if queue is None:
+            raise RuntimeError("kindi: this device was released")
+        code = int(self.lib.clFlush(ctypes.c_void_p(int(queue))))
+        if code != CL_SUCCESS:
+            raise ValueError("clFlush returned %s" % _hex(code))
+
     def write(self, buf, data, key):
         """Enqueue a non-blocking host write; counted like every other enqueue.
 
@@ -1811,6 +1972,19 @@ class ArcStep(object):
         # live q+acc private pair costs what the launch saves), so the split kernels stay
         # the default and KINDI_INTEL_ATTN_FUSED=1 opts into the fused form for A/B.
         self.use_attn_fused = self.use_attn and _env_on("KINDI_INTEL_ATTN_FUSED", False)
+        # B1 prototype: 0 keeps attn_decode_wg; 2..16 splits each head's keys across that
+        # many groups and combines their partial softmax.  Only the resident per-token path
+        # launches it; refuse a setting that would otherwise be ignored.
+        self.attn_split = _attn_split_k()
+        split_name = "auto" if self.attn_split < 0 else str(self.attn_split)
+        if self.attn_split and not self.use_resident:
+            raise ValueError(
+                "kindi: KINDI_INTEL_ATTN_SPLIT=%s needs the resident per-token path; "
+                "add --resident (or unset it)" % split_name)
+        if self.attn_split and self.use_attn_fused:
+            raise ValueError(
+                "kindi: KINDI_INTEL_ATTN_SPLIT does not apply with "
+                "KINDI_INTEL_ATTN_FUSED=1; unset one of them")
         # K11 removes the final host download (993 KiB of logits at 27B vocab); the physics
         # says win-or-wash, and the 27B page below either confirms it or flips this to 0.
         self.use_argmax = _env_on("KINDI_INTEL_ARGMAX", True)
@@ -1819,6 +1993,9 @@ class ArcStep(object):
         d = manifest["dimensions"]
         self.D, self.NFF = int(d["width"]), int(d["ffn"])
         self.NH, self.NKV, self.HD = int(d["heads"]), int(d["kv_heads"]), int(d["head_dim"])
+        auto_split = self.attn_split < 0
+        if auto_split:
+            self.attn_split = _attn_split_auto(self.NH)
         self.NK, self.HK = int(d["groups"]), int(d["state_size"])
         self.NV = int(d["gdn_inner"]) // self.HK
         self.HB = int(manifest.get("hadamard_block") or 512)
@@ -1847,6 +2024,9 @@ class ArcStep(object):
             self._load_pack()
             self.report["resident"] = bool(self.use_resident)
             self.report["fused"] = bool(self.use_fused)
+            self.report["attn_split"] = int(self.attn_split)
+            self.report["attn_split_auto"] = bool(auto_split)
+            self.report["attn_split_calls"] = 0
             inv = np.float64(self.rope_base) ** (-2.0 * np.arange(self.rh) / self.rope_dim)
             th = np.arange(self.ctx, dtype=np.float64)[:, None] * inv[None, :]
             self.cos, self.sin = np.cos(th).astype(np.float32), np.sin(th).astype(np.float32)
@@ -3052,6 +3232,11 @@ class ArcStep(object):
         cap = getattr(dev, "attn_cap", ATTN_WG_MAX)
         fast = (getattr(dev, "attndec_wg", None) is not None and pos + 1 <= cap
                 and HD <= 256)
+        split_k = getattr(self, "attn_split", 0)
+        if (fast and split_k >= 2 and pos + 1 >= split_k
+                and self._attn_split_resident(il, NH, NKV, HD, G, moff, Kdev, Vdev,
+                                              bufs[0], pos + 1, split_k)):
+            return
         aname = "attn_decode_wg" if fast else "attn_decode"
         attn = ads.get((il, fast))
         if attn is None and getattr(dev, "gates_program", None) is not None:
@@ -3076,6 +3261,58 @@ class ArcStep(object):
         _launch(lib, dev.queue, attn, NH * 256 if fast else NH, 256 if fast else 1,
                 self.report, "clEnqueueAttnDecode")
         dev.enqueues += 1
+
+    def _attn_split_buffers(self, NH, K, HD):
+        """Allocate the partial max/sum/weighted-V buffers once per shape."""
+        key = (NH, K, HD)
+        cache = self.__dict__.setdefault("_attn_split_bufs", {})
+        bufs = cache.get(key)
+        if bufs is None:
+            dev = self.dev
+            n = NH * K
+            bufs = (
+                dev.buffer(np.zeros(n, dtype=np.float32), CL_MEM_READ_WRITE,
+                           "clCreateBufferAttnSplitMax"),
+                dev.buffer(np.zeros(n, dtype=np.float32), CL_MEM_READ_WRITE,
+                           "clCreateBufferAttnSplitSum"),
+                dev.buffer(np.zeros(n * HD, dtype=np.float32), CL_MEM_READ_WRITE,
+                           "clCreateBufferAttnSplitAcc"),
+            )
+            cache[key] = bufs
+        return bufs
+
+    def _attn_split_resident(self, il, NH, NKV, HD, G, moff, Kdev, Vdev, qn, n, K):
+        """B1 prototype: K groups per head write partials, one combine writes `res`."""
+        dev, lib = self.dev, self.dev.lib
+        if getattr(dev, "gates_program", None) is None:
+            return False
+        pmax, psum, pacc = self._attn_split_buffers(NH, K, HD)
+        cache = self.__dict__.setdefault("_attn_split_kernels", {})
+        pair = cache.get((il, K))
+        if pair is None:
+            split = dev.cached_kernel(dev.gates_program, "attn_split", (
+                ctypes.c_void_p(int(self.qr)), ctypes.c_void_p(int(Kdev)),
+                ctypes.c_void_p(int(Vdev)), ctypes.c_uint32(moff),
+                ctypes.c_void_p(int(pmax)), ctypes.c_void_p(int(psum)),
+                ctypes.c_void_p(int(pacc)), ctypes.c_uint32(NH),
+                ctypes.c_uint32(G), ctypes.c_uint32(NKV), ctypes.c_uint32(HD),
+                None, ctypes.c_uint32(K)))
+            combine = dev.cached_kernel(dev.gates_program, "attn_split_combine", (
+                ctypes.c_void_p(int(pmax)), ctypes.c_void_p(int(psum)),
+                ctypes.c_void_p(int(pacc)), ctypes.c_void_p(int(qn)),
+                ctypes.c_void_p(int(self.res)), ctypes.c_uint32(NH),
+                ctypes.c_uint32(K), ctypes.c_uint32(HD)))
+            pair = (split, combine)
+            cache[(il, K)] = pair
+        split, combine = pair
+        self.report["attn_split_calls"] = int(self.report.get("attn_split_calls", 0)) + 1
+        _set_arg(lib, split, 11, ctypes.c_uint32(n))
+        _launch(lib, dev.queue, split, NH * K * 256, 256, self.report,
+                "clEnqueueAttnSplit")
+        _launch(lib, dev.queue, combine, NH * 256, 256, self.report,
+                "clEnqueueAttnSplitCombine")
+        dev.enqueues += 2
+        return True
 
     def _attn_fused_resident(self, il, p, pos, NH, NKV, HD, rh, G, bufs):
         """Fused K9+K10 attention writing to `res`, with no host round trip."""
@@ -3450,6 +3687,10 @@ class ArcStep(object):
             else:
                 self._gdn_resident(il)
             self._ffn_resident(il)
+            # Submit this layer while the host queues the next one.  Without the flush
+            # the driver held all 645 launches until the final read: 49.7 ms/token
+            # against 40.3 with it, same tokens (2026-12-11 A770 page).
+            self.dev.flush()
         if not head:
             # The caller only warms the state in this mode; apply the final pending
             # block output so the returned residual matches the default path.

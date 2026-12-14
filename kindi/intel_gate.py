@@ -2,8 +2,8 @@
 """The one Arc server gate, shared by the engine and the dry-run reports.
 
 The server/cache path has been measured on the Bonsai 2.5 27B in both the
-4-trit layout and the base-source 5-trit layout, and on the Bonsai 2 2B in the
-4-trit layout.  A same-shaped Bonsai 2 27B pack is not the same artifact, and
+4-trit layout and the base-source 5-trit layout, and on the Bonsai 2 2B, 4B and
+9B in the 4-trit layout.  A same-shaped Bonsai 2 27B pack is not the same artifact, and
 neither is a pack with a different source quantization or a 5-trit conversion
 from the `-mtp` source: no such pack was run as a server here, so accepting it
 by geometry alone would turn an untested shape into a support claim.  Keeping
@@ -14,10 +14,16 @@ disagreeing about which pack gets a server command.
 
 SERVER_MODEL = "Bonsai 2.5 27B"
 SERVER_2B_MODEL = "Bonsai 2 2B"
+SERVER_4B_MODEL = "Bonsai 2 4B"
+SERVER_9B_MODEL = "Bonsai 2 9B"
 SERVER_WIDTH = 5120
 SERVER_LAYERS = 64
 SERVER_2B_WIDTH = 2048
 SERVER_2B_LAYERS = 24
+SERVER_4B_WIDTH = 2560
+SERVER_4B_LAYERS = 32
+SERVER_9B_WIDTH = 4096
+SERVER_9B_LAYERS = 32
 # The measured source GGUFs: the base 2.5 27B and its -mtp variant.  Model tag
 # and layout alone are not the artifact; these SHAs are.
 SERVER_27B_SOURCE_SHA256 = "929560ec9d37cf3cadd4b00cc87b51c570082a628dd830b4692dc0b2ed18dbbe"
@@ -25,16 +31,18 @@ SERVER_27B_MTP_SOURCE_SHA256 = "e0fc5f3d47b9c926d52677d303b19df356a2376614b3e1cb
 # The measured source GGUF (Ternary-Bonsai-2-2B-PTQ1_0.gguf).  Model tag and
 # layout alone are not the artifact; this SHA is.
 SERVER_2B_SOURCE_SHA256 = "36061ad406df8a4903a6db005be350c50fabfaf717f9ef0acf4b76adcd9929fa"
+SERVER_4B_SOURCE_SHA256 = "56711263ec9a9ffeaa74a3a0e58dece8127cf9268404746c721113ca76994d60"
+SERVER_9B_SOURCE_SHA256 = "3561df7ac7d26a71ffa991ac2db740b10841c3a350aa2676ccd3ff5d428b4e8b"
 # Catalog ids that resolve to a measured base pack (the -mtp file carries the
 # same 64-layer model plus a draft head the Arc server does not use).
 SERVER_PACK_IDS = frozenset(("bonsai-2.5-27b", "bonsai-2.5-27b-mtp", "bonsai25-27b",
-                             "bonsai-2b"))
+                             "bonsai-2b", "bonsai-4b", "bonsai-9b"))
 
 # ``require``/``forbid`` match the normalized model tag, ``source_format`` is
 # the source quantization the measured artifact was converted from (None means
 # the gate does not read it).
 _LAYOUTS_27 = {None: None, 0: None, 4: None, 5: SERVER_27B_SOURCE_SHA256}
-_LAYOUTS_2B = {None: None, 0: None, 4: None}
+_LAYOUTS_4TRIT = {None: None, 0: None, 4: None}
 _ARTIFACTS = (
     {"name": SERVER_MODEL, "width": SERVER_WIDTH, "layers": SERVER_LAYERS,
      "require": ("2.5", "27b"), "forbid": (), "source_format": "ptq1_0",
@@ -44,7 +52,15 @@ _ARTIFACTS = (
     {"name": SERVER_2B_MODEL, "width": SERVER_2B_WIDTH, "layers": SERVER_2B_LAYERS,
      "require": ("2b",), "forbid": ("2.5", "27b"), "source_format": "ptq1_0",
      "model": "ternary-bonsai-2-2b", "source_sha256": SERVER_2B_SOURCE_SHA256,
-     "layouts": _LAYOUTS_2B},
+     "layouts": _LAYOUTS_4TRIT},
+    {"name": SERVER_4B_MODEL, "width": SERVER_4B_WIDTH, "layers": SERVER_4B_LAYERS,
+     "require": ("4b",), "forbid": ("2.5", "27b"), "source_format": "ptq1_0",
+     "model": "ternary-bonsai-2-4b", "source_sha256": SERVER_4B_SOURCE_SHA256,
+     "layouts": _LAYOUTS_4TRIT},
+    {"name": SERVER_9B_MODEL, "width": SERVER_9B_WIDTH, "layers": SERVER_9B_LAYERS,
+     "require": ("9b",), "forbid": ("2.5", "27b"), "source_format": "ptq1_0",
+     "model": "ternary-bonsai-2-9b", "source_sha256": SERVER_9B_SOURCE_SHA256,
+     "layouts": _LAYOUTS_4TRIT},
 )
 
 
@@ -96,7 +112,7 @@ def server_name(man):
         if want is not None and source_format not in ("", want):
             continue
         trit_pack = (man or {}).get("trit_pack")
-        layouts = artifact.get("layouts", _LAYOUTS_2B)
+        layouts = artifact.get("layouts", _LAYOUTS_4TRIT)
         if want is not None and trit_pack not in layouts:
             continue
         required_source = layouts.get(trit_pack)
@@ -119,7 +135,7 @@ def server_refusal(man):
     def one(artifact):
         source = (" from %s" % artifact["source_format"].upper()
                   if artifact.get("source_format") else "")
-        layouts = artifact.get("layouts", _LAYOUTS_2B)
+        layouts = artifact.get("layouts", _LAYOUTS_4TRIT)
         five_source = layouts.get(5)
         layouts = ("4-trit or base-source 5-trit"
                    if five_source else "4-trit")

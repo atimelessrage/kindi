@@ -1,0 +1,1 @@
+Qwen4 Arc experts: Intel(R) Arc(TM) A770 Graphics, hot set 11.7 GiB (auto, device 15.6 GiB)

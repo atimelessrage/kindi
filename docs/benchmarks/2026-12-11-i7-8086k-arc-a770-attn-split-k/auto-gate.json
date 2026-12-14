@@ -1,0 +1,34 @@
+{
+  "cases": [
+    {
+      "attn_split": 4,
+      "attn_split_calls": 24558,
+      "case": "2b-4k-auto",
+      "checks": {
+        "allclose": true,
+        "auto": true,
+        "calls": true,
+        "ids": true,
+        "report_ok": true,
+        "split_k": true,
+        "top1": true
+      },
+      "max_abs_dlogit": 2.485513687133789e-05,
+      "ok": true,
+      "prefill_s": 38.145139,
+      "top1": 128
+    },
+    {
+      "attn_split": 0,
+      "case": "27b-4k-ref",
+      "checks": {
+        "ids": true,
+        "no_split": true,
+        "report_ok": true
+      },
+      "ok": true,
+      "prefill_s": 285.416887
+    }
+  ],
+  "ok": true
+}

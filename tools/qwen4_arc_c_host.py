@@ -52,7 +52,8 @@ def main(argv=None):
     ap.add_argument("--model", required=True, help="any shard of the Qwen4 GGUF")
     ap.add_argument("--device", default="Arc", help="Intel OpenCL device name (default: Arc)")
     ap.add_argument("--hot-gb", type=float, default=None,
-                    help="expert hot-set budget in GiB (default: device memory - 2 GiB, max 13; "
+                    help="expert hot-set budget in GiB (default: a quarter of device memory "
+                         "kept free, 2-4 GiB, max 13; "
                          "KINDI_QWEN4_HOT_GB overrides)")
     ap.add_argument("--prompt", default=None, help="raw prompt text (no chat template)")
     ap.add_argument("--ids", default=None, help="comma-separated token ids; overrides --prompt")
@@ -120,8 +121,8 @@ def main(argv=None):
     if spec_k and not model.has_mtp:
         ap.error("--spec needs the MTP head file (git/hf download: MTP/mtp-*.gguf beside the model, or --mtp)")
     t_load = time.time() - t0
-    # None lets ArcExperts size the hot set from the device memory (13 GiB on a 16 GiB
-    # A770); an explicit flag or KINDI_QWEN4_HOT_GB still wins.
+    # None lets ArcExperts size the hot set from the device memory (11.7 GiB on a 16 GiB
+    # A770 after the S2 reserve fix); an explicit flag or KINDI_QWEN4_HOT_GB still wins.
     experts = ArcExperts(model, device_name=a.device, hot_gb=a.hot_gb, log=log)
     experts.batch = a.batch != "off" if a.batch != "ab" else True
     model.set_experts_hook(experts.forward, name="Arc: " + experts.q5.device_name)
@@ -171,8 +172,9 @@ def main(argv=None):
         def summary(arms):
             out = {}
             for name, pairs in arms.items():
+                decode = [r["decode_tok_s"] for r, _ in pairs if r["decode_tok_s"]]
                 out[name] = {"runs": [r for r, _ in pairs],
-                             "decode_tok_s": statistics.median(r["decode_tok_s"] for r, _ in pairs if r["decode_tok_s"]),
+                             "decode_tok_s": statistics.median(decode) if decode else None,
                              "e2e_tok_s": statistics.median(r["e2e_tok_s"] for r, _ in pairs),
                              "prompt_s": statistics.median(r["prompt_s"] for r, _ in pairs),
                              "tokens": pairs[-1][0]["tokens"],
@@ -241,7 +243,9 @@ def main(argv=None):
             result["ab_same_tokens"] = all(arm["tokens"] == per_arm[first]["tokens"] for arm in per_arm.values())
             if not a.json:
                 log("A/B (median): %s, same tokens: %s"
-                    % (", ".join("%s %.3f tok/s" % (name, arm["decode_tok_s"]) for name, arm in per_arm.items()),
+                    % (", ".join("%s %s tok/s" % (name, "-" if arm["decode_tok_s"] is None
+                                                   else "%.3f" % arm["decode_tok_s"])
+                                for name, arm in per_arm.items()),
                        result["ab_same_tokens"]))
         if result["tokens"] == REFERENCE_IDS[:a.n_new]:
             result["reference_tokens"] = "match"
@@ -261,10 +265,11 @@ def main(argv=None):
         return 0
     print("model: %s" % result["model"])
     print("layers: %d; host path in C, %.1f GB repacked, %d threads; routed experts on %s (hot set %.1f GiB)"
-          % (model.nl, model.bytes / 1e9, result["threads"], result["device"], hot))
+          % (model.nl, model.bytes / 1e9, result["threads"], result["device"], result["hot"]["hot_gb"]))
     print("new tokens: %s%s" % (result["tokens"], "" if "text" not in result else "  %r" % result["text"]))
-    print("prompt %.2f s; decode %.2f tok/s (median of %d runs); end-to-end %.2f tok/s"
-          % (result["prompt_s"], result["decode_tok_s"], len(rows), result["e2e_tok_s"]))
+    print("prompt %.2f s; decode %s (median of %d runs); end-to-end %.2f tok/s"
+          % (result["prompt_s"], "-" if result["decode_tok_s"] is None
+             else "%.2f tok/s" % result["decode_tok_s"], len(rows), result["e2e_tok_s"]))
     print("phases: %s" % json.dumps(result["prof"], sort_keys=True))
     if result.get("spec", {}).get("stats"):
         st = result["spec"]["stats"]
@@ -276,9 +281,9 @@ def main(argv=None):
         print("dense on the card: %s" % json.dumps(result["dense"], sort_keys=True))
     if "ab" in result:
         for name, arm in result["ab"].items():
-            print("  %-6s decode %.3f tok/s, e2e %.3f tok/s, attention %.2f s, router+shared %.2f s"
-                  % (name, arm["decode_tok_s"], arm["e2e_tok_s"], arm["prof"]["attention"],
-                     arm["prof"]["router+shared"]))
+            print("  %-6s decode %s tok/s, e2e %.3f tok/s, attention %.2f s, router+shared %.2f s"
+                  % (name, "-" if arm["decode_tok_s"] is None else "%.3f" % arm["decode_tok_s"],
+                     arm["e2e_tok_s"], arm["prof"]["attention"], arm["prof"]["router+shared"]))
         print("  same tokens: %s" % result["ab_same_tokens"])
     print("expert hot set: %s" % json.dumps(result["hot"], sort_keys=True))
     if "reference_tokens" in result:

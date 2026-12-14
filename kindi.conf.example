@@ -48,6 +48,8 @@ repeat_stop = 0
 # --- prompt cache
 checkpoint_every = 256
 prefix_max = 8
+# saved openings: total disk budget in MiB (0 = unlimited)
+opening_disk_mb = 4096
 prefix_min = 512
 park_max = 3
 # host RAM for checkpoints and parked conversations (0: 20% of the RAM)

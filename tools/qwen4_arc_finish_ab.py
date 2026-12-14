@@ -22,7 +22,9 @@ def parse_args(argv=None):
     parser.add_argument("--device", default="Arc")
     parser.add_argument("--ids", default="760,6511,314,9338,369")
     parser.add_argument("--n-new", type=int, default=8)
-    parser.add_argument("--hot-gb", type=float, default=10.0)
+    parser.add_argument("--hot-gb", type=float, default=None,
+                        help="expert hot-set budget in GiB (default: auto-sized from the device; "
+                             "KINDI_QWEN4_HOT_GB overrides)")
     parser.add_argument("--warmup", type=int, default=2)
     parser.add_argument("--runs", type=int, default=2, help="runs per arm")
     args = parser.parse_args(argv)

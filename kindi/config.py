@@ -41,6 +41,7 @@ DEFAULTS = {
     # prompt cache
     "checkpoint_every": "256",          # recurrent-state checkpoint spacing (tokens)
     "prefix_max": "8",                  # saved prompt openings kept on disk
+    "opening_disk_mb": "4096",          # saved openings: total disk budget in MiB (0: unlimited)
     "prefix_min": "512",                # smallest opening worth saving (tokens)
     "park_max": "3",                    # other conversations kept in host RAM
     "checkpoint_budget_mb": "0",        # host RAM for checkpoints and parked conversations (0: 20% of the RAM)
@@ -68,7 +69,8 @@ DEFAULTS = {
 }
 
 INT_KEYS = {"repeat_stop", "lookup", "port", "ctx", "slots", "fast_clusters", "tandem_vram_mb", "tandem_reserve_mb",
-            "checkpoint_every", "checkpoint_budget_mb", "prefix_max", "prefix_min", "park_max",
+            "checkpoint_every", "checkpoint_budget_mb", "prefix_max", "opening_disk_mb",
+            "prefix_min", "park_max",
             "turn_save", "turn_keep", "turn_disk_mb", "turn_min",
             "session_max", "session_disk_mb",
             "max_tokens", "top_k", "repeat_last_n", "max_body_mb", "queue_max", "rate_limit_per_min", "log_json"}
@@ -142,6 +144,7 @@ def _validate(cfg):
         ("tandem_reserve_mb", 0, None),
         ("checkpoint_every", 1, None),
         ("prefix_max", 0, None),
+        ("opening_disk_mb", 0, None),
         ("prefix_min", 0, None),
         ("park_max", 0, None),
         ("checkpoint_budget_mb", 0, None),

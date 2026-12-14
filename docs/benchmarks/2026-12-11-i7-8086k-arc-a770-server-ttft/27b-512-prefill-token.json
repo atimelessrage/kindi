@@ -1,0 +1,77 @@
+{
+  "measured": "2026-12-14",
+  "platform": "Windows-10-10.0.19045-SP0",
+  "transport": "uvicorn",
+  "pack": {
+    "pack": "bonsai-2.5-27b-trit5",
+    "model": "Ternary-Bonsai-2.5-27B",
+    "source_format": "PTQ1_0",
+    "source_sha256": "929560ec9d37cf3cadd4b00cc87b51c570082a628dd830b4692dc0b2ed18dbbe",
+    "trit_pack": 5,
+    "layers": 64,
+    "width": 5120
+  },
+  "ctx": 4096,
+  "request": {
+    "messages": [
+      {
+        "role": "user",
+        "content": {
+          "file": "prompt-512.txt",
+          "chars": 2600,
+          "sha256": "85e71ac315fbdb8cc283d04e876a011024d92e6b1d09c476a54f7debcce43c3a"
+        }
+      }
+    ],
+    "max_tokens": 4,
+    "temperature": 0.0,
+    "top_p": 1.0,
+    "top_k": 0
+  },
+  "engine": {
+    "attn_split": 0,
+    "attn_split_auto": false,
+    "attn_split_calls": 0
+  },
+  "runs": [
+    {
+      "run": 0,
+      "status": 200,
+      "wall_s": 24.743,
+      "usage": {
+        "prompt_tokens": 552,
+        "completion_tokens": 4,
+        "total_tokens": 556,
+        "prompt_tokens_details": {
+          "cached_tokens": 0
+        }
+      },
+      "timing": {
+        "prompt_s": 24.5,
+        "ttft_s": 24.497,
+        "prompt_new_tokens": 552,
+        "gen_s": 0.14,
+        "gen_tok_s": 28.0
+      },
+      "content": "It looks like you",
+      "content_sha256": "1e5d23606e06c27a19b1381c7fa5b8f92b6f2d5f3bfe422f4448afba28fc2cd8"
+    }
+  ],
+  "summary": {
+    "requests": 1,
+    "completion_tokens_per_request": [
+      4
+    ],
+    "decode_tok_s_values": [
+      28.0
+    ],
+    "median_decode_tok_s": 28.0,
+    "mean_decode_tok_s": 28.0,
+    "cold_ttft_s": 24.497,
+    "warm_ttft_s_values": [],
+    "median_warm_ttft_s": null,
+    "content_sha256": [
+      "1e5d23606e06c27a19b1381c7fa5b8f92b6f2d5f3bfe422f4448afba28fc2cd8"
+    ]
+  }
+}

@@ -72,7 +72,8 @@ q8_0 remains the default and its kernels and arithmetic are untouched.
   recreated 5-trit pack (2026-12-11) measures **20.10 tok/s** and 4,096-token prefill **291.28 s**
   with the same ids (claim `arc-a770-27b-5trit-20261211`).  Native Qwen4 with a 2,048-token prompt
   (2026-12-11): **4.93 prompt tok/s** (**415.42 s**) and **1.06 decode tok/s** (claim `qwen4-native-2k-20261211`).
-  The hot set now sizes itself from the device (13 GiB on the 16 GiB A770): 2K prompt misses
+  The hot set sizes itself from the device (11.7 GiB auto on the 16 GiB A770 after the S2
+  reserve fix; the recorded 13 GiB rows use the old rule or `--hot-gb 13`): 2K prompt misses
   **46,476 -> 10,435 (4.45x)** with the same ids; the paired prompt is **510.89 -> 288.97 s
   (1.77x)**, but a repeat auto run is 489.60 s (host variance), claim `qwen4-hot-auto-20261211`.
 
@@ -544,6 +545,45 @@ our shipped low-bit formats already occupy that range; it returns only if an Ink
 a measured quality gate at fixed bytes. Fused DeltaNet, expert prefetch/cache semantics, auto-fit
 placement and graph/partial-offload guards already exist in some form (the last as explicit engine
 selection and per-engine graph rules), so no duplicate rows. Details in the assessment table.
+
+## XeStrata follow-ups (2026-12-14)
+
+From [XeStrata](https://github.com/MistVVK/XeStrata), an LGPL SYCL platform that runs 30B-125B MoE
+models on Intel Arc; assessed mechanism by mechanism in
+[EXTERNAL-ENGINES.md](EXTERNAL-ENGINES.md#xestrata-2026-12-14). It has one transferable idea: its
+speed comes from **DP4a / XMX** in the matrix products, and the A770 offers both to plain OpenCL
+(`cl_khr_integer_dot_product`, `cl_intel_subgroup_matrix_multiply_accumulate`, checked 2026-12-14).
+Everything else it does is either already measured negative here or approximate.
+
+| # | item | source | why it is worth doing | first gate |
+|---|---|---|---|---|
+| 1 | DP4a in the Qwen4 int8 K-quant GEMV kernels | XeStrata's SYCL/DP4a path with `STRATA_NO_XMX=1` as the int8 fallback | `kindi/intel_q4k.py`, `intel_iq4xs.py`, `intel_q5k.py` and `intel_q6k.py` dequantize every block to float and run a float dot product, while the card has a 4-int8 dot instruction. Qwen4 native now runs 4.53-4.89 tok/s against llama.cpp Vulkan's 50.34 on the same card, so one kernel family is the whole gap. | One kernel (`Q4_K` gate/up first), A/B on the c-host harness with the 5-id prompt, 3 runs per arm: the same ids, and a median decode of at least +10% over the float kernel; then the same check for `IQ4_XS`/`Q5_K`/`Q6_K`. Any change in ids drops it, since these are exact dequantizing products. |
+| 2 | Pin the Qwen4 expert mapping in host RAM (`mlock`) | XeStrata locks the expert copy it keeps in RAM; our P-QW-1 row is deferred | Our own Vulkan row moves **24.43-26.43 -> 27.69 tok/s** on the same IQ4_NL file with `-lm mmap+mlock`, so the page cache is a measured factor on this host, and the native path has no equivalent. | c-host A/B, 3 runs per arm, 2K prompt: the same ids and a median of at least +3%; refused cleanly when the locked-memory limit is too low. |
+
+**Checked and not added.** Cold experts computed on the CPU (our copy lane is 3.06x faster and their
+CPU has AVX-512 VNNI), MTP speculation (our measured acceptance is 3/45), chunked prefill (10.0x
+slower here), a CPU share of prefill (same blocker as the CPU lane), approximate expert skipping and
+prompt lookup drafting (they change the answer or only help rewriting). Details in the assessment
+section.
+
+## Xenithium follow-ups (2026-12-14)
+
+From [Xenithium](https://github.com/Niluthon/Xenithium), an Apache-2.0 engine for Arc Pro B-series
+(Battlemage). Its kernels are SYCL/ESIMD built for `bmg` and will not run on the A770, but its
+**step graphs** name a cost we have and can remove: a decode step of ours spends **1.37 of 9.06 ms**
+(2B, 2,049 keys, 15%) submitting launches from Python, which is 97 GEMV launches and 49 folds per
+step. Assessment in
+[EXTERNAL-ENGINES.md](EXTERNAL-ENGINES.md#xenithium-2026-12-14).
+
+| # | item | source | why it is worth doing | first gate |
+|---|---|---|---|---|
+| 1 | Replay a recorded launch list for the resident step | Xenithium `XEN_STEP_GRAPHS=1`: ~1,000 launches recorded per step shape and replayed, worth **98 -> 165 tok/s** when the host is limited to a quarter of a core | `kindi/intel_step.py` builds every launch in Python and submits it through `ctypes`; the 2B profile says that is 15% of the step, and the per-layer `clFlush` already overlaps the device, so only the host submit is left. The 27B number is weaker (13.1 of 81.5 ms at split 0, 2.9 of 55.0 ms at split 16), so the 2B is the deciding arm. A small C helper that holds (kernel, args, ranges) tuples and replays them with one call per layer, or a Level Zero command list (loader now installed), removes it without touching a kernel. | 2B and 27B at 2,049 keys, 3 runs per arm: identical greedy tokens and a median decode of at least **+10%** over the current Python submit path. Record the per-step host time from the profile before and after. If the C helper cannot reach +10%, stop rather than keep a second dispatch path. |
+
+**Checked and not added.** SYCL/ESIMD `bmg` kernels and oneDNN W4A8 prefill (a backend project; the
+DP4a row above is its Alchemist-sized half), block drafters (a checkpoint we do not have; our MTP
+acceptance is 3/45), int8 attention and K8V4 (approximate; tracked as the Hadamard-V row), 16-slot
+batching (our batch-4 gate is 0.69x) and CPU expert threads (our CPU lane lost by 3.06x). The
+persisted hot-rank half of `XEN_HOT_RANK=auto` is the same item as the XeStrata hot-profile row.
 
 ## Agent-side token economy (2026-11-21)
 

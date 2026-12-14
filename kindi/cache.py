@@ -82,6 +82,32 @@ def _cache_lock(root):
             os.close(fd)
 
 
+def _private_dir(path):
+    """Create a cache directory that only this user can enter.
+
+    Saved openings, saved turns and the saved-session disk tier hold prompt tokens and K/V
+    state.  The session store already uses 0700 directories and 0600 files; the caches used the
+    process umask, which is 0755 on a common POSIX host.  Windows ignores these mode bits; its
+    profile ACL protects the default state directory instead.
+    """
+    os.makedirs(path, mode=0o700, exist_ok=True)
+    if os.name != "nt":
+        try:
+            os.chmod(path, 0o700)
+        except OSError:
+            pass
+    return path
+
+
+def _private_file(path):
+    """Best-effort 0600 on a cache file; the 0700 parent is the real access boundary."""
+    if os.name != "nt":
+        try:
+            os.chmod(path, 0o600)
+        except OSError:
+            pass
+
+
 def _cache_mutating(fn):
     @functools.wraps(fn)
     def locked(self, *args, **kwargs):
@@ -332,7 +358,9 @@ def _dump_json(path, obj, durable=True):
             handle.flush()
             if durable:
                 os.fsync(handle.fileno())
+        _private_file(tmp)
         os.replace(tmp, path)
+        _private_file(path)
     finally:
         if os.path.exists(tmp):                       # a write that died: the old file is still the entry
             os.remove(tmp)
@@ -523,13 +551,17 @@ def engine_fingerprint(eng, cfg):
 class Openings(object):
     """Saved prompt openings on disk: tokens[:p] and the engine state after them (GDN state + K/V below p)."""
 
-    def __init__(self, eng, root, keep, log, fingerprint=None):
+    def __init__(self, eng, root, keep, log, fingerprint=None, disk_mb=0):
         self.eng, self.root, self.keep, self.log = eng, root, keep, log
         self.fp = fingerprint                     # (hash, description) of the engine; entries of another are ignored
         self.entries = {}
+        self.limit = max(0, int(disk_mb)) * 2 ** 20   # 0: the count cap is the only cap
         self.save_failures = 0
+        self._pending = set()                      # keys whose background write is queued/running
+        self._pending_lock = threading.Lock()
+        self._threads = []
         try:
-            os.makedirs(root, exist_ok=True)
+            _private_dir(root)
             # The startup scan removes crash-left `.tmp` directories. A save from another
             # process can be doing the same swap; take the same lock as `save` so a live
             # temp directory cannot be mistaken for a dead one.
@@ -548,12 +580,15 @@ class Openings(object):
                             continue                  # made by another engine configuration
                         if meta["p"] < eng.ctx:
                             self.entries[key] = {"p": meta["p"], "used": meta.get("used", 0),
-                                                 "tokens": np.load(os.path.join(d, "tokens.npy"), allow_pickle=False)}
+                                                 "tokens": np.load(os.path.join(d, "tokens.npy"), allow_pickle=False),
+                                                 "bytes": _dir_bytes(d)}
                     except Exception:  # noqa: BLE001 - a damaged entry is skipped, not fatal
                         continue
+                self._gc()
         except OSError as e:
             log("saved openings disabled: %s" % e)
-        log("saved openings: %d in %s" % (len(self.entries), root))
+        log("saved openings: %d in %s%s" % (len(self.entries), root,
+                                              " (max %d MB)" % (self.limit // 2 ** 20) if self.limit else ""))
 
     @staticmethod
     def _expected_host_shape(a):
@@ -576,7 +611,9 @@ class Openings(object):
         return hashlib.sha1(np.asarray(tokens, dtype=np.int32).tobytes()).hexdigest()[:20]
 
     def has(self, tokens):
-        return self.key_of(tokens) in self.entries
+        key = self.key_of(tokens)
+        with self._pending_lock:
+            return key in self.entries or key in self._pending
 
     def best(self, T, lo, hi):
         """The longest saved opening with lo < p <= hi that T starts with: (key, p) or None."""
@@ -590,7 +627,18 @@ class Openings(object):
                 best = (key, p)
         return best
 
-    def save(self, tokens, Ms, Cs):
+    def save(self, tokens, Ms, Cs, background=False):
+        """Save an opening; ``background=True`` moves the disk write off the request thread.
+
+        The host copy is still made before this call returns: the engine continues to
+        change the K/V rows, so the snapshot must be taken while the engine is parked.
+        The expensive part after that point (np.savez, fsync and the directory swap) runs
+        on one daemon thread per save, serialized by the cache lock.  ``wait`` joins them
+        at shutdown or in a test.
+        """
+        if background:
+            self._save_async(tokens, Ms, Cs)
+            return
         try:
             with _cache_lock(self.root):
                 self._save_locked(tokens, Ms, Cs)
@@ -599,13 +647,25 @@ class Openings(object):
             self.save_failures += 1
             self.log("could not lock the opening cache: %s" % e)
 
-    def _save_locked(self, tokens, Ms, Cs):
-        p, key = len(tokens), self.key_of(tokens)
-        if key in self.entries or self.keep <= 0:
-            return
-        # The host copy below is the same O(context x layers) allocation `Turns.capture`
-        # guards; without this, a long opening can OOM a container during a request. The
-        # recurrent state itself is part of the copy; count it as well as the K/V prefix.
+    def wait(self, timeout=60.0):
+        """Wait for queued opening writes; True when every snapshot reached disk."""
+        end = time.time() + max(0.0, float(timeout))
+        for thread in list(self._threads):
+            thread.join(max(0.0, end - time.time()))
+        with self._pending_lock:
+            return not self._pending
+
+    def _gc(self):
+        """Drop the oldest entries until both the count and byte budgets fit."""
+        while self.entries and (len(self.entries) > self.keep
+                                or (self.limit and sum(e.get("bytes", 0)
+                                                       for e in self.entries.values()) > self.limit)):
+            old = min(self.entries, key=lambda k: self.entries[k]["used"])
+            self.entries.pop(old, None)
+            shutil.rmtree(os.path.join(self.root, old), ignore_errors=True)
+
+    def _room_for(self, p, Ms, Cs):
+        """False when the host copy would take more than half of the free RAM."""
         try:
             per_row = sum(int(a.nbytes) for a in list(self.eng.Kc) + list(self.eng.Vc)) // max(1, int(self.eng.ctx))
             state_bytes = sum(int(a.nbytes) for a in list(Ms) + list(Cs) if hasattr(a, "nbytes"))
@@ -618,47 +678,106 @@ class Openings(object):
             self.save_failures += 1
             self.log("could not save an opening: its state needs %.1f GB of host RAM and %.1f GB is free"
                      % (need / 2 ** 30, free / 2 ** 30))
-            return
-        t0 = time.time()
+            return False
+        return True
+
+    def _host_arrays(self, p, Ms, Cs):
+        """Take the host snapshot while the engine is parked; K/V changes after this."""
+        arrs = {}
+        for i, m in enumerate(Ms):
+            arrs["M%d" % i] = _host(m)
+        for i, c in enumerate(Cs):
+            arrs["C%d" % i] = _host(c)
+        for i in range(len(self.eng.Kc)):
+            arrs["K%d" % i] = _host(self.eng.Kc[i][:p])
+            arrs["V%d" % i] = _host(self.eng.Vc[i][:p])
+        return arrs
+
+    def _write_arrays(self, p, key, toks, arrs, t0):
+        """Write one completed snapshot. The caller holds the cache lock."""
         d = os.path.join(self.root, key)
         tmpd = d + ".tmp"          # written aside, then renamed: a crash cannot leave a half-written entry
         try:
             shutil.rmtree(tmpd, ignore_errors=True)
-            os.makedirs(tmpd)
-            arrs = {}
-            for i, m in enumerate(Ms):
-                arrs["M%d" % i] = m
-            for i, c in enumerate(Cs):
-                arrs["C%d" % i] = c
-            for i in range(len(self.eng.Kc)):
-                arrs["K%d" % i] = _host(self.eng.Kc[i][:p])
-                arrs["V%d" % i] = _host(self.eng.Vc[i][:p])
+            _private_dir(tmpd)
             state_path = os.path.join(tmpd, "state.npz")
             np.savez(state_path, **arrs)
+            _private_file(state_path)
             _fsync_file(state_path)
-            toks = np.asarray(tokens, dtype=np.int32)
             tokens_path = os.path.join(tmpd, "tokens.npy")
             np.save(tokens_path, toks)
+            _private_file(tokens_path)
             _fsync_file(tokens_path)
             now = time.time()
-            meta = {"p": p, "used": now, "created": now}
+            nbytes = _dir_bytes(tmpd)
+            if self.limit and nbytes > self.limit:
+                self.log("opening of %d tokens needs %d MB, over the %d MB opening budget"
+                         % (p, nbytes // 2 ** 20, self.limit // 2 ** 20))
+                shutil.rmtree(tmpd, ignore_errors=True)
+                return
+            meta = {"p": p, "used": now, "created": now, "bytes": nbytes}
             if self.fp is not None:
                 meta["engine"], meta["engine_config"] = self.fp
             _dump_json(os.path.join(tmpd, "meta.json"), meta)
             _replace_dir(tmpd, d)
-            self.entries[key] = {"p": p, "used": now, "tokens": toks}
+            self.entries[key] = {"p": p, "used": now, "tokens": toks, "bytes": nbytes}
+            self._gc()
             self.log("saved an opening of %d tokens (%.1fs)" % (p, time.time() - t0))
         except Exception as e:  # noqa: BLE001 - a full disk must not break serving
             self.save_failures += 1
             self.log("could not save an opening: %s" % e)
             shutil.rmtree(tmpd, ignore_errors=True)
+
+    def _save_locked(self, tokens, Ms, Cs):
+        p, key = len(tokens), self.key_of(tokens)
+        with self._pending_lock:
+            duplicate = key in self.entries or key in self._pending
+        if duplicate or self.keep <= 0 or not self._room_for(p, Ms, Cs):
             return
-        while len(self.entries) > self.keep:
-            old = min(self.entries, key=lambda k: self.entries[k]["used"])
-            self.entries.pop(old, None)
-            shutil.rmtree(os.path.join(self.root, old), ignore_errors=True)
+        t0 = time.time()
+        self._write_arrays(p, key, np.asarray(tokens, dtype=np.int32),
+                           self._host_arrays(p, Ms, Cs), t0)
+
+    def _save_async(self, tokens, Ms, Cs):
+        p, key = len(tokens), self.key_of(tokens)
+        if self.keep <= 0 or key in self.entries or not self._room_for(p, Ms, Cs):
+            return
+        with self._pending_lock:
+            if key in self.entries or key in self._pending:
+                return
+            self._pending.add(key)
+        try:
+            toks = np.asarray(tokens, dtype=np.int32)
+            arrs = self._host_arrays(p, Ms, Cs)
+        except BaseException:
+            with self._pending_lock:
+                self._pending.discard(key)
+            raise
+
+        def write():
+            try:
+                try:
+                    with _cache_lock(self.root):
+                        if key not in self.entries:
+                            self._write_arrays(p, key, toks, arrs, time.time())
+                except OSError as e:
+                    self.save_failures += 1
+                    self.log("could not lock the opening cache: %s" % e)
+            finally:
+                with self._pending_lock:
+                    self._pending.discard(key)
+        thread = threading.Thread(target=write, daemon=True, name="kindi-opening-writer")
+        self._threads.append(thread)
+        thread.start()
 
     def load(self, key):
+        """Read one opening under the cache lock, so a concurrent save or GC cannot remove
+        its files between meta.json and state.npz.  The engine restore runs under the same
+        lock; that serializes a save with a load, which is the cache's existing contract."""
+        with _cache_lock(self.root):
+            return self._load_locked(key)
+
+    def _load_locked(self, key):
         t0 = time.time()
         eng = self.eng
         d = os.path.join(self.root, key)
@@ -718,11 +837,8 @@ class Openings(object):
         self.entries[key]["used"] = time.time()
         try:
             meta["used"] = time.time()
-            # The stamp rewrites the entry's metadata. A concurrent save can replace the
-            # entry, so use the same cache lock as the save and the startup scan; a failed
-            # lock only skips the best-effort recency update.
-            with _cache_lock(self.root):
-                _dump_json(os.path.join(d, "meta.json"), meta, durable=False)
+            # load() holds the cache lock, so this recency stamp cannot race a save.
+            _dump_json(os.path.join(d, "meta.json"), meta, durable=False)
         except OSError:  # the lock file cannot be opened: the entry is already usable
             pass
         except Exception:  # noqa: BLE001 - the stamp is best-effort; the entry is already usable
@@ -804,8 +920,9 @@ class Turns(object):
         if not self.on:
             return
         try:
-            os.makedirs(os.path.join(root, "blocks"), exist_ok=True)
-            os.makedirs(os.path.join(root, "turns"), exist_ok=True)
+            _private_dir(root)
+            _private_dir(os.path.join(root, "blocks"))
+            _private_dir(os.path.join(root, "turns"))
             # A live writer's `.tmp` directory is not a crash leftover. The writer holds
             # this lock for each `_write`; taking it here also makes the initial index a
             # consistent snapshot of blocks and turns.
@@ -1152,6 +1269,7 @@ class Turns(object):
                 arrs = {"K%d" % i: a for i, a in enumerate(Ks)}
                 arrs.update({"V%d" % i: a for i, a in enumerate(Vs)})
                 np.savez(tmp, **arrs)
+                _private_file(tmp)              # the mode survives the rename to `<k>.npz`
                 _fsync_file(tmp)
                 os.replace(tmp, os.path.join(bdir, k + ".npz"))
                 _fsync_dir(bdir)
@@ -1168,13 +1286,14 @@ class Turns(object):
         d = os.path.join(self.root, "turns", key)
         tmpd = d + ".tmp"
         shutil.rmtree(tmpd, ignore_errors=True)
-        os.makedirs(tmpd)
+        _private_dir(tmpd)
         try:
             Ms, Cs = job["state"]
             arrs = {"M%d" % i: m for i, m in enumerate(Ms)}
             arrs.update({"C%d" % i: c for i, c in enumerate(Cs)})
             state_path = os.path.join(tmpd, "state.npz")
             np.savez(state_path, **arrs)
+            _private_file(state_path)
             _fsync_file(state_path)
             if job["tail"] is not None:
                 Ks, Vs = job["tail"]
@@ -1182,9 +1301,11 @@ class Turns(object):
                 arrs.update({"V%d" % i: a for i, a in enumerate(Vs)})
                 tail_path = os.path.join(tmpd, "tail.npz")
                 np.savez(tail_path, **arrs)
+                _private_file(tail_path)
                 _fsync_file(tail_path)
             tokens_path = os.path.join(tmpd, "tokens.npy")
             np.save(tokens_path, T)
+            _private_file(tokens_path)
             _fsync_file(tokens_path)
             now = time.time()
             meta = {"p": p, "used": now, "created": now, "blocks": job["blocks"]}
@@ -1439,7 +1560,8 @@ class Runner(object):
         log("engine fingerprint %s: %s" % (self.fingerprint[0], json.dumps({k: v for k, v in self.fingerprint[1].items()
                                                                            if k != "code"})))
         self.openings = Openings(eng, os.path.join(cfg["state_dir"], "openings", pack_id + "-e" + self.fingerprint[0]),
-                                 int(cfg["prefix_max"]), log, fingerprint=self.fingerprint)
+                                 int(cfg["prefix_max"]), log, fingerprint=self.fingerprint,
+                                 disk_mb=int(cfg.get("opening_disk_mb", 4096)))
         on = int(cfg.get("turn_save", 1)) == 1 and os.environ.get("KINDI_PROMPT_CACHE", "1") != "0"
         self.turns = Turns(eng, os.path.join(cfg["state_dir"], "turns", pack_id + "-e" + self.fingerprint[0]),
                            int(cfg.get("turn_keep", 4)) if on else 0, int(cfg.get("turn_disk_mb", 4096)), log,
@@ -1551,7 +1673,12 @@ class Runner(object):
         """the index in self.parked of the conversation to drop: first one whose session has a newer parked
         conversation (that session keeps its newest state), else the oldest. (A FlashState-style GreedyDual-Size
         order was tried on 11-10: on 5,030 requests of three KindiBOOST lanes merged onto one server it read 17-25 %
-        more prompt tokens again than this order at the same budget, so it was not kept. tools/replay_park.py.)"""
+        more prompt tokens again than this order at the same budget, so it was not kept. tools/replay_park.py.)
+
+        The session value is a client hint, not an identity: clients that share one API key
+        can name another conversation's session and change which parked entry is dropped.
+        Resume still requires a token-prefix match, so this is a cache-policy choice, not
+        an authorization boundary. A multi-tenant server needs a separate cache namespace."""
         newest = {}
         for i, P in enumerate(self.parked):          # newest first
             s = P.get("session")
@@ -1769,7 +1896,7 @@ class Runner(object):
                 del self.tokens[start:]
                 if (start >= self.prefix_min and L < nS and L <= opening_end + 16
                         and not self.openings.has(self.tokens[:start])):
-                    self.openings.save(self.tokens[:start], *self.ckpt[start])
+                    self.openings.save(self.tokens[:start], *self.ckpt[start], background=True)
             else:
                 self.eng.reset()
                 self.tokens = []

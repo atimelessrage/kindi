@@ -1,0 +1,3 @@
+Qwen4 Arc experts: Intel(R) Arc(TM) A770 Graphics, hot set 1.0 GiB
+Qwen4 Arc experts: device allocation failed; hot set 1.0 -> 0.5 GiB, retrying
+Qwen4 Arc experts: allocation failed again; hot set disabled, streaming experts

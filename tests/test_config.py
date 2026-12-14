@@ -65,6 +65,7 @@ def test_built_in_defaults():
     assert cfg["max_body_mb"] == 16
     assert cfg["queue_max"] == 8
     assert cfg["rate_limit_per_min"] == 0
+    assert cfg["opening_disk_mb"] == 4096
     assert cfg["session_max"] == 0
     assert cfg["session_disk_mb"] == 0
     assert cfg["explicit"] == frozenset()

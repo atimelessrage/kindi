@@ -1,6 +1,6 @@
 #!/usr/bin/env python3
 # SPDX-License-Identifier: AGPL-3.0-only
-"""Deterministic Arc A770 regression checks for the 2B, 27B and Qwen4 paths.
+"""Deterministic Arc A770 regression checks for the 2B, 4B, 9B, 27B and Qwen4 paths.
 
 The hardware-gated pytest files check the engine contracts, but a prefill or
 long-context change needs one repeatable command that records the model identity,
@@ -10,7 +10,7 @@ compares the recorded ids for one raw prompt.
 
 Cases
 -----
-``2b`` and ``27b``
+``2b``, ``4b``, ``9b`` and ``27b``
     Feed a fixed token prefix to ``ArcEngine`` and a CPU ``Engine``.  For each
     step both engines receive the same (CPU) token, so a mismatch is pinned to a
     position instead of cascading.  The ids must be equal and the full logits must
@@ -42,11 +42,15 @@ Examples
     python tools/arc_regression.py --check 27b \
       --pack-27b "$HOME/.kindi/packs/bonsai-2.5-27b"
 
+    python tools/arc_regression.py --check 4b \
+      --pack-4b "$HOME/.kindi/packs/bonsai-4b" --fill-to 4096 --ctx 8192
+
     python tools/arc_regression.py --check qwen4 \
       --qwen4-model /path/Qwen4-35B-A3B-UD-IQ4_NL-00001-of-00002.gguf
 
     python tools/arc_regression.py --check all \
-      --pack-2b ... --pack-27b ... --qwen4-model ... --json-out all.json
+      --pack-2b ... --pack-4b ... --pack-9b ... --pack-27b ... \
+      --qwen4-model ... --json-out all.json
 """
 
 import argparse
@@ -75,6 +79,8 @@ ATOL = 2e-3
 RTOL = 2e-3
 PACK_IDENTITY = {
     "2b": (24, "2b", "36061ad406df8a4903a6db005be350c50fabfaf717f9ef0acf4b76adcd9929fa"),
+    "4b": (32, "4b", "56711263ec9a9ffeaa74a3a0e58dece8127cf9268404746c721113ca76994d60"),
+    "9b": (32, "9b", "3561df7ac7d26a71ffa991ac2db740b10841c3a350aa2676ccd3ff5d428b4e8b"),
     "27b": (64, "27b", "929560ec9d37cf3cadd4b00cc87b51c570082a628dd830b4692dc0b2ed18dbbe"),
 }
 
@@ -82,6 +88,7 @@ CLEAR_ENV = (
     "KINDI_DEVICE", "KINDI_TC", "KINDI_TP", "KINDI_SPEC", "KINDI_MTP_HEAD",
     "KINDI_SPEC_PACK", "KINDI_SPEC_DRAFT_HEAD", "KINDI_DSPINE", "KINDI_TANDEM",
     "KINDI_KV", "KINDI_INTEL_RESIDENT", "KINDI_INTEL_ATTN",
+    "KINDI_INTEL_ATTN_SPLIT",
     "KINDI_INTEL_SERVER_RESIDENT", "KINDI_INTEL_GATES", "KINDI_INTEL_DELTA",
     "KINDI_INTEL_FUSE", "KINDI_INTEL_ARGMAX", "KINDI_INTEL_DEVICE_NAME",
     "KINDI_ARC_PACK", "KINDI_ARC_CTX", "KINDI_PROMPT_CACHE",
@@ -107,6 +114,15 @@ def parse_ids(text: str | list | tuple, what: str = "ids") -> list[int]: ...
 
 @overload
 def parse_ids(text: None, what: str = "ids") -> None: ...
+
+
+def split_setting(value):
+    """The explicit ``KINDI_INTEL_ATTN_SPLIT`` value.
+
+    ``0`` must be written, not left unset: since 2026-12-11 an unset value on the
+    resident server engine selects ``auto``, so a control would silently run a split.
+    """
+    return str(value or "0").strip().lower()
 
 
 def parse_ids(text, what="ids"):
@@ -306,6 +322,8 @@ def _run_bonsai(check, pack, ctx, prefix, n_new, args):
 
     saved = _env_saved()
     _env_clean()
+    # Always write the value: unset now means `auto`, so an explicit 0 must stay 0.
+    os.environ["KINDI_INTEL_ATTN_SPLIT"] = split_setting(args.attn_split)
     engine = reference = None
     try:
         try:
@@ -361,6 +379,12 @@ def _run_bonsai(check, pack, ctx, prefix, n_new, args):
                 current = have
             pos += 1
         wall_s = time.perf_counter() - wall
+        logits_file = None
+        if args.save_logits:
+            path = _resolve(args.save_logits)
+            path.parent.mkdir(parents=True, exist_ok=True)
+            np.save(path, np.asarray(engine.ylog, dtype=np.float32))
+            logits_file = path.name
         if reference is None:
             assert expected is not None
             expected_ids = list(expected)
@@ -387,6 +411,14 @@ def _run_bonsai(check, pack, ctx, prefix, n_new, args):
             "first_diff": result["first_diff"],
             "ids_sha256": ids_sha256(got),
             "max_abs_dlogit": (max(dlogits) if dlogits else None),
+            "attn_split": int((getattr(engine, "report", None) or {}).get(
+                "attn_split", 0)),
+            "attn_split_requested": str(args.attn_split),
+            "attn_split_auto": bool((getattr(engine, "report", None) or {}).get(
+                "attn_split_auto", False)),
+            "attn_split_calls": int((getattr(engine, "report", None) or {}).get(
+                "attn_split_calls", 0)),
+            "logits_file": logits_file,
             "timings": {
                 "wall_s": round(wall_s, 6),
                 "prefill_s": round(prefill_s, 6),
@@ -424,8 +456,10 @@ def _run_bonsai(check, pack, ctx, prefix, n_new, args):
 
 
 def _qwen4_options(args):
-    return ["--device", args.device, "--prompt", args.prompt,
-            "--hot-gb", str(args.hot_gb)]
+    options = ["--device", args.device, "--prompt", args.prompt]
+    if args.hot_gb is not None:
+        options += ["--hot-gb", str(args.hot_gb)]
+    return options
 
 
 def _qwen4_command(args, model, n_new):
@@ -443,7 +477,7 @@ def _run_qwen4(args):
     if n_new < 1:
         raise SetupError("--n-new must be at least 1")
     if args.golden or args.save_golden:
-        raise SetupError("the Qwen4 case uses fixed ids; --golden/--save-golden are for 2b/27b")
+        raise SetupError("the Qwen4 case uses fixed ids; --golden/--save-golden are for the Bonsai cases")
     expected = parse_ids(args.expected_ids, "expected ids") if args.expected_ids else list(QWEN4_IDS)
     if len(expected) != n_new:
         raise SetupError("the Qwen4 expected ids have %d entries, but --n-new is %d"
@@ -501,7 +535,8 @@ def _run_qwen4(args):
 def _run_case(check, args):
     if check == "qwen4":
         return _run_qwen4(args)
-    pack = args.pack_2b if check == "2b" else args.pack_27b
+    pack = {"2b": args.pack_2b, "4b": args.pack_4b, "9b": args.pack_9b,
+            "27b": args.pack_27b}[check]
     if not pack:
         raise SetupError("set --pack-%s or KINDI_ARC_%s_PACK"
                          % (check, check.upper()))
@@ -543,8 +578,14 @@ def _child_command(check, args, out):
         command += ["--fill-to", str(args.fill_to)]
     if args.n_new is not None:
         command += ["--n-new", str(args.n_new)]
+    if str(args.attn_split or "0").strip().lower() != "0":
+        command += ["--attn-split", str(args.attn_split)]
     if check == "2b":
         command += ["--pack-2b", args.pack_2b]
+    elif check == "4b":
+        command += ["--pack-4b", args.pack_4b]
+    elif check == "9b":
+        command += ["--pack-9b", args.pack_9b]
     elif check == "27b":
         command += ["--pack-27b", args.pack_27b]
     else:
@@ -555,10 +596,13 @@ def _child_command(check, args, out):
 
 def _run_all(args):
     for check, value, is_dir in (("2b", args.pack_2b, True),
+                                 ("4b", args.pack_4b, True),
+                                 ("9b", args.pack_9b, True),
                                  ("27b", args.pack_27b, True),
                                  ("qwen4", args.qwen4_model, False)):
         if not value:
-            raise SetupError("--check all needs --pack-2b, --pack-27b and --qwen4-model")
+            raise SetupError("--check all needs --pack-2b, --pack-4b, --pack-9b, "
+                             "--pack-27b and --qwen4-model")
         path = _resolve(value)
         if is_dir and not path.is_dir():
             raise SetupError("the %s pack %s is not a directory" % (check, path.name))
@@ -570,7 +614,7 @@ def _run_all(args):
         raise SetupError("--expected-ids/--golden/--save-golden are per case; run one check")
     reports = []
     with tempfile.TemporaryDirectory(prefix="kindi-arc-regression-") as temp:
-        for check in ("2b", "27b", "qwen4"):
+        for check in ("2b", "4b", "9b", "27b", "qwen4"):
             out = Path(temp) / ("%s.json" % check)
             try:
                 proc = subprocess.run(_child_command(check, args, out), cwd=str(ROOT),
@@ -624,9 +668,12 @@ def _print_summary(report, quiet=False):
 
 def build_parser():
     parser = argparse.ArgumentParser(description="Deterministic Arc A770 regression checks.")
-    parser.add_argument("--check", choices=("2b", "27b", "qwen4", "all"), default="all")
+    parser.add_argument("--check", choices=("2b", "4b", "9b", "27b", "qwen4", "all"),
+                        default="all")
     parser.add_argument("--pack-2b", default=os.environ.get("KINDI_ARC_2B_PACK")
                         or os.environ.get("KINDI_ARC_PACK"))
+    parser.add_argument("--pack-4b", default=os.environ.get("KINDI_ARC_4B_PACK"))
+    parser.add_argument("--pack-9b", default=os.environ.get("KINDI_ARC_9B_PACK"))
     parser.add_argument("--pack-27b", default=os.environ.get("KINDI_ARC_27B_PACK"))
     parser.add_argument("--qwen4-model", default=os.environ.get("KINDI_QWEN4_MODEL")
                         or os.environ.get("KINDI_QWEN4_TEST_FILE"))
@@ -636,11 +683,17 @@ def build_parser():
     parser.add_argument("--n-new", type=int, default=None)
     parser.add_argument("--threads", type=int, default=2)
     parser.add_argument("--expected-ids", default=None)
+    parser.add_argument("--attn-split", default="0",
+                        help="B1: 0 keeps attn_decode_wg; 2..16 split keys/head; "
+                             "auto uses the measured K (8 on the 8-head 2B, 4 on the "
+                             "16-head 4B/9B, 0 on the 24-head 27B)")
+    parser.add_argument("--save-logits", default=None)
     parser.add_argument("--golden", default=None)
     parser.add_argument("--save-golden", default=None)
     parser.add_argument("--prompt", default=QWEN4_PROMPT)
     parser.add_argument("--device", default="Arc")
-    parser.add_argument("--hot-gb", type=float, default=10.0)
+    parser.add_argument("--hot-gb", type=float, default=None,
+                        help="Qwen4 expert hot-set budget in GiB (default: auto-sized from the device)")
     parser.add_argument("--timeout", type=int, default=1800)
     parser.add_argument("--json-out", default=None)
     parser.add_argument("--quiet", action="store_true")
@@ -656,6 +709,14 @@ def main(argv=None):
             raise SetupError("--threads must be at least 1")
         if args.timeout < 1:
             raise SetupError("--timeout must be at least 1")
+        split = str(args.attn_split or "0").strip().lower()
+        if split != "auto" and split != "0":
+            try:
+                value = int(split)
+            except ValueError as exc:
+                raise SetupError("--attn-split must be 0, auto or 2..16") from exc
+            if not 2 <= value <= 16:
+                raise SetupError("--attn-split must be 0, auto or 2..16")
         report = _run_all(args) if args.check == "all" else _run_case(args.check, args)
         code = 2 if any(row.get("setup_error") for row in report.get("cases", [])) else (
             0 if report.get("ok") else 1)

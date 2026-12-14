@@ -1,0 +1,98 @@
+{
+  "measured": "2026-12-11",
+  "platform": "Windows-10-10.0.19045-SP0",
+  "transport": "uvicorn",
+  "pack": {
+    "pack": "bonsai-9b",
+    "model": "Ternary-Bonsai-2-9B",
+    "source_format": null,
+    "source_sha256": "3561df7ac7d26a71ffa991ac2db740b10841c3a350aa2676ccd3ff5d428b4e8b",
+    "trit_pack": null,
+    "layers": 32,
+    "width": 4096
+  },
+  "ctx": 4096,
+  "request": {
+    "messages": [
+      {
+        "role": "user",
+        "content": {
+          "file": "prompt-2k.txt",
+          "chars": 11000,
+          "sha256": "0156ccb048d72e5c7aae2ca4372385ffcf20a992da1b08f3757f1b29be14485e"
+        }
+      }
+    ],
+    "max_tokens": 32,
+    "temperature": 0.0,
+    "top_p": 1.0,
+    "top_k": 0
+  },
+  "runs": [
+    {
+      "run": 0,
+      "status": 200,
+      "wall_s": 54.222,
+      "usage": {
+        "prompt_tokens": 2295,
+        "completion_tokens": 32,
+        "total_tokens": 2327,
+        "prompt_tokens_details": {
+          "cached_tokens": 0
+        }
+      },
+      "timing": {
+        "prompt_s": 53.24,
+        "ttft_s": 53.245,
+        "prompt_new_tokens": 2295,
+        "gen_s": 0.88,
+        "gen_tok_s": 36.42
+      },
+      "content": "It appears you have pasted a paragraph that repeats itself many times. The text describes a process where a machine processes tokens sequentially, maintains layer states, measures timing",
+      "content_sha256": "4d260ad396deded7e0e2dbbb170a9c6a239e51d4dccfddb0461883102871a587"
+    },
+    {
+      "run": 1,
+      "status": 200,
+      "wall_s": 1.351,
+      "usage": {
+        "prompt_tokens": 2295,
+        "completion_tokens": 32,
+        "total_tokens": 2327,
+        "prompt_tokens_details": {
+          "cached_tokens": 2288
+        }
+      },
+      "timing": {
+        "prompt_s": 0.38,
+        "ttft_s": 0.375,
+        "prompt_new_tokens": 7,
+        "gen_s": 0.88,
+        "gen_tok_s": 36.24
+      },
+      "content": "It appears you have pasted a paragraph that repeats itself many times. The text describes a process where a machine processes tokens sequentially, maintains layer states, measures timing",
+      "content_sha256": "4d260ad396deded7e0e2dbbb170a9c6a239e51d4dccfddb0461883102871a587"
+    }
+  ],
+  "summary": {
+    "requests": 2,
+    "completion_tokens_per_request": [
+      32,
+      32
+    ],
+    "decode_tok_s_values": [
+      36.42,
+      36.24
+    ],
+    "median_decode_tok_s": 36.33,
+    "mean_decode_tok_s": 36.33,
+    "cold_ttft_s": 53.245,
+    "warm_ttft_s_values": [
+      0.375
+    ],
+    "median_warm_ttft_s": 0.375,
+    "content_sha256": [
+      "4d260ad396deded7e0e2dbbb170a9c6a239e51d4dccfddb0461883102871a587"
+    ]
+  }
+}

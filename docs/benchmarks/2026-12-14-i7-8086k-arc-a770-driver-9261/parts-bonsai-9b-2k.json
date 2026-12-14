@@ -1,0 +1,63 @@
+{
+  "pack": "bonsai-9b",
+  "ctx": 8192,
+  "fill": 2048,
+  "steps_per_block": 6,
+  "rounds": 3,
+  "load_s": 2.76,
+  "prefill_s": 50.018,
+  "profile_warm_s": 0.0,
+  "arms": {
+    "24": {
+      "median_ms": 23.693,
+      "mean_ms": 23.935,
+      "min_ms": 23.533,
+      "n": 18,
+      "tok_s": 42.21
+    },
+    "28": {
+      "median_ms": 24.51,
+      "mean_ms": 24.661,
+      "min_ms": 24.198,
+      "n": 18,
+      "tok_s": 40.8
+    },
+    "30": {
+      "median_ms": 25.348,
+      "mean_ms": 25.809,
+      "min_ms": 25.099,
+      "n": 18,
+      "tok_s": 39.45
+    },
+    "32": {
+      "median_ms": 21.921,
+      "mean_ms": 22.171,
+      "min_ms": 21.765,
+      "n": 18,
+      "tok_s": 45.62
+    },
+    "36": {
+      "median_ms": 22.422,
+      "mean_ms": 23.0,
+      "min_ms": 22.201,
+      "n": 18,
+      "tok_s": 44.6
+    },
+    "40": {
+      "median_ms": 22.819,
+      "mean_ms": 23.753,
+      "min_ms": 22.536,
+      "n": 18,
+      "tok_s": 43.82
+    },
+    "48": {
+      "median_ms": 22.47,
+      "mean_ms": 22.597,
+      "min_ms": 22.362,
+      "n": 18,
+      "tok_s": 44.5
+    }
+  },
+  "attn_split": 4,
+  "enqueues": null
+}

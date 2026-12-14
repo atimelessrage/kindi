@@ -53,6 +53,11 @@ def test_invalid_benchmark_shapes_are_refused_before_the_model(extra):
     assert exc.value.code == 2
 
 
+def test_the_hot_set_defaults_to_the_device_and_a_flag_still_wins():
+    assert parse_args(["--model", "fake.gguf"]).hot_gb is None
+    assert parse_args(["--model", "fake.gguf", "--hot-gb", "0"]).hot_gb == 0
+
+
 def test_one_token_run_is_allowed_for_prompt_timing():
     args = parse_args(["--model", "fake.gguf", "--n-new", "1", "--runs", "1", "--warmup", "0"])
     assert args.n_new == 1

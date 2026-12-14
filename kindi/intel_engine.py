@@ -129,6 +129,23 @@ class ArcEngine(object):
                              "use `kindi intel-step` for the quantized cache modes" % self.kv)
         self.man = step.manifest
         self.g5 = bool(str((self.man or {}).get("trit_pack")) == "5")
+        # Split-K attention is the server default.  A prompt and a reply both run the
+        # per-token decode step here, so the 8/16-head packs gain 1.13-2.09x on this
+        # host (2026-12-11 A770 page).  An explicit KINDI_INTEL_ATTN_SPLIT (including
+        # 0) wins; 24-head packs and fused steps keep the existing kernel.
+        if (not os.environ.get("KINDI_INTEL_ATTN_SPLIT")
+                and getattr(step, "use_resident", False)
+                and not getattr(step, "use_attn_fused", False)
+                and hasattr(step, "NH")
+                and not getattr(step, "attn_split", 0)):
+            from .intel_step import _attn_split_auto
+            auto_k = int(_attn_split_auto(step.NH))
+            if auto_k:
+                step.attn_split = auto_k
+                rep = getattr(step, "report", None)
+                if isinstance(rep, dict):
+                    rep["attn_split"] = auto_k
+                    rep["attn_split_auto"] = True
         # The token-axis path is opt-in until its measured prefill rate beats the decode
         # loop on this host: `KINDI_INTEL_PREFILL=1` makes cache.Runner use it.  The direct
         # `feed_batch` API is always available and chunks at the kernel's own row limit.
@@ -274,6 +291,10 @@ class ArcEngine(object):
             raise ValueError("kindi: feed_batch [%d, %d) is outside the context (0..%d)"
                              % (pos, pos + len(toks), self.ctx - 1))
         step = self.step_impl
+        # Split-K attention only changes the per-token decode kernel (`attn_split`);
+        # the token-axis prefill below uses the host K/V mirror and never launches it.
+        # The chunk syncs that host state before and after, so a split decode is safe
+        # after a batch prefill (2026-12-11 A770 server run).
         supported = getattr(step, "prefill_supported", lambda: True)
         if not hasattr(step, "prefill_batch") or not supported():
             # Test doubles, older step implementations and unsupported cache modes keep

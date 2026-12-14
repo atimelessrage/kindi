@@ -92,6 +92,7 @@ class FakeOpenCL(object):
         self.clEnqueueNDRangeKernel = _FakeFn(self._enqueue)
         self.clEnqueueReadBuffer = _FakeFn(self._read)
         self.clFinish = _FakeFn(self._finish)
+        self.clFlush = _FakeFn(self._flush)
 
     def _platform_ids(self, entries, handles, total):
         total._obj.value = 1
@@ -143,6 +144,9 @@ class FakeOpenCL(object):
 
     def _queue_release(self, queue):
         self.queue_released = True
+        return 0
+
+    def _flush(self, queue):
         return 0
 
     def _program_create(self, context, count, strings, lengths, error):

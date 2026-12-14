@@ -102,6 +102,9 @@ ctx, prefix and id.
 python tools/arc_regression.py --check 2b \
   --pack-2b "$HOME/.kindi/packs/bonsai-2b" --json-out 2b.json
 
+python tools/arc_regression.py --check 4b \
+  --pack-4b "$HOME/.kindi/packs/bonsai-4b" --json-out 4b.json
+
 python tools/arc_regression.py --check 27b \
   --pack-27b "$HOME/.kindi/packs/bonsai-2.5-27b" --json-out 27b.json
 
@@ -110,6 +113,8 @@ python tools/arc_regression.py --check qwen4 \
 
 python tools/arc_regression.py --check all \
   --pack-2b "$HOME/.kindi/packs/bonsai-2b" \
+  --pack-4b "$HOME/.kindi/packs/bonsai-4b" \
+  --pack-9b "$HOME/.kindi/packs/bonsai-9b" \
   --pack-27b "$HOME/.kindi/packs/bonsai-2.5-27b" \
   --qwen4-model /path/Qwen4-35B-A3B-UD-IQ4_NL-00001-of-00002.gguf \
   --json-out all.json
@@ -136,7 +141,8 @@ individual checks. It does not record an absolute model path.
   skips without a pack).
 - `KINDI_ARC_2B_PACK=... python -m pytest -q tests/test_arc_regression.py -k a770`: **1 passed**,
   and the test asserts the 24-layer 2B pack identity.
-- The 2B and 27B cases above; the 16-token and 2,048-token prefill and golden round-trips.
+- The 2B and 27B cases above (the set at this run); the 16-token and 2,048-token prefill and
+  golden round-trips. The 4B and 9B cases were added on 2026-12-11.
 
 ## Limits
 
@@ -151,3 +157,12 @@ individual checks. It does not record an absolute model path.
   pack source SHA-256, ctx, prefix and `n_new`.
 - The long case is 8,192 tokens at ctx 16,384. It shows the current Arc prefill does not scale
   (216x time for 4x tokens); it is not a 32K or 64K window and not a speed claim.
+
+## 2026-12-11: 4B and 9B cases, and 4K split-K A/B
+
+`tools/arc_regression.py` now has `4b` and `9b` cases next to `2b`/`27b`, each guarded by its
+32-layer pack, model marker and source SHA-256. `--check all` runs all five cases. `--attn-split 0`
+now writes `KINDI_INTEL_ATTN_SPLIT=0` instead of leaving it unset: since the server default, unset
+means `auto`, so the old control silently ran K=2. The 512-token CPU-oracle checks pass on both
+packs, and the 4K auto-vs-0 A/B is recorded in
+[`../2026-12-11-i7-8086k-arc-a770-4b-9b-4k-attn-split/`](../2026-12-11-i7-8086k-arc-a770-4b-9b-4k-attn-split/README.md).

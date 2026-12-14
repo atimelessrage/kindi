@@ -1,0 +1,123 @@
+{
+  "measured": "2026-12-11",
+  "platform": "Windows-10-10.0.19045-SP0",
+  "transport": "uvicorn",
+  "pack": {
+    "pack": "bonsai-4b",
+    "model": "Ternary-Bonsai-2-4B",
+    "source_format": null,
+    "source_sha256": "56711263ec9a9ffeaa74a3a0e58dece8127cf9268404746c721113ca76994d60",
+    "trit_pack": null,
+    "layers": 32,
+    "width": 2560
+  },
+  "ctx": 8192,
+  "request": {
+    "messages": [
+      {
+        "role": "user",
+        "content": {
+          "file": "prompt-4k.txt",
+          "chars": 22000,
+          "sha256": "ffb2c004aa5a370ef865b8d6d8f4ef631cfa37d0bac0d27df31cdf185c76f1a7"
+        }
+      }
+    ],
+    "max_tokens": 32,
+    "temperature": 0.0,
+    "top_p": 1.0,
+    "top_k": 0
+  },
+  "runs": [
+    {
+      "run": 0,
+      "status": 200,
+      "wall_s": 69.604,
+      "usage": {
+        "prompt_tokens": 4580,
+        "completion_tokens": 32,
+        "total_tokens": 4612,
+        "prompt_tokens_details": {
+          "cached_tokens": 0
+        }
+      },
+      "timing": {
+        "prompt_s": 68.88,
+        "ttft_s": 68.884,
+        "prompt_new_tokens": 4580,
+        "gen_s": 0.6,
+        "gen_tok_s": 52.95
+      },
+      "content": "It looks like your text got cut off at the very end (\"The machine reads one token at a tim\").\n\nBased on the content, you are describing a",
+      "content_sha256": "b8691c1049cb3b0fa5634c32cd4a7011198a1f0afffc51f5883ee186e6567710"
+    },
+    {
+      "run": 1,
+      "status": 200,
+      "wall_s": 1.167,
+      "usage": {
+        "prompt_tokens": 4580,
+        "completion_tokens": 32,
+        "total_tokens": 4612,
+        "prompt_tokens_details": {
+          "cached_tokens": 4573
+        }
+      },
+      "timing": {
+        "prompt_s": 0.35,
+        "ttft_s": 0.348,
+        "prompt_new_tokens": 7,
+        "gen_s": 0.62,
+        "gen_tok_s": 51.78
+      },
+      "content": "It looks like your text got cut off at the very end (\"The machine reads one token at a tim\").\n\nBased on the content, you are describing a",
+      "content_sha256": "b8691c1049cb3b0fa5634c32cd4a7011198a1f0afffc51f5883ee186e6567710"
+    },
+    {
+      "run": 2,
+      "status": 200,
+      "wall_s": 1.056,
+      "usage": {
+        "prompt_tokens": 4580,
+        "completion_tokens": 32,
+        "total_tokens": 4612,
+        "prompt_tokens_details": {
+          "cached_tokens": 4573
+        }
+      },
+      "timing": {
+        "prompt_s": 0.42,
+        "ttft_s": 0.42,
+        "prompt_new_tokens": 7,
+        "gen_s": 0.62,
+        "gen_tok_s": 51.99
+      },
+      "content": "It looks like your text got cut off at the very end (\"The machine reads one token at a tim\").\n\nBased on the content, you are describing a",
+      "content_sha256": "b8691c1049cb3b0fa5634c32cd4a7011198a1f0afffc51f5883ee186e6567710"
+    }
+  ],
+  "summary": {
+    "requests": 3,
+    "completion_tokens_per_request": [
+      32,
+      32,
+      32
+    ],
+    "decode_tok_s_values": [
+      52.95,
+      51.78,
+      51.99
+    ],
+    "median_decode_tok_s": 51.99,
+    "mean_decode_tok_s": 52.24,
+    "cold_ttft_s": 68.884,
+    "warm_ttft_s_values": [
+      0.348,
+      0.42
+    ],
+    "median_warm_ttft_s": 0.384,
+    "content_sha256": [
+      "b8691c1049cb3b0fa5634c32cd4a7011198a1f0afffc51f5883ee186e6567710"
+    ]
+  }
+}

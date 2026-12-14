@@ -211,3 +211,65 @@ No roadmap row is added by this review: the stable-prefix cache already has a ro
 long-prompt tokenizer profile is only an unstarted measurement and has no pass/fail threshold yet;
 the rest are measured no-gos or a different runtime. This is a triage, not a claim that OpenVINO can
 run a Kindi pack or `kindi verify`.
+
+## XeStrata (2026-12-14)
+
+[XeStrata](https://github.com/MistVVK/XeStrata) is an all-in-one local-AI platform (chat, images,
+video, translation, LoRA training) built as a fork of upstream Strata 0.2.23, LGPL-3.0-or-later. It
+matters here for one reason: it runs 30B-125B MoE models on **Intel Arc** without CUDA, and it reports
+the numbers for that. Read on 2026-12-14: `README.md`, `docs/DETAILS.md`, `docs/BENCH.md`.
+
+Their measured rig is an **Arc Pro B70 (32 GB)** with an i7-14700 and 96 GB of RAM; the 125B
+Qwen3.8-Flash-Next model (3B active, MTP on) decodes at **78.5-96.4 tok/s** at 1K-4K and prefills at
+**726-1,834 tok/s**, and the 35B-A3B class (Qwen3.6-35B-A3B, UD-Q4_K_XL 22.9 GB) is a supported
+family. Those are their numbers on their card; none of them is a Kindi measurement, and the B70 has
+twice the VRAM and newer Xe cores than our A770.
+
+| # | mechanism in XeStrata | what this tree does | verdict |
+|---|---|---|---|
+| 1 | **One SYCL code base** using Intel XMX, AMD WMMA and NVIDIA tensor cores, with **DP4a** where a GPU has no matrix engine. Prefill products run on XMX; a card without XMX takes DP4a and prefills about 1.6x slower. | Our Arc path is OpenCL C **scalar/vector float GEMV**, one work-item per four rows and a phase split. No matrix engine, no int8 dot product, in any kernel. | **adopt: the single useful trick.** The A770 exposes the same primitives to plain OpenCL 3.0, checked 2026-12-14 with the engine's own device report: `cl_khr_integer_dot_product` (**DP4a**), `cl_intel_subgroup_matrix_multiply_accumulate` (**XMX**) and `cl_intel_subgroups` are all present. No SYCL rewrite is needed. Gate: DP4a in the Qwen4 int8 K-quant kernels (`Q4_K`/`IQ4_XS`/`Q5_K`/`Q6_K`) on the c-host harness, 5-id prompt, same ids, median decode at least +10% over 3 runs, else drop it. |
+| 2 | **Hot experts in VRAM, cold experts computed on the CPU in place** (AVX-512 / AVX2, ggml kernels) while the GPU works the cached ones, plus a PCIe share for the rest. | `qwen4exp_arc.py` keeps an LRU hot set sized from the device (**11.7 GiB auto** on the A770) and **uploads** a missed expert over PCIe; there is no CPU compute lane for Qwen4. Our Lightning CPU lane measured **3.06x slower** than the 0.783 ms copy lane (2026-11-19). | **already measured, no-go on this host.** Their CPU pool has AVX-512 VNNI and many cores; ours is a 6-core i7-8086K, and the copy lane already wins here. Reopen only on a host whose measured CPU/PCIe ratio flips, which is what the `kindi plan` inputs measure. |
+| 3 | **The expert cache adapts to the conversation** while you chat, not just at load. | The hot set is filled by LRU and kept for the process; nothing persists across runs and nothing re-ranks from the conversation. | **cheap candidate.** Persist a per-pack expert frequency profile and prefill the hot set from it. Gate: hot-set misses and decode tok/s on the c-host harness at 2K, 3 runs, same ids. |
+| 4 | **MTP speculation**: the model's own MTP layer drafts up to 3 tokens and one pass verifies them; on the B70 a check advances **2.1-3.4 tokens**. | We have the MTP scaffolding (`kindi/intel_mtp.py`, `kindi/qwen4exp_mtp.py`); the measured Bonsai result is **3/45 accepted** and Arc candidate drafting cost 240.0 ms/token against 218.5 without it. | **parked behind acceptance, not scheduling.** Their gain comes from a model trained with the MTP head and a high accept rate. Gate: measured acceptance >= 40% on a real pack before any wiring. |
+| 5 | **Prefill in chunks of up to 32,768 tokens** with experts streamed to the card. | Chunked prefill is implemented and measured negative: the 27B is **10.0x slower** at 552 tokens (244.98 vs 24.50 s) and produced no first token in 1,800 s at 4,580. | **no-go on the current kernels.** Their chunked prefill rides on matrix engines; it becomes worth re-testing only after #1 lands. |
+| 6 | **CPU share of prefill** (`STRATA_PREFILL_CPU_SHARE`): while a short prompt is read, the idle decode CPU pool computes the experts outside VRAM, with the share chosen by measured CPU and GPU time per expert. | Same blocker as #2: no CPU expert kernels on this path, and the CPU lane lost its gate. | **parked behind #2.** Not plannable while the CPU lane is a measured loss. |
+| 7 | **mlock the RAM expert copy**, and `madvise WILLNEED` read-ahead in 128 KiB steps at load. | P-QW-1 (pin the expert file in host RAM) is **deferred** in the audit triage; the tree already does `MADV_WILLNEED` in `qwen4exp_ref.py` row prefetch and `qwen4exp_gpu.py` embedding tables. | **adopt as the cheap step**, with our own outside evidence: the same IQ4_NL file on the Vulkan path moves **24.43-26.43 -> 27.69 tok/s** with `-lm mmap+mlock` (claim `qwen4-iq4nl-mmap-20261211`). Gate: c-host A/B, 3 runs each, same ids, median at least +3%. |
+| 8 | **Approximate expert skipping**: a missed expert routed at rank 8-10 contributes zero; and `STRATA_KVA` reads late layers of a long prompt approximately (KL 0.0027-0.0053, top-1 97.8-99.1%). | Our contract is token-exactness against the pinned reference. | **rejected**, consistent with "What we leave" above. If ever offered it is an off-by-default flag with a KLD number, like `k8v4`. |
+| 9 | **int8 KV by default above 8K**, and at 64K+ only the most-read KV window stays in VRAM while the rest streams from RAM. | `q8_0` K/V exists and is token-exact on 2B/9B/27B; the 27B `k8v4` is quarantined. A resident window with host-resident rows is a cache change we do not have. | **note only.** Gate: an 8K row that frees VRAM for the expert cache and holds token identity; their own B70 table shows the win is small at 4K and only appears at 64K+, which no pack here reaches. |
+| 10 | **Prompt lookup-chain drafting**: reuse the earlier copy of text the reply repeats (B70: rewriting 109.6 -> 129.2 tok/s, ordinary chat 71.1 -> 68.3). | No lookup drafter. | **rejected for chat**, which is what our gates measure. Reconsider only for a documented rewrite/echo workload. |
+
+**What this changes.** Nothing about our numbers; one thing about the next speed step. XeStrata and our
+own external row say the same thing from two sides: on this card the model is not the limit, the
+kernel family is. Our measured Qwen4 rows are **4.53-4.89 tok/s** native (prompt 4.93 tok/s at 2K),
+while llama.cpp Vulkan on the same A770 reaches **50.34 tok/s** with an IQ1_S pack and **27.69** with
+IQ4_NL, and XeStrata reaches 78-96 tok/s on a 125B model of the same 3B-active shape on a bigger card.
+The transferable difference is DP4a/XMX in the matrix products, which OpenCL already exposes here.
+Their platform features (image, video, translation, MTP at 125B) do not transfer and are not proposed.
+
+## Xenithium (2026-12-14)
+
+[Xenithium](https://github.com/Niluthon/Xenithium) is an Apache-2.0 C++20 engine and OpenAI-compatible
+server for **Arc Pro B-series (Battlemage / Xe2)** on Linux. Read on 2026-12-14: `README.md` and the
+pull requests it links (#8, #9, #20, #27). Its numbers are on 1-4 Arc Pro B70/B60 cards at 220 W:
+Qwen3.8-27B decodes at **155 tok/s** with its DSpine b16 drafter and **94** without it, prefills at
+**2,470 tok/s** on an 8K prompt, and a 125B MoE reaches 353 tok/s across four cards.
+
+Its kernels are SYCL + **ESIMD compiled ahead of time for the `bmg` target**, memory and queues go
+through **Level Zero directly**, and prefill matrix products use **oneDNN**'s W4A8 GEMM. None of that
+builds for Alchemist as it stands, which is why the user's note about Battlemage is correct: the
+kernels, not just the flags, are Xe2-tuned. What transfers is the shape of the work, not the code.
+
+| # | mechanism in Xenithium | what this tree does | verdict |
+|---|---|---|---|
+| 1 | **Step graphs**: a decode step submits about 1,000 kernels per card; the sequence is recorded once per step shape and replayed, so the launches cost almost nothing on the host. Measured on a host limited to 1/4 of one core: **98 -> 165 tok/s** at one stream (+68%), 251 -> 378 at four. | We submit every launch from Python through `ctypes`. The measured cost is **1.37 of 9.06 ms per 2B step (15%, 97 GEMV calls)** at 2,049 keys. The 27B is less clear: 13.1 of 81.5 ms on the split-0 profile and 2.9 of 55.0 ms after the split-16 rule, which is run state as much as dispatch. `_Device.flush()` per layer already overlaps the queue, so what is left is host submit time. | **adopt the idea, in OpenCL form.** OpenCL 3.0 has no command list, but the same effect is reachable in two steps: a small C replayer (a recorded array of kernel, args and ranges, one call per step) or a Level Zero command-list path (the loader is installed on this host since 2026-12-14). Gate: 2B and 27B step A/B at 2,049 keys, 3 runs each, identical tokens, median decode at least +10%; if the C replayer does not reach that, stop. |
+| 2 | **SYCL + ESIMD kernels AOT-compiled for `bmg`**, Level Zero queues, oneDNN W4A8 prefill GEMM. Prefill on the 27B is 2,470 tok/s at 8K. | OpenCL GEMV kernels with a float dot product; prefill is one token at a time (chunked prefill measured 10.0x slower). | **no code.** Alchemist has XMX but not the `bmg` target or these kernels; porting is a backend project, not a trick. The transferable half is DP4a/XMX, already row 1 of the XeStrata section. Their prefill number is the reason that row matters. |
+| 3 | **Block drafters** (DFlash 2, DSpine b16) verify a tree of drafted tokens: on the 27B, **94 -> 155 tok/s** (1.65x). They are separate checkpoints (3.6 GiB bf16, 1.4 GiB GPTQ int4). | We use the model's own MTP layer; measured acceptance 3/45, and Arc candidate drafting cost 240.0 ms/token against 218.5 without it. | **parked on the artifact, not the code.** Their speed comes from a trained drafter with a high accept rate. Gate: a drafter pack for one of our families, measured acceptance >= 40%, before any tree-verify work. Their own 8-row vs 12-row tree result (segment kernel faster below 12 rows) is a useful tuning note for that day. |
+| 4 | **int8 q·k attention with an int8 P**, K8V4 K/V and page-selected attention. | `q8_0` K/V is token-exact; `k8v4` is quarantined for measured error; attention is the `attn_decode_wg`/`attn_split` pair with float scores. | **reject for the exact path.** Their own gates are quality-based (34 checkable questions), which our `kindi verify` contract does not allow. The K8V4 half is the same row our roadmap already has (Hadamard-rotated V). |
+| 5 | **16-slot batching** and 1/2/4-card tensor parallelism. | Batch-1 with a bounded queue; the batching gate is a measured **NO-GO** (batch-4 = 0.69x). `tp.py` is CUDA-only. | **no.** Different regime (four cards, 16 streams); our own measurement is the counter-evidence for this host. |
+| 6 | **`XEN_HOT_RANK=auto`**, and 22 CPU expert threads beating 32 on a 9950X. | The hot set is LRU-filled at load and sized from the device; no persisted ranking. Our CPU expert lane lost its gate (3.06x slower than the copy lane). | **the profile half merges with the XeStrata row** (persist a per-pack hot profile). The CPU-thread half is **no** on this 6-core host. |
+
+**What this changes.** One new candidate, and it is the cheapest kind: the host, not the card, costs
+**15-16% of every decode step**, and Xenithium shows that removing it is worth 68% when the host is
+slow. Our host is an i7-8086K, so the replay idea is worth a measured try before any more kernel work.
+The rest of Xenithium confirms what the XeStrata section already concluded: the card's matrix engines
+are the real gap, and a drafter checkpoint is the other.

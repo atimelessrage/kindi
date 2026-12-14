@@ -1,0 +1,128 @@
+{
+  "measured": "2026-12-11",
+  "platform": "Windows-10-10.0.19045-SP0",
+  "transport": "uvicorn",
+  "pack": {
+    "pack": "bonsai-2b",
+    "model": "Ternary-Bonsai-2-2B",
+    "source_format": null,
+    "source_sha256": "36061ad406df8a4903a6db005be350c50fabfaf717f9ef0acf4b76adcd9929fa",
+    "trit_pack": null,
+    "layers": 24,
+    "width": 2048
+  },
+  "ctx": 8192,
+  "request": {
+    "messages": [
+      {
+        "role": "user",
+        "content": {
+          "file": "prompt-4k.txt",
+          "chars": 22000,
+          "sha256": "ffb2c004aa5a370ef865b8d6d8f4ef631cfa37d0bac0d27df31cdf185c76f1a7"
+        }
+      }
+    ],
+    "max_tokens": 32,
+    "temperature": 0.0,
+    "top_p": 1.0,
+    "top_k": 0
+  },
+  "engine": {
+    "attn_split": 8,
+    "attn_split_auto": true,
+    "attn_split_calls": 28080
+  },
+  "runs": [
+    {
+      "run": 0,
+      "status": 200,
+      "wall_s": 38.311,
+      "usage": {
+        "prompt_tokens": 4580,
+        "completion_tokens": 32,
+        "total_tokens": 4612,
+        "prompt_tokens_details": {
+          "cached_tokens": 0
+        }
+      },
+      "timing": {
+        "prompt_s": 37.87,
+        "ttft_s": 37.867,
+        "prompt_new_tokens": 4580,
+        "gen_s": 0.33,
+        "gen_tok_s": 95.97
+      },
+      "content": "The text you provided is a repetitive, self-referential loop describing a machine reading tokens and measuring time. It appears to be an example of **infinite",
+      "content_sha256": "ce57f0831a8cfae601e3c889db8dff5758fef9869171e87097d15857ec05effe"
+    },
+    {
+      "run": 1,
+      "status": 200,
+      "wall_s": 0.579,
+      "usage": {
+        "prompt_tokens": 4580,
+        "completion_tokens": 32,
+        "total_tokens": 4612,
+        "prompt_tokens_details": {
+          "cached_tokens": 4573
+        }
+      },
+      "timing": {
+        "prompt_s": 0.16,
+        "ttft_s": 0.156,
+        "prompt_new_tokens": 7,
+        "gen_s": 0.35,
+        "gen_tok_s": 91.53
+      },
+      "content": "The text you provided is a repetitive, self-referential loop describing a machine reading tokens and measuring time. It appears to be an example of **infinite",
+      "content_sha256": "ce57f0831a8cfae601e3c889db8dff5758fef9869171e87097d15857ec05effe"
+    },
+    {
+      "run": 2,
+      "status": 200,
+      "wall_s": 0.573,
+      "usage": {
+        "prompt_tokens": 4580,
+        "completion_tokens": 32,
+        "total_tokens": 4612,
+        "prompt_tokens_details": {
+          "cached_tokens": 4573
+        }
+      },
+      "timing": {
+        "prompt_s": 0.2,
+        "ttft_s": 0.195,
+        "prompt_new_tokens": 7,
+        "gen_s": 0.34,
+        "gen_tok_s": 93.52
+      },
+      "content": "The text you provided is a repetitive, self-referential loop describing a machine reading tokens and measuring time. It appears to be an example of **infinite",
+      "content_sha256": "ce57f0831a8cfae601e3c889db8dff5758fef9869171e87097d15857ec05effe"
+    }
+  ],
+  "summary": {
+    "requests": 3,
+    "completion_tokens_per_request": [
+      32,
+      32,
+      32
+    ],
+    "decode_tok_s_values": [
+      95.97,
+      91.53,
+      93.52
+    ],
+    "median_decode_tok_s": 93.52,
+    "mean_decode_tok_s": 93.673333,
+    "cold_ttft_s": 37.867,
+    "warm_ttft_s_values": [
+      0.156,
+      0.195
+    ],
+    "median_warm_ttft_s": 0.1755,
+    "content_sha256": [
+      "ce57f0831a8cfae601e3c889db8dff5758fef9869171e87097d15857ec05effe"
+    ]
+  }
+}

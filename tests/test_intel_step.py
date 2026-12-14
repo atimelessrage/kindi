@@ -719,6 +719,103 @@ def test_attn_decode_helper_matches_host_math():
     assert np.all(np.isfinite(got))
 
 
+def test_attn_split_env_is_opt_in(monkeypatch):
+    """B1 is off by default; 2..16 keys per head or auto turn it on."""
+    monkeypatch.delenv("KINDI_INTEL_ATTN_SPLIT", raising=False)
+    assert intel_step._attn_split_k() == 0
+    for raw in ("", "0", "1", "17", "x", "-4"):
+        monkeypatch.setenv("KINDI_INTEL_ATTN_SPLIT", raw)
+        assert intel_step._attn_split_k() == 0
+    monkeypatch.setenv("KINDI_INTEL_ATTN_SPLIT", "auto")
+    assert intel_step._attn_split_k() == -1
+    for raw, want in (("2", 2), ("4", 4), ("16", 16)):
+        monkeypatch.setenv("KINDI_INTEL_ATTN_SPLIT", raw)
+        assert intel_step._attn_split_k() == want
+
+
+def test_attn_split_auto_picks_the_measured_k_per_head_count():
+    """Auto gives K=8 to 8 heads, K=4 to 16 and K=16 to the 24-head 27B.
+
+    The 27B attention was 34% of its step at 2,049 keys; K=16 measured 62.64 ms/token
+    against 79.18 without a split (A770, 2026-12-14 page).
+    """
+    assert intel_step._attn_split_auto(8) == 8
+    assert intel_step._attn_split_auto(16) == 4
+    assert intel_step._attn_split_auto(1) == 16
+    assert intel_step._attn_split_auto(17) == 16
+    assert intel_step._attn_split_auto(24) == 16
+    assert intel_step._attn_split_auto(64) == 16
+
+
+def test_attn_split_refuses_paths_that_do_not_launch_it(monkeypatch, tmp_path):
+    """A set env must not be silently ignored by non-resident or fused mode."""
+    monkeypatch.setenv("KINDI_INTEL_ATTN_SPLIT", "4")
+    with pytest.raises(ValueError, match="resident per-token"):
+        intel_step.ArcStep(str(tmp_path), resident=False)
+    monkeypatch.setenv("KINDI_INTEL_ATTN", "1")
+    monkeypatch.setenv("KINDI_INTEL_ATTN_FUSED", "1")
+    with pytest.raises(ValueError, match="does not apply"):
+        intel_step.ArcStep(str(tmp_path), resident=True)
+
+
+def _split_attention_numpy(q, K, V, gate, parts):
+    """The B1 split/combine math on the host, in the device kernel's order."""
+    HD, n = q.shape[0], K.shape[0]
+    pmax = np.empty(parts, dtype=np.float32)
+    psum = np.empty(parts, dtype=np.float32)
+    pacc = np.empty((parts, HD), dtype=np.float32)
+    for s in range(parts):
+        lo, hi = (s * n) // parts, ((s + 1) * n) // parts
+        sc = np.empty(hi - lo, dtype=np.float32)
+        for i, t in enumerate(range(lo, hi)):
+            a = np.float32(0.0)
+            for j in range(HD):
+                a = np.float32(a + np.float32(np.float32(K[t, j]) * np.float32(q[j])))
+            sc[i] = np.float32(a * np.float32(0.0625))
+        mx = np.float32(-1e30)
+        for value in sc:
+            mx = np.maximum(mx, value)
+        ex = np.exp(sc - mx)
+        tot = np.float32(0.0)
+        for value in ex:
+            tot = np.float32(tot + np.float32(value))
+        acc = np.zeros(HD, dtype=np.float32)
+        for i, t in enumerate(range(lo, hi)):
+            for j in range(HD):
+                acc[j] = np.float32(acc[j] + np.float32(np.float32(ex[i])
+                                                           * np.float32(V[t, j])))
+        pmax[s], psum[s], pacc[s] = mx, tot, acc
+    mx = np.float32(-1e30)
+    for value in pmax:
+        mx = np.maximum(mx, value)
+    tot = np.float32(0.0)
+    acc = np.zeros(HD, dtype=np.float32)
+    for s in range(parts):
+        scale = np.float32(np.exp(np.float32(pmax[s] - mx)))
+        tot = np.float32(tot + np.float32(psum[s] * scale))
+        for j in range(HD):
+            acc[j] = np.float32(acc[j] + np.float32(pacc[s, j] * scale))
+    out = np.empty(HD, dtype=np.float32)
+    for j in range(HD):
+        out[j] = np.float32(np.float32(acc[j] / tot) * np.float32(intel_step._sigm(gate[j])))
+    return out
+
+
+@pytest.mark.parametrize("parts", (2, 4, 8))
+def test_attn_split_math_matches_the_reference_softmax(parts):
+    """Splitting the key range and combining the partials keeps the K10 result."""
+    rng = np.random.RandomState(66)
+    n, HD = 37, 8
+    q = rng.randn(HD).astype(np.float32)
+    K = rng.randn(n, HD).astype(np.float32).astype(np.float16).astype(np.float32)
+    V = rng.randn(n, HD).astype(np.float32).astype(np.float16).astype(np.float32)
+    gate = rng.randn(HD).astype(np.float32)
+    want = intel_step._attn_decode_numpy(q, K, V, gate)
+    got = _split_attention_numpy(q, K, V, gate, parts)
+    np.testing.assert_allclose(got, want, rtol=1e-5, atol=1e-6)
+    assert np.all(np.isfinite(got))
+
+
 def test_q8_0_cache_round_trips_within_half_a_step():
     """The host q8_0 cache is int8 + one fp16 scale per 32 values, like the CUDA layout.
 
@@ -986,6 +1083,55 @@ def test_the_kv_mirror_moves_only_the_prefix_at_each_layer_offset():
     assert step.dev.writes[1][1].view(np.float16).tolist() == [5, 6, 7, 8]
 
 
+def test_device_flush_submits_without_waiting_and_checks_the_code():
+    dev = intel_step._Device.__new__(intel_step._Device)
+    dev.lib, dev.queue, dev.report = _ClLib(), 1, {"returncodes": {}}
+    dev.flush()
+    assert dev.lib.calls == ["clFlush"]
+
+    class _Failing(object):
+        def clFlush(self, queue):
+            return -30
+
+    dev.lib = _Failing()
+    with pytest.raises(ValueError, match="clFlush"):
+        dev.flush()
+
+    dev.queue = None
+    with pytest.raises(RuntimeError, match="released"):
+        dev.flush()
+
+
+def test_the_resident_step_flushes_after_every_layer():
+    """The driver starts a step's kernels only when the queue is submitted.  Without a flush per
+    layer the host built all 645 launches before the GPU ran any of them; the flush overlaps the
+    two and does not change an op or an enqueue."""
+    step = intel_step.ArcStep.__new__(intel_step.ArcStep)
+    events = []
+
+    class _Dev(object):
+        def write(self, buf, data, key):
+            events.append("write")
+
+        def flush(self):
+            events.append("flush")
+
+        def read(self, buf, n, key):
+            return np.zeros(n, np.float32)
+
+    step.dev, step.h, step.D = _Dev(), 1, 4
+    step.NL, step.attn_layers, step._pending = 3, {1}, None
+    step._embed = lambda tok: np.zeros(4, np.float32)
+    step._attn_resident = lambda il, pos: events.append("attn%d" % il)
+    step._gdn_resident = lambda il: events.append("gdn%d" % il)
+    step._ffn_resident = lambda il: events.append("ffn%d" % il)
+
+    out = intel_step.ArcStep._step_resident(step, 1, 0, head=False)
+    assert out.shape == (4,)
+    assert events == ["write", "gdn0", "ffn0", "flush", "attn1", "ffn1", "flush",
+                      "gdn2", "ffn2", "flush"]
+
+
 def test_a_device_release_frees_every_object_it_created_once():
     dev = intel_step._Device.__new__(intel_step._Device)
     dev.report = {"returncodes": {}}
@@ -1152,8 +1298,8 @@ def test_the_scalar_kv_loads_cast_the_ushort_cache_to_half():
     """``vload_half`` takes ``const __global half *``, and the cache is ``ushort`` storage: an
     uncast call is a type error on every driver (the half8 path already casts)."""
     src = intel_step.GATES_SOURCE
-    assert src.count("vload_half(") == 8
-    assert src.count("(const __global half *)") == 15          # 8 scalar + 7 half8 loads
+    assert src.count("vload_half(") == 10                 # 8 existing + 2 split-K
+    assert src.count("(const __global half *)") == 18     # 10 scalar + 8 half8 loads
     assert "vload_half(base + j, Kdev)" not in src
     assert "vload_half(base + j, Vdev)" not in src
 

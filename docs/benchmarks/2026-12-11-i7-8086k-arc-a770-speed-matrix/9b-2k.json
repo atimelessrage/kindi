@@ -1,0 +1,128 @@
+{
+  "measured": "2026-12-11",
+  "platform": "Windows-10-10.0.19045-SP0",
+  "transport": "uvicorn",
+  "pack": {
+    "pack": "bonsai-9b",
+    "model": "Ternary-Bonsai-2-9B",
+    "source_format": null,
+    "source_sha256": "3561df7ac7d26a71ffa991ac2db740b10841c3a350aa2676ccd3ff5d428b4e8b",
+    "trit_pack": null,
+    "layers": 32,
+    "width": 4096
+  },
+  "ctx": 4096,
+  "request": {
+    "messages": [
+      {
+        "role": "user",
+        "content": {
+          "file": "prompt-2k.txt",
+          "chars": 11000,
+          "sha256": "0156ccb048d72e5c7aae2ca4372385ffcf20a992da1b08f3757f1b29be14485e"
+        }
+      }
+    ],
+    "max_tokens": 32,
+    "temperature": 0.0,
+    "top_p": 1.0,
+    "top_k": 0
+  },
+  "engine": {
+    "attn_split": 4,
+    "attn_split_auto": true,
+    "attn_split_calls": 19192
+  },
+  "runs": [
+    {
+      "run": 0,
+      "status": 200,
+      "wall_s": 50.154,
+      "usage": {
+        "prompt_tokens": 2295,
+        "completion_tokens": 32,
+        "total_tokens": 2327,
+        "prompt_tokens_details": {
+          "cached_tokens": 0
+        }
+      },
+      "timing": {
+        "prompt_s": 49.28,
+        "ttft_s": 49.275,
+        "prompt_new_tokens": 2295,
+        "gen_s": 0.78,
+        "gen_tok_s": 41.28
+      },
+      "content": "It appears you have pasted a paragraph that repeats itself many times. The text describes a process where a machine processes tokens sequentially, maintains layer states, measures timing",
+      "content_sha256": "4d260ad396deded7e0e2dbbb170a9c6a239e51d4dccfddb0461883102871a587"
+    },
+    {
+      "run": 1,
+      "status": 200,
+      "wall_s": 1.248,
+      "usage": {
+        "prompt_tokens": 2295,
+        "completion_tokens": 32,
+        "total_tokens": 2327,
+        "prompt_tokens_details": {
+          "cached_tokens": 2288
+        }
+      },
+      "timing": {
+        "prompt_s": 0.33,
+        "ttft_s": 0.331,
+        "prompt_new_tokens": 7,
+        "gen_s": 0.83,
+        "gen_tok_s": 38.76
+      },
+      "content": "It appears you have pasted a paragraph that repeats itself many times. The text describes a process where a machine processes tokens sequentially, maintains layer states, measures timing",
+      "content_sha256": "4d260ad396deded7e0e2dbbb170a9c6a239e51d4dccfddb0461883102871a587"
+    },
+    {
+      "run": 2,
+      "status": 200,
+      "wall_s": 1.151,
+      "usage": {
+        "prompt_tokens": 2295,
+        "completion_tokens": 32,
+        "total_tokens": 2327,
+        "prompt_tokens_details": {
+          "cached_tokens": 2288
+        }
+      },
+      "timing": {
+        "prompt_s": 0.37,
+        "ttft_s": 0.367,
+        "prompt_new_tokens": 7,
+        "gen_s": 0.77,
+        "gen_tok_s": 41.32
+      },
+      "content": "It appears you have pasted a paragraph that repeats itself many times. The text describes a process where a machine processes tokens sequentially, maintains layer states, measures timing",
+      "content_sha256": "4d260ad396deded7e0e2dbbb170a9c6a239e51d4dccfddb0461883102871a587"
+    }
+  ],
+  "summary": {
+    "requests": 3,
+    "completion_tokens_per_request": [
+      32,
+      32,
+      32
+    ],
+    "decode_tok_s_values": [
+      41.28,
+      38.76,
+      41.32
+    ],
+    "median_decode_tok_s": 41.28,
+    "mean_decode_tok_s": 40.453333,
+    "cold_ttft_s": 49.275,
+    "warm_ttft_s_values": [
+      0.331,
+      0.367
+    ],
+    "median_warm_ttft_s": 0.349,
+    "content_sha256": [
+      "4d260ad396deded7e0e2dbbb170a9c6a239e51d4dccfddb0461883102871a587"
+    ]
+  }
+}

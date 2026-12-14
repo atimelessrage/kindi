@@ -193,6 +193,8 @@ def _bind(lib):
                                         ctypes.POINTER(ctypes.c_void_p)]
     lib.clFinish.restype = ctypes.c_int
     lib.clFinish.argtypes = [ctypes.c_void_p]
+    lib.clFlush.restype = ctypes.c_int
+    lib.clFlush.argtypes = [ctypes.c_void_p]
     # Profiling is opt-in, and the CPU smoke fixture deliberately exposes only the core
     # entry points.  Bind these when present instead of making every loader provide them; an
     # actual profiling run still fails loudly inside `_launch` if the calls are missing.

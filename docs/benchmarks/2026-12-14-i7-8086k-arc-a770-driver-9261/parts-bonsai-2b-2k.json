@@ -1,0 +1,35 @@
+{
+  "pack": "bonsai-2b",
+  "ctx": 8192,
+  "fill": 2048,
+  "steps_per_block": 6,
+  "rounds": 3,
+  "load_s": 0.72,
+  "prefill_s": 17.826,
+  "profile_warm_s": 0.0,
+  "arms": {
+    "24": {
+      "median_ms": 10.083,
+      "mean_ms": 10.151,
+      "min_ms": 9.095,
+      "n": 18,
+      "tok_s": 99.17
+    },
+    "28": {
+      "median_ms": 9.52,
+      "mean_ms": 9.491,
+      "min_ms": 9.067,
+      "n": 18,
+      "tok_s": 105.05
+    },
+    "32": {
+      "median_ms": 9.764,
+      "mean_ms": 10.315,
+      "min_ms": 9.099,
+      "n": 18,
+      "tok_s": 102.41
+    }
+  },
+  "attn_split": 8,
+  "enqueues": null
+}

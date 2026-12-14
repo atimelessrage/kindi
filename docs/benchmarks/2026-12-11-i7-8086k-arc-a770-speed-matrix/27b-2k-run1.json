@@ -1,0 +1,123 @@
+{
+  "measured": "2026-12-11",
+  "platform": "Windows-10-10.0.19045-SP0",
+  "transport": "uvicorn",
+  "pack": {
+    "pack": "bonsai-2.5-27b",
+    "model": "Ternary-Bonsai-2.5-27B",
+    "source_format": "PTQ1_0",
+    "source_sha256": "929560ec9d37cf3cadd4b00cc87b51c570082a628dd830b4692dc0b2ed18dbbe",
+    "trit_pack": null,
+    "layers": 64,
+    "width": 5120
+  },
+  "ctx": 4096,
+  "request": {
+    "messages": [
+      {
+        "role": "user",
+        "content": {
+          "file": "prompt-2k.txt",
+          "chars": 11000,
+          "sha256": "0156ccb048d72e5c7aae2ca4372385ffcf20a992da1b08f3757f1b29be14485e"
+        }
+      }
+    ],
+    "max_tokens": 32,
+    "temperature": 0.0,
+    "top_p": 1.0,
+    "top_k": 0
+  },
+  "runs": [
+    {
+      "run": 0,
+      "status": 200,
+      "wall_s": 135.634,
+      "usage": {
+        "prompt_tokens": 2295,
+        "completion_tokens": 3,
+        "total_tokens": 2298,
+        "prompt_tokens_details": {
+          "cached_tokens": 0
+        }
+      },
+      "timing": {
+        "prompt_s": 135.3,
+        "ttft_s": 135.299,
+        "prompt_new_tokens": 2295,
+        "gen_s": 0.22,
+        "gen_tok_s": 13.66
+      },
+      "content": "The machine reads",
+      "content_sha256": "a55082fadba2be81e7dc7647afb7773393388112883513d7a66ef2a13b118797"
+    },
+    {
+      "run": 1,
+      "status": 200,
+      "wall_s": 1.486,
+      "usage": {
+        "prompt_tokens": 2295,
+        "completion_tokens": 3,
+        "total_tokens": 2298,
+        "prompt_tokens_details": {
+          "cached_tokens": 2288
+        }
+      },
+      "timing": {
+        "prompt_s": 1.03,
+        "ttft_s": 1.033,
+        "prompt_new_tokens": 7,
+        "gen_s": 0.24,
+        "gen_tok_s": 12.55
+      },
+      "content": "The machine reads",
+      "content_sha256": "a55082fadba2be81e7dc7647afb7773393388112883513d7a66ef2a13b118797"
+    },
+    {
+      "run": 2,
+      "status": 200,
+      "wall_s": 1.247,
+      "usage": {
+        "prompt_tokens": 2295,
+        "completion_tokens": 3,
+        "total_tokens": 2298,
+        "prompt_tokens_details": {
+          "cached_tokens": 2288
+        }
+      },
+      "timing": {
+        "prompt_s": 1.02,
+        "ttft_s": 1.018,
+        "prompt_new_tokens": 7,
+        "gen_s": 0.22,
+        "gen_tok_s": 13.64
+      },
+      "content": "The machine reads",
+      "content_sha256": "a55082fadba2be81e7dc7647afb7773393388112883513d7a66ef2a13b118797"
+    }
+  ],
+  "summary": {
+    "requests": 3,
+    "completion_tokens_per_request": [
+      3,
+      3,
+      3
+    ],
+    "decode_tok_s_values": [
+      13.66,
+      12.55,
+      13.64
+    ],
+    "median_decode_tok_s": 13.64,
+    "mean_decode_tok_s": 13.283333,
+    "cold_ttft_s": 135.299,
+    "warm_ttft_s_values": [
+      1.033,
+      1.018
+    ],
+    "median_warm_ttft_s": 1.0255,
+    "content_sha256": [
+      "a55082fadba2be81e7dc7647afb7773393388112883513d7a66ef2a13b118797"
+    ]
+  }
+}

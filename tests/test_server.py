@@ -1492,6 +1492,24 @@ def test_ollama_stream_pump_exception_is_reported(app_client):
     assert K.gate.admitted == 0
 
 
+def test_an_error_after_done_does_not_append_another_sse_event(app_client, monkeypatch):
+    """[DONE] is terminal: a turn-save failure after it must not produce a second event."""
+    client, K = app_client
+    calls = []
+
+    def fail_after_turn(locked=False):
+        calls.append(1)
+        raise RuntimeError("turn save failed")
+
+    monkeypatch.setattr(K, "after_turn", fail_after_turn)
+    r = client.post("/v1/chat/completions",
+                    json={"messages": [{"role": "user", "content": "hi"}], "stream": True})
+    assert r.status_code == 200, r.text
+    assert r.text.rstrip().endswith("data: [DONE]"), r.text
+    assert "internal server error" not in r.text
+    assert calls == [1], "the failing save hook still has to run"
+
+
 def test_ollama_stream_worker_failure_releases_the_gate(app_client):
     """The NDJSON pump owns the gate; an engine exception becomes an error line, and the
     slot returns to zero instead of leaking on the streaming path."""

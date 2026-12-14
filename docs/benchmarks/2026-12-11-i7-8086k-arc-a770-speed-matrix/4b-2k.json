@@ -1,0 +1,128 @@
+{
+  "measured": "2026-12-11",
+  "platform": "Windows-10-10.0.19045-SP0",
+  "transport": "uvicorn",
+  "pack": {
+    "pack": "bonsai-4b",
+    "model": "Ternary-Bonsai-2-4B",
+    "source_format": null,
+    "source_sha256": "56711263ec9a9ffeaa74a3a0e58dece8127cf9268404746c721113ca76994d60",
+    "trit_pack": null,
+    "layers": 32,
+    "width": 2560
+  },
+  "ctx": 4096,
+  "request": {
+    "messages": [
+      {
+        "role": "user",
+        "content": {
+          "file": "prompt-2k.txt",
+          "chars": 11000,
+          "sha256": "0156ccb048d72e5c7aae2ca4372385ffcf20a992da1b08f3757f1b29be14485e"
+        }
+      }
+    ],
+    "max_tokens": 32,
+    "temperature": 0.0,
+    "top_p": 1.0,
+    "top_k": 0
+  },
+  "engine": {
+    "attn_split": 4,
+    "attn_split_auto": true,
+    "attn_split_calls": 19192
+  },
+  "runs": [
+    {
+      "run": 0,
+      "status": 200,
+      "wall_s": 31.341,
+      "usage": {
+        "prompt_tokens": 2295,
+        "completion_tokens": 32,
+        "total_tokens": 2327,
+        "prompt_tokens_details": {
+          "cached_tokens": 0
+        }
+      },
+      "timing": {
+        "prompt_s": 30.74,
+        "ttft_s": 30.736,
+        "prompt_new_tokens": 2295,
+        "gen_s": 0.5,
+        "gen_tok_s": 63.8
+      },
+      "content": "It seems your message has been cut off at the very end (\"The machine reads\"). Based on the repetitive pattern you've provided, it appears you are describing a",
+      "content_sha256": "0bd8a3c088e1f09445de7f0ebff8f28cdf03c75b5ea36177b27e61c99f471439"
+    },
+    {
+      "run": 1,
+      "status": 200,
+      "wall_s": 0.909,
+      "usage": {
+        "prompt_tokens": 2295,
+        "completion_tokens": 32,
+        "total_tokens": 2327,
+        "prompt_tokens_details": {
+          "cached_tokens": 2288
+        }
+      },
+      "timing": {
+        "prompt_s": 0.3,
+        "ttft_s": 0.297,
+        "prompt_new_tokens": 7,
+        "gen_s": 0.51,
+        "gen_tok_s": 62.48
+      },
+      "content": "It seems your message has been cut off at the very end (\"The machine reads\"). Based on the repetitive pattern you've provided, it appears you are describing a",
+      "content_sha256": "0bd8a3c088e1f09445de7f0ebff8f28cdf03c75b5ea36177b27e61c99f471439"
+    },
+    {
+      "run": 2,
+      "status": 200,
+      "wall_s": 0.815,
+      "usage": {
+        "prompt_tokens": 2295,
+        "completion_tokens": 32,
+        "total_tokens": 2327,
+        "prompt_tokens_details": {
+          "cached_tokens": 2288
+        }
+      },
+      "timing": {
+        "prompt_s": 0.3,
+        "ttft_s": 0.303,
+        "prompt_new_tokens": 7,
+        "gen_s": 0.5,
+        "gen_tok_s": 63.66
+      },
+      "content": "It seems your message has been cut off at the very end (\"The machine reads\"). Based on the repetitive pattern you've provided, it appears you are describing a",
+      "content_sha256": "0bd8a3c088e1f09445de7f0ebff8f28cdf03c75b5ea36177b27e61c99f471439"
+    }
+  ],
+  "summary": {
+    "requests": 3,
+    "completion_tokens_per_request": [
+      32,
+      32,
+      32
+    ],
+    "decode_tok_s_values": [
+      63.8,
+      62.48,
+      63.66
+    ],
+    "median_decode_tok_s": 63.66,
+    "mean_decode_tok_s": 63.313333,
+    "cold_ttft_s": 30.736,
+    "warm_ttft_s_values": [
+      0.297,
+      0.303
+    ],
+    "median_warm_ttft_s": 0.3,
+    "content_sha256": [
+      "0bd8a3c088e1f09445de7f0ebff8f28cdf03c75b5ea36177b27e61c99f471439"
+    ]
+  }
+}

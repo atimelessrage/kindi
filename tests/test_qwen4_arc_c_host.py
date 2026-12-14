@@ -73,7 +73,9 @@ class StubExperts(object):
         raise AssertionError("the stub never forwards")
 
     def stats(self):
-        return {"resident_gib": 0.0}
+        return {"device": "stub Arc", "hot_gb": 0.0, "hot_auto": False, "experts": 0,
+                "bytes": 0, "hits": 0, "misses": 0, "uploads": 0, "evictions": 0,
+                "oom_fallbacks": 0}
 
     def close(self):
         EVENTS.append(("experts close", None))
@@ -112,6 +114,15 @@ def test_the_default_dense_off_run_does_not_route_through_the_ab_arm(capsys):
     assert result["decode_tok_s"] == pytest.approx(2.5)
     assert "dense" not in result and "ab" not in result
     assert ("dense", None) in EVENTS                    # never attached
+
+
+def test_the_default_text_summary_prints_the_hot_set(capsys):
+    """The no---json path is the tool's default: it names the chosen budget from the result."""
+    code = tool.main(["--model", "stub.gguf", "--ids", "1,2,3", "--n-new", "1", "--runs", "1"])
+    assert code == 0
+    out = capsys.readouterr().out
+    assert "hot set 0.0 GiB" in out
+    assert "decode - (median of 1 runs)" in out        # a one-token run has no decode interval
 
 
 def test_dense_on_with_a_warm_up_measures_the_arc_arm_every_run(capsys):

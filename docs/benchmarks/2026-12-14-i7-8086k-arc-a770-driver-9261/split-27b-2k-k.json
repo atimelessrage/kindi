@@ -1,0 +1,104 @@
+{
+  "pack": "bonsai-2.5-27b",
+  "ctx": 8192,
+  "fill": 2048,
+  "steps_per_block": 6,
+  "rounds": 3,
+  "load_s": 8.03,
+  "prefill_s": 137.098,
+  "profile_warm_s": 0.0,
+  "arms": {
+    "parts=28 split=0": {
+      "median_ms": 79.178,
+      "tokens": [
+        222,
+        222,
+        222,
+        99,
+        99,
+        99
+      ],
+      "mean_ms": 79.411,
+      "min_ms": 76.397,
+      "n": 18,
+      "tok_s": 12.63
+    },
+    "parts=28 split=8": {
+      "median_ms": 63.803,
+      "tokens": [
+        99,
+        99,
+        99,
+        128,
+        128,
+        128
+      ],
+      "mean_ms": 63.922,
+      "min_ms": 60.946,
+      "n": 18,
+      "tok_s": 15.67
+    },
+    "parts=28 split=12": {
+      "median_ms": 64.47,
+      "tokens": [
+        128,
+        128,
+        128,
+        128,
+        128,
+        128
+      ],
+      "mean_ms": 64.409,
+      "min_ms": 62.258,
+      "n": 18,
+      "tok_s": 15.51
+    },
+    "parts=28 split=16": {
+      "median_ms": 62.64,
+      "tokens": [
+        128,
+        128,
+        128,
+        128,
+        128,
+        128
+      ],
+      "mean_ms": 62.151,
+      "min_ms": 60.411,
+      "n": 18,
+      "tok_s": 15.96
+    },
+    "parts=28 split=24": {
+      "median_ms": 63.027,
+      "tokens": [
+        128,
+        128,
+        128,
+        128,
+        128,
+        128
+      ],
+      "mean_ms": 62.866,
+      "min_ms": 60.86,
+      "n": 18,
+      "tok_s": 15.87
+    },
+    "parts=28 split=32": {
+      "median_ms": 63.03,
+      "tokens": [
+        128,
+        128,
+        128,
+        128,
+        128,
+        128
+      ],
+      "mean_ms": 62.854,
+      "min_ms": 60.832,
+      "n": 18,
+      "tok_s": 15.87
+    }
+  },
+  "attn_split": 0,
+  "enqueues": null
+}

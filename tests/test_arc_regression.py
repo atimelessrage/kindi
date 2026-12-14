@@ -19,6 +19,8 @@ _spec = importlib.util.spec_from_file_location("arc_regression_under_test", TOOL
 H = importlib.util.module_from_spec(_spec)
 _spec.loader.exec_module(H)
 SOURCE_2B = H.PACK_IDENTITY["2b"][2]
+SOURCE_4B = H.PACK_IDENTITY["4b"][2]
+SOURCE_9B = H.PACK_IDENTITY["9b"][2]
 SOURCE_27B = H.PACK_IDENTITY["27b"][2]
 
 
@@ -80,15 +82,23 @@ def test_manifest_reads_identity_without_the_path(tmp_path):
 
 def test_pack_guard_rejects_the_other_bonsai_pack(tmp_path):
     p2 = _write_pack(tmp_path / "2b", "Ternary-Bonsai-2-2B", 24, SOURCE_2B)
+    p4 = _write_pack(tmp_path / "4b", "Ternary-Bonsai-2-4B", 32, SOURCE_4B)
+    p9 = _write_pack(tmp_path / "9b", "Ternary-Bonsai-2-9B", 32, SOURCE_9B)
     p27 = _write_pack(tmp_path / "27b", "Ternary-Bonsai-2.5-27B", 64, SOURCE_27B)
     variant = _write_pack(tmp_path / "variant", "Ternary-Bonsai-2-2B", 24, "a" * 64)
     trit5 = _write_pack(tmp_path / "trit5", "Ternary-Bonsai-2.5-27B", 64, SOURCE_27B, 5)
     H._require_pack("2b", H.manifest(p2))
+    H._require_pack("4b", H.manifest(p4))
+    H._require_pack("9b", H.manifest(p9))
     H._require_pack("27b", H.manifest(p27))
     with pytest.raises(H.SetupError, match="measured 24-layer 2B"):
         H._require_pack("2b", H.manifest(p27))
     with pytest.raises(H.SetupError, match="measured 64-layer 27B"):
         H._require_pack("27b", H.manifest(p2))
+    with pytest.raises(H.SetupError, match="measured 32-layer 4B"):
+        H._require_pack("4b", H.manifest(p9))
+    with pytest.raises(H.SetupError, match="measured 32-layer 9B"):
+        H._require_pack("9b", H.manifest(p4))
     with pytest.raises(H.SetupError, match="measured 24-layer 2B"):
         H._require_pack("2b", H.manifest(variant))
     with pytest.raises(H.SetupError, match="measured 4-trit"):
@@ -107,6 +117,20 @@ def test_golden_round_trip_and_case_guard(tmp_path):
         H.load_golden(golden, "2b", [1, 2, 3], 2, 4096, "a" * 64)
     with pytest.raises(H.SetupError, match="another pack source"):
         H.load_golden(golden, "2b", [1, 2, 3], 2, 2048, "b" * 64)
+
+
+def test_attn_split_accepts_auto_and_explicit_values():
+    parser = H.build_parser()
+    assert parser.parse_args(["--attn-split", "auto"]).attn_split == "auto"
+    assert parser.parse_args(["--attn-split", "4"]).attn_split == "4"
+    assert parser.parse_args([]).attn_split == "0"
+
+
+def test_split_zero_is_written_out_so_auto_cannot_take_over():
+    assert H.split_setting("0") == "0"
+    assert H.split_setting(None) == "0"
+    assert H.split_setting("auto") == "auto"
+    assert H.split_setting(" 4 ") == "4"
 
 
 def test_extract_json_ignores_leading_log_lines():
@@ -136,7 +160,7 @@ def test_qwen4_case_compares_the_recorded_ids(monkeypatch, tmp_path):
     monkeypatch.setattr(H.subprocess, "run", fake_run)
     args = H.build_parser().parse_args(["--check", "qwen4", "--qwen4-model", str(model)])
     report = H._run_qwen4(args)
-    assert seen[0][seen[0].index("--hot-gb") + 1] == "10.0"
+    assert "--hot-gb" not in seen[0]          # omitted, so the reference tool auto-sizes the hot set
     assert seen[0][seen[0].index("--device") + 1] == "Arc"
     assert seen[0][seen[0].index("--prompt") + 1] == H.QWEN4_PROMPT
     assert report["ok"] is True
@@ -210,7 +234,7 @@ def test_aggregate_requires_every_case_to_pass():
     assert H.aggregate([passed])["ok"] is True
 
 
-def test_all_requires_all_three_paths():
+def test_all_requires_every_path():
     args = H.build_parser().parse_args(["--check", "all", "--pack-2b", "one"])
     with pytest.raises(H.SetupError):
         H._run_all(args)
@@ -230,6 +254,8 @@ def test_all_preflights_pack_identity(tmp_path):
 
 def test_all_records_a_child_timeout(monkeypatch, tmp_path):
     p2 = _write_pack(tmp_path / "2b", "Ternary-Bonsai-2-2B", 24, SOURCE_2B)
+    p4 = _write_pack(tmp_path / "4b", "Ternary-Bonsai-2-4B", 32, SOURCE_4B)
+    p9 = _write_pack(tmp_path / "9b", "Ternary-Bonsai-2-9B", 32, SOURCE_9B)
     p27 = _write_pack(tmp_path / "27b", "Ternary-Bonsai-2.5-27B", 64, SOURCE_27B)
     qwen = tmp_path / "qwen4.gguf"
     qwen.write_bytes(b"GGUF")
@@ -239,17 +265,20 @@ def test_all_records_a_child_timeout(monkeypatch, tmp_path):
 
     monkeypatch.setattr(H.subprocess, "run", boom)
     args = H.build_parser().parse_args([
-        "--check", "all", "--pack-2b", str(p2), "--pack-27b", str(p27),
+        "--check", "all", "--pack-2b", str(p2), "--pack-4b", str(p4),
+        "--pack-9b", str(p9), "--pack-27b", str(p27),
         "--qwen4-model", str(qwen)])
     report = H._run_all(args)
     assert report["ok"] is False
-    assert len(report["cases"]) == 3
+    assert len(report["cases"]) == 5
     assert all(row.get("setup_error") for row in report["cases"])
     assert all("exceeded" in row["error"] for row in report["cases"])
 
 
 def test_all_marks_a_child_without_a_report_as_setup(monkeypatch, tmp_path):
     p2 = _write_pack(tmp_path / "2b", "Ternary-Bonsai-2-2B", 24, SOURCE_2B)
+    p4 = _write_pack(tmp_path / "4b", "Ternary-Bonsai-2-4B", 32, SOURCE_4B)
+    p9 = _write_pack(tmp_path / "9b", "Ternary-Bonsai-2-9B", 32, SOURCE_9B)
     p27 = _write_pack(tmp_path / "27b", "Ternary-Bonsai-2.5-27B", 64, SOURCE_27B)
     qwen = tmp_path / "qwen4.gguf"
     qwen.write_bytes(b"GGUF")
@@ -260,13 +289,39 @@ def test_all_marks_a_child_without_a_report_as_setup(monkeypatch, tmp_path):
         stderr = "boom"
 
     monkeypatch.setattr(H.subprocess, "run", lambda *args, **kwargs: Proc())
-    argv = ["--check", "all", "--pack-2b", str(p2), "--pack-27b", str(p27),
+    argv = ["--check", "all", "--pack-2b", str(p2), "--pack-4b", str(p4),
+            "--pack-9b", str(p9), "--pack-27b", str(p27),
             "--qwen4-model", str(qwen)]
     report = H._run_all(H.build_parser().parse_args(argv))
     assert report["ok"] is False
+    assert len(report["cases"]) == 5
     assert all(row.get("setup_error") for row in report["cases"])
     assert all("exited 1" in row["error"] for row in report["cases"])
     assert H.main(argv) == 2
+
+
+def test_child_command_forwards_the_4b_and_9b_packs():
+    args = H.build_parser().parse_args(["--check", "4b", "--pack-4b", "four"])
+    command = H._child_command("4b", args, "out.json")
+    assert command[command.index("--pack-4b") + 1] == "four"
+    args = H.build_parser().parse_args(["--check", "9b", "--pack-9b", "nine"])
+    command = H._child_command("9b", args, "out.json")
+    assert command[command.index("--pack-9b") + 1] == "nine"
+
+
+def test_the_4b_and_9b_packs_come_from_their_own_env(monkeypatch):
+    monkeypatch.setenv("KINDI_ARC_4B_PACK", "four")
+    monkeypatch.setenv("KINDI_ARC_9B_PACK", "nine")
+    args = H.build_parser().parse_args([])
+    assert args.pack_4b == "four" and args.pack_9b == "nine"
+
+
+def test_child_command_forwards_an_explicit_qwen4_hot_set():
+    args = H.build_parser().parse_args(["--check", "qwen4", "--qwen4-model", "m.gguf", "--hot-gb", "8.5"])
+    command = H._qwen4_options(args)
+    assert command[command.index("--hot-gb") + 1] == "8.5"
+    args = H.build_parser().parse_args(["--check", "qwen4", "--qwen4-model", "m.gguf"])
+    assert "--hot-gb" not in H._qwen4_options(args)
 
 
 def test_child_command_forwards_the_qwen4_options():

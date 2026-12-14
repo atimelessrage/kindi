@@ -1,0 +1,91 @@
+{
+  "cases": [
+    {
+      "atol": 0.002,
+      "attn_split_calls_ref": 0,
+      "attn_split_calls_split": 24558,
+      "case": "4k",
+      "checks": {
+        "ids_exact": true,
+        "logits_allclose": true,
+        "ref_no_split_calls": true,
+        "ref_ok": true,
+        "ref_requested_split_k": true,
+        "same_ctx": true,
+        "same_n_new": true,
+        "same_pack": true,
+        "same_prefix": true,
+        "split_called": true,
+        "split_ok": true,
+        "split_requested_k4": true,
+        "top1_expected": true,
+        "top1_same": true
+      },
+      "first_step_delta_s": -0.013234000000000001,
+      "first_step_ref_s": 0.026286,
+      "first_step_split_s": 0.013052,
+      "ids_exact": true,
+      "ids_ref": [
+        128
+      ],
+      "ids_split": [
+        128
+      ],
+      "logits_allclose": true,
+      "max_abs_dlogit": 2.485513687133789e-05,
+      "ok": true,
+      "prefill_delta_s": -26.846223000000002,
+      "prefill_ratio": 0.5804986233887435,
+      "prefill_ref_s": 63.995554,
+      "prefill_split_s": 37.149331,
+      "rtol": 0.002,
+      "top1_ref": 128,
+      "top1_same": true,
+      "top1_split": 128
+    },
+    {
+      "atol": 0.002,
+      "attn_split_calls_ref": 0,
+      "attn_split_calls_split": 49134,
+      "case": "8k",
+      "checks": {
+        "ids_exact": true,
+        "logits_allclose": true,
+        "ref_no_split_calls": true,
+        "ref_ok": true,
+        "ref_requested_split_k": true,
+        "same_ctx": true,
+        "same_n_new": true,
+        "same_pack": true,
+        "same_prefix": true,
+        "split_called": true,
+        "split_ok": true,
+        "split_requested_k4": true,
+        "top1_expected": true,
+        "top1_same": true
+      },
+      "first_step_delta_s": -0.026081,
+      "first_step_ref_s": 0.043581,
+      "first_step_split_s": 0.0175,
+      "ids_exact": true,
+      "ids_ref": [
+        128
+      ],
+      "ids_split": [
+        128
+      ],
+      "logits_allclose": true,
+      "max_abs_dlogit": 6.16312026977539e-05,
+      "ok": true,
+      "prefill_delta_s": -107.55509699999999,
+      "prefill_ratio": 0.4618519847271675,
+      "prefill_ref_s": 199.861551,
+      "prefill_split_s": 92.306454,
+      "rtol": 0.002,
+      "top1_ref": 128,
+      "top1_same": true,
+      "top1_split": 128
+    }
+  ],
+  "ok": true
+}

@@ -1,0 +1,128 @@
+{
+  "measured": "2026-12-11",
+  "platform": "Windows-10-10.0.19045-SP0",
+  "transport": "uvicorn",
+  "pack": {
+    "pack": "bonsai-2b",
+    "model": "Ternary-Bonsai-2-2B",
+    "source_format": null,
+    "source_sha256": "36061ad406df8a4903a6db005be350c50fabfaf717f9ef0acf4b76adcd9929fa",
+    "trit_pack": null,
+    "layers": 24,
+    "width": 2048
+  },
+  "ctx": 4096,
+  "request": {
+    "messages": [
+      {
+        "role": "user",
+        "content": {
+          "file": "prompt-2k.txt",
+          "chars": 11000,
+          "sha256": "0156ccb048d72e5c7aae2ca4372385ffcf20a992da1b08f3757f1b29be14485e"
+        }
+      }
+    ],
+    "max_tokens": 32,
+    "temperature": 0.0,
+    "top_p": 1.0,
+    "top_k": 0
+  },
+  "engine": {
+    "attn_split": 4,
+    "attn_split_auto": true,
+    "attn_split_calls": 14394
+  },
+  "runs": [
+    {
+      "run": 0,
+      "status": 200,
+      "wall_s": 19.456,
+      "usage": {
+        "prompt_tokens": 2295,
+        "completion_tokens": 32,
+        "total_tokens": 2327,
+        "prompt_tokens_details": {
+          "cached_tokens": 0
+        }
+      },
+      "timing": {
+        "prompt_s": 19.0,
+        "ttft_s": 19.004,
+        "prompt_new_tokens": 2295,
+        "gen_s": 0.34,
+        "gen_tok_s": 93.75
+      },
+      "content": "The text you provided is a repetitive description of a machine learning or computational process (likely referring to a neural network inference or a specific benchmarking setup involving token prediction",
+      "content_sha256": "fb4e3ba3f63718f3a7dcd401a507eea70a1135dce61bbce2252f2b207ccd4ed0"
+    },
+    {
+      "run": 1,
+      "status": 200,
+      "wall_s": 0.551,
+      "usage": {
+        "prompt_tokens": 2295,
+        "completion_tokens": 32,
+        "total_tokens": 2327,
+        "prompt_tokens_details": {
+          "cached_tokens": 2288
+        }
+      },
+      "timing": {
+        "prompt_s": 0.16,
+        "ttft_s": 0.158,
+        "prompt_new_tokens": 7,
+        "gen_s": 0.34,
+        "gen_tok_s": 93.72
+      },
+      "content": "The text you provided is a repetitive description of a machine learning or computational process (likely referring to a neural network inference or a specific benchmarking setup involving token prediction",
+      "content_sha256": "fb4e3ba3f63718f3a7dcd401a507eea70a1135dce61bbce2252f2b207ccd4ed0"
+    },
+    {
+      "run": 2,
+      "status": 200,
+      "wall_s": 0.497,
+      "usage": {
+        "prompt_tokens": 2295,
+        "completion_tokens": 32,
+        "total_tokens": 2327,
+        "prompt_tokens_details": {
+          "cached_tokens": 2288
+        }
+      },
+      "timing": {
+        "prompt_s": 0.15,
+        "ttft_s": 0.152,
+        "prompt_new_tokens": 7,
+        "gen_s": 0.34,
+        "gen_tok_s": 95.5
+      },
+      "content": "The text you provided is a repetitive description of a machine learning or computational process (likely referring to a neural network inference or a specific benchmarking setup involving token prediction",
+      "content_sha256": "fb4e3ba3f63718f3a7dcd401a507eea70a1135dce61bbce2252f2b207ccd4ed0"
+    }
+  ],
+  "summary": {
+    "requests": 3,
+    "completion_tokens_per_request": [
+      32,
+      32,
+      32
+    ],
+    "decode_tok_s_values": [
+      93.75,
+      93.72,
+      95.5
+    ],
+    "median_decode_tok_s": 93.75,
+    "mean_decode_tok_s": 94.323333,
+    "cold_ttft_s": 19.004,
+    "warm_ttft_s_values": [
+      0.158,
+      0.152
+    ],
+    "median_warm_ttft_s": 0.155,
+    "content_sha256": [
+      "fb4e3ba3f63718f3a7dcd401a507eea70a1135dce61bbce2252f2b207ccd4ed0"
+    ]
+  }
+}

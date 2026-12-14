@@ -29,6 +29,8 @@ import time
 
 import numpy as np
 
+from .cache import _private_dir, _private_file
+
 KEY_RE = re.compile(r"^[A-Za-z0-9._-]{1,128}$")
 
 
@@ -49,7 +51,8 @@ class Store(object):
         self.ram = collections.OrderedDict()       # key -> blob (most recent last)
         self.lock = threading.Lock()
         if self.disk_cap > 0:
-            os.makedirs(root, exist_ok=True)
+            # The disk tier holds prompt tokens and K/V rows: only this user may enter it.
+            _private_dir(root)
 
     # ---- RAM
     def _ram_put(self, key, blob):
@@ -72,14 +75,20 @@ class Store(object):
             return False
         d, tmp = self._dir(key), self._dir(key) + ".tmp%d" % os.getpid()
         shutil.rmtree(tmp, ignore_errors=True)
-        os.makedirs(tmp)
-        np.save(os.path.join(tmp, "tokens.npy"), np.asarray(blob["tokens"], np.int32))
+        _private_dir(tmp)
+        tokens_path = os.path.join(tmp, "tokens.npy")
+        np.save(tokens_path, np.asarray(blob["tokens"], np.int32))
+        _private_file(tokens_path)
         for name, a in blob["arrays"].items():
-            np.save(os.path.join(tmp, "a_%s.npy" % name), np.ascontiguousarray(a))
+            path = os.path.join(tmp, "a_%s.npy" % name)
+            np.save(path, np.ascontiguousarray(a))
+            _private_file(path)
         meta = dict(blob["meta"], arrays=sorted(blob["arrays"]), saved=time.time(), used=time.time(),
                     bytes=_nbytes(blob))
-        with open(os.path.join(tmp, "meta.json"), "w") as f:
+        meta_path = os.path.join(tmp, "meta.json")
+        with open(meta_path, "w") as f:
             json.dump(meta, f)
+        _private_file(meta_path)
         shutil.rmtree(d, ignore_errors=True)
         os.replace(tmp, d)
         self._disk_gc(keep=key)
@@ -120,8 +129,10 @@ class Store(object):
         tokens = np.load(os.path.join(d, "tokens.npy")).tolist()
         meta["used"] = time.time()
         try:
-            with open(os.path.join(d, "meta.json"), "w") as f:
+            meta_path = os.path.join(d, "meta.json")
+            with open(meta_path, "w") as f:
                 json.dump(meta, f)
+            _private_file(meta_path)               # a store made before the private modes
         except OSError:
             pass
         m = {k: v for k, v in meta.items() if k not in ("arrays", "saved", "used", "bytes")}

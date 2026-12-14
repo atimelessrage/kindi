@@ -70,6 +70,7 @@ Notes:
 |---|---|---|
 | `checkpoint_every` | `256` | interval between recurrent-state checkpoints (host RAM, ~19 MB each). Smaller = less to read again after a change, more RAM |
 | `prefix_max` | `8` | saved openings kept on disk (each ~12 KiB per token + 19 MB; ~80 MB for a 5,000-token opening) |
+| `opening_disk_mb` | `4096` | total disk budget for saved openings, in MiB; `0` = unlimited. The least recently used opening is dropped when the budget is exceeded. A single opening larger than the whole budget is not saved |
 | `prefix_min` | `512` | the shortest opening that Kindi saves |
 | `park_max` | `3` | other conversations kept in host RAM (each: its checkpoints + its K/V cache) |
 | `checkpoint_budget_mb` | `0` | host RAM for the checkpoints and the parked conversations; `0` = 20 % of the RAM. When the cache is full, Kindi drops copies in this order: the checkpoints that only a parked conversation holds, the oldest checkpoints of the active conversation, then whole parked conversations (the oldest first) |
@@ -83,7 +84,7 @@ Notes:
 | key | default | |
 |---|---|---|
 | `session_max` | `0` | maximum number of chat sessions kept in `state_dir/sessions`; `0` = unlimited. A create that would exceed it gets HTTP `507` with an `insufficient_storage` envelope, and nothing is written |
-| `session_disk_mb` | `0` | total disk budget for the session JSON files, in MiB; `0` = unlimited. A record that alone exceeds the budget gets HTTP `413`; a write that would put the store over its budget gets `507`. An update that shrinks an existing record is still allowed at the cap. Nothing is deleted automatically |
+| `session_disk_mb` | `0` | total disk budget for the session JSON files, in MiB; `0` = unlimited. A record that alone exceeds the budget gets HTTP `413`; a write that would put the store over its budget gets `507`. An update that shrinks an existing record is still allowed at the cap. Nothing is deleted automatically. The server logs a warning for a non-loopback bind when both limits are unlimited |
 
 The two budgets live at the store's single write boundary, so they cover `POST /sessions`, `kindi sessions import`, and `kindi chat` recordings/appends alike. `kindi sessions prune` remains the explicit retention action; a full store refuses new writes instead of silently deleting protected or recent sessions.
 The byte count includes crash-left `*.tmp` files in the store directory; normal failed writes remove their temp, but a killed process can leave one until an operator removes it.

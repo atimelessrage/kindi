@@ -116,14 +116,116 @@ def _experts(model, device_name, hot_gb):
 
 
 def test_the_default_hot_set_follows_the_device_memory():
-    # Two GiB stay for the context, kernels and display; 13 GiB is the measured A770 cap.
-    assert arc.auto_hot_gb(15932) == 13.0
+    # A quarter of the card stays free, at least 2 and at most 4 GiB; 13 GiB is the
+    # measured A770 cap.  The free figure, when a backend reports one, wins.
+    assert arc.auto_hot_gb(15932) == pytest.approx(11.67, abs=0.01)
     assert arc.auto_hot_gb(8192) == 6.0
     assert arc.auto_hot_gb(4096) == 2.0
     assert arc.auto_hot_gb(2048) == 0.0          # no room: stream every expert
     assert arc.auto_hot_gb(1024) == 0.0
     assert arc.auto_hot_gb(65536) == 13.0
     assert arc.auto_hot_gb(None) == arc.DEFAULT_HOT_GB
+    assert arc.auto_hot_gb(15932, 2048) == 1.5
+    assert arc.auto_hot_gb(15932, 256) == 0.0
+    assert arc.auto_hot_gb(15932, 0) == 0.0
+    assert arc.auto_hot_gb(4096, 8192) == 3.5      # a free report cannot exceed the card
+    assert arc.auto_hot_gb(15932, 65536) == 13.0
+
+
+def test_duplicate_expert_slots_accumulate():
+    """Two slots that name the same expert must add, not overwrite, the contribution."""
+    out = np.zeros((1, 2), dtype=np.float32)
+    arc._accumulate(out, np.array([0, 0]), np.array([[1.0, 2.0], [3.0, 4.0]], dtype=np.float32))
+    np.testing.assert_array_equal(out, np.array([[4.0, 6.0]], dtype=np.float32))
+
+
+def _oom_device(budget):
+    """An ArcExperts shell whose forward path records the budget of each attempt."""
+    from collections import OrderedDict
+
+    dev = object.__new__(arc.ArcExperts)
+    dev.cache, dev.bytes, dev.budget = OrderedDict({"old": object()}), 123, budget
+    dev._drop = lambda key: dev.cache.pop(key, None)
+    dev.oom_fallbacks = 0
+    dev._closed = False
+    dev.log = lambda *a: None
+    dev._experts = lambda layer, name: 4
+    dev.attempts = []
+
+    def impl(layer, x, ids, weights):
+        dev.attempts.append(dev.budget)
+        if dev.failures:
+            dev.failures -= 1
+            raise ValueError("clCreateBuffer_gate returned 0xfffffffc")
+        return np.zeros_like(x)
+
+    dev._forward_validated = impl
+    dev.failures = 0
+    return dev
+
+
+def test_an_allocation_failure_halves_the_hot_set_and_retries():
+    """A display/other-process allocation must not turn every request into a failure."""
+    budget = 8 << 30
+    dev = _oom_device(budget)
+    dev.failures = 1
+    x = np.zeros((1, 2), dtype=np.float32)
+    got = dev.forward(1, x, np.array([[2]], dtype=np.int64), np.array([[0.5]], dtype=np.float32))
+    np.testing.assert_array_equal(got, np.zeros_like(x))
+    assert dev.attempts == [budget, budget // 2]
+    assert dev.budget == budget // 2 and dev.oom_fallbacks == 1
+    assert not dev.cache and dev.bytes == 0, "the real hot-set cache must be released"
+
+
+def test_a_second_allocation_failure_disables_the_hot_set_and_streams():
+    budget = 2 << 30
+    dev = _oom_device(budget)
+    dev.failures = 2
+    x = np.zeros((1, 2), dtype=np.float32)
+    got = dev.forward(1, x, np.array([[2]], dtype=np.int64), np.array([[0.5]], dtype=np.float32))
+    np.testing.assert_array_equal(got, np.zeros_like(x))
+    assert dev.attempts == [budget, budget // 2, 0]
+    assert dev.budget == 0 and dev.oom_fallbacks == 2
+    assert not dev.cache and dev.bytes == 0
+
+
+def test_a_non_allocation_error_is_not_retried():
+    dev = _oom_device(8 << 30)
+
+    def bad(layer, x, ids, weights):
+        raise ValueError("ids outside 0..3")
+
+    dev._forward_validated = bad
+    with pytest.raises(ValueError, match="outside"):
+        dev.forward(1, np.zeros((1, 2), dtype=np.float32), np.array([[2]]),
+                    np.array([[0.5]], dtype=np.float32))
+    assert dev.budget == 8 << 30 and dev.oom_fallbacks == 0
+
+
+def test_auto_hot_set_uses_a_free_memory_report(monkeypatch):
+    """A backend that reports 2 GiB free on a 16 GiB card must not pick 11.7 GiB."""
+    class FakeQ5(object):
+        def __init__(self, *a, **k):
+            self.info = {"global_mem_mib": 15932, "free_mem_mib": 2048}
+            self.device_name = "fake Arc"
+
+        def close(self):
+            pass
+
+    class FakeKernel(object):
+        def __init__(self, *a, **k):
+            pass
+
+    class Model(object):
+        w = {}
+
+    monkeypatch.setattr(arc, "Q5KMatVec", FakeQ5)
+    monkeypatch.setattr(arc, "Q4KMatVec", FakeKernel)
+    monkeypatch.setattr(arc, "IQ4XSMatVec", FakeKernel)
+    monkeypatch.setattr(arc, "Q6KMatVec", FakeKernel)
+    dev = arc.ArcExperts(Model(), hot_gb=None, log=lambda *a: None)
+    assert dev.hot_auto and dev.budget == int(1.5 * (1 << 30))
+    dev.close()
 
 
 def test_a_bad_hot_env_closes_the_device(monkeypatch):
@@ -154,7 +256,7 @@ def test_a_bad_hot_env_closes_the_device(monkeypatch):
 
     monkeypatch.delenv("KINDI_QWEN4_HOT_GB", raising=False)
     dev = arc.ArcExperts(Model(), hot_gb=None, log=log)
-    assert dev.budget == 13 * (1 << 30) and dev.hot_auto
+    assert dev.budget == int(arc.auto_hot_gb(15932) * (1 << 30)) and dev.hot_auto
     dev.close()
 
     monkeypatch.setenv("KINDI_QWEN4_HOT_GB", "1.5")
@@ -170,6 +272,40 @@ def test_a_bad_hot_env_closes_the_device(monkeypatch):
     before = len(FakeQ5.made)
     with pytest.raises(ValueError, match="hot_gb must be a number"):
         arc.ArcExperts(Model(), hot_gb=None, log=log)
+    assert FakeQ5.made[before].closed
+
+
+def test_a_child_kernel_failure_closes_the_owner(monkeypatch):
+    class FakeQ5(object):
+        made = []
+
+        def __init__(self, *a, **k):
+            self.info = {"global_mem_mib": 15932}
+            self.device_name = "fake Arc"
+            self.closed = False
+            FakeQ5.made.append(self)
+
+        def close(self):
+            self.closed = True
+
+    class Good(object):
+        def __init__(self, *a, **k):
+            pass
+
+    class Bad(object):
+        def __init__(self, *a, **k):
+            raise RuntimeError("kernel build failed")
+
+    class Model(object):
+        w = {}
+
+    monkeypatch.setattr(arc, "Q5KMatVec", FakeQ5)
+    monkeypatch.setattr(arc, "Q4KMatVec", Good)
+    monkeypatch.setattr(arc, "IQ4XSMatVec", Bad)
+    monkeypatch.setattr(arc, "Q6KMatVec", Good)
+    before = len(FakeQ5.made)
+    with pytest.raises(RuntimeError, match="kernel build failed"):
+        arc.ArcExperts(Model(), hot_gb=1, log=lambda *a: None)
     assert FakeQ5.made[before].closed
 
 
