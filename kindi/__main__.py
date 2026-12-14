@@ -264,6 +264,8 @@ def cmd_verify(cfg, a):
 def _server_up(cfg):
     """the address of a Kindi server that answers on this machine's configured port, or None"""
     import urllib.request
+    if not cfg.get("port"):             # no configured port: no server here
+        return None
     url = "http://127.0.0.1:%d/health" % int(cfg["port"])
     try:
         with urllib.request.urlopen(url, timeout=0.5) as r:
