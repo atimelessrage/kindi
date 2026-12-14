@@ -10,7 +10,7 @@ from pathlib import Path
 from kindi.jsonio import load_json
 
 ROOT = Path(__file__).resolve().parents[1]
-MAX_NAKED_JSON_LOADS = 32
+MAX_NAKED_JSON_LOADS = 40     # 32 before upstream 1.1's kindi/arc tools landed (2026-12-14)
 
 
 def test_load_json_reads_utf8_and_releases_the_handle(tmp_path):

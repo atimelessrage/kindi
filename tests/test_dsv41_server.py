@@ -565,6 +565,11 @@ class _HealthEngine(object):
     slot_keys = ["k1"]
     yields = 2
 
+    @staticmethod
+    def card_info():
+        """the card telemetry upstream 1.1's /health asks for; a CPU-only run sends none"""
+        return {}
+
     class lock:
         wait = {dsv41_server.PRIO_CHAT: 3, dsv41_server.PRIO_BACKGROUND: 1}
         @staticmethod

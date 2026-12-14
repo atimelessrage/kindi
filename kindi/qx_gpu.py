@@ -164,7 +164,7 @@ def is_hip():
     """PyTorch's ROCm build (AMD cards): HIP and hipRTC stand in for the CUDA driver API and NVRTC (_HipDriver)"""
     try:
         import torch
-        return getattr(torch.version, "hip", None) is not None
+        return getattr(getattr(torch, "version", None), "hip", None) is not None
     except ImportError:
         return False
 

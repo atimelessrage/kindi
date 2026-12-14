@@ -1639,9 +1639,13 @@ def make_handler(E):
             # every request is counted before it waits for the engine: a prompt that does not fit gets its HTTP 400
             # at once, and a dry run (dry_run: true) ends here with the exact prompt_tokens
             dry_run = req.get("dry_run") or req.get("kindi_dry_run")
+            prepared = None
             try:
-                prepared = None if dry_run else E._render(req, meta=True)
-                n = len(E.count(req) if dry_run else prepared[0])
+                # the real engine renders once for both the count and the run; a test double that
+                # only implements count() still gets its prompt length
+                if not dry_run and hasattr(E, "_render"):
+                    prepared = E._render(req, meta=True)
+                n = len(E.count(req) if prepared is None else prepared[0])
             except Exception as e:
                 return self._err(400, "the request cannot be rendered: %s" % e)
             fits = n + RESERVE <= E.model.ctx

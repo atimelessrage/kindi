@@ -13,7 +13,7 @@ def _ref(**body):
 def test_the_bundled_reference_is_a_reference():
     path = os.path.join(os.path.dirname(os.path.abspath(verify.__file__)), "reference.json")
     ref = verify.load_reference(path, log=lambda *_: None)
-    assert ref and len(ref["prompts"]) == 4
+    assert ref and len(ref["prompts"]) == 5     # upstream 1.1's reference file adds a fifth row
     assert all(r["ids"] and r["expected"] for r in ref["prompts"])
 
 
@@ -103,7 +103,7 @@ def test_the_context_is_sized_from_the_longest_reference_row(tmp_path, monkeypat
     """The bundled rows fit in 1024 tokens; a user's may not, and the engine needs the whole row."""
     rc, seen, said = _run_with(tmp_path, monkeypatch, 1100, [2] * 8)
     assert rc == 0, said
-    assert seen["ctx"] == 1116                 # 1100 prompt + 8 expected, plus the 8-token headroom
+    assert seen["ctx"] == 1280                 # 1,100 prompt + 8 expected, rounded up to a 256 multiple
     assert any("user-supplied" in line for line in said)
 
 
