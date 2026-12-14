@@ -1,8 +1,8 @@
 #!/usr/bin/env bash
 # Kindi installer: one command from a bare Linux machine to a verified, running Kindi server.
 #
-#   curl -fsSL https://github.com/atimelessrage/kindi/releases/download/v1.0.0-fork/install.sh | bash             # install (or upgrade / repair)
-#   curl -fsSL https://github.com/atimelessrage/kindi/releases/download/v1.0.0-fork/install.sh | bash -s -- --dry-run
+#   curl -fsSL https://github.com/atimelessrage/kindi/releases/download/v1.1.1-fork/install.sh | bash             # install (or upgrade / repair)
+#   curl -fsSL https://github.com/atimelessrage/kindi/releases/download/v1.1.1-fork/install.sh | bash -s -- --dry-run
 #   bash install.sh --uninstall [--purge]
 #
 # What it does, in order (every step prints what it is about to do and why):
@@ -20,7 +20,7 @@
 # password or a key. Copyright (c) 2026 Amir Husain. SPDX-License-Identifier: AGPL-3.0-only.
 set -euo pipefail
 
-KINDI_VERSION="1.0.0-fork"
+KINDI_VERSION="1.1.1-fork"
 # the image tag (kindi:TAG); KINDI_IMAGE_TAG sets another one, so a test install never replaces an image that other
 # containers on the machine use
 IMAGE_TAG="${KINDI_IMAGE_TAG:-$KINDI_VERSION}"
@@ -621,17 +621,6 @@ elif [ "$NA" = 0 ] && lspci -n 2>/dev/null | grep -E ' 03(00|80): 1002:' >/dev/n
   warn "an AMD GPU is in this machine, but its compute driver is not active (no /sys/class/kfd): Kindi cannot use it"
   info "the amdgpu kernel driver ships with Linux; a kernel 6.2 or newer and the package linux-firmware are needed"
 fi
-
-src_dir() {
-  if [ -n "$SOURCE" ] && [ -d "$SOURCE" ]; then SRC="$SOURCE"; return 0; fi
-  SRC="$DIR/src-${KINDI_VERSION}"
-  local tarball="${SOURCE:-$SOURCE_URL}"
-  if [ ! -f "$SRC/kindi/place.py" ]; then
-    mkdir -p "$SRC"
-    if [ -f "$tarball" ]; then tar -xzf "$tarball" -C "$SRC" --strip-components=1
-    else curl -fsSL "$tarball" | tar -xz -C "$SRC" --strip-components=1; fi
-  fi
-}
 
 # Intel GPUs (xe / i915 render nodes; the same rules as kindi/cards.py intel_cards). An Arc B-series card (Xe2,
 # Battlemage) runs the Arc engine natively (tools/install_arc.sh: --gpu arc, or this card when no NVIDIA or AMD card

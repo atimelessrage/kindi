@@ -1,5 +1,26 @@
 # Changelog
 
+## 1.1.1-fork (2026-12-14)
+
+- Official Kindi 1.1.1 (commit `c380c7e`) is merged into `main`; 33 conflicts were resolved by
+  hand. The fork reports `1.1.1-fork`; version literals, installers, images and the generated
+  config reference move with it.
+- Most of 1.1.0's work came back through upstream from this fork's own pull requests, so the
+  fork's side of each conflict already held the newer text: `kindi/intel.py` (the Intel probe),
+  `kindi/server.py` (`parallel_calls`, the dense, Vulkan and Arc backends) and `kindi/arc/`
+  needed no port. The 1.1.1 rule itself, that a reply may hold several tool calls unless the
+  request sends `parallel_tool_calls: false`, was already in the tree.
+- New files from upstream arrive whole: the Vulkan engine (`kindi/vk/`, `tools/install_vulkan.sh`,
+  [docs/VULKAN.md](docs/VULKAN.md)), the Arc kernel set (`kindi/arc/*.cl`), the dense engine
+  (`kindi/dense_*.py`), `kindi/native_calls.py`, `kindi/avx2_compat.h` and
+  [docs/SPEED-1.1.md](docs/SPEED-1.1.md).
+- Ported by hand on top of the fork's tree: `kindi connect AGENT` (`kindi/connect.py`, now wired
+  into the CLI), `draft_k` as an integer config key, and
+  `tool_choice.disable_parallel_tool_use` on the Messages API (it sets
+  `parallel_tool_calls: false`).
+- Kept from the fork: the A770 path in `kindi/intel*`, the CPU C engine, the plan and tandem
+  engines, and the `kindi place` command name (upstream calls it `kindi plan`).
+
 ## 1.0.0-fork (2026-12-10)
 
 - Official Kindi 1.0.0 (commit `6167884`) is merged into `main`; 31 conflicts were resolved by

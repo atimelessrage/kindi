@@ -44,7 +44,7 @@ the state at that commit.
 | [REQ-0032](requirements/REQ-0032.md) | Installable distribution metadata and console entry point | active | `e69126db8e8e` | `e69126db8e8e` |
 | [REQ-0033](requirements/REQ-0033.md) | Behavioral CI for the documented Python 3.10 runtime pins | active | `e69126db8e8e` | `e69126db8e8e` |
 | [REQ-0034](requirements/REQ-0034.md) | Measured per-module coverage floors for session and alternate-server paths | active | `e69126db8e8e` | `16dbc27aa7db` |
-| [REQ-0035](requirements/REQ-0035.md) | Deterministic Arc A770 regression harness | active | `dbd17c546d98` | `6f333fc7a3b9` |
+| [REQ-0035](requirements/REQ-0035.md) | Deterministic Arc A770 regression harness | active | `dbd17c546d98` | `c7fd0eda1d9f` |
 | [REQ-0036](requirements/REQ-0036.md) | Benchmark summaries are derived from their tracked evidence | active | uncommitted | uncommitted |
 | [REQ-0037](requirements/REQ-0037.md) | Device attention keeps its work-group kernel through 4,096 keys | active | uncommitted | uncommitted |
 

@@ -68,7 +68,7 @@ DEFAULTS = {
     "sampling_profile": "default",       # default | publisher: the model publisher's sampling values (Bonsai only)
 }
 
-INT_KEYS = {"repeat_stop", "lookup", "port", "ctx", "slots", "fast_clusters", "tandem_vram_mb", "tandem_reserve_mb",
+INT_KEYS = {"repeat_stop", "lookup", "draft_k", "port", "ctx", "slots", "fast_clusters", "tandem_vram_mb", "tandem_reserve_mb",
             "checkpoint_every", "checkpoint_budget_mb", "prefix_max", "opening_disk_mb",
             "prefix_min", "park_max",
             "turn_save", "turn_keep", "turn_disk_mb", "turn_min",

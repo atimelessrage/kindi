@@ -265,6 +265,8 @@ def to_chat(body):
     choice = _tool_choice(body.get("tool_choice"))
     if choice is not None:
         request["tool_choice"] = choice
+    if isinstance(body.get("tool_choice"), dict) and body["tool_choice"].get("disable_parallel_tool_use"):
+        request["parallel_tool_calls"] = False     # the Messages API's switch for one tool use per reply
     return request
 
 

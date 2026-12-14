@@ -1,15 +1,15 @@
-<p align="center"><img src="assets/kindi-banner.svg?v=1.0.0-fork" alt="Kindi 1.0.0-fork: language models on low-cost GPUs, from a 1 GB Quadro K420 to the RTX 50 series, the CMP 170HX and Radeon graphics. Ternary Bonsai 2B to 27B, AH-Nanbeige4.3-33B, Nemotron 3.5 Lightning 30B-A3B, DeepSeek-V4.1-Flash, Qwen3.8-Flash-Next, Qwen3.6-35B-A3B, Qwen4-35B-A3B and Inkling 2 Mini." width="100%"></p>
+<p align="center"><img src="assets/kindi-banner.svg?v=1.1.1-fork" alt="Kindi 1.1.1-fork: language models on low-cost GPUs, from a 1 GB Quadro K420 to the RTX 50 series, the CMP 170HX and Radeon graphics. Ternary Bonsai 2B to 27B, AH-Nanbeige4.3-33B, Nemotron 3.5 Lightning 30B-A3B, DeepSeek-V4.1-Flash, Qwen3.8-Flash-Next, Qwen3.6-35B-A3B, Qwen4-35B-A3B and Inkling 2 Mini." width="100%"></p>
 
-# Kindi 1.0.0-fork
+# Kindi 1.1.1-fork
 
 [![License: AGPL-3.0](https://img.shields.io/badge/license-AGPL--3.0-blue.svg)](LICENSE)
 [![Commercial licenses available](https://img.shields.io/badge/commercial%20licenses-available-green.svg)](COMMERCIAL-LICENSE.md)
-[![Official release v1.0.0](https://img.shields.io/badge/release-v1.0.0-lightgrey.svg)](https://github.com/ahtx/kindi/releases/tag/v1.0.0)
-[![Fork build 1.0.0-fork](https://img.shields.io/badge/release-v1.0.0--fork-lightgrey.svg)](https://github.com/atimelessrage/kindi)
+[![Official release v1.1.1](https://img.shields.io/badge/release-v1.1.1-lightgrey.svg)](https://github.com/ahtx/kindi/releases/tag/v1.1.1)
+[![Fork build 1.1.1-fork](https://img.shields.io/badge/release-v1.1.1--fork-lightgrey.svg)](https://github.com/atimelessrage/kindi)
 
 ## What this fork adds
 
-This is the `1.0.0-fork` line, based on official Kindi 1.0.0; it is not an official Kindi release. Except for this
+This is the `1.1.1-fork` line, based on official Kindi 1.0.0; it is not an official Kindi release. Except for this
 section and the inline fork notes, the rest of this README follows the official 1.0.0 README. The table lists the
 row-level additions to the official [supported cards and models](#supported-cards-and-models) table; the paragraph
 below lists the other fork capabilities.
@@ -192,16 +192,16 @@ The measured cards and the per-card settings: [docs/CARDS.md](docs/CARDS.md).
 Linux x86-64:
 
 ```bash
-curl -fsSL https://github.com/atimelessrage/kindi/releases/download/v1.0.0-fork/install.sh | bash
+curl -fsSL https://github.com/atimelessrage/kindi/releases/download/v1.1.1-fork/install.sh | bash
 ```
 
 Windows 10 and 11 (PowerShell; the installer sets up WSL2):
 
 ```powershell
-irm https://github.com/atimelessrage/kindi/releases/download/v1.0.0-fork/install.ps1 | iex
+irm https://github.com/atimelessrage/kindi/releases/download/v1.1.1-fork/install.ps1 | iex
 ```
 
-Both one-liners fetch the `v1.0.0-fork` release artifacts. That release is not published yet, so until the release
+Both one-liners fetch the `v1.1.1-fork` release artifacts. That release is not published yet, so until the release
 owner uploads it those two URLs return 404; a checkout runs the same installers directly (`bash install.sh --dry-run`).
 
 The installer finds your cards and shows the setups that they support, the recommended setup first. It downloads
@@ -293,8 +293,8 @@ context to the free card memory. On the K420 1 GB, Kindi uses about 870 MB of it
 
 ### Containers: ready-made images
 
-The fork's `1.0.0-fork` container tags are **release targets, not published images**: `ghcr.io/atimelessrage/kindi`
-with tags `1.0.0-fork-cuda` (NVIDIA and the CPU engine), `1.0.0-fork-rocm6` (AMD RDNA3) and `1.0.0-fork-rocm7`
+The fork's `1.1.1-fork` container tags are **release targets, not published images**: `ghcr.io/atimelessrage/kindi`
+with tags `1.1.1-fork-cuda` (NVIDIA and the CPU engine), `1.1.1-fork-rocm6` (AMD RDNA3) and `1.1.1-fork-rocm7`
 (AMD RDNA 3.5). They become live only after `kindi verify` passes on a real card for each backend and the release is
 published; the CUDA target also needs its Python 3.10 base first. This release has not pushed them. The moving
 `cuda`, `latest`, `rocm6` and `rocm7` tags move only at publication. Until then, use the native install; the CUDA
@@ -319,12 +319,12 @@ use Python 3.12 and remain the AMD build path.
 CUDA 10.2 is the last toolkit with Kepler sm_30 support; a native Python 3.10 install can use CuPy 10.5, which still
 supports CUDA 10.2 and compute capability 3.0.
 
-For AMD RDNA3 graphics, build `docker/Dockerfile.rocm` (`kindi-rocm:1.0.0-fork`, about 6 GB to download). For
-RDNA 3.5 graphics, build `docker/Dockerfile.rocm7` (`kindi-rocm7:1.0.0-fork`, about 9 GB to download). See
+For AMD RDNA3 graphics, build `docker/Dockerfile.rocm` (`kindi-rocm:1.1.1-fork`, about 6 GB to download). For
+RDNA 3.5 graphics, build `docker/Dockerfile.rocm7` (`kindi-rocm7:1.1.1-fork`, about 9 GB to download). See
 [docs/AMD.md](docs/AMD.md).
 
-The release archive is `kindi-1.0.0-fork.tar.gz` from the
-[v1.0.0-fork release](https://github.com/atimelessrage/kindi/releases/tag/v1.0.0-fork); it carries the same historical
+The release archive is `kindi-1.1.1-fork.tar.gz` from the
+[v1.1.1-fork release](https://github.com/atimelessrage/kindi/releases/tag/v1.1.1-fork); it carries the same historical
 Dockerfile, so it does not lift the Python floor.
 
 The historical image cannot be smoke-tested against this tree; use the native install below. A built ROCm image

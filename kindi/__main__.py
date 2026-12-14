@@ -17,6 +17,8 @@
   kindi caps                    what each card and this CPU can do (and which Kindi paths that enables)
   kindi autotune                measure the placements for this model here and rank them (one bench each)
   kindi backends                list backend plugins registered in the plugin registry
+  kindi connect [AGENT]         point a coding agent (opencode, claude, codex, pi, hermes, openclaw) at the server;
+                                --dry-run shows the change, --undo AGENT puts the old settings back
 Global options: --config FILE, --pack DIR, --state-dir DIR, --ctx N.
 Tandem: verify/bench/serve/chat accept --tandem cpu-first|gpu-first --tandem-cpu-layers N|LIST|gdn:N
         and --tandem-gpu auto|plan|plain (the plan engine owner frees the offloaded layers' VRAM),
@@ -1242,6 +1244,7 @@ def _build_parser():
                        add_help=False)
     s.add_argument("rest", nargs=argparse.REMAINDER)
     sub.add_parser("kv", help="save and restore a running server's sessions (kindi kv --help)", add_help=False)
+    sub.add_parser("connect", help="point a coding agent at the running server (kindi connect --help)", add_help=False)
     s = sub.add_parser("arc", help="Intel Arc engine (preview): kindi arc MODEL.gguf --gate / --bench (kindi arc --help)",
                        add_help=False)
     s.add_argument("rest", nargs=argparse.REMAINDER)
@@ -1347,6 +1350,13 @@ def main(argv=None):
             return mtpget.main(args[2:])
         from .arc import run as arc_run
         return arc_run.main(args[1:])
+    if args and args[0] == "connect":               # point a coding agent at the server (kindi/connect.py)
+        from . import connect
+        try:
+            cfg = C.load()                           # the configured host and port, when there is a kindi.conf
+        except (SystemExit, Exception):  # noqa: BLE001 - connect also works without a usable config
+            cfg = {}
+        return connect.main(args[1:], cfg)
     if args and args[0] == "plan" and len(args) > 1 and not args[1].startswith("-"):
         from . import fingerprint  # kindi plan FILE: the model-family fingerprint
         return fingerprint.main(args[1:])
