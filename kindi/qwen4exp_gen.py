@@ -657,7 +657,8 @@ class FlashNextBackend(LightningBackend):
         # default); a pick's row does not depend on its batch, so a smaller batch gives the same bits with a lower
         # peak. Last, the prompt chunk by chunk without the layer-major buffers: slower, but the request is answered.
         # Public 1.1.1 on a 3090 at --ctx 32768 ran out of memory twice on a 29,069-token prompt and failed it.
-        gm = getattr(self.eng, "gm", None)
+        eng = getattr(self, "eng", None)
+        gm = getattr(eng, "gm", None)
         if not self.cpu and gm is not None and getattr(gm, "layer_major", False):
             for step in ("batch", "chunks"):
                 self.drop_state()
