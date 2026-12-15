@@ -27,6 +27,7 @@ import sys
 import time
 from typing import Any
 
+from . import statefile
 from .jsonio import load_json
 
 NS, T_VERIFY, U_VERIFY = 6, 6, 20      # picks per token; a typical verify forward; its distinct CPU experts per layer
@@ -125,8 +126,7 @@ def calibrate(L, model_path, cpus, verbose=True):
         cache[key] = m
         try:
             os.makedirs(state, exist_ok=True)
-            json.dump(cache, open(path + ".tmp", "w"), indent=1)
-            os.replace(path + ".tmp", path)
+            statefile.atomic_write_text(path, json.dumps(cache, indent=1))
         except OSError:
             pass
     d = decide(m)

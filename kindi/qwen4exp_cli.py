@@ -161,7 +161,8 @@ def verify(cfg, man, log=print):
         log("no reference for this model in this version of Kindi")
         return 2
     log("reference: %s" % os.path.basename(rp))
-    rows = [json.loads(l) for l in open(rp) if l.strip()]
+    with open(rp, encoding="utf-8") as f:
+        rows = [json.loads(line) for line in f if line.strip()]
     # verify checks the exact path against the reference: fast mode (the default) is off here unless set explicitly
     os.environ.setdefault("KINDI_FAST", "0")
     from .qwen4exp_gen import CPUDecode, Engine

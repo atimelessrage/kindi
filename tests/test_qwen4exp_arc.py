@@ -13,6 +13,7 @@ import pytest
 
 from kindi import qwen4exp_arc as arc
 from kindi import qwen4exp_quant as Q
+from kindi.intel_cl import CLAllocationError
 
 H = 2048
 FF = 512
@@ -156,7 +157,7 @@ def _oom_device(budget):
         dev.attempts.append(dev.budget)
         if dev.failures:
             dev.failures -= 1
-            raise ValueError("clCreateBuffer_gate returned 0xfffffffc")
+            raise CLAllocationError("clCreateBuffer_gate", -4)
         return np.zeros_like(x)
 
     dev._forward_validated = impl
@@ -200,6 +201,25 @@ def test_a_non_allocation_error_is_not_retried():
         dev.forward(1, np.zeros((1, 2), dtype=np.float32), np.array([[2]]),
                     np.array([[0.5]], dtype=np.float32))
     assert dev.budget == 8 << 30 and dev.oom_fallbacks == 0
+
+
+def test_same_hex_text_or_a_launch_error_does_not_evict_the_hot_set():
+    """Only a typed clCreateBuffer failure is a cache-budget signal."""
+    budget = 8 << 30
+    for exc in (ValueError("clCreateBuffer_gate returned 0xfffffffc"),
+                ValueError("clEnqueueNDRangeKernel returned 0xfffffffb"),
+                CLAllocationError("clCreateBuffer_weights", -61)):
+        dev = _oom_device(budget)
+
+        def bad(layer, x, ids, weights, exc=exc):
+            raise exc
+
+        dev._forward_validated = bad
+        with pytest.raises(ValueError):
+            dev.forward(1, np.zeros((1, 2), dtype=np.float32), np.array([[2]]),
+                        np.array([[0.5]], dtype=np.float32))
+        assert dev.budget == budget and dev.oom_fallbacks == 0
+        assert "old" in dev.cache
 
 
 def test_auto_hot_set_uses_a_free_memory_report(monkeypatch):
@@ -486,3 +506,74 @@ def test_q6_k_experts_are_dispatched_to_the_q6_kernel(tmp_path, device_name):
         np.testing.assert_allclose(got, want, rtol=2e-4, atol=2e-3)
     finally:
         dev.close()
+
+
+def test_forward_one_accumulates_duplicate_slots_and_batches_mixed_families():
+    """The decode fast path must add every slot's weight, not keep the last one, and batch each
+    kernel family separately."""
+    from kindi import qwen4exp_quant as Q
+
+    batches = {"q4": [], "iq4xs": []}
+
+    class FakeChild(object):
+        def __init__(self, family):
+            self.family = family
+            self.calls = []
+
+        def matmul_batch(self, items):
+            keys = [k for k, _x in items]
+            self.calls.append(keys)
+            out = []
+            for k, x in items:
+                expert = int(k[1:])
+                if k.startswith("g"):
+                    value = np.float32(expert + 0.5)
+                elif k.startswith("u"):
+                    value = np.float32(1.0)
+                else:
+                    out.append((np.float32(expert + 1.0) * x).astype(np.float32))
+                    continue
+                out.append(np.full((1, x.shape[1]), value, dtype=np.float32))
+            batches[self.family].extend(keys)
+            return out
+
+    dev = object.__new__(arc.ArcExperts)
+    child_g, child_d = FakeChild("q4"), FakeChild("iq4xs")
+    dev._kernels = {"q4": child_g, "iq4xs": child_d}
+    dev.budget = 100
+    dev.log = lambda *a: None
+    dev._matrix = lambda layer, name: (2, 2, Q.IQ4_XS if "down" in name else Q.Q4_K, 1, None, 0)
+    dev._ensure = lambda layer, expert: (
+        ("ffn_gate_exps.weight", "g%d" % expert),
+        ("ffn_up_exps.weight", "u%d" % expert),
+        ("ffn_down_exps.weight", "d%d" % expert),
+    )
+    released = []
+    dev._release_once = lambda layer, expert, made: released.append(expert)
+    dev._forward_each = lambda *a, **k: pytest.fail("budget should fit these experts")
+
+    x = np.array([[2.0, 3.0]], dtype=np.float32)
+    ids_row = np.array([0, 0, 1], dtype=np.int64)
+    weights = np.array([0.5, 1.25, 2.0], dtype=np.float32)
+    got = dev._forward_one(0, x, ids_row, weights)
+    silu_half = float(arc._silu(np.array([0.5], dtype=np.float32))[0])
+    silu_one = float(arc._silu(np.array([1.5], dtype=np.float32))[0])
+    want = silu_half * 1.0 * (0.5 + 1.25) * 1.0 + silu_one * 1.0 * 2.0 * 2.0
+    np.testing.assert_allclose(got, np.full((1, 2), want, dtype=np.float32))
+    assert batches["q4"] == ["g0", "u0", "g1", "u1"]
+    assert batches["iq4xs"] == ["d0", "d1"]
+    assert released == [0, 1]
+
+
+def test_forward_one_falls_back_when_the_layer_does_not_fit_the_budget():
+    dev = object.__new__(arc.ArcExperts)
+    dev.budget = 1
+    dev.log = lambda *a: None
+    dev._matrix = lambda layer, name: (2, 2, 1, 1, None, 0)
+    seen = []
+    dev._forward_each = lambda layer, x, ids, weights: seen.append((layer, x.shape, ids.tolist())) or np.ones_like(x)
+    dev._ensure = lambda *a: pytest.fail("must not upload when the layer does not fit")
+    x = np.array([[2.0, 3.0]], dtype=np.float32)
+    out = dev._forward_one(0, x, np.array([0, 1], dtype=np.int64), np.array([1.0, 1.0], dtype=np.float32))
+    np.testing.assert_array_equal(out, np.ones_like(x))
+    assert seen == [(0, (1, 2), [[0, 1]])]

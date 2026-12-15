@@ -59,6 +59,7 @@ class ArcDense(object):
         self.log = log or (lambda *a: None)
         self.w = model.w
         self.layers = int(model.nl)
+        self._closed = False
         self.q8 = Q8KMatVec(device_name=device_name, device=device)
         self.keys = {}                  # (layer, name) -> device key
         self.shapes = {}                # (layer, name) -> (rows, cols)
@@ -75,10 +76,10 @@ class ArcDense(object):
                     self._add(layer, "attn_output", ATT_O[1], ATT_O[2])
                 self._add_shared(layer)
         except Exception:
-            self.q8.close()
+            self.close()
             raise
         if not self.attn_layers:
-            self.q8.close()
+            self.close()
             raise ValueError("qwen4arc_dense: no attention layer in this model (Qwen4-35B-A3B expected)")
         self.log("Qwen4 Arc dense: %s, %d attention layers, %d shared experts, %.0f MB"
                  % (self.q8.device_name, len(self.attn_layers), self.layers, self.q8.bytes / 1e6))
@@ -122,7 +123,9 @@ class ArcDense(object):
 
     # ---- the hook --------------------------------------------------------
     def __call__(self, layer, kind, nt, xp, y0p, y1p, y2p):
-        """One dense call from fnmodel.c.  Returns True on success."""
+        """One dense call from fnmodel.c.  Returns True on success, False after close."""
+        if self._closed:
+            return False
         t0 = time.perf_counter()
         try:
             nt = int(nt)
@@ -162,5 +165,21 @@ class ArcDense(object):
                 "ms_per_token": round(1000.0 * self.seconds / self.tokens, 3) if self.tokens else None}
 
     def close(self):
+        if self._closed:
+            return
+        self._closed = True
         self.q8.close()
         self.keys.clear()
+
+    def __enter__(self):
+        return self
+
+    def __exit__(self, exc_type, exc, tb):
+        self.close()
+        return False
+
+    def __del__(self):
+        try:
+            self.close()
+        except Exception:
+            pass

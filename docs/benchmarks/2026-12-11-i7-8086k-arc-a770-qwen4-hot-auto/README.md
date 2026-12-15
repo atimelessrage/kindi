@@ -42,7 +42,7 @@ math and output.
 | CPU / RAM | Intel Core i7-8086K (6 cores / 12 threads) / 32 GB |
 | Card | Intel Arc A770 16 GB, driver `32.0.101.9175` |
 | Runtime | Windows 10 build 19045, CPython 3.13.6, clang 22 |
-| Model | `T:/qwen4-models/Qwen4-35B-A3B-UD-IQ4_NL-00001-of-00002.gguf` + shard 2 |
+| Model | `~/qwen4-models/Qwen4-35B-A3B-UD-IQ4_NL-00001-of-00002.gguf` + shard 2 |
 | Prompt | 2,048 ids from the 2026-12-11 native 2K page |
 | Settings | head off, expert batch on, 6 host threads, ctx 2,064 |
 
@@ -53,7 +53,7 @@ Auto today (11.7 GiB after the S2 reserve fix):
 ```bash
 IDS=$(cat docs/benchmarks/2026-12-11-i7-8086k-arc-a770-qwen4-native-2k/prompt-2k.ids)
 python tools/qwen4_arc_c_host.py \
-  --model "T:/qwen4-models/Qwen4-35B-A3B-UD-IQ4_NL-00001-of-00002.gguf" \
+  --model "~/qwen4-models/Qwen4-35B-A3B-UD-IQ4_NL-00001-of-00002.gguf" \
   --device Arc --ids "$IDS" --n-new 8 --runs 1 --warmup 0 --json
 ```
 
@@ -87,7 +87,7 @@ is a short-path check of the new default, not a 2K rate and not a comparison wit
 
 ```bash
 KINDI_ROWS_PREFETCH=0 python tools/qwen4_arc_reference.py \
-  --model "T:/qwen4-models/Qwen4-35B-A3B-UD-IQ4_NL-00001-of-00002.gguf" \
+  --model "~/qwen4-models/Qwen4-35B-A3B-UD-IQ4_NL-00001-of-00002.gguf" \
   --device Arc --prompt "The capital of France is" --n-new 2 --json
 ```
 

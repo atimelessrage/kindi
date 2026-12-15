@@ -19,13 +19,13 @@ limited to the 4-trit pack.
 | CPU / RAM | Intel Core i7-8086K (6 cores / 12 threads) / 32 GB |
 | OS / Python | Windows 10 build 19045 / CPython 3.13.6 |
 | Tree | `7a59bcf` for the 5-trit runs, `76be3bb` for the 4-trit control; `git diff 7a59bcf..76be3bb -- kindi/ tools/` is empty, so both packs run the same engine code |
-| Pack | `T:/kindi-packs/bonsai-2.5-27b-trit5` (5-trit, 64 layers, D 5120) |
+| Pack | `~/.kindi/packs/bonsai-2.5-27b-trit5` (5-trit, 64 layers, D 5120) |
 | 4-trit control | `~/.kindi/packs/bonsai-2.5-27b`, same prompt and probe |
 
 ## The rebuilt pack
 
 `python -m kindi convert ~/.kindi/models/Ternary-Bonsai-2.5-27B-PTQ1_0.gguf --out
-T:/kindi-packs/bonsai-2.5-27b-trit5 --trit-pack 5 --force`
+~/.kindi/packs/bonsai-2.5-27b-trit5 --trit-pack 5 --force`
 
 | Property | Value |
 |---|---|

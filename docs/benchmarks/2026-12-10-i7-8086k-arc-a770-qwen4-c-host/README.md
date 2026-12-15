@@ -28,7 +28,7 @@ not a quality gate.
 | Host RAM | 32 GB |
 | Card | Intel Arc A770 16 GB, driver `32.0.101.9175` |
 | Runtime | Windows, Python 3.13.6, NumPy 2.5.1, clang 22 (`C:/Program Files/LLVM/bin/clang.exe`) |
-| Model | `T:/qwen4-models/Qwen4-35B-A3B-UD-IQ4_NL-00001-of-00002.gguf` + shard 2 |
+| Model | `~/qwen4-models/Qwen4-35B-A3B-UD-IQ4_NL-00001-of-00002.gguf` + shard 2 |
 | Host weights | 2.5 GB repacked, 40 main layers, library build + load 14.2 s |
 | Expert hot set | 10.00 GiB budget; 1,528 experts / 2.53 GiB resident; 0 evictions |
 | Context | 8 generated tokens from a 5-id prompt |
@@ -37,7 +37,7 @@ not a quality gate.
 
 ```bash
 python tools/qwen4_arc_c_host.py \
-  --model "T:/qwen4-models/Qwen4-35B-A3B-UD-IQ4_NL-00001-of-00002.gguf" \
+  --model "~/qwen4-models/Qwen4-35B-A3B-UD-IQ4_NL-00001-of-00002.gguf" \
   --ids 760,6511,314,9338,369 --n-new 8 --runs 3 --warmup 1 --json
 ```
 

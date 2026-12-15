@@ -464,3 +464,27 @@ def test_scratch_successful_growth_releases_the_old_buffer(monkeypatch):
     assert device._scratch("y", 8, q5.CL_MEM_WRITE_ONLY, "clCreateBufferY") == 99
     assert device.lib.released == [41]
     assert device._scratch_buffers["y"] == (99, 8)
+
+
+def test_device_homogeneous_batches_cover_multi_and_the_17_group_fallback(q5_device):
+    """All calls share shape and tokens so the q5k_gemv_multi branch runs for 2, 4 and 16 groups;
+    17 groups must fall back to the per-call kernel."""
+    rows, cols, tokens = 2, 256, 2
+    for n in (2, 4, 16, 17):
+        calls, want = [], []
+        for i in range(n):
+            key = "test.homog.%d.%d" % (n, i)
+            q5_device.add(key, q5k_raw(rows, cols, seed=40 + i), rows, cols)
+            x = ((np.arange(tokens * cols, dtype=np.float32).reshape(tokens, cols) + i) % 9) / 16.0
+            calls.append((key, x))
+        for key, x in calls:
+            want.append(q5_device.matmul(key, x))
+        q5_device.report["returncodes"].clear()
+        got = q5_device.matmul_batch(calls)
+        for g, w in zip(got, want, strict=True):
+            assert np.array_equal(g, w), "n=%d" % n
+        if n <= 16:
+            assert "clEnqueueNDRangeKernelM" in q5_device.report["returncodes"]
+        else:
+            assert "clEnqueueNDRangeKernelM" not in q5_device.report["returncodes"]
+            assert "clEnqueueNDRangeKernelB" in q5_device.report["returncodes"]

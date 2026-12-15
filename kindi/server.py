@@ -54,9 +54,8 @@ import numpy as np
 from starlette.background import BackgroundTask
 from starlette.concurrency import run_in_threadpool
 
-from . import COMMIT, __version__, chat, config
+from . import COMMIT, __version__, cachestats, chat, config, gputel, identity
 from . import runtime as runtime_view
-from . import cachestats, gputel, identity
 from .api import anthropic
 from .api import errors as api_errors
 from .api import responses as responses_api
@@ -72,6 +71,8 @@ from .gen_common import looping as _looping
 from .gen_common import response_format_grammar as _response_format_grammar
 from .gen_common import response_format_schema as _response_format_schema
 from .grammar_prewarm import GrammarPrewarm
+from .http_guard import RequestTooLarge
+from .http_guard import read_json_body as _guarded_json_body
 from .jsonbody import MAX_JSON_DEPTH, MAX_JSON_NODES, JSONBodyError
 from .jsonbody import loads as load_json_body
 from .jsonio import load_json
@@ -294,9 +295,6 @@ class RateLimiter(object):
             self.rejected += 1
             return max(1, int(math.ceil(60.0 - (now % 60.0))))
 
-class RequestTooLarge(ValueError):
-    """The request body exceeds MAX_BODY_BYTES: an HTTP 413, not an engine error."""
-
 def _parse_json_body(raw):
     """Decode and bound one JSON body; runs off the event loop.
 
@@ -311,29 +309,9 @@ def _parse_json_body(raw):
     return value
 
 async def _read_json_body(request):
-    """Read and parse a JSON body with a hard size cap.
-
-    `await request.json()` reads an unbounded body into memory. This server can be bound to 0.0.0.0, so a
-    LAN client must not be able to make the process allocate an arbitrarily large string before the API key
-    or the request shape is checked. The declared Content-Length is checked first; `stream()` then enforces
-    the same cap even when the header is missing or lies. Decode/depth walk runs in the threadpool, not on
-    the event loop.
-    """
+    """Read and parse a JSON body with a hard size cap through the shared guard."""
     limit = getattr(request.app.state, "max_body_bytes", MAX_BODY_BYTES)
-    declared = request.headers.get("content-length")
-    if declared is not None:
-        try:
-            too_large = int(declared) > limit
-        except ValueError:
-            too_large = False
-        if too_large:
-            raise RequestTooLarge("the request body is larger than %d bytes" % limit)
-    body = bytearray()
-    async for piece in request.stream():
-        body.extend(piece)
-        if len(body) > limit:
-            raise RequestTooLarge("the request body is larger than %d bytes" % limit)
-    return await run_in_threadpool(_parse_json_body, bytes(body))
+    return await _guarded_json_body(request, limit, _parse_json_body)
 
 _IMAGE_UNSUPPORTED = "this pack has no vision weights; image input is not supported"
 _IMAGE_NO_PROJECTOR = ("this pack declares vision weights (mmproj), but no Kindi build implements a "
@@ -842,8 +820,9 @@ class Kindi(GrammarPrewarm):
         """one view of this server per slot: its own engine facade, prompt cache, progress and lock; the views share
         the stats. A request takes a free view (acquire) and runs generate on it."""
         import copy
-        from .slots import Batcher, Slot
+
         from .cache import _ram_bytes
+        from .slots import Batcher, Slot
         ss = self.eng.slots
         self.batcher = Batcher(ss)
         c2 = dict(cfg)
@@ -3419,7 +3398,7 @@ def create_app(cfg, log=print):
 
     # Saved sessions (1.0 R1, kindi/kvsave.py): /v1/kv/save, /v1/kv/restore, /v1/kv, DELETE /v1/kv/{key}
     from . import kvsave
-    kvsave.add_routes(app, K, cfg, _auth, _err, lambda: GPU_THREAD, log=log)
+    kvsave.add_routes(app, K, cfg, _auth, _err, lambda: GPU_THREAD, log=log, read_body=_read_body)
 
     # Chat sessions (REQ-0016): the host-only store `kindi chat` records and the `kindi sessions` CLI reads.
     # These routes never touch the engine, the GPU or the prompt cache.

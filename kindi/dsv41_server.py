@@ -55,16 +55,13 @@ from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
 
 import numpy as np
 
-from . import config, dsv41
+from . import config, dsv41, statefile
 from .api.auth import bearer_matches, bind_refusal, health_is_detailed, is_loopback
+from .identity import fields as _identity
 from .jsonbody import MAX_JSON_DEPTH, MAX_JSON_NODES, JSONBodyError
 from .jsonbody import loads as load_json_body
 from .jsonio import load_json
 from .request_limits import CONTENT_TOO_LARGE, MAX_TOKENIZE_CHARS, PROMPT_TOO_LARGE, prompt_chars, token_ids
-from .identity import fields as _identity
-from .identity import fields as _identity
-from .identity import fields as _identity
-from .identity import fields as _identity
 
 MODEL_ID = "deepseek-v4.1-flash"
 # the per-session part an agent puts at the end of its system prompt (hermes: "Conversation started: <date>",
@@ -1027,9 +1024,7 @@ class Engine(object):
 
     def _remember(self, toks, cd, keep=8):
         ps = [q for q in self._prefixes(cd) if q != list(toks)][-(keep - 1):] + [list(toks)]
-        with open(os.path.join(cd, "prefixes.json.tmp"), "w") as f:
-            json.dump(ps, f)
-        os.replace(os.path.join(cd, "prefixes.json.tmp"), os.path.join(cd, "prefixes.json"))
+        statefile.atomic_write_text(os.path.join(cd, "prefixes.json"), json.dumps(ps))
 
     def _trim(self, cd):
         # regular files only: a RAM slot is a link into --slot-dir (its own count limit applies, see _slot_save)

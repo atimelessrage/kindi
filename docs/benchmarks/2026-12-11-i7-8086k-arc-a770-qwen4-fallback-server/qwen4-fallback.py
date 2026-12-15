@@ -24,7 +24,7 @@ from kindi.gguf import GGUF  # noqa: E402
 from kindi.lightning_tokenizer import LightningTokenizer  # noqa: E402
 from kindi.qwen4exp_arc import ArcExperts  # noqa: E402
 
-DEFAULT_MODEL = "T:/qwen4-models/Qwen4-35B-A3B-UD-IQ4_NL-00001-of-00002.gguf"
+DEFAULT_MODEL = os.path.expanduser("~/qwen4-models/Qwen4-35B-A3B-UD-IQ4_NL-00001-of-00002.gguf")
 PROMPT = "The capital of France is"
 IDS = [760, 6511, 314, 9338, 369]
 N_NEW = 2

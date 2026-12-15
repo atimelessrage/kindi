@@ -54,52 +54,63 @@ static float q6k_half(ushort h) {
     return as_float(bits);
 }
 
-/* One work-group per (row, token): lane = half*128 + part*32 + k is the value's position. */
+/* Eight rows per work-group, 32 lanes per row: lane k owns the eight positions (half, part) of
+   the 256-value block whose index in the 32-value part is k. */
+#define Q6K_LPR 32
+#define Q6K_RPG 8
 __kernel __attribute__((reqd_work_group_size(Q6K_LANES, 1, 1)))
 void q6k_gemv(__global const uchar *w, __global const float *x, __global float *y,
               uint rows, uint cols, uint xo, uint yo) {
-    uint row = get_global_id(0) / Q6K_LANES;
+    uint gid = get_global_id(0);
     uint tok = get_global_id(1);
-    uint lane = get_local_id(0);
-    uint hf = lane >> 7;
-    uint r = lane & 127u;
-    uint part = r >> 5;
-    uint k = r & 31u;
+    uint row = gid >> 5;
+    uint k = gid & 31u;
+    uint lid = get_local_id(0);
+    uint lr = lid >> 5;
+    uint lk = lid & 31u;
     uint nblocks = cols >> 8;
     float acc = 0.0f;
     float comp = 0.0f;
+    const __global float *xt = x + xo + (size_t)tok * cols;
 
-    for (uint b = 0; b < nblocks; ++b) {
-        const __global uchar *blk = w + ((size_t)row * nblocks + b) * 210u;
-        uchar ql = blk[64u * hf + (part & 1u) * 32u + k];
-        uint low = (part < 2u) ? (uint)(ql & 15u) : (uint)(ql >> 4u);
-        uint qh = (uint)blk[128u + 32u * hf + k];
-        uint high = (qh >> (2u * part)) & 3u;
-        int sc = (int)blk[192u + 8u * hf + (r >> 4u)];
-        if (sc > 127) sc -= 256;
-        float d = q6k_half((ushort)((uint)blk[208] | ((uint)blk[209] << 8)));
-        int q = (int)(low | (high << 4)) - 32;
-        float term = (d * (float)sc * (float)q) * x[xo + tok * cols + b * Q6K_LANES + lane];
-        /* Compensated within the lane: each lane owns one term per 256-value block. The
-           local-memory tree below is a plain float reduction, so this is not a fully compensated
-           dot product; the Dory gate compares tokens, not bit-exact logits. */
-        float y = term - comp;
-        float t = acc + y;
-        comp = (t - acc) - y;
-        acc = t;
+    if (row < rows) {
+        for (uint b = 0; b < nblocks; ++b) {
+            const __global uchar *blk = w + ((size_t)row * nblocks + b) * 210u;
+            float d = q6k_half((ushort)((uint)blk[208] | ((uint)blk[209] << 8)));
+            const __global float *xb = xt + (size_t)b * 256u + k;
+            for (uint hf = 0; hf < 2; ++hf) {
+                uchar qla = blk[64u * hf + k];
+                uchar qlb = blk[64u * hf + 32u + k];
+                uint qh = (uint)blk[128u + 32u * hf + k];
+                for (uint part = 0; part < 4; ++part) {
+                    uchar ql = (part & 1u) ? qlb : qla;
+                    uint low = (part < 2u) ? (uint)(ql & 15u) : (uint)(ql >> 4u);
+                    uint high = (qh >> (2u * part)) & 3u;
+                    int sc = (int)blk[192u + 8u * hf + part * 2u + (k >> 4u)];
+                    if (sc > 127) sc -= 256;
+                    int q = (int)(low | (high << 4)) - 32;
+                    float term = (d * (float)sc * (float)q)
+                                 * xb[hf * 128u + part * 32u];
+                    float yy = term - comp;
+                    float t = acc + yy;
+                    comp = (t - acc) - yy;
+                    acc = t;
+                }
+            }
+        }
     }
 
-    __local float part_sum[Q6K_LANES];
-    part_sum[lane] = acc;
+    __local float part_sum[Q6K_RPG * Q6K_LPR];
+    part_sum[lid] = acc;
     barrier(CLK_LOCAL_MEM_FENCE);
-    for (uint stride = Q6K_LANES >> 1; stride > 0; stride >>= 1) {
-        if (lane < stride) {
-            part_sum[lane] += part_sum[lane + stride];
+    for (uint stride = Q6K_LPR >> 1; stride > 0; stride >>= 1) {
+        if (lk < stride) {
+            part_sum[lr * Q6K_LPR + lk] += part_sum[lr * Q6K_LPR + lk + stride];
         }
         barrier(CLK_LOCAL_MEM_FENCE);
     }
-    if (lane == 0) {
-        y[yo + tok * rows + row] = part_sum[0];
+    if (lk == 0 && row < rows) {
+        y[yo + (size_t)tok * rows + row] = part_sum[lr * Q6K_LPR];
     }
 }
 """
@@ -141,6 +152,8 @@ class Q6KMatVec(Q5KMatVec):
     BLOCK_BYTES = BLOCK_BYTES
     KERNEL = b"q6k_gemv"
     SOURCE = SOURCE
+    MULTI_KERNEL = None
+    ROWS_PER_GROUP = 8
 
 
 __all__ = ["SOURCE", "BLOCK_VALUES", "BLOCK_BYTES", "LANES", "reference_gemv", "Q6KMatVec"]

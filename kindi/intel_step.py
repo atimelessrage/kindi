@@ -560,10 +560,18 @@ def _profile_event(lib, report, key, event, force_wait=False):
     entry["calls"] += 1
 
 
+_ND_LOCAL_SIZES = {}
+
+
 def _launch_2d_local(lib, queue, kernel, dim0, dim1, loc0, loc1, report, key):
     """Enqueue a 2-D NDRange with an explicit local size (one work-group per dim0 row)."""
-    global_size = (ctypes.c_size_t * 2)(dim0, dim1)
-    local_size = (ctypes.c_size_t * 2)(loc0, loc1)
+    sizes = _ND_LOCAL_SIZES.get((dim0, dim1, loc0, loc1))
+    if sizes is None:
+        sizes = ((ctypes.c_size_t * 2)(dim0, dim1), (ctypes.c_size_t * 2)(loc0, loc1))
+        if len(_ND_LOCAL_SIZES) >= 256:
+            _ND_LOCAL_SIZES.clear()
+        _ND_LOCAL_SIZES[(dim0, dim1, loc0, loc1)] = sizes
+    global_size, local_size = sizes
     event = ctypes.c_void_p() if report.get("profile") is not None else None
     wait = (ctypes.c_void_p * 1)(event) if event is not None else None
     code = int(lib.clEnqueueNDRangeKernel(queue, kernel, 2, None, global_size, local_size,
@@ -1350,6 +1358,83 @@ __kernel void attn_split(__global const float *qr,
     }
 }
 
+/// `attn_split_group` runs two query heads of the same GQA group per work-group: the
+/// pair loads each K and V slice once instead of twice, while each head keeps the same
+/// dot-product/softmax/V-add order and writes the same partial buffers.  `sc` holds both
+/// heads' scores and is overwritten with the exponents; only the host calls it when
+/// G is even and 2*len fits the local cap.
+__kernel void attn_split_group(__global const float *qr,
+                               __global const ushort *Kdev, __global const ushort *Vdev,
+                               uint moff, __global float *pmax, __global float *psum,
+                               __global float *pacc,
+                               uint NH, uint G, uint NKV, uint HD, uint n, uint K) {
+    uint gid = get_group_id(0), t = get_local_id(0);
+    uint wg = gid / K, slice = gid % K;
+    uint h0 = wg * 2u;
+    if (h0 >= NH) return;
+    uint h1 = h0 + 1u;
+    uint kv = h0 / G;
+    uint start = (uint)(((ulong)slice * (ulong)n) / (ulong)K);
+    uint stop = (uint)(((ulong)(slice + 1u) * (ulong)n) / (ulong)K);
+    uint len = stop - start;
+    __local float sc[ATTN_WG_MAX];
+    __global const float *q0 = qr + (size_t)h0 * HD;
+    __global const float *q1 = qr + (size_t)h1 * HD;
+    for (uint i = t; i < len; i += 256u) {
+        uint tt = start + i;
+        size_t base = moff + ((size_t)tt * NKV + kv) * HD;
+        float a0 = 0.0f, a1 = 0.0f;
+        for (uint j = 0; j < HD;) {
+#if HAVE_HALF8
+            if (j + 8u <= HD) {
+                float8 kf = vload_half8((base + j) >> 3, (const __global half *)Kdev);
+                float8 p0 = kf * vload8(0, q0 + j);
+                float8 p1 = kf * vload8(0, q1 + j);
+                a0 += p0.s0; a0 += p0.s1; a0 += p0.s2; a0 += p0.s3;
+                a0 += p0.s4; a0 += p0.s5; a0 += p0.s6; a0 += p0.s7;
+                a1 += p1.s0; a1 += p1.s1; a1 += p1.s2; a1 += p1.s3;
+                a1 += p1.s4; a1 += p1.s5; a1 += p1.s6; a1 += p1.s7;
+                j += 8u;
+                continue;
+            }
+#endif
+            float kvf = vload_half(base + j, (const __global half *)Kdev);
+            a0 += kvf * q0[j];
+            a1 += kvf * q1[j];
+            j++;
+        }
+        sc[i] = a0 * 0.0625f;
+        sc[len + i] = a1 * 0.0625f;
+    }
+    barrier(CLK_LOCAL_MEM_FENCE);
+    if (t < 2u) {
+        uint hh = (t == 0u) ? h0 : h1;
+        __local float *s = sc + t * len;
+        float mx = -1e30f;
+        for (uint i = 0; i < len; i++) mx = fmax(mx, s[i]);
+        float tot = 0.0f;
+        for (uint i = 0; i < len; i++) {
+            float e = exp(s[i] - mx);
+            s[i] = e;
+            tot += e;
+        }
+        pmax[hh * K + slice] = mx;
+        psum[hh * K + slice] = tot;
+    }
+    barrier(CLK_LOCAL_MEM_FENCE);
+    if (t < HD) {
+        float acc0 = 0.0f, acc1 = 0.0f;
+        for (uint i = 0; i < len; i++) {
+            size_t vb = moff + ((size_t)(start + i) * NKV + kv) * HD;
+            float v = vload_half(vb + t, (const __global half *)Vdev);
+            acc0 += sc[i] * v;
+            acc1 += sc[len + i] * v;
+        }
+        pacc[((size_t)h0 * K + slice) * HD + t] = acc0;
+        pacc[((size_t)h1 * K + slice) * HD + t] = acc1;
+    }
+}
+
 /// Combine the K partials of each head: lane 0 rescales each partial sum by
 /// exp(partial_max - global_max), lanes 0..HD-1 sum the weighted V the same way,
 /// then the gated output matches `attn_decode_wg`.
@@ -1671,6 +1756,7 @@ class _Device(object):
         _require_fp16(info)
         report["platform"] = platform_entry["name"]
         report["device"] = info
+        self.max_work_group = int(info.get("max_work_group_size") or 256)
         report["fp64"] = "cl_khr_fp64" in (info.get("extensions") or "")
         report["fp16"] = "cl_khr_fp16" in (info.get("extensions") or "")
         # The kernel's local-memory rows are 8 bytes per key, so a device with less
@@ -2425,11 +2511,27 @@ class ArcStep(object):
         add = 2 if add_buf is not None else 0
         kname = b"norm_fold"
         obytes = D * 4          # every Hadamard block of the vector stays resident
+        # The kernel walks the whole vector in one work-group; 1024 lanes divide its
+        # reduction and Hadamard stage work finer than 256, within the device
+        # work-group limit (the A770 allows 1024).  The reduction tree halves the lane
+        # count at each stage, so the launch must use a power-of-two local size no
+        # larger than the device limit and no smaller than RMS_LANES.
+        cap = min(1024, int(getattr(dev, "max_work_group", 1024)))
+        if cap < RMS_LANES:
+            raise ValueError("kindi: norm_fold needs a work-group of at least %d lanes; "
+                             "this device allows %d" % (RMS_LANES, cap))
+        lines = 1 << (cap.bit_length() - 1)
+        if lines < RMS_LANES:
+            raise ValueError("kindi: norm_fold needs a work-group of at least %d lanes; "
+                             "this device allows %d" % (RMS_LANES, cap))
+        add_ptr = int(add_buf if add_buf is not None else self.h)
         cache = self.__dict__.setdefault("_norm_kernels", {})
-        k = cache.get(w_name)
+        key = (w_name, add, add_ptr)
+        k = cache.get(key)
         if k is None and getattr(dev, "norm_program", None) is not None:
             k = dev._kernel(dev.norm_program, kname)
             for slot, value in ((0, ctypes.c_void_p(int(self.h))),
+                                (1, ctypes.c_void_p(add_ptr)),
                                 (2, ctypes.c_void_p(int(self.norm_buf[w_name]))),
                                 (3, ctypes.c_void_p(int(self.sign_buf[D]))),
                                 (4, ctypes.c_void_p(int(self.xn))),
@@ -2437,25 +2539,26 @@ class ArcStep(object):
                                 (6, ctypes.c_uint32(D)), (7, ctypes.c_uint32(HB)),
                                 (8, ctypes.c_uint32(add))):
                 _set_arg(lib, k, slot, value)
-            _local_arg(lib, k, 9, RMS_LANES * 4)
-            _local_arg(lib, k, 10, RMS_LANES * 4)
+            _local_arg(lib, k, 9, lines * 4)
+            _local_arg(lib, k, 10, lines * 4)
             _local_arg(lib, k, 11, obytes)
             _local_arg(lib, k, 12, 4)
-            cache[w_name] = k
+            cache[key] = k
         if k is None:
             # a fake device in the unit tests has no program to clone from
             k = dev.norm_fold
-            for slot, value in ((0, ctypes.c_void_p(int(self.h))), (2, ctypes.c_void_p(int(self.norm_buf[w_name]))),
+            for slot, value in ((0, ctypes.c_void_p(int(self.h))),
+                                (1, ctypes.c_void_p(add_ptr)),
+                                (2, ctypes.c_void_p(int(self.norm_buf[w_name]))),
                                 (3, ctypes.c_void_p(int(self.sign_buf[D]))), (4, ctypes.c_void_p(int(self.xn))),
                                 (5, ctypes.c_void_p(int(self.xp))), (6, ctypes.c_uint32(D)),
                                 (7, ctypes.c_uint32(HB)), (8, ctypes.c_uint32(add))):
                 _set_arg(lib, k, slot, value)
-            _local_arg(lib, k, 9, RMS_LANES * 4)
-            _local_arg(lib, k, 10, RMS_LANES * 4)
+            _local_arg(lib, k, 9, lines * 4)
+            _local_arg(lib, k, 10, lines * 4)
             _local_arg(lib, k, 11, obytes)
             _local_arg(lib, k, 12, 4)
-        _set_arg(lib, k, 1, ctypes.c_void_p(int(add_buf if add_buf is not None else self.h)))
-        _launch(lib, dev.queue, k, RMS_LANES, RMS_LANES, self.report, "clEnqueueNormFold")
+        _launch(lib, dev.queue, k, lines, lines, self.report, "clEnqueueNormFold")
         dev.enqueues += 1
 
     def _norm_fold_resident(self, w_name, add_buf=None):
@@ -2625,7 +2728,14 @@ class ArcStep(object):
             return max(1, min(phases, MAX_PARTS, value))
         # 28 parts measured best on the 27B after the GEMV groups and the launch argument
         # cache made submission cheaper (61.4 ms/token vs 64.7 at 32); narrow tensors still
-        # cap below it.
+        # cap below it.  When the phase count divides evenly by 36 or 32, use that split so
+        # every part runs the same number of phases: 9B's 32/96-phase tensors measured
+        # 21.92 vs 24.51 ms/token at 28 (16.98 vs 18.88 at 512 fill), and 4B's 72-phase
+        # tensors measured 10.77 ms at auto/36 vs 11.47 at 28.
+        if phases > 28:
+            for parts in (36, 32):
+                if phases % parts == 0:
+                    return parts
         return max(1, min(phases, MAX_PARTS, 28))
 
     def _gemv_queue(self, name, out):
@@ -2648,7 +2758,9 @@ class ArcStep(object):
         codes, coff = self._codes_args(name)
         cached = getattr(dev, "gemv_program", None)
         if cached is not None:
-            entry = self.__dict__.setdefault("_gemv_kernels", {}).get(name)
+            cache = self.__dict__.setdefault("_gemv_kernels", {})
+            key = (name, int(out))
+            entry = cache.get(key)
             if entry is None:
                 kname = ("pack_gemv4" if parts == 1 else "pack_gemv4_wg")
                 if self.trit_pack == 5:
@@ -2656,19 +2768,18 @@ class ArcStep(object):
                 pub = max(1, min(8, 256 // parts))
                 kernel = dev.cached_kernel(dev.gemv_program, kname, (
                     ctypes.c_void_p(int(codes)), ctypes.c_void_p(int(self.scales[name])),
-                    ctypes.c_void_p(int(self.xp)), None, ctypes.c_uint32(rows),
-                    ctypes.c_uint32(cols), ctypes.c_uint32(parts), ctypes.c_uint64(coff),
-                    ctypes.c_uint64(0)))
-                entry = (kernel, parts, pub)
-                self._gemv_kernels[name] = entry
-            kernel, parts, pub = entry
-            _set_arg(lib, kernel, 3, ctypes.c_void_p(int(out)))
-            if parts == 1:
-                _launch_2d(lib, dev.queue, kernel, (rows + 3) // 4, parts, self.report,
-                           "clEnqueueGemv")
-            else:
+                    ctypes.c_void_p(int(self.xp)), ctypes.c_void_p(int(out)),
+                    ctypes.c_uint32(rows), ctypes.c_uint32(cols), ctypes.c_uint32(parts),
+                    ctypes.c_uint64(coff), ctypes.c_uint64(0)))
                 blocks = (rows + 3) // 4
                 grid0 = (blocks + pub - 1) // pub * pub
+                entry = (kernel, parts, pub, blocks if parts == 1 else grid0)
+                cache[key] = entry
+            kernel, parts, pub, grid0 = entry
+            if parts == 1:
+                _launch_2d(lib, dev.queue, kernel, grid0, parts, self.report,
+                           "clEnqueueGemv")
+            else:
                 _launch_2d_local(lib, dev.queue, kernel, grid0, parts, pub, parts,
                                  self.report, "clEnqueueGemv")
             dev.enqueues += 1
@@ -2722,10 +2833,17 @@ class ArcStep(object):
         cols0, parts0 = cols[0], parts[0]
         blocks = [(row + 3) // 4 for row in rows]
         total = sum(blocks)
-        key = (tuple(names), tuple(int(out) for out in outs), cols0, parts0)
+        key = (tuple(names), tuple(int(out) for out in outs),
+               os.environ.get("KINDI_INTEL_PARTS", ""))
         cache = self.__dict__.setdefault("_gemv_groups", {})
-        kernel = cache.get(key)
-        if kernel is None:
+        entry = cache.get(key)
+        if entry is not None:
+            kernel, parts0, pub, grid0 = entry
+            _launch_2d_local(lib, dev.queue, kernel, grid0, parts0, pub, parts0,
+                             self.report, "clEnqueueGemv")
+            dev.enqueues += 1
+            return tuple(outs), rows
+        if entry is None:
             first = names[0]
             codes0, coff0 = self._codes_args(first)
             scale0 = self.scales[first]
@@ -2752,9 +2870,11 @@ class ArcStep(object):
             if kernel is None:
                 bufs = tuple(outs)
                 return bufs, [self._gemv_queue(n, outs[i]) for i, n in enumerate(names)]
-            cache[key] = kernel
-        pub = max(1, min(8, 256 // parts0))
-        grid0 = (total + pub - 1) // pub * pub
+            pub = max(1, min(8, 256 // parts0))
+            grid0 = (total + pub - 1) // pub * pub
+            entry = (kernel, parts0, pub, grid0)
+            cache[key] = entry
+        kernel, parts0, pub, grid0 = entry
         _launch_2d_local(lib, dev.queue, kernel, grid0, parts0, pub, parts0,
                          self.report, "clEnqueueGemv")
         dev.enqueues += 1
@@ -3287,28 +3407,43 @@ class ArcStep(object):
         if getattr(dev, "gates_program", None) is None:
             return False
         pmax, psum, pacc = self._attn_split_buffers(NH, K, HD)
+        cap = int(getattr(dev, "attn_cap", ATTN_WG_MAX))
+        groups = NH // NKV if NKV else 0
+        grouped = (groups >= 2 and groups % 2 == 0 and groups * NKV == NH
+                   and HD <= 256 and 2 * ((n + K - 1) // K) <= cap)
         cache = self.__dict__.setdefault("_attn_split_kernels", {})
-        pair = cache.get((il, K))
+        pair = cache.get((il, K, grouped))
         if pair is None:
-            split = dev.cached_kernel(dev.gates_program, "attn_split", (
+            split = dev.cached_kernel(dev.gates_program,
+                                      "attn_split_group" if grouped else "attn_split", (
                 ctypes.c_void_p(int(self.qr)), ctypes.c_void_p(int(Kdev)),
                 ctypes.c_void_p(int(Vdev)), ctypes.c_uint32(moff),
                 ctypes.c_void_p(int(pmax)), ctypes.c_void_p(int(psum)),
                 ctypes.c_void_p(int(pacc)), ctypes.c_uint32(NH),
                 ctypes.c_uint32(G), ctypes.c_uint32(NKV), ctypes.c_uint32(HD),
                 None, ctypes.c_uint32(K)))
+            used_group = grouped
+            if split is None and grouped:
+                used_group = False
+                split = dev.cached_kernel(dev.gates_program, "attn_split", (
+                    ctypes.c_void_p(int(self.qr)), ctypes.c_void_p(int(Kdev)),
+                    ctypes.c_void_p(int(Vdev)), ctypes.c_uint32(moff),
+                    ctypes.c_void_p(int(pmax)), ctypes.c_void_p(int(psum)),
+                    ctypes.c_void_p(int(pacc)), ctypes.c_uint32(NH),
+                    ctypes.c_uint32(G), ctypes.c_uint32(NKV), ctypes.c_uint32(HD),
+                    None, ctypes.c_uint32(K)))
             combine = dev.cached_kernel(dev.gates_program, "attn_split_combine", (
                 ctypes.c_void_p(int(pmax)), ctypes.c_void_p(int(psum)),
                 ctypes.c_void_p(int(pacc)), ctypes.c_void_p(int(qn)),
                 ctypes.c_void_p(int(self.res)), ctypes.c_uint32(NH),
                 ctypes.c_uint32(K), ctypes.c_uint32(HD)))
-            pair = (split, combine)
-            cache[(il, K)] = pair
-        split, combine = pair
+            pair = (split, combine, used_group)
+            cache[(il, K, grouped)] = pair
+        split, combine, used_group = pair
         self.report["attn_split_calls"] = int(self.report.get("attn_split_calls", 0)) + 1
         _set_arg(lib, split, 11, ctypes.c_uint32(n))
-        _launch(lib, dev.queue, split, NH * K * 256, 256, self.report,
-                "clEnqueueAttnSplit")
+        _launch(lib, dev.queue, split, (NH // 2 if used_group else NH) * K * 256, 256,
+                self.report, "clEnqueueAttnSplit")
         _launch(lib, dev.queue, combine, NH * 256, 256, self.report,
                 "clEnqueueAttnSplitCombine")
         dev.enqueues += 2
@@ -3710,18 +3845,15 @@ class ArcStep(object):
         """kc embed(): h = sD * FWHT_blocks(row), the sign applied after the transform."""
         row = self._embed_row(tok).astype(np.float32)
         o = row.reshape(-1, self.HB).copy()
-        for i in range(o.shape[0]):
-            b = o[i]
-            h_ = 1
-            while h_ < self.HB:
-                v = b.reshape(-1, 2 * h_)
-                a = v[:, :h_].copy()
-                c = v[:, h_:].copy()
-                v[:, :h_] = (a + c).astype(np.float32)
-                v[:, h_:] = (a - c).astype(np.float32)
-                h_ <<= 1
-            b *= np.float32(1.0 / np.sqrt(self.HB))
-            o[i] = b
+        h_ = 1
+        while h_ < self.HB:
+            v = o.reshape(-1, 2 * h_)
+            a = v[:, :h_].copy()
+            c = v[:, h_:].copy()
+            v[:, :h_] = (a + c).astype(np.float32)
+            v[:, h_:] = (a - c).astype(np.float32)
+            h_ <<= 1
+        o *= np.float32(1.0 / np.sqrt(self.HB))
         return (o.reshape(-1) * self.signs[self.D]).astype(np.float32)
 
     def step(self, tok, pos, head=True):

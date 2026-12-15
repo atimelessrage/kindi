@@ -3,7 +3,7 @@
   "title": "Bonsai 2.5 27B 5-trit on the Arc A770: 20.10 tok/s, 291.28 s for 4,096 ids",
   "measured": "2026-12-11",
   "commit": "76be3bb",
-  "note": "The 5-trit pack is rebuilt from the same PTQ1_0 source with the 1.0.0-fork converter; the pack lives outside the repository at T:/kindi-packs/bonsai-2.5-27b-trit5. The 4-trit control runs at the same engine commit (git diff 7a59bcf..76be3bb -- kindi/ tools/ is empty).",
+  "note": "The 5-trit pack is rebuilt from the same PTQ1_0 source with the 1.0.0-fork converter; the pack lives outside the repository at ~/.kindi/packs/bonsai-2.5-27b-trit5. The 4-trit control runs at the same engine commit (git diff 7a59bcf..76be3bb -- kindi/ tools/ is empty).",
   "command": "See docs/benchmarks/2026-12-11-i7-8086k-arc-a770-27b-5trit/README.md: kindi convert --trit-pack 5 --force; kindi intel-run --resident ... --tokens 8 --ctx 2048; probe-4k.py PACK OUT at ctx 8192",
   "evidence": [
     "docs/benchmarks/2026-12-11-i7-8086k-arc-a770-27b-5trit/README.md",

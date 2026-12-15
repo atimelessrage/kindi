@@ -12,7 +12,7 @@
   },
   "layers": 40,
   "load_s": 7.01,
-  "model": "T:\\qwen4-models\\Qwen4-35B-A3B-UD-IQ4_NL-00001-of-00002.gguf",
+  "model": "~\\qwen4-models\\Qwen4-35B-A3B-UD-IQ4_NL-00001-of-00002.gguf",
   "prompt_ids": [
     760,
     6511,

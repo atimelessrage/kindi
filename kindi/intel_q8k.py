@@ -117,6 +117,7 @@ class Q8KMatVec(Q5KMatVec):
     NAME = "q8k"
     BLOCK_BYTES = BLOCK_BYTES
     KERNEL = b"q8k_gemv"
+    MULTI_KERNEL = None
     SOURCE = SOURCE
 
     def add(self, key, raw, rows, cols):

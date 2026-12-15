@@ -24,7 +24,7 @@ rebuilt after the part cache is dropped.
 ## The served path, same day
 
 `tools/arc_server_ab.py` through loopback uvicorn, one process per cell, one cold
-request, pack `T:/kindi-packs/bonsai-2.5-27b-trit5`, 32 greedy tokens:
+request, pack `~/.kindi/packs/bonsai-2.5-27b-trit5`, 32 greedy tokens:
 
 | cell | split | prompt tokens | cold TTFT s | decode tok/s | split calls | reply hash |
 |---|---:|---:|---:|---:|---:|---|

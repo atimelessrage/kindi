@@ -4,7 +4,7 @@
 set -u
 cd "$(dirname "$0")/../../.." || exit 1
 OUT="$(cd "$(dirname "$0")" && pwd)"
-PACK="${KINDI_2B_PACK:-C:/Users/ICH/.kindi/packs/bonsai-2b}"
+PACK="${KINDI_2B_PACK:-$HOME/.kindi/packs/bonsai-2b}"
 
 run() {
     label=$1 fill=$2 split=$3

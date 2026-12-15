@@ -24,6 +24,7 @@ from collections import OrderedDict
 import numpy as np
 
 from . import qwen4exp_quant as Q
+from .intel_cl import CLAllocationError
 from .intel_iq4xs import IQ4XSMatVec
 from .intel_q4k import Q4KMatVec
 from .intel_q5k import Q5KMatVec
@@ -77,15 +78,14 @@ def _silu(x):
 
 
 def _allocation_failure(exc):
-    """True for the OpenCL errors a full device reports from clCreateBuffer.
+    """True for the typed OpenCL buffer-allocation failures a full device reports.
 
-    ``intel_q5k.create_buffer`` raises a ValueError with the OpenCL status code in its
-    message.  CL_MEM_OBJECT_ALLOCATION_FAILURE is -4, CL_OUT_OF_RESOURCES -5 and
-    CL_OUT_OF_HOST_MEMORY -6.  Matching the code, not the class, keeps a malformed
-    tensor or a build error from being mistaken for "the card is full".
+    Only ``intel_cl.create_buffer`` raises CLAllocationError, and only for clCreateBuffer
+    statuses.  CL_MEM_OBJECT_ALLOCATION_FAILURE is -4, CL_OUT_OF_RESOURCES -5 and
+    CL_OUT_OF_HOST_MEMORY -6.  A launch error or a malformed tensor carrying the same hex
+    text in a plain ValueError is not a cache-budget signal and must not evict the hot set.
     """
-    text = str(exc).lower()
-    return any(code in text for code in ("0xfffffffc", "0xfffffffb", "0xfffffffa"))
+    return isinstance(exc, CLAllocationError) and exc.code in (-4, -5, -6)
 
 
 def _accumulate(out, tok, values):
@@ -379,9 +379,42 @@ class ArcExperts(object):
                 self._disable_hot_set()
                 return self._forward_validated(layer, x, ids, weights)
 
+    def _forward_one(self, layer, x, ids_row, weights_row):
+        """Decode fast path: one token, one shared input slice, stacked SiLU, exact order."""
+        experts = np.unique(ids_row).tolist()
+        one = sum(self._matrix(layer, name)[3] for name in EXPERT_NAMES)
+        if len(experts) * one > self.budget:
+            return self._forward_each(layer, x, ids_row[None, :], weights_row[None, :])
+        entries = []
+        try:
+            for expert in experts:
+                slots = np.nonzero(ids_row == expert)[0]
+                entries.append((expert, slots, self._ensure(layer, expert)))
+            calls = []
+            for _expert, _slots, made in entries:
+                # Every expert reads the same single token row: no per-expert gather copy.
+                calls.append((made[0], x))
+                calls.append((made[1], x))
+            got = self._batch(layer, calls)
+            mid = _silu(np.stack(got[0::2])) * np.stack(got[1::2])
+            calls = [(made[2], mid[i]) for i, (_e, _s, made) in enumerate(entries)]
+            downs = self._batch(layer, calls)
+            out = np.zeros_like(x)
+            row = out[0]
+            for i, (_expert, slots, _made) in enumerate(entries):
+                down = downs[i][0]
+                for s in slots:
+                    row += down * weights_row[s]
+            return out
+        finally:
+            for expert, _slots, made in entries:
+                self._release_once(layer, expert, made)
+
     def _forward_validated(self, layer, x, ids, weights):
         if not self.batch:
             return self._forward_each(layer, x, ids, weights)
+        if x.shape[0] == 1:
+            return self._forward_one(layer, x, ids[0], weights[0])
         experts = np.unique(ids).tolist()
         one = sum(self._matrix(layer, name)[3] for name in EXPERT_NAMES)
         if len(experts) * one > self.budget:

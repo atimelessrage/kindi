@@ -1,7 +1,7 @@
 {
   "n": 2100,
   "ctx": 4096,
-  "pack": "C:\\Users\\ICH\\.kindi\\packs\\bonsai-2b",
+  "pack": "~\\.kindi\\packs\\bonsai-2b",
   "load_s": 1.086,
   "fast_bucket": 2048,
   "fast_ms_per_token": 14.506,

@@ -82,8 +82,30 @@ __kernel void gemm(__global const float *a, __global const float *b,
 """
 
 
+_HEX_TEXT = {}
+
+
 def _hex(code):
-    return "0x%08x" % (int(code) & 0xffffffff)
+    value = int(code) & 0xffffffff
+    text = _HEX_TEXT.get(value)
+    if text is None:
+        text = "0x%08x" % value
+        if len(_HEX_TEXT) < 256:
+            _HEX_TEXT[value] = text
+    return text
+
+
+class CLAllocationError(ValueError):
+    """clCreateBuffer failed; ``code`` is the OpenCL status it returned.
+
+    A full device reports CL_MEM_OBJECT_ALLOCATION_FAILURE (-4), CL_OUT_OF_RESOURCES (-5)
+    or CL_OUT_OF_HOST_MEMORY (-6).  Callers that can lower their device cache budget check
+    ``code`` on this type, not text in an arbitrary ValueError.
+    """
+    def __init__(self, key, code):
+        self.key = str(key)
+        self.code = int(code)
+        super(CLAllocationError, self).__init__("%s returned %s" % (key, _hex(code)))
 
 
 def _base_report(loader, n, dim, repeats):
@@ -191,6 +213,11 @@ def _bind(lib):
                                         ctypes.c_size_t, ctypes.c_size_t, ctypes.c_void_p,
                                         ctypes.c_uint, ctypes.POINTER(ctypes.c_void_p),
                                         ctypes.POINTER(ctypes.c_void_p)]
+    lib.clEnqueueWriteBuffer.restype = ctypes.c_int
+    lib.clEnqueueWriteBuffer.argtypes = [ctypes.c_void_p, ctypes.c_void_p, ctypes.c_uint,
+                                         ctypes.c_size_t, ctypes.c_size_t, ctypes.c_void_p,
+                                         ctypes.c_uint, ctypes.POINTER(ctypes.c_void_p),
+                                         ctypes.POINTER(ctypes.c_void_p)]
     lib.clFinish.restype = ctypes.c_int
     lib.clFinish.argtypes = [ctypes.c_void_p]
     lib.clFlush.restype = ctypes.c_int
@@ -380,7 +407,7 @@ def create_buffer(lib, context, flags, data, report, key):
                                 ctypes.byref(error))
     report["returncodes"][key] = _hex(error.value)
     if not handle or error.value != CL_SUCCESS:
-        raise ValueError("%s returned %s" % (key, _hex(error.value)))
+        raise CLAllocationError(key, error.value)
     return handle
 
 
@@ -395,7 +422,7 @@ def _buffer(lib, context, flags, data, report, key):
                                 ctypes.byref(error))
     report["returncodes"][key] = _hex(error.value)
     if not handle or error.value != CL_SUCCESS:
-        raise ValueError("%s returned %s" % (key, _hex(error.value)))
+        raise CLAllocationError(key, error.value)
     return handle
 
 

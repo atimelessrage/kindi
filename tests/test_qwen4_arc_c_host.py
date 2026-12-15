@@ -33,6 +33,9 @@ class StubModel(object):
     def __init__(self, *a, **k):
         pass
 
+    def close(self):
+        EVENTS.append(("model close", None))
+
     def set_experts_hook(self, fn, name=None):
         EVENTS.append(("experts", name))
 
@@ -131,6 +134,7 @@ def test_dense_on_with_a_warm_up_measures_the_arc_arm_every_run(capsys):
     assert result["dense"]["device"] == "stub Arc"
     assert ("dense", "Arc dense") in EVENTS
     assert EVENTS.index(("dense", None)) < EVENTS.index(("dense close", None))
+    assert EVENTS.index(("experts close", None)) < EVENTS.index(("model close", None))
 
 
 def test_the_ab_mode_reports_both_arms_and_the_same_tokens(capsys):
@@ -236,3 +240,15 @@ def test_a_failed_dense_construction_still_closes_the_experts(capsys, monkeypatc
     with pytest.raises(RuntimeError, match="no device"):
         tool.main(["--model", "stub.gguf", "--ids", "1", "--n-new", "1", "--dense", "on", "--json"])
     assert ("experts close", None) in EVENTS
+
+
+def test_a_failed_experts_construction_still_closes_the_model(capsys, monkeypatch):
+    from kindi import qwen4exp_arc
+
+    def boom(*a, **k):
+        raise RuntimeError("no device")
+
+    monkeypatch.setattr(qwen4exp_arc, "ArcExperts", boom)
+    with pytest.raises(RuntimeError, match="no device"):
+        tool.main(["--model", "stub.gguf", "--ids", "1", "--n-new", "1", "--json"])
+    assert ("model close", None) in EVENTS

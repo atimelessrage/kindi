@@ -7,7 +7,7 @@ on the 4-trit 2B pack. The saved-opening cache test passed **1** by itself too.
 
 ## Qwen4 allocation failure
 
-The real model is `T:/qwen4-models/Qwen4-35B-A3B-UD-IQ4_NL-00001-of-00002.gguf`
+The real model is `~/qwen4-models/Qwen4-35B-A3B-UD-IQ4_NL-00001-of-00002.gguf`
 (21.58 GB, 40 layers). The prompt is still the 5-id
 `The capital of France is` (`[760, 6511, 314, 9338, 369]`). The hot set starts at
 1.0 GiB.
@@ -57,16 +57,16 @@ in the full run and by itself.
 
 - Intel Arc A770 16 GB, driver 32.0.101.9175, OpenCL C 1.2.
 - Intel Core i7-8086K, 32 GB RAM, Windows 10 19045, Python 3.13.6.
-- Intel pack: `C:/Users/ICH/.kindi/packs/bonsai-2b` (4-trit).
+- Intel pack: `~/.kindi/packs/bonsai-2b` (4-trit).
 - `KINDI_ARC_CTX=2048`, `KINDI_INTEL_ATTN_SPLIT=0`.
 
 ## Commands
 
 ```bash
-KINDI_ARC_PACK="C:/Users/ICH/.kindi/packs/bonsai-2b" KINDI_ARC_CTX=2048 \
+KINDI_ARC_PACK="~/.kindi/packs/bonsai-2b" KINDI_ARC_CTX=2048 \
   KINDI_INTEL_ATTN_SPLIT=0 python -m pytest -q tests/test_intel_server.py
 
-KINDI_ARC_PACK="C:/Users/ICH/.kindi/packs/bonsai-2b" KINDI_ARC_CTX=2048 \
+KINDI_ARC_PACK="~/.kindi/packs/bonsai-2b" KINDI_ARC_CTX=2048 \
   KINDI_INTEL_ATTN_SPLIT=0 python -m pytest -q \
   tests/test_intel_server.py::test_the_arc_server_path_is_token_exact_and_resumes_a_saved_opening
 

@@ -4,8 +4,8 @@ set -uo pipefail
 cd "$(dirname "$0")/../../.."
 BENCH="${KINDI_BENCH:-T:/kindi-bench}"
 OUT="$BENCH/matrix"
-PACKS="${KINDI_PACKS:-C:/Users/ICH/.kindi/packs}"
-PACK_27B_5TRIT="${KINDI_27B_5TRIT_PACK:-T:/kindi-packs/bonsai-2.5-27b-trit5}"
+PACKS="${KINDI_PACKS:-$HOME/.kindi/packs}"
+PACK_27B_5TRIT="${KINDI_27B_5TRIT_PACK:-$HOME/.kindi/packs/bonsai-2.5-27b-trit5}"
 mkdir -p "$OUT"
 python - "$BENCH" <<'PY'
 import pathlib

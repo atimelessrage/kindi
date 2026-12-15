@@ -14,7 +14,7 @@
     "uploads": 7206
   },
   "layers": 40,
-  "model": "T:\\qwen4-models\\Qwen4-35B-A3B-UD-IQ4_NL-00001-of-00002.gguf",
+  "model": "~\\qwen4-models\\Qwen4-35B-A3B-UD-IQ4_NL-00001-of-00002.gguf",
   "n_new": 8,
   "prof": {
     "attention": 0.192,

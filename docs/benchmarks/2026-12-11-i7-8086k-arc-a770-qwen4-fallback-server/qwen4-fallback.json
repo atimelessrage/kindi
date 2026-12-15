@@ -14,7 +14,7 @@
   },
   "injected_failures": 2,
   "load_s": 6.441,
-  "model": "T:\\qwen4-models\\Qwen4-35B-A3B-UD-IQ4_NL-00001-of-00002.gguf",
+  "model": "~\\qwen4-models\\Qwen4-35B-A3B-UD-IQ4_NL-00001-of-00002.gguf",
   "ok": true,
   "prompt_ids": [
     760,

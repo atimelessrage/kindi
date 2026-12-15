@@ -295,6 +295,10 @@ def _f32(mm, index, name):
     return np.array(mm[start:start + count], dtype=np.float32)
 
 
+_POWDER = np.array([1, 3, 9, 27], dtype=np.int32)
+_ROW_SLOTS = {}
+
+
 def _row(bcodes, dpm16, entry, row):
     """One row of a ternary tensor, decoded as `intel-pack`'s GEMV decodes it.
 
@@ -304,15 +308,20 @@ def _row(bcodes, dpm16, entry, row):
     the fold a real row instead of random numbers.
     """
     cols, rows = int(entry["ne0"]), int(entry["rows"])
-    out = np.empty(cols, dtype=np.float32)
-    slots = np.arange(32) * rows
-    powder = np.array([1, 3, 9, 27], dtype=np.int32)
-    for ph in range(cols >> 7):
-        base = int(entry["bc_off"]) + (ph << 5) * rows + row
-        byte = np.asarray(bcodes[base + slots], dtype=np.int32)
-        trits = ((byte[:, None] // powder[None, :]) % 3) - 1
-        scale = float(dpm16[int(entry["dpm_off"]) // 2 + ph * rows + row])
-        out[(ph << 7):((ph + 1) << 7)] = trits.reshape(-1) * scale
+    phases = cols >> 7
+    slots = _ROW_SLOTS.get(rows)
+    if slots is None:
+        slots = (np.arange(32, dtype=np.int32) * rows)
+        _ROW_SLOTS[rows] = slots
+    off = int(entry["bc_off"]) + row
+    bases = off + (np.arange(phases, dtype=np.int32)[:, None] << 5) * rows
+    byte = np.asarray(bcodes[bases + slots[None, :]], dtype=np.int32)
+    trits = ((byte[:, :, None] // _POWDER[None, None, :]) % 3) - 1
+    soff = int(entry["dpm_off"]) // 2 + row
+    scales = np.asarray(dpm16[soff + np.arange(phases, dtype=np.int32) * rows],
+                        dtype=np.float32)
+    out = trits.reshape(-1).astype(np.float32)
+    out *= np.repeat(scales, 128)
     return out
 
 
@@ -345,9 +354,17 @@ def ref_rmsfold(h, res, w, sg, hb, add):
     return s, xn.astype(np.float32), ref_fold(xn.astype(np.float32), sg, hb)
 
 
+_LAUNCH_SIZES = {}
+
+
 def _launch(lib, queue, kernel, total, local, report, key):
-    global_size = (ctypes.c_size_t * 1)(total)
-    local_size = (ctypes.c_size_t * 1)(local)
+    sizes = _LAUNCH_SIZES.get((total, local))
+    if sizes is None:
+        sizes = ((ctypes.c_size_t * 1)(total), (ctypes.c_size_t * 1)(local))
+        if len(_LAUNCH_SIZES) >= 256:
+            _LAUNCH_SIZES.clear()
+        _LAUNCH_SIZES[(total, local)] = sizes
+    global_size, local_size = sizes
     event = ctypes.c_void_p() if report.get("profile") is not None else None
     wait = (ctypes.c_void_p * 1)(event) if event is not None else None
     code = int(lib.clEnqueueNDRangeKernel(queue, kernel, 1, None, global_size, local_size,

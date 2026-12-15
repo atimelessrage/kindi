@@ -4,7 +4,7 @@
 set -u
 OUT="$(cd "$(dirname "$0")" && pwd)"
 cd "$OUT/../../.." || exit 1
-PACK="${KINDI_ARC_PACK:-C:/Users/ICH/.kindi/packs/bonsai-2b}"
+PACK="${KINDI_ARC_PACK:-$HOME/.kindi/packs/bonsai-2b}"
 rc=0
 
 echo "== Intel server (2B pack) =="

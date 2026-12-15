@@ -22,7 +22,7 @@ llama.cpp Vulkan path reaches **50.34 tok/s**, but it is external and is not mea
 | Host RAM | 32 GB |
 | Card | Intel Arc A770 16 GB, driver `32.0.101.9175`; 15,932 MiB reported |
 | Runtime | Windows, Python 3.13.6, NumPy 2.5.1, `torch 2.15.0+cpu` |
-| Model | `T:/qwen4-models/Qwen4-35B-A3B-UD-IQ4_NL-00001-of-00002.gguf` + shard 2 |
+| Model | `~/qwen4-models/Qwen4-35B-A3B-UD-IQ4_NL-00001-of-00002.gguf` + shard 2 |
 | Model size | 30.83 GiB; 40 main layers plus the unused `blk.40` MTP block |
 | Expert hot set | 10.00 GiB budget; 2.53 GiB resident after the cold run |
 | Context | 8 generated tokens from a 5-id prompt; no server context |
@@ -36,7 +36,7 @@ Cold reference run, fresh process:
 
 ```bash
 KINDI_ROWS_PREFETCH=0 python tools/qwen4_arc_reference.py \
-  --model "T:/qwen4-models/Qwen4-35B-A3B-UD-IQ4_NL-00001-of-00002.gguf" \
+  --model "~/qwen4-models/Qwen4-35B-A3B-UD-IQ4_NL-00001-of-00002.gguf" \
   --device Arc --hot-gb 10 \
   --ids 760,6511,314,9338,369 --n-new 8 --json
 ```
@@ -46,7 +46,7 @@ same-tree `clFinish` control rows:
 
 ```bash
 KINDI_ROWS_PREFETCH=0 python tools/qwen4_arc_finish_ab.py \
-  --model "T:/qwen4-models/Qwen4-35B-A3B-UD-IQ4_NL-00001-of-00002.gguf" \
+  --model "~/qwen4-models/Qwen4-35B-A3B-UD-IQ4_NL-00001-of-00002.gguf" \
   --device Arc --ids 760,6511,314,9338,369 --n-new 8 --hot-gb 10 \
   --warmup 8 --runs 5
 ```
@@ -89,7 +89,7 @@ cost. This is why the native path is far below the external Vulkan result.
 Focused native Qwen4 and Arc tests:
 
 ```bash
-KINDI_QWEN4_TEST_FILE="T:/qwen4-models/Qwen4-35B-A3B-UD-IQ4_NL-00001-of-00002.gguf" \
+KINDI_QWEN4_TEST_FILE="~/qwen4-models/Qwen4-35B-A3B-UD-IQ4_NL-00001-of-00002.gguf" \
 KINDI_QWEN4_ARC_DEVICE=Arc \
 python -m pytest tests/test_qwen4exp_arc.py tests/test_qwen4exp_layers.py \
   tests/test_qwen4exp_cli.py tests/test_intel_q4k.py tests/test_intel_iq4xs.py \

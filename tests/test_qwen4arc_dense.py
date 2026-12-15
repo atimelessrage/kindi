@@ -198,3 +198,54 @@ def test_the_real_file_logits_match_the_host_path():
     finally:
         m.set_dense_hook(None)       # detach before the buffers go away
         a.close()
+
+
+def test_arc_dense_close_is_idempotent_and_closed_calls_return_false(monkeypatch):
+    class FakeQ8(object):
+        device_name, bytes = "fake Arc", 0
+
+        def __init__(self, device_name=None, device=0):
+            self.closed = 0
+
+        def add(self, *a, **k):
+            pass
+
+        def close(self):
+            self.closed += 1
+
+    monkeypatch.setattr(dense, "Q8KMatVec", FakeQ8)
+    table, _ = fake_table()
+    with dense.ArcDense(FakeModel(table, 3), log=None) as a:
+        q8 = a.q8
+        assert not a._closed
+    assert a._closed and q8.closed == 1
+    a.close()
+    assert q8.closed == 1
+    assert a(0, 0, 1, 0, 0, 0, 0) is False
+
+
+def test_a_failed_arc_dense_construction_closes_its_q8_device(monkeypatch):
+    class FakeQ8(object):
+        device_name, bytes = "fake Arc", 0
+
+        def __init__(self, device_name=None, device=0):
+            self.closed = 0
+
+        def add(self, *a, **k):
+            pass
+
+        def close(self):
+            self.closed += 1
+
+    created = []
+    real = FakeQ8
+
+    def make(*a, **k):
+        q = real(*a, **k)
+        created.append(q)
+        return q
+
+    monkeypatch.setattr(dense, "Q8KMatVec", make)
+    with pytest.raises(ValueError, match="not in this file"):
+        dense.ArcDense(FakeModel({}, 3), log=None)
+    assert len(created) == 1 and created[0].closed == 1

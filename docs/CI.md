@@ -282,6 +282,32 @@ driver, the CuPy version used by the image, and the packs under `~/.kindi/packs/
 Until step 3 has run at least once, every GPU-verified card row in the docs stays a manual
 measurement, and `gpu-smoke.yml` remains an unused lane.
 
+## Intel Arc lane
+
+[.github/workflows/arc-smoke.yml](../.github/workflows/arc-smoke.yml) is a second manual
+`workflow_dispatch` lane for the OpenCL Intel Arc path. It requires a self-hosted runner with both
+labels:
+
+- `self-hosted`
+- `intel-arc`
+
+The runner needs the Intel OpenCL runtime (`OpenCL.dll` on Windows or `libOpenCL.so.1` on Linux).
+The workflow has two independent jobs:
+
+1. **Intel Arc device suites** runs the focused device tests
+   (`tests/test_intel_q4k.py`, `tests/test_intel_iq4xs.py`, `tests/test_intel_q5k.py`,
+   `tests/test_intel_step.py`, `tests/test_qwen4exp_arc.py`). Tests skip only when the runner has
+   no usable Intel device.
+2. **Intel Arc token-exact regression (27B)** runs when `pack_27b` names a converted Bonsai 2.5
+   27B pack on the runner:
+   `python tools/arc_regression.py --check 27b --pack-27b <pack> --ctx 2048 --fill-to 512 --n-new 3 --attn-split 16 --json-out <json>`.
+   The optional `golden` input supplies a recorded golden file. The workflow checks the report's
+   `ok` field, prints `ids_sha256` and `max_abs_dlogit`, and uploads the JSON report.
+
+This lane is dispatch-only because GitHub-hosted runners have no Intel GPU. It is not evidence of
+hardware verification until a runner executes it and the report artifact is recorded. Local
+diagnostics and pack setup are in [INTEL-ARC.md](INTEL-ARC.md).
+
 ## Blackwell FP8 lane
 
 [.github/workflows/blackwell-fp8.yml](../.github/workflows/blackwell-fp8.yml) is a separate manual

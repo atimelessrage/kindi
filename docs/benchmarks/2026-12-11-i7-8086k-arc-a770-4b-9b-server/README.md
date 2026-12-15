@@ -141,7 +141,7 @@ KINDI_ARC_PACK=~/.kindi/packs/bonsai-9b python \
 ```
 
 On Windows the paths are
-`C:/Users/ICH/.kindi/packs/bonsai-4b` and `.../bonsai-9b`. The `T:` basetemp
+`~/.kindi/packs/bonsai-4b` and `.../bonsai-9b`. The `T:` basetemp
 keeps the pytest state off the full `C:` temp drive.
 
 ## Limits

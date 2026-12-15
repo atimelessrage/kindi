@@ -122,7 +122,7 @@ The four A/B runs:
 bash docs/benchmarks/2026-12-11-i7-8086k-arc-a770-attn-split-k/run.sh
 ```
 
-`run.sh` uses `C:/Users/ICH/.kindi/packs/bonsai-2b`; set `KINDI_2B_PACK` to use another
+`run.sh` uses `~/.kindi/packs/bonsai-2b`; set `KINDI_2B_PACK` to use another
 pack. It runs, in order, 4K reference, 4K split, 8K reference, 8K split. Each run uses
 `--fill-to 4096` or `8192`, `--ctx 12288`, `--n-new 1`, `--expected-ids 128`, and
 `--save-logits`.
@@ -131,7 +131,7 @@ The 512 CPU smoke:
 
 ```sh
 python tools/arc_regression.py --check 2b \
-  --pack-2b "C:/Users/ICH/.kindi/packs/bonsai-2b" \
+  --pack-2b "~/.kindi/packs/bonsai-2b" \
   --fill-to 512 --ctx 12288 --n-new 1 --attn-split 4 \
   --json-out docs/benchmarks/2026-12-11-i7-8086k-arc-a770-attn-split-k/smoke-512-cpu.json
 ```

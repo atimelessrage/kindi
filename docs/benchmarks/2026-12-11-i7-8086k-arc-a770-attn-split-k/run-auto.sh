@@ -4,8 +4,8 @@
 set -u
 OUT="$(cd "$(dirname "$0")" && pwd)"
 cd "$OUT/../../.." || exit 1
-PACK2="${KINDI_2B_PACK:-C:/Users/ICH/.kindi/packs/bonsai-2b}"
-PACK27="${KINDI_27B_PACK:-C:/Users/ICH/.kindi/packs/bonsai-2.5-27b}"
+PACK2="${KINDI_2B_PACK:-$HOME/.kindi/packs/bonsai-2b}"
+PACK27="${KINDI_27B_PACK:-$HOME/.kindi/packs/bonsai-2.5-27b}"
 rc=0
 
 run() {

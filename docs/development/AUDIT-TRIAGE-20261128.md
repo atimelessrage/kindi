@@ -1850,3 +1850,35 @@ Two defects found while verifying the two named tools:
 **46 passed / 1 skipped**; `compileall` on the three tools, `tools/check_claims.py` (96 gates,
 1,076 numbers) and `git diff --check` passed. No GPU, model pack, host-memory run or full suite was
 run.
+
+
+## 2026-12-15 review audit (`Buffy_ReviewAudit_202612151048.txt`)
+
+All 12 findings in the report were checked against the tree; each was real in the current
+checkout. The fixes below were made directly and verified with focused CPU tests. Hardware
+tests, the Arc workflow and the full suite were not run from this CPU session.
+
+| finding | outcome | evidence and change |
+|---|---|---|
+| QW-1 saved-session key traversal | **fixed** | `kindi/kvsave.py` now has `_valid_key` (`KEY_RE` rejects `.` and `..`, plus a realpath containment check in `_dir`). `Store.put/get/drop` and `Sessions.save/restore` validate keys; `kv_drop` maps `ValueError` to 400. `tests/test_kvsave.py` covers `.`, `..`, separators, long keys, failed temp cleanup and the HTTP bad-key path. |
+| QW-2 `/v1/kv` body guard bypass | **fixed** | `kindi/http_guard.py` owns the capped streamed JSON reader; `server._read_json_body` delegates to it and `server.py` passes `_read_body` (including `body_slots`) to `kvsave.add_routes`. Oversized bodies return 413, bad JSON/depth returns 400, and `QueueFull` still uses the server 429 handler. `tests/test_kvsave.py` and `tests/test_server_sessions.py` cover declared-over-limit, streamed-over-limit, nested JSON and valid-body paths. |
+| QW-3 `norm_fold` lane count | **fixed** | `kindi/intel_step.py` selects the largest power of two in `[RMS_LANES, min(1024, max_work_group)]` and refuses a device with fewer than `RMS_LANES` lanes. `tests/test_intel_step.py` covers 1024, 768, 512, 256 and 128 limits. |
+| QW-4 hot-set fixed temp and bare path | **fixed** | `qwen4exp_cache.save_hot` uses `statefile.atomic_write_text` (unique temp, atomic replace, cleanup, missing parents and bare filenames). `tests/test_statefile.py` covers a bare filename and a forced replace failure. |
+| QW-5 unclosed files and fixed temp names | **fixed** | `qwen4exp_cli.verify` and `fn_cpu._load_mtp` use `with open(...)`; `dsv41_xcal` and `dsv41_server._remember` use the shared atomic writer. Existing CLI and dsv41 tests cover the paths; compile checks pass. |
+| HIF-1 native model free path | **fixed** | `fc_free` and `fm_free` were added to `fncpu.c`/`fnmodel.c` (including a mapping-size header for POSIX `mmap`, all tensor buffers, layer state, work/MTP/checkpoint buffers, and safe NULL). `qwen4moe_c` and `fn_cpu` export/bind them; `Tensor` and `Model` have idempotent `close()`, context managers, `__del__`, closed guards and constructor cleanup on failure. `tests/test_qwen4moe_c.py` exercises real `fc_free`/`fm_free`, fake close-once behaviour and partial-model close; `tests/test_fn_cpu_lifecycle.py` covers the `fn_cpu` wrapper. |
+| HIF-2 ArcDense and tool lifecycle | **fixed** | `ArcDense` has `_closed`, idempotent `close()` clearing keys, `__enter__/__exit__/__del__`, and `__call__` returns `False` after close. `tools/qwen4_arc_c_host.py` creates model/experts inside the try/finally and closes dense, head, experts and model in teardown. `tests/test_qwen4arc_dense.py` and `tests/test_qwen4_arc_c_host.py` cover double close, closed calls, failed construction and failed experts construction. |
+| HIF-3 Arc batch/decode coverage | **fixed tests** | Device tests for homogeneous 2, 4, 16 and 17-group batches (including `tokens=2`) were added to `test_intel_q5k.py`, `test_intel_q4k.py` and `test_intel_iq4xs.py`; the 16/17 boundary checks the multi kernel vs loop kernel. `test_qwen4exp_arc.py` adds a fake-device `_forward_one` test for duplicate slots with distinct weights, mixed kernel families and batched calls, plus the budget-overflow fallback. Device execution remains hardware-bound. |
+| HIF-4 duplicated boundary guards | **fixed body-guard extraction; route split deferred** | The shared `http_guard` reader now backs server routes and the extension `/v1/kv` routes, with the server admission slots passed through. `test_kv_routes_share_the_server_body_guard` pins 413/400 on `/v1/kv`. Moving protocol route families out of the 3,600-line server remains a larger refactor with no behavior fix, so it is deferred rather than mixed into this change. |
+| S-1 Intel Arc verification lane | **workflow added; execution deferred** | `.github/workflows/arc-smoke.yml` is a dispatch-only self-hosted `[self-hosted, intel-arc]` lane for the focused device suites and the 27B `tools/arc_regression.py` check with report validation and artifact upload. `docs/CI.md` documents labels, setup and commands. It cannot be executed without the Arc runner. |
+| S-2 cross-process durable state | **fixed** | `kindi/statefile.py` provides a portable file lock, unique temp atomic writes, fsync and cleanup. `kvsave.Store` locks mutations across processes with it and uses unique temp directories; `qwen4exp_cache`, `dsv41_xcal`, `dsv41_server`, `qwen4exp_cli` and `fn_cpu` use the shared write/read helpers. `tests/test_kvsave.py` runs two concurrent processes on one store and checks no key is lost; `tests/test_statefile.py` covers temp cleanup. |
+| S-3 allocation failure classification | **fixed** | `intel_cl.CLAllocationError(ValueError)` carries the operation and status for `clCreateBuffer` failures; `qwen4exp_arc._allocation_failure` accepts only that type with codes -4/-5/-6. `tests/test_qwen4exp_arc.py` verifies a plain `ValueError` with the old hex text and a launch error do not evict the hot set; `tests/test_intel_cl.py` checks the typed status code. |
+
+### Performed verification
+
+- `python -m pytest -q tests/test_kvsave.py tests/test_intel_step.py tests/test_server_boundaries.py::test_json_body_has_a_node_budget_not_only_a_depth_limit tests/test_qwen4exp_cli.py` -> 105 passed, 10 skipped (before the final multi-process test; later `test_kvsave.py` -> 6 passed, 1 platform skip).
+- `python -m pytest -q tests/test_intel_cl.py tests/test_qwen4exp_arc.py` -> 29 passed; then with the added Arc batch/decode tests `test_qwen4exp_arc.py`, `test_intel_q5k.py`, `test_intel_q4k.py`, `test_intel_iq4xs.py` -> 62 passed (device-only cases skipped).
+- `python -m pytest -q tests/test_qwen4moe_c.py -k "native or close or exports or host_library_builds"` -> 5 passed, including the C host build, real `fc_free`/`fm_free`, and fake close tests.
+- `python -m pytest -q tests/test_qwen4arc_dense.py tests/test_qwen4_arc_c_host.py` -> 22 passed, 1 skipped.
+- `python -m pytest -q tests/test_statefile.py tests/test_fn_cpu_lifecycle.py` -> 6 passed.
+- `python -m pytest -q tests/test_server_sessions.py -k kv_routes` -> 1 passed; YAML parse of `.github/workflows/arc-smoke.yml` -> ok; `compileall` on changed modules -> ok.
+- Not run: Intel Arc hardware tests, the self-hosted Arc workflow, model-pack regression (`arc_regression.py`), full pytest suite, coverage floors and claims/project-memory gates; run those on the hardware lane or a clean full-suite pass.

@@ -1,6 +1,6 @@
 {
  "measured": "2026-12-11",
- "pack": "C:\\Users\\ICH/.kindi/packs/bonsai-2.5-27b",
+ "pack": "~/.kindi/packs/bonsai-2.5-27b",
  "ctx": 8192,
  "prefix_len": 4096,
  "prefill_s": 320.213,

@@ -1784,8 +1784,32 @@ static void job_forward(int t, int n, void* arg) {
 void fm_prof(fm_model* M, double* out) { memcpy(out, M->prof, sizeof(M->prof)); memset(M->prof, 0, sizeof(M->prof)); }
 
 /* ------------------------------------------------------------------ API */
+void fm_free(fm_model* M) {
+    if (!M) return;
+    if (M->l) {
+        for (int i = 0; i <= M->L; i++) {
+            fm_layer* L = M->l + i;
+            big_free(L->S); big_free(L->kc); big_free(L->vc); big_free(L->ikc); big_free(L->bk);
+            free(L->convst); free(L->pst);
+        }
+        free(M->l);
+    }
+    free(M->h); free(M->hn); free(M->x); free(M->y); free(M->tmp); free(M->big);
+    free(M->logits); free(M->pout); free(M->probs); free(M->topw); free(M->topi);
+    free(M->qkvb); free(M->zb); free(M->bb); free(M->ab); free(M->qb); free(M->kb); free(M->vb);
+    free(M->iqb); free(M->ikb); free(M->ob); free(M->eh); free(M->sh); free(M->shd); free(M->lr); free(M->wr);
+    free(M->att); free(M->pemb); free(M->part); free(M->qsc); free(M->qvis);
+    free(M->query_att); free(M->query_qsc); free(M->query_qvis);
+    aligned_free(M->ehq); free(M->ehdx); free(M->ehfx);
+    aligned_free(M->aq); free(M->adx); free(M->afx);
+    free(M->mtp_h); free(M->dlog);
+    big_free(M->ck_S); free(M->ck_conv); free(M->ck_pst);
+    free(M);
+}
+
 fm_model* fm_new(int L, int ctx, int V, float eps, float rope_base) {
     fm_model* M = calloc(1, sizeof(*M));
+    if (!M) return NULL;
     M->L = L; M->ctx = ctx; M->V = V; M->eps = eps;
     const char* packed_gdn = getenv("KINDI_FNCPU_PACKED_GDN");
     M->packed_gdn = !(packed_gdn && strcmp(packed_gdn, "0") == 0);       /* (default on since 0.8) */
@@ -1818,6 +1842,13 @@ fm_model* fm_new(int L, int ctx, int V, float eps, float rope_base) {
     A(M->eh, TM * NSEL * 2 * FF); A(M->pout, (size_t)FC_TMAX * NSEL * HD); A(M->sh, TM * 2 * FF); A(M->shd, TM * FF); A(M->lr, TM * LR); A(M->wr, 2 * TM * NHC);
     A(M->att, (size_t)(AH + 1) * ctx); A(M->pemb, TM * PLE_ROWS * PLE_D);
     A(M->part, 256 * TM * NHC); A(M->qsc, ctx / QSA_R + 1); A(M->qvis, ctx);
+    if (!M->l || !M->h || !M->hn || !M->x || !M->y || !M->tmp || !M->big || !M->logits ||
+        !M->probs || !M->topw || !M->topi || !M->qkvb || !M->zb || !M->bb || !M->ab || !M->qb ||
+        !M->kb || !M->vb || !M->iqb || !M->ikb || !M->ob || !M->eh || !M->pout || !M->sh ||
+        !M->shd || !M->lr || !M->wr || !M->att || !M->pemb || !M->part || !M->qsc || !M->qvis) {
+        fm_free(M);
+        return NULL;
+    }
     const char* query_parallel = getenv("KINDI_FNCPU_QUERY_PARALLEL");
     if (query_parallel && strcmp(query_parallel, "1") == 0) {
         const size_t workers = moe_pool_threads();
@@ -1837,6 +1868,10 @@ fm_model* fm_new(int L, int ctx, int V, float eps, float rope_base) {
     M->ehq = aligned_alloc(64, (size_t)TM * NSEL * FF); M->ehdx = calloc((size_t)TM * NSEL * FF / 32, 4);
     M->ehfx = calloc((size_t)TM * NSEL * FF / 32, 4);
     M->aq = aligned_alloc(64, (size_t)slots * ACAP); M->adx = calloc(slots * ACAP / 32, 4); M->afx = calloc(slots * ACAP / 32, 4);
+    if (!M->ehq || !M->ehdx || !M->ehfx || !M->aq || !M->adx || !M->afx) {
+        fm_free(M);
+        return NULL;
+    }
     M->prev1 = M->prev2 = -1;
     return M;
 }
@@ -2022,7 +2057,9 @@ int fm_set_mtp(fm_model* M, fc_tensor* emb, fc_tensor* hid, fc_tensor* odown, fc
     M->mtp_emb = emb; M->mtp_hid = hid; M->mtp_out.down = odown; M->mtp_out.up = oup; M->mtp_out.norm = onorm;
     M->mtp_out.inject = NULL; M->draft = draft; M->mtp_nemb = nemb; M->mtp_nhid = nhid; M->draft_ids = ids;
     M->draft_n = n;
+    free(M->mtp_h); free(M->dlog);
     M->mtp_h = calloc(HH, sizeof(float)); M->dlog = calloc(n, sizeof(float));
+    if (!M->mtp_h || !M->dlog) return -1;
     M->has_mtp = 1;
     return 0;
 }
@@ -2054,7 +2091,11 @@ int fm_ckpt(fm_model* M, int on) {
         M->ck_S = big_alloc_h(sizeof(float) * (size_t)M->L * CK_MAX * GV * GD * GD, 0);
         M->ck_conv = calloc((size_t)M->L * CK_MAX * 3 * QKVW, sizeof(float));
         M->ck_pst = calloc((size_t)CK_MAX * 9 * HH, sizeof(float));
-        if (!M->ck_S || !M->ck_conv || !M->ck_pst) return -1;
+        if (!M->ck_S || !M->ck_conv || !M->ck_pst) {
+            big_free(M->ck_S); free(M->ck_conv); free(M->ck_pst);
+            M->ck_S = NULL; M->ck_conv = NULL; M->ck_pst = NULL;
+            return -1;
+        }
     }
     M->ck_on = on;
     return 0;

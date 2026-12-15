@@ -61,31 +61,32 @@ VALIDATE_MAX_BYTES = 32 << 20           # validate the smallest tensor below thi
 SOURCE = """
 /* Four rows per work-item, at a byte offset into the pack's single bcodes buffer.  The layout is
    [slot][row] inside a tensor, so four consecutive bytes of a slot are four rows of the same four
-   columns: one vload4 per slot, and the same per-phase int32 accumulation as the synthetic probe,
-   which keeps every partial bit-identical to the scalar kernel. */
+   columns: one vload4 per slot.  The trit decode uses float floor division instead of integer
+   multiply-shift: it is exact for every base-3 byte 0..242 and measured faster on the A770. */
 #define TRI_DOT(dst, byte, c) do {                                          \\
-    int bb = (int)(byte);                                                   \\
-    int g1 = (bb * 171) >> 9;                                               \\
-    int g2 = (g1 * 171) >> 9;                                               \\
-    int g3 = (g2 * 171) >> 9;                                               \\
-    (dst) += ((bb - 3 * g1) - 1) * x[(c)]                              \\
-           + ((g1 - 3 * g2) - 1) * x[(c) + 1]                          \\
-           + ((g2 - 3 * g3) - 1) * x[(c) + 2]                          \\
-           + ((g3 - 3 * ((g3 * 171) >> 9)) - 1) * x[(c) + 3];           \\
+    float fb = (float)(int)(byte);                                                   \\
+    float g1 = floor(fb * 0.3333333432674408f);                                               \\
+    float g2 = floor(g1 * 0.3333333432674408f);                                               \\
+    float g3 = floor(g2 * 0.3333333432674408f);                                               \\
+    (dst) += ((fb - 3.0f * g1) - 1.0f) * x[(c)]                              \\
+           + ((g1 - 3.0f * g2) - 1.0f) * x[(c) + 1]                          \\
+           + ((g2 - 3.0f * g3) - 1.0f) * x[(c) + 2]                          \\
+           + ((g3 - 3.0f * floor(g3 * 0.3333333432674408f)) - 1.0f) * x[(c) + 3];           \\
 } while (0)
 
-/* Five balanced trits from one base-3 byte; `g4` is the last quotient, so g4 - 1 is the fifth digit. */
+/* Five balanced trits from one base-3 byte; `g4` is the last quotient, so g4 - 1 is the fifth digit.
+   Same exact float floor decode as TRI_DOT (validated for 0..242). */
 #define TRI_DOT5(dst, byte, c) do {                                         \\
-    int bb = (int)(byte);                                                   \\
-    int g1 = (bb * 171) >> 9;                                               \\
-    int g2 = (g1 * 171) >> 9;                                               \\
-    int g3 = (g2 * 171) >> 9;                                               \\
-    int g4 = (g3 * 171) >> 9;                                               \\
-    (dst) += ((bb - 3 * g1) - 1) * x[(c)]                              \\
-           + ((g1 - 3 * g2) - 1) * x[(c) + 1]                          \\
-           + ((g2 - 3 * g3) - 1) * x[(c) + 2]                          \\
-           + ((g3 - 3 * g4) - 1) * x[(c) + 3]                          \\
-           + (g4 - 1) * x[(c) + 4];                                    \\
+    float fb = (float)(int)(byte);                                                   \\
+    float g1 = floor(fb * 0.3333333432674408f);                                               \\
+    float g2 = floor(g1 * 0.3333333432674408f);                                               \\
+    float g3 = floor(g2 * 0.3333333432674408f);                                               \\
+    float g4 = floor(g3 * 0.3333333432674408f);                                               \\
+    (dst) += ((fb - 3.0f * g1) - 1.0f) * x[(c)]                              \\
+           + ((g1 - 3.0f * g2) - 1.0f) * x[(c) + 1]                          \\
+           + ((g2 - 3.0f * g3) - 1.0f) * x[(c) + 2]                          \\
+           + ((g3 - 3.0f * g4) - 1.0f) * x[(c) + 3]                          \\
+           + (g4 - 1.0f) * x[(c) + 4];                                    \\
 } while (0)
 
 __kernel void pack_gemv4(__global const uchar *codes,

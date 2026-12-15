@@ -30,7 +30,7 @@ teacher-forced logits comparison is not needed to separate the two trees' arithm
 
 ## Short-context decode
 
-`python -m kindi intel-run --resident --pack T:/kindi-packs/bonsai-2.5-27b-trit5 --prompt
+`python -m kindi intel-run --resident --pack ~/.kindi/packs/bonsai-2.5-27b-trit5 --prompt
 "The capital of France is" --tokens 8 --ctx 2048 --device-name Arc --json`, three separate
 processes before and after the change.
 
@@ -65,7 +65,7 @@ QkNormRope 0.47, AttnDecode 0.24, FoldResident 0.20, Argmax 0.17 ms/pass.
 | CPU / RAM | Intel Core i7-8086K (6 cores / 12 threads) / 32 GB |
 | OS / Python | Windows 10 build 19045 / CPython 3.13.6 |
 | Tree | `f2e5421` plus the uncommitted flush change (this page's runs); the baseline is the same working tree without the `_step_resident` flush call |
-| Pack | `T:/kindi-packs/bonsai-2.5-27b-trit5` (5-trit, 64 layers, D 5120) |
+| Pack | `~/.kindi/packs/bonsai-2.5-27b-trit5` (5-trit, 64 layers, D 5120) |
 | Prompt / context | `The capital of France is`, 8 tokens, ctx 2,048 |
 
 ## Checks

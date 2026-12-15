@@ -51,6 +51,8 @@ def lib():
         L.moe_pool_set_spin.argtypes = [ctypes.c_long]
         L.fc_repack.argtypes = [I, V, I, I, I]
         L.fc_repack.restype = V
+        L.fc_free.argtypes = [V]
+        L.fc_free.restype = None
         L.fc_bytes.argtypes = [V]
         L.fc_bytes.restype = ctypes.c_size_t
         L.fc_kind.argtypes = [V]
@@ -129,6 +131,8 @@ class Tensor(object):
 
     def __init__(self, ty, raw, R, C, E=1):
         L = lib()
+        self._closed = False
+        self.h = None
         self.ty, self.R, self.C, self.E = ty, R, C, E
         if isinstance(raw, np.ndarray):
             self._raw = raw                        # (kept while the repack reads it)
@@ -146,6 +150,8 @@ class Tensor(object):
     def exact(cls, ty, raw, R, C):
         """a float matrix kept in fp32 (fncpu.c fc_exact)"""
         self = cls.__new__(cls)
+        self._closed = False
+        self.h = None
         self.ty, self.R, self.C, self.E = ty, R, C, 1
         self._raw = np.ascontiguousarray(raw)
         self.h = lib().fc_exact(ty, self._raw.ctypes.data, R, C)
@@ -159,6 +165,8 @@ class Tensor(object):
     def file(cls, ty, raw, R, C, E=1):
         """a K-quant matrix (Q4_K, Q6_K) read in place from the mapped file (fncpu.c fc_file): raw must stay mapped"""
         self = cls.__new__(cls)
+        self._closed = False
+        self.h = None
         self.ty, self.R, self.C, self.E = ty, R, C, E
         self._raw = raw                            # (the mapping's slice: kept for the life of the tensor)
         self.h = lib().fc_file(ty, raw.ctypes.data, R, C, E)
@@ -167,6 +175,28 @@ class Tensor(object):
         self.bytes = 0
         self.expert_bytes = lib().fc_file_bytes(self.h)
         return self
+
+    def close(self):
+        if getattr(self, "_closed", False):
+            return
+        self._closed = True
+        h = getattr(self, "h", None)
+        self.h = None
+        if h:
+            lib().fc_free(h)
+
+    def __enter__(self):
+        return self
+
+    def __exit__(self, exc_type, exc, tb):
+        self.close()
+        return False
+
+    def __del__(self):
+        try:
+            self.close()
+        except Exception:
+            pass
 
     def gemm(self, x, e=0, slices=0):
         """y = W_e x through the fp32 prompt (GEMM) path, any number of rows of x, on the calling thread; slices=n:
@@ -215,6 +245,8 @@ def _setup_model_api(L):
     V, I, F = ctypes.c_void_p, ctypes.c_int, ctypes.c_float
     L.fm_new.argtypes = [I, I, I, F, F]
     L.fm_new.restype = V
+    L.fm_free.argtypes = [V]
+    L.fm_free.restype = None
     L.fm_set_t.argtypes = [V, I, I, V]
     L.fm_set_v.argtypes = [V, I, I, V]
     L.fm_set_embd.argtypes = [V, V, I, ctypes.c_long, V, I, ctypes.c_long, V, V, V, I]
@@ -295,108 +327,156 @@ class Model(object):
         from .qwen4exp_meta import main_layer_count, shards
         from .qwen4exp_ref import fused_parts
         global VARIANT
-        t0 = time.time()
-        kv0 = GGUF(shards(path)[0]).kv
-        want = "qwen4moe" if int(kv0.get("qwen4exp.expert_count", 512)) == 256 else "qwen4exp"
-        if _lib is not None and VARIANT != want:
-            raise RuntimeError("fncpu: the library is built for %s; this file is %s (one family a process)"
-                               % (VARIANT, want))
-        VARIANT = want
-        if int(kv0.get("qwen4exp.embedding_length", 0)) != WIDTH[want]:
-            raise ValueError("fncpu: no CPU engine for this qwen4exp shape (width %s)"
-                             % kv0.get("qwen4exp.embedding_length"))
-        pool(cpus)
-        L = lib()
-        _setup_model_api(L)
-        self.L = L
-        t, kv, self._keep = {}, {}, []
-        for p in shards(path):
-            g = GGUF(p)
-            mm = np.memmap(p, np.uint8, mode="r")
-            self._keep.append(mm)
-            kv.update(g.kv)
-            for name, ne, ty, off in g.tensors:
-                parts = fused_parts(name, ne, kv0)
-                if parts is None:
-                    t[name] = (ty, list(ne), mm, g.data_start + off)
-                    continue
-                for part, r0, n in parts:                  # (kindi.qwen4exp_ref.FUSED: row views of one matrix)
-                    t[part] = (ty, [ne[0], n], mm, g.data_start + off + Q.nbytes(ty, r0 * ne[0]))
-        a = "qwen4exp"
-        # A file may carry the MTP block after the main layers (Unsloth's Qwen4-35B-A3B
-        # has 41 blocks, the last one blk.40 with nextn_predict_layers=1).  Only the
-        # blocks below it belong to the model; registering blk.40 in this engine would
-        # write past fm_new's layer array and read the MTP tensors as a main layer.
-        self.nl = main_layer_count(kv, a)
-        self.V = t["output.weight"][1][1]
-        self.m = L.fm_new(self.nl, int(ctx), self.V, float(kv[a + ".attention.layer_norm_rms_epsilon"]),
-                          float(kv[a + ".rope.freq_base"]))
-        self.ctx = int(ctx)
-        nbytes = 0
+        self._closed = False
+        self.m = None
+        self._keep = []
+        try:
+            t0 = time.time()
+            kv0 = GGUF(shards(path)[0]).kv
+            want = "qwen4moe" if int(kv0.get("qwen4exp.expert_count", 512)) == 256 else "qwen4exp"
+            if _lib is not None and VARIANT != want:
+                raise RuntimeError("fncpu: the library is built for %s; this file is %s (one family a process)"
+                                   % (VARIANT, want))
+            VARIANT = want
+            if int(kv0.get("qwen4exp.embedding_length", 0)) != WIDTH[want]:
+                raise ValueError("fncpu: no CPU engine for this qwen4exp shape (width %s)"
+                                 % kv0.get("qwen4exp.embedding_length"))
+            pool(cpus)
+            L = lib()
+            _setup_model_api(L)
+            self.L = L
+            t, kv, self._keep = {}, {}, []
+            for p in shards(path):
+                g = GGUF(p)
+                mm = np.memmap(p, np.uint8, mode="r")
+                self._keep.append(mm)
+                kv.update(g.kv)
+                for name, ne, ty, off in g.tensors:
+                    parts = fused_parts(name, ne, kv0)
+                    if parts is None:
+                        t[name] = (ty, list(ne), mm, g.data_start + off)
+                        continue
+                    for part, r0, n in parts:                  # (kindi.qwen4exp_ref.FUSED: row views of one matrix)
+                        t[part] = (ty, [ne[0], n], mm, g.data_start + off + Q.nbytes(ty, r0 * ne[0]))
+            a = "qwen4exp"
+            # A file may carry the MTP block after the main layers (Unsloth's Qwen4-35B-A3B
+            # has 41 blocks, the last one blk.40 with nextn_predict_layers=1).  Only the
+            # blocks below it belong to the model; registering blk.40 in this engine would
+            # write past fm_new's layer array and read the MTP tensors as a main layer.
+            self.nl = main_layer_count(kv, a)
+            self.V = t["output.weight"][1][1]
+            self.m = L.fm_new(self.nl, int(ctx), self.V, float(kv[a + ".attention.layer_norm_rms_epsilon"]),
+                              float(kv[a + ".rope.freq_base"]))
+            if not self.m:
+                raise RuntimeError("fncpu: the C engine could not allocate")
+            self.ctx = int(ctx)
+            nbytes = 0
 
-        def raw(name):
-            ty, ne, mm, off = t[name]
-            n = Q.nbytes(ty, int(np.prod(ne)))
-            return _checked_slice(mm, off, n, name)
+            def raw(name):
+                ty, ne, mm, off = t[name]
+                n = Q.nbytes(ty, int(np.prod(ne)))
+                return _checked_slice(mm, off, n, name)
 
-        def vec(name):
-            ty, ne, mm, off = t[name]
-            v = np.ascontiguousarray(Q.decode(ty, raw(name).tobytes(), int(np.prod(ne))).astype(np.float32))
-            self._keep.append(v)
-            return v.ctypes.data
+            def vec(name):
+                ty, ne, mm, off = t[name]
+                v = np.ascontiguousarray(Q.decode(ty, raw(name).tobytes(), int(np.prod(ne))).astype(np.float32))
+                self._keep.append(v)
+                return v.ctypes.data
 
-        for name in sorted(t):
-            ty, ne, mm, off = t[name]
-            if name.startswith("blk."):
-                parts = name.split(".")
-                l = int(parts[1])
-                key = ".".join(parts[2:]).replace(".weight", "")
-            else:
-                l, key = -1, name.replace(".weight", "")
-            if l >= self.nl:
-                continue                      # the MTP block, not a main layer
-            if key in T_NAMES and len(ne) >= 2:
-                C, R, E = ne[0], ne[1], (ne[2] if len(ne) > 2 else 1)
-                if key == "ffn_gate_inp" and EXACT_ROUTER:
-                    T = Tensor.exact(ty, raw(name), R, C)
+            for name in sorted(t):
+                ty, ne, mm, off = t[name]
+                if name.startswith("blk."):
+                    parts = name.split(".")
+                    l = int(parts[1])
+                    key = ".".join(parts[2:]).replace(".weight", "")
                 else:
-                    T = Tensor(ty, raw(name), R, C, E)
+                    l, key = -1, name.replace(".weight", "")
+                if l >= self.nl:
+                    continue                      # the MTP block, not a main layer
+                if key in T_NAMES and len(ne) >= 2:
+                    C, R, E = ne[0], ne[1], (ne[2] if len(ne) > 2 else 1)
+                    if key == "ffn_gate_inp" and EXACT_ROUTER:
+                        T = Tensor.exact(ty, raw(name), R, C)
+                    else:
+                        T = Tensor(ty, raw(name), R, C, E)
+                    nbytes += T.bytes
+                    self._keep.append(T)
+                    L.fm_set_t(self.m, l, S_SLOTS.index(T_NAMES[key]), T.h)
+                elif key in V_NAMES or (key == "ffn_gate_inp_shexp"):
+                    L.fm_set_v(self.m, l, V_SLOTS.index(V_NAMES[key]), vec(name))
+            for key, slot in (("output_hc_down", "out_down"), ("output_hc_up", "out_up"), ("output", "head")):
+                ty, ne, mm, off = t[key + ".weight"]
+                T = Tensor(ty, raw(key + ".weight"), ne[1], ne[0], 1)
                 nbytes += T.bytes
                 self._keep.append(T)
-                L.fm_set_t(self.m, l, S_SLOTS.index(T_NAMES[key]), T.h)
-            elif key in V_NAMES or (key == "ffn_gate_inp_shexp"):
-                L.fm_set_v(self.m, l, V_SLOTS.index(V_NAMES[key]), vec(name))
-        for key, slot in (("output_hc_down", "out_down"), ("output_hc_up", "out_up"), ("output", "head")):
-            ty, ne, mm, off = t[key + ".weight"]
-            T = Tensor(ty, raw(key + ".weight"), ne[1], ne[0], 1)
-            nbytes += T.bytes
-            self._keep.append(T)
-            L.fm_set_t(self.m, -1, S_SLOTS.index(slot), T.h)
-        L.fm_set_v(self.m, -1, V_SLOTS.index("out_norm"), vec("output_hc_norm.weight"))
-        ety, ene, emm, eoff = t["token_embd.weight"]
-        pty, pne, pmm, poff = t["per_layer_token_embd.weight"]
-        # the per-layer embedding table (28.8 GB) is read at random by the first prompts; warm it into the page cache
-        # (when RAM allows): "bg" (default) in a background thread while the engine serves, "1" before serving, "0" off
-        warm = os.environ.get("KINDI_FNCPU_WARM_PLE", "bg")
-        if warm == "1":
-            _warm_ple(pmm.filename, poff, Q.nbytes(pty, int(np.prod(pne))), log)
-        elif warm == "bg":
-            import threading
-            threading.Thread(target=_warm_ple, args=(pmm.filename, poff, Q.nbytes(pty, int(np.prod(pne))), log),
-                             name="fncpu-warm-ple", daemon=True).start()
-        i64 = lambda k: np.ascontiguousarray(np.array(kv[a + ".ple." + k], dtype=np.int64))   # noqa: E731
-        self._ple = [i64("layer_multipliers"), i64("head_offsets"), i64("head_vocab_sizes")]
-        L.fm_set_embd(self.m, emm.ctypes.data + eoff, ety, Q.nbytes(ety, ene[0]), pmm.ctypes.data + poff, pty,
-                      Q.nbytes(pty, pne[0]), self._ple[0].ctypes.data, self._ple[1].ctypes.data,
-                      self._ple[2].ctypes.data, int(kv[a + ".ple.eos_token_id"]))
-        self.has_mtp = False
-        mtp = _mtp_path(path)
-        if mtp:
-            nbytes += self._load_mtp(mtp, t, Q, raw, log)
-        L.fm_reset(self.m)
-        self.bytes = nbytes
-        log("Flash-Next CPU: %d layers repacked, %.1f GB, %d threads (%.0f s)" % (
-            self.nl, nbytes / 1e9, sum(_pool or ()), time.time() - t0))
+                L.fm_set_t(self.m, -1, S_SLOTS.index(slot), T.h)
+            L.fm_set_v(self.m, -1, V_SLOTS.index("out_norm"), vec("output_hc_norm.weight"))
+            ety, ene, emm, eoff = t["token_embd.weight"]
+            pty, pne, pmm, poff = t["per_layer_token_embd.weight"]
+            # the per-layer embedding table (28.8 GB) is read at random by the first prompts; warm it into the page cache
+            # (when RAM allows): "bg" (default) in a background thread while the engine serves, "1" before serving, "0" off
+            warm = os.environ.get("KINDI_FNCPU_WARM_PLE", "bg")
+            if warm == "1":
+                _warm_ple(pmm.filename, poff, Q.nbytes(pty, int(np.prod(pne))), log)
+            elif warm == "bg":
+                import threading
+                threading.Thread(target=_warm_ple, args=(pmm.filename, poff, Q.nbytes(pty, int(np.prod(pne))), log),
+                                 name="fncpu-warm-ple", daemon=True).start()
+            i64 = lambda k: np.ascontiguousarray(np.array(kv[a + ".ple." + k], dtype=np.int64))   # noqa: E731
+            self._ple = [i64("layer_multipliers"), i64("head_offsets"), i64("head_vocab_sizes")]
+            L.fm_set_embd(self.m, emm.ctypes.data + eoff, ety, Q.nbytes(ety, ene[0]), pmm.ctypes.data + poff, pty,
+                          Q.nbytes(pty, pne[0]), self._ple[0].ctypes.data, self._ple[1].ctypes.data,
+                          self._ple[2].ctypes.data, int(kv[a + ".ple.eos_token_id"]))
+            self.has_mtp = False
+            mtp = _mtp_path(path)
+            if mtp:
+                nbytes += self._load_mtp(mtp, t, Q, raw, log)
+            L.fm_reset(self.m)
+            self.bytes = nbytes
+            log("Flash-Next CPU: %d layers repacked, %.1f GB, %d threads (%.0f s)" % (
+                self.nl, nbytes / 1e9, sum(_pool or ()), time.time() - t0))
+
+        except BaseException:
+            self.close()
+            raise
+
+    def _require_open(self):
+        if getattr(self, "_closed", False) or not getattr(self, "m", None):
+            raise RuntimeError("fncpu: the model is closed")
+
+    def close(self):
+        if getattr(self, "_closed", False):
+            return
+        self._closed = True
+        L = getattr(self, "L", None)
+        m = getattr(self, "m", None)
+        self.m = None
+        if m and L is not None:
+            L.fm_free(m)
+        for obj in reversed(getattr(self, "_keep", [])):
+            if isinstance(obj, Tensor):
+                obj.close()
+            else:
+                mm = getattr(obj, "_mmap", None)
+                if mm is not None:
+                    try:
+                        mm.close()
+                    except Exception:
+                        pass
+        self._keep = []
+
+    def __enter__(self):
+        return self
+
+    def __exit__(self, exc_type, exc, tb):
+        self.close()
+        return False
+
+    def __del__(self):
+        try:
+            self.close()
+        except Exception:
+            pass
 
     def _load_mtp(self, mtp, t, Q, raw_main, log):
         """the MTP head (its decoder layer as layer L, its own projections) and the draft head: the rows of
@@ -443,7 +523,8 @@ class Model(object):
         parts = [tens("mtp.fc_emb.weight"), tens("mtp.fc_hid.weight"), tens("mtp.output_hc_down.weight"),
                  tens("mtp.output_hc_up.weight")]
         vpath = os.environ.get("KINDI_MTP_VOCAB") or os.path.join(HERE, "qwen4exp-draft-vocab.json")
-        ids = np.ascontiguousarray(np.array(json.load(open(vpath))["ids"], dtype=np.int32))
+        with open(vpath, encoding="utf-8") as f:
+            ids = np.ascontiguousarray(np.array(json.load(f)["ids"], dtype=np.int32))
         ty, ne, mm_, off = t["output.weight"]
         rb = Q.nbytes(ty, ne[0])
         rows = np.asarray(_checked_slice(mm_, off, rb * ne[1], "output.weight")).reshape(ne[1], rb)[ids]
@@ -519,7 +600,7 @@ class Model(object):
             cuts.add(mark)
         cuts = sorted(cuts)
         lg = None
-        for a, b in zip(cuts[:-1], cuts[1:]):
+        for a, b in zip(cuts[:-1], cuts[1:], strict=True):
             if on and a == mark and pending is not None:
                 self.psnap = {"tokens": ids[:a], "state": self.state_save(), "pending": pending.copy()}
             c = ids[a:b]
@@ -605,6 +686,7 @@ class Model(object):
             self.L.fm_ckpt(self.m, 0)
 
     def reset(self):
+        self._require_open()
         self.L.fm_reset(self.m)
 
     # ---- the sequence state as bytes (saved sessions, the drafted path's prompt cache)
@@ -647,6 +729,7 @@ class Model(object):
         return self._forward(ids, all_rows=all_rows, state_only=False)
 
     def _forward(self, ids, *, all_rows, state_only):
+        self._require_open()
         ids = list(ids)
         outs = []
         step = TMAX if all_rows else PROMPT_CHUNK

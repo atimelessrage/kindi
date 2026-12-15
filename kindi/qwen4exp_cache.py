@@ -18,6 +18,7 @@ import torch
 
 from kindi import qwen4exp_quant as Q
 
+from . import statefile
 from .jsonio import load_json
 
 
@@ -567,10 +568,7 @@ class CardCache(object):
                 if l >= 0 and str(l) in hot:
                     hot[str(l)].append(int(e))
         try:
-            os.makedirs(os.path.dirname(path), exist_ok=True)
-            with open(path + ".tmp", "w") as f:
-                json.dump({"hot": hot}, f, separators=(",", ":"))
-            os.replace(path + ".tmp", path)
+            statefile.atomic_write_text(path, json.dumps({"hot": hot}, separators=(",", ":")))
         except OSError:
             pass
 

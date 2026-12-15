@@ -9,7 +9,7 @@ BENCH="${KINDI_BENCH:-T:/kindi-bench}"
 mkdir -p "$BENCH"
 for spec in "4b|T:/kindi-pytest-4b|bonsai-4b" "9b|T:/kindi-pytest-9b|bonsai-9b"; do
   IFS='|' read -r name base pack <<< "$spec"
-  KINDI_ARC_PACK="C:/Users/ICH/.kindi/packs/$pack" KINDI_ARC_CTX=2048 \
+  KINDI_ARC_PACK="$HOME/.kindi/packs/$pack" KINDI_ARC_CTX=2048 \
     KINDI_INTEL_ATTN_SPLIT=0 KINDI_ARC_EXPECT_TRIT_PACK=4 \
     python -m pytest -q tests/test_intel_server.py \
     --basetemp="$base" 2>&1 | tee "docs/benchmarks/2026-12-11-i7-8086k-arc-a770-4b-9b-server/${name}-server-tests.log"
@@ -18,7 +18,7 @@ done
 # 4K saved opening: 4,095 tokens saved, device K/V rows scribbled, restored.
 for spec in "4b|bonsai-4b" "9b|bonsai-9b"; do
   IFS='|' read -r name pack <<< "$spec"
-  KINDI_ARC_PACK="C:/Users/ICH/.kindi/packs/$pack" timeout 1800 \
+  KINDI_ARC_PACK="$HOME/.kindi/packs/$pack" timeout 1800 \
     python "docs/benchmarks/2026-12-11-i7-8086k-arc-a770-4b-9b-server/check-opening-4k.py" \
     > "$BENCH/${name}-4k-opening.log" 2>&1
   echo "=== $name opening exit $?"
@@ -28,7 +28,7 @@ done
 # kindi verify: the bundled llama.cpp references (4 prompts + one 3,014-token row).
 for spec in "4b|bonsai-4b" "9b|bonsai-9b"; do
   IFS='|' read -r name pack <<< "$spec"
-  KINDI_DEVICE=intel timeout 1800 python -m kindi --pack "C:/Users/ICH/.kindi/packs/$pack" verify \
+  KINDI_DEVICE=intel timeout 1800 python -m kindi --pack "$HOME/.kindi/packs/$pack" verify \
     > "$BENCH/${name}-verify-40.log" 2>&1
   echo "=== $name verify exit $?"
   cat "$BENCH/${name}-verify-40.log"
@@ -50,7 +50,7 @@ PY
 for spec in "4b|bonsai-4b" "9b|bonsai-9b"; do
   IFS='|' read -r name pack <<< "$spec"
   KINDI_INTEL_ATTN_SPLIT=auto timeout 1800 python tools/arc_server_ab.py \
-    --pack "C:/Users/ICH/.kindi/packs/$pack" --out "$BENCH/${name}-2k-server.json" \
+    --pack "$HOME/.kindi/packs/$pack" --out "$BENCH/${name}-2k-server.json" \
     --ctx 4096 --max-tokens 32 --runs 3 --transport uvicorn \
     --prompt-file "$BENCH/prompt-2k.txt" > "$BENCH/${name}-2k-server.log" 2>&1
   echo "=== $name 2K exit $?"

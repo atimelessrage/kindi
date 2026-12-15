@@ -76,17 +76,12 @@ static float iq4xs_level(uint q) {
     }
 }
 
-/* One work-group per (row, token): lane = ib*32 + k is the value's position in the block. */
-__kernel __attribute__((reqd_work_group_size(IQ4XS_LANES, 1, 1)))
-void iq4xs_gemv(__global const uchar *w, __global const float *x, __global float *y,
-              uint rows, uint cols, uint xo, uint yo) {
-    uint row = get_global_id(0) / IQ4XS_LANES;
-    uint tok = get_global_id(1);
-    uint lane = get_local_id(0);
+/* One lane's partial dot of one row: lane = ib*32 + k is the value's position in each block. */
+static float iq4xs_lane(__global const uchar *w, uint row, uint cols, uint lane,
+                        __global const float *x, uint xo, uint tok) {
     uint ib = lane >> 5, k = lane & 31u;
     uint nblocks = cols >> 8;
     float acc = 0.0f;
-
     for (uint b = 0; b < nblocks; ++b) {
         const __global uchar *blk = w + ((size_t)row * nblocks + b) * 136u;
         float d = iq4xs_half((ushort)(blk[0] | ((uint)blk[1] << 8)));
@@ -96,8 +91,19 @@ void iq4xs_gemv(__global const uchar *w, __global const float *x, __global float
         uchar packed = blk[8 + ib * 16 + (k & 15u)];
         uint q = (k < 16u) ? (uint)(packed & 15u) : (uint)(packed >> 4u);
         float dl = d * ((float)ls - 32.0f);
-        acc += dl * iq4xs_level(q) * x[xo + tok * cols + b * IQ4XS_LANES + lane];
+        acc += dl * iq4xs_level(q) * x[xo + (size_t)tok * cols + b * 256u + lane];
     }
+    return acc;
+}
+
+/* One work-group per (row, token). */
+__kernel __attribute__((reqd_work_group_size(IQ4XS_LANES, 1, 1)))
+void iq4xs_gemv(__global const uchar *w, __global const float *x, __global float *y,
+              uint rows, uint cols, uint xo, uint yo) {
+    uint row = get_global_id(0) / IQ4XS_LANES;
+    uint tok = get_global_id(1);
+    uint lane = get_local_id(0);
+    float acc = iq4xs_lane(w, row, cols, lane, x, xo, tok);
 
     __local float part[IQ4XS_LANES];
     part[lane] = acc;
@@ -110,6 +116,49 @@ void iq4xs_gemv(__global const uchar *w, __global const float *x, __global float
     }
     if (lane == 0) {
         y[yo + tok * rows + row] = part[0];
+    }
+}
+
+/* Up to 16 matrices in one launch: the call index selects the weight buffer and its packed input
+   and output slice.  All matrices share rows, cols and tokens. */
+__kernel __attribute__((reqd_work_group_size(IQ4XS_LANES, 1, 1)))
+void iq4xs_gemv_multi(
+    __global const uchar *w0, __global const uchar *w1, __global const uchar *w2,
+    __global const uchar *w3, __global const uchar *w4, __global const uchar *w5,
+    __global const uchar *w6, __global const uchar *w7, __global const uchar *w8,
+    __global const uchar *w9, __global const uchar *w10, __global const uchar *w11,
+    __global const uchar *w12, __global const uchar *w13, __global const uchar *w14,
+    __global const uchar *w15,
+    __global const float *x, __global float *y,
+    uint rows, uint cols, uint tokens, uint count) {
+    uint row = get_global_id(0) / IQ4XS_LANES;
+    uint lane = get_local_id(0);
+    uint item = get_global_id(1);
+    uint m = item / tokens;
+    uint tok = item % tokens;
+    if (m >= count) {
+        return;
+    }
+    __global const uchar *w = w0;
+    if (m == 1) { w = w1; } else if (m == 2) { w = w2; } else if (m == 3) { w = w3; }
+    else if (m == 4) { w = w4; } else if (m == 5) { w = w5; } else if (m == 6) { w = w6; }
+    else if (m == 7) { w = w7; } else if (m == 8) { w = w8; } else if (m == 9) { w = w9; }
+    else if (m == 10) { w = w10; } else if (m == 11) { w = w11; } else if (m == 12) { w = w12; }
+    else if (m == 13) { w = w13; } else if (m == 14) { w = w14; } else if (m == 15) { w = w15; }
+    const __global float *xm = x + (size_t)m * tokens * cols;
+    float acc = iq4xs_lane(w, row, cols, lane, xm, 0, tok);
+
+    __local float part[IQ4XS_LANES];
+    part[lane] = acc;
+    barrier(CLK_LOCAL_MEM_FENCE);
+    for (uint stride = IQ4XS_LANES >> 1; stride > 0; stride >>= 1) {
+        if (lane < stride) {
+            part[lane] += part[lane + stride];
+        }
+        barrier(CLK_LOCAL_MEM_FENCE);
+    }
+    if (lane == 0) {
+        y[((size_t)m * tokens + tok) * rows + row] = part[0];
     }
 }
 """
@@ -144,6 +193,7 @@ class IQ4XSMatVec(Q5KMatVec):
     NAME = "iq4xs"
     BLOCK_BYTES = BLOCK_BYTES
     KERNEL = b"iq4xs_gemv"
+    MULTI_KERNEL = b"iq4xs_gemv_multi"
     SOURCE = SOURCE
 
 

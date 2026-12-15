@@ -99,3 +99,25 @@ def test_reference_gemv_keeps_the_scale_edge_values(d):
 
     w = decode(IQ4_XS, raw, rows * cols).reshape(rows, cols)
     np.testing.assert_array_equal(got, x @ w.T)
+
+
+def test_device_homogeneous_batches_cover_multi_and_the_17_group_fallback(iq_device):
+    rows, cols, tokens = 2, 256, 2
+    for n in (2, 4, 16, 17):
+        calls, want = [], []
+        for i in range(n):
+            key = "test.iq4xs.homog.%d.%d" % (n, i)
+            iq_device.add(key, iq4xs_raw(rows, cols, seed=40 + i), rows, cols)
+            x = ((np.arange(tokens * cols, dtype=np.float32).reshape(tokens, cols) + i) % 9) / 16.0
+            calls.append((key, x))
+        for key, x in calls:
+            want.append(iq_device.matmul(key, x))
+        iq_device.report["returncodes"].clear()
+        got = iq_device.matmul_batch(calls)
+        for g, w in zip(got, want, strict=True):
+            assert np.array_equal(g, w), "n=%d" % n
+        if n <= 16:
+            assert "clEnqueueNDRangeKernelM" in iq_device.report["returncodes"]
+        else:
+            assert "clEnqueueNDRangeKernelM" not in iq_device.report["returncodes"]
+            assert "clEnqueueNDRangeKernelB" in iq_device.report["returncodes"]

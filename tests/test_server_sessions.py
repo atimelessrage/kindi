@@ -5,8 +5,6 @@ These use a stub Kindi, so they need no GPU, model pack or tokenizer. The
 sessions routes are host-only: they read state_dir/sessions and never touch
 the engine.
 """
-import json
-
 import pytest
 from fastapi.testclient import TestClient
 
@@ -232,3 +230,21 @@ def test_sessions_require_the_api_key(auth_client):
     r = c.get("/sessions", headers={"Authorization": "Bearer secret-token"})
     assert r.status_code == 200, r.text
     assert r.json() == {"sessions": []}
+
+
+def test_kv_routes_share_the_server_body_guard(client):
+    """The /v1/kv routes must get the server's cap and JSON limits, not request.json()."""
+    c, _, _ = client
+    c.app.state.max_body_bytes = 64
+    r = c.post("/v1/kv/save", content=b'{"key":"' + b"x" * 100 + b'"}',
+               headers={"content-type": "application/json"})
+    assert r.status_code == 413, r.text
+    r = c.post("/v1/kv/restore", content=b'{"key":"' + b"x" * 100 + b'"}',
+               headers={"content-type": "application/json"})
+    assert r.status_code == 413, r.text
+    c.app.state.max_body_bytes = 4096
+    nested = b"[" * 200 + b"]" * 200
+    r = c.post("/v1/kv/save", content=nested, headers={"content-type": "application/json"})
+    assert r.status_code == 400, r.text
+    r = c.post("/v1/kv/save", json={"key": "session-a"})
+    assert r.status_code == 501, r.text          # valid body reaches the fake engine

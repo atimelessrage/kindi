@@ -85,17 +85,13 @@ static void q5k_group(const __global uchar *blk, uint j, uint *dcode, uint *mcod
     *mcode = ((u ? (z >> 4) : y) & 15u) | ((y >> sh) & 48u);
 }
 
-/* One work-group per (row, token): lane = j*32 + k is the value's position in the 256-block. */
-__kernel __attribute__((reqd_work_group_size(Q5K_LANES, 1, 1)))
-void q5k_gemv(__global const uchar *w, __global const float *x, __global float *y,
-              uint rows, uint cols, uint xo, uint yo) {
-    uint row = get_global_id(0) / Q5K_LANES;
-    uint tok = get_global_id(1);
-    uint lane = get_local_id(0);
+/* One lane's partial dot of one row: lane = j*32 + k owns position k of group j of each
+   256-value block. */
+static float q5k_lane(__global const uchar *w, uint row, uint cols, uint lane,
+                      __global const float *x, uint xo, uint tok) {
     uint j = lane >> 5, k = lane & 31u;
     uint nblocks = cols >> 8;
     float acc = 0.0f;
-
     for (uint b = 0; b < nblocks; ++b) {
         const __global uchar *blk = w + ((size_t)row * nblocks + b) * 176u;
         uint dcode, mcode;
@@ -107,8 +103,19 @@ void q5k_gemv(__global const uchar *w, __global const float *x, __global float *
         uint q = lo | (hi << 4);
         float scale = d * (float)dcode;
         float mn = dm * (float)mcode;
-        acc += (scale * (float)q - mn) * x[xo + tok * cols + b * Q5K_LANES + lane];
+        acc += (scale * (float)q - mn) * x[xo + (size_t)tok * cols + b * 256u + lane];
     }
+    return acc;
+}
+
+/* One work-group per (row, token). */
+__kernel __attribute__((reqd_work_group_size(Q5K_LANES, 1, 1)))
+void q5k_gemv(__global const uchar *w, __global const float *x, __global float *y,
+              uint rows, uint cols, uint xo, uint yo) {
+    uint row = get_global_id(0) / Q5K_LANES;
+    uint tok = get_global_id(1);
+    uint lane = get_local_id(0);
+    float acc = q5k_lane(w, row, cols, lane, x, xo, tok);
 
     __local float part[Q5K_LANES];
     part[lane] = acc;
@@ -121,6 +128,49 @@ void q5k_gemv(__global const uchar *w, __global const float *x, __global float *
     }
     if (lane == 0) {
         y[yo + tok * rows + row] = part[0];
+    }
+}
+
+/* Up to 16 matrices in one launch: the call index selects the weight buffer and its packed input
+   and output slice.  All matrices share rows, cols and tokens. */
+__kernel __attribute__((reqd_work_group_size(Q5K_LANES, 1, 1)))
+void q5k_gemv_multi(
+    __global const uchar *w0, __global const uchar *w1, __global const uchar *w2,
+    __global const uchar *w3, __global const uchar *w4, __global const uchar *w5,
+    __global const uchar *w6, __global const uchar *w7, __global const uchar *w8,
+    __global const uchar *w9, __global const uchar *w10, __global const uchar *w11,
+    __global const uchar *w12, __global const uchar *w13, __global const uchar *w14,
+    __global const uchar *w15,
+    __global const float *x, __global float *y,
+    uint rows, uint cols, uint tokens, uint count) {
+    uint row = get_global_id(0) / Q5K_LANES;
+    uint lane = get_local_id(0);
+    uint item = get_global_id(1);
+    uint m = item / tokens;
+    uint tok = item % tokens;
+    if (m >= count) {
+        return;
+    }
+    __global const uchar *w = w0;
+    if (m == 1) { w = w1; } else if (m == 2) { w = w2; } else if (m == 3) { w = w3; }
+    else if (m == 4) { w = w4; } else if (m == 5) { w = w5; } else if (m == 6) { w = w6; }
+    else if (m == 7) { w = w7; } else if (m == 8) { w = w8; } else if (m == 9) { w = w9; }
+    else if (m == 10) { w = w10; } else if (m == 11) { w = w11; } else if (m == 12) { w = w12; }
+    else if (m == 13) { w = w13; } else if (m == 14) { w = w14; } else if (m == 15) { w = w15; }
+    const __global float *xm = x + (size_t)m * tokens * cols;
+    float acc = q5k_lane(w, row, cols, lane, xm, 0, tok);
+
+    __local float part[Q5K_LANES];
+    part[lane] = acc;
+    barrier(CLK_LOCAL_MEM_FENCE);
+    for (uint stride = Q5K_LANES >> 1; stride > 0; stride >>= 1) {
+        if (lane < stride) {
+            part[lane] += part[lane + stride];
+        }
+        barrier(CLK_LOCAL_MEM_FENCE);
+    }
+    if (lane == 0) {
+        y[((size_t)m * tokens + tok) * rows + row] = part[0];
     }
 }
 """
@@ -165,7 +215,9 @@ class Q5KMatVec(object):
     NAME = "q5k"
     BLOCK_BYTES = BLOCK_BYTES
     KERNEL = b"q5k_gemv"
+    MULTI_KERNEL = b"q5k_gemv_multi"
     SOURCE = SOURCE
+    ROWS_PER_GROUP = 1
 
     def __init__(self, device_name=None, device=0, loader=None, opener=None, share=None):
         self.lib = None
@@ -174,6 +226,7 @@ class Q5KMatVec(object):
         self._children = set()
         self.report = {"returncodes": {}, "build": {}, "platforms": []}
         self.context = self.queue = self.program = self.kernel = None
+        self.kernel_multi = None
         self._device_handle = None
         self.buffers = {}
         self._scratch_buffers = {}
@@ -264,6 +317,7 @@ class Q5KMatVec(object):
         if not self.kernel or code.value != CL_SUCCESS:
             raise RuntimeError("clCreateKernel(%s) returned %s"
                                % (self.KERNEL.decode(), _hex(code.value)))
+        self.kernel_multi = None
 
     def add(self, key, raw, rows, cols):
         """Upload one Q5_K tensor (stored bytes, row-major) under ``key``."""
@@ -350,7 +404,8 @@ class Q5KMatVec(object):
             _set_arg(lib, self.kernel, 4, ctypes.c_uint32(cols))
             _set_arg(lib, self.kernel, 5, ctypes.c_uint32(0))    # x origin (matmul_batch packs rows)
             _set_arg(lib, self.kernel, 6, ctypes.c_uint32(0))    # y origin
-            global_size = (ctypes.c_size_t * 2)(rows * LANES, tokens)
+            groups = (rows + self.ROWS_PER_GROUP - 1) // self.ROWS_PER_GROUP
+            global_size = (ctypes.c_size_t * 2)(groups * LANES, tokens)
             local_size = (ctypes.c_size_t * 2)(LANES, 1)
             code = int(lib.clEnqueueNDRangeKernel(self.queue, self.kernel, 2, None,
                                                   global_size, local_size, 0, None, None))
@@ -413,41 +468,87 @@ class Q5KMatVec(object):
             n = tokens * cols
             packed_x[xo:xo + n] = x.reshape(-1)
             xo += n
-        xbuf = create_buffer(lib, self.context, CL_MEM_READ_ONLY | CL_MEM_COPY_HOST_PTR, packed_x,
-                             self.report, "clCreateBufferXB")
-        try:
+        # The packed input buffer is reused across calls; a fresh clCreateBuffer per phase
+        # was 130 us of the layer on the A770.  The write is non-blocking: `packed_x` stays
+        # alive until this method returns after its blocking read, which waits for the
+        # in-order write and the kernels before reading the output.
+        xbuf = self._scratch("xbatch", x_total * 4, CL_MEM_READ_ONLY, "clCreateBufferXB")
+        code = int(lib.clEnqueueWriteBuffer(self.queue, xbuf, 0, 0, x_total * 4,
+                                            ctypes.c_void_p(int(packed_x.ctypes.data)),
+                                            0, None, None))
+        self.report["returncodes"]["clEnqueueWriteBufferXB"] = _hex(code)
+        if code != CL_SUCCESS:
+            raise ValueError("clEnqueueWriteBufferXB returned %s" % _hex(code))
+        groups_n = len(prep)
+        if (self.MULTI_KERNEL and 1 < groups_n <= 16
+                and all(p[2] == prep[0][2] and p[3] == prep[0][3] and p[4] == prep[0][4]
+                        for p in prep)):
+            # One launch covers every call: the same rows, cols and tokens let the kernel
+            # index the weight buffer, input slice and output slice by the call index.
+            if self.kernel_multi is None:
+                multicode = ctypes.c_int(0)
+                self.kernel_multi = lib.clCreateKernel(self.program, self.MULTI_KERNEL,
+                                                       ctypes.byref(multicode))
+                if not self.kernel_multi or multicode.value != CL_SUCCESS:
+                    raise RuntimeError("clCreateKernel(%s) returned %s"
+                                       % (self.MULTI_KERNEL.decode(), _hex(multicode.value)))
+            rows0, cols0, tokens0 = prep[0][2], prep[0][3], prep[0][4]
             ybuf = self._scratch("ybatch", y_total * 4, CL_MEM_WRITE_ONLY, "clCreateBufferYB")
-            xo = yo = 0
-            for key, _x, rows, cols, tokens in prep:
-                _set_arg(lib, self.kernel, 0, ctypes.c_void_p(int(self.buffers[key])))
-                _set_arg(lib, self.kernel, 1, ctypes.c_void_p(int(xbuf)))
-                _set_arg(lib, self.kernel, 2, ctypes.c_void_p(int(ybuf)))
-                _set_arg(lib, self.kernel, 3, ctypes.c_uint32(rows))
-                _set_arg(lib, self.kernel, 4, ctypes.c_uint32(cols))
-                _set_arg(lib, self.kernel, 5, ctypes.c_uint32(xo))
-                _set_arg(lib, self.kernel, 6, ctypes.c_uint32(yo))
-                global_size = (ctypes.c_size_t * 2)(rows * LANES, tokens)
-                local_size = (ctypes.c_size_t * 2)(LANES, 1)
-                code = int(lib.clEnqueueNDRangeKernel(self.queue, self.kernel, 2, None, global_size,
-                                                      local_size, 0, None, None))
-                self.report["returncodes"]["clEnqueueNDRangeKernelB"] = _hex(code)
-                if code != CL_SUCCESS:
-                    raise ValueError("clEnqueueNDRangeKernel(%s) returned %s"
-                                     % (self.KERNEL.decode(), _hex(code)))
-                xo += tokens * cols
-                yo += tokens * rows
+            for m in range(16):
+                handle = self.buffers[prep[m if m < groups_n else 0][0]]
+                _set_arg(lib, self.kernel_multi, m, ctypes.c_void_p(int(handle)))
+            _set_arg(lib, self.kernel_multi, 16, ctypes.c_void_p(int(xbuf)))
+            _set_arg(lib, self.kernel_multi, 17, ctypes.c_void_p(int(ybuf)))
+            _set_arg(lib, self.kernel_multi, 18, ctypes.c_uint32(rows0))
+            _set_arg(lib, self.kernel_multi, 19, ctypes.c_uint32(cols0))
+            _set_arg(lib, self.kernel_multi, 20, ctypes.c_uint32(tokens0))
+            _set_arg(lib, self.kernel_multi, 21, ctypes.c_uint32(groups_n))
+            global_size = (ctypes.c_size_t * 2)(rows0 * LANES, groups_n * tokens0)
+            local_size = (ctypes.c_size_t * 2)(LANES, 1)
+            code = int(lib.clEnqueueNDRangeKernel(self.queue, self.kernel_multi, 2, None,
+                                                  global_size, local_size, 0, None, None))
+            self.report["returncodes"]["clEnqueueNDRangeKernelM"] = _hex(code)
+            if code != CL_SUCCESS:
+                raise ValueError("clEnqueueNDRangeKernel(%s) returned %s"
+                                 % (self.MULTI_KERNEL.decode(), _hex(code)))
             packed = _read_back(lib, self.queue, ybuf, y_total, self.report,
-                                "clEnqueueReadBufferB", blocking=1)
+                                "clEnqueueReadBufferM", blocking=1)
             flat = np.frombuffer(packed, dtype=np.float32)
-            out, o = [], 0
-            for _key, _x, rows, _cols, tokens in prep:
-                n = tokens * rows
-                out.append(flat[o:o + n].reshape(tokens, rows).copy())
-                o += n
-            self.calls += len(prep)
-            return out
-        finally:
-            lib.clReleaseMemObject(xbuf)
+            self.calls += groups_n
+            step = tokens0 * rows0
+            return [flat[m * step:(m + 1) * step].reshape(tokens0, rows0).copy()
+                    for m in range(groups_n)]
+        ybuf = self._scratch("ybatch", y_total * 4, CL_MEM_WRITE_ONLY, "clCreateBufferYB")
+        xo = yo = 0
+        for key, _x, rows, cols, tokens in prep:
+            _set_arg(lib, self.kernel, 0, ctypes.c_void_p(int(self.buffers[key])))
+            _set_arg(lib, self.kernel, 1, ctypes.c_void_p(int(xbuf)))
+            _set_arg(lib, self.kernel, 2, ctypes.c_void_p(int(ybuf)))
+            _set_arg(lib, self.kernel, 3, ctypes.c_uint32(rows))
+            _set_arg(lib, self.kernel, 4, ctypes.c_uint32(cols))
+            _set_arg(lib, self.kernel, 5, ctypes.c_uint32(xo))
+            _set_arg(lib, self.kernel, 6, ctypes.c_uint32(yo))
+            groups = (rows + self.ROWS_PER_GROUP - 1) // self.ROWS_PER_GROUP
+            global_size = (ctypes.c_size_t * 2)(groups * LANES, tokens)
+            local_size = (ctypes.c_size_t * 2)(LANES, 1)
+            code = int(lib.clEnqueueNDRangeKernel(self.queue, self.kernel, 2, None, global_size,
+                                                  local_size, 0, None, None))
+            self.report["returncodes"]["clEnqueueNDRangeKernelB"] = _hex(code)
+            if code != CL_SUCCESS:
+                raise ValueError("clEnqueueNDRangeKernel(%s) returned %s"
+                                 % (self.KERNEL.decode(), _hex(code)))
+            xo += tokens * cols
+            yo += tokens * rows
+        packed = _read_back(lib, self.queue, ybuf, y_total, self.report,
+                            "clEnqueueReadBufferB", blocking=1)
+        flat = np.frombuffer(packed, dtype=np.float32)
+        out, o = [], 0
+        for _key, _x, rows, _cols, tokens in prep:
+            n = tokens * rows
+            out.append(flat[o:o + n].reshape(tokens, rows).copy())
+            o += n
+        self.calls += len(prep)
+        return out
 
     def close(self):
         """Release this kernel family's objects; safe to call twice.
@@ -475,10 +576,11 @@ class Q5KMatVec(object):
         self.buffers = {}
         self.sizes = {}
         self.bytes = 0
-        for name in ("kernel", "program"):
-            handle = getattr(self, name)
+        for name in ("kernel", "kernel_multi", "program"):
+            handle = getattr(self, name, None)
             if handle:
-                getattr(lib, "clRelease" + {"kernel": "Kernel", "program": "Program"}[name])(handle)
+                getattr(lib, "clRelease" + {"kernel": "Kernel", "kernel_multi": "Kernel",
+                                             "program": "Program"}[name])(handle)
                 setattr(self, name, None)
         if self._owns_context:
             for name in ("queue", "context"):

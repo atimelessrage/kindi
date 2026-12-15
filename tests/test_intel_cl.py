@@ -91,6 +91,7 @@ class FakeOpenCL(object):
         self.clSetKernelArg = _FakeFn(self._set_arg)
         self.clEnqueueNDRangeKernel = _FakeFn(self._enqueue)
         self.clEnqueueReadBuffer = _FakeFn(self._read)
+        self.clEnqueueWriteBuffer = _FakeFn(self._write)
         self.clFinish = _FakeFn(self._finish)
         self.clFlush = _FakeFn(self._flush)
 
@@ -242,6 +243,11 @@ class FakeOpenCL(object):
         ctypes.memmove(_addr(pointer), data.tobytes(), int(size))
         return 0
 
+    def _write(self, queue, buffer, blocking, offset, size, pointer, wait_count, waits, event):
+        data = self.buffers[_handle(buffer)]
+        ctypes.memmove(data.ctypes.data, _addr(pointer), int(size))
+        return 0
+
     def _finish(self, queue):
         return 0
 
@@ -370,3 +376,19 @@ def test_create_buffer_preserves_dtype_and_sizes_by_nbytes():
     intel_cl.create_buffer(lib, 1, 0, np.zeros((0,), dtype=np.float32), report, "empty")
     assert lib.sizes[-1] == 0
     assert lib.pointers[-1] is None
+
+
+def test_create_buffer_raises_a_typed_error_with_the_status_code():
+    import pytest
+
+    class _FullLib(object):
+        def clCreateBuffer(self, _context, _flags, _size, _pointer, error):
+            error._obj.value = -5
+            return None
+
+    report = {"returncodes": {}}
+    with pytest.raises(intel_cl.CLAllocationError) as caught:
+        intel_cl.create_buffer(_FullLib(), 1, 0, np.zeros(2, dtype=np.float32), report, "weights")
+    assert caught.value.code == -5 and caught.value.key == "weights"
+    assert isinstance(caught.value, ValueError)
+    assert report["returncodes"]["weights"] == "0xfffffffb"

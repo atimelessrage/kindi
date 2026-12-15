@@ -21,11 +21,11 @@ expert pages are evicted, and `-lm mmap+mlock` restores **27.69 tok/s** (see bel
 | Card | Intel Arc A770 16 GB, driver `32.0.101.9175`, OpenCL C 1.2 |
 | Runtime | Windows, Python 3.13.6, NumPy 2.5.1 |
 | Bonsai pack | `~/.kindi/packs/bonsai-2.5-27b`, 4-trit, 64 layers, D 5120, FFN 17408 |
-| Qwen4 file | `T:/qwen4-models/Qwen4-35B-A3B-UD-IQ4_NL-00001-of-00002.gguf` + shard 2, 40 main layers |
+| Qwen4 file | `~/qwen4-models/Qwen4-35B-A3B-UD-IQ4_NL-00001-of-00002.gguf` + shard 2, 40 main layers |
 | External runtime | llama.cpp b13065 (`5bc3f57a4`), Windows x64 Vulkan build |
 
 The 27B rows below use the 4-trit pack, which is the control.  The 5-trit pack is not in
-`~/.kindi/packs`; it is rebuilt on 2026-12-11 at `T:/kindi-packs/bonsai-2.5-27b-trit5` and
+`~/.kindi/packs`; it is rebuilt on 2026-12-11 at `~/.kindi/packs/bonsai-2.5-27b-trit5` and
 measures **20.10 tok/s** and **291.28 s** for 4,096 tokens, with the same ids
 ([page](../2026-12-11-i7-8086k-arc-a770-27b-5trit/README.md)).
 
@@ -145,17 +145,17 @@ python -m kindi intel-run --resident --pack ~/.kindi/packs/bonsai-2.5-27b \
   --prompt "The capital of France is" --tokens 8 --ctx 2048 --device-name Arc --json
 
 python tools/qwen4_arc_c_host.py \
-  --model "T:/qwen4-models/Qwen4-35B-A3B-UD-IQ4_NL-00001-of-00002.gguf" \
+  --model "~/qwen4-models/Qwen4-35B-A3B-UD-IQ4_NL-00001-of-00002.gguf" \
   --ids 760,6511,314,9338,369 --n-new 8 --runs 3 --warmup 1 --batch on --head on --json
 
-"T:/qwen4-models/llama-b13065/llama-bench.exe" -m <IQ1_S shard 1> -dev Vulkan0 -ngl 99 \
+"~/qwen4-models/llama-b13065/llama-bench.exe" -m <IQ1_S shard 1> -dev Vulkan0 -ngl 99 \
   -ncmoe 0 -ot per_layer_token_embd=CPU -lm mmap -lzm on -fa on -p 0 -n 64 -r 3 -t 1 --poll 75
 
-"T:/qwen4-models/llama-b13065/llama-bench.exe" -m <IQ4_NL shard 1> -dev Vulkan0 -ngl 99 \
+"~/qwen4-models/llama-b13065/llama-bench.exe" -m <IQ4_NL shard 1> -dev Vulkan0 -ngl 99 \
   -ncmoe 12 -ot per_layer_token_embd=CPU -lm mmap -lzm on -fa on -p 0 -n 64 -r 3
 
 # stable host pages for the 30.8 GiB file (needs about 16 GB free RAM)
-"T:/qwen4-models/llama-b13065/llama-bench.exe" -m <IQ4_NL shard 1> -dev Vulkan0 -ngl 99 \
+"~/qwen4-models/llama-b13065/llama-bench.exe" -m <IQ4_NL shard 1> -dev Vulkan0 -ngl 99 \
   -ncmoe 12 -ot per_layer_token_embd=CPU -lm mmap+mlock -lzm on -fa on -p 0 -n 64 -r 5
 ```
 

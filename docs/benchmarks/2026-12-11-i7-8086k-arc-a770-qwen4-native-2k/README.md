@@ -24,7 +24,7 @@ sets the rate.
 | CPU / RAM | Intel Core i7-8086K (6 cores / 12 threads) / 32 GB |
 | Card | Intel Arc A770 16 GB, driver `32.0.101.9175` |
 | Runtime | Windows 10 build 19045, CPython 3.13.6, clang 22 |
-| Model | `T:/qwen4-models/Qwen4-35B-A3B-UD-IQ4_NL-00001-of-00002.gguf` + shard 2 |
+| Model | `~/qwen4-models/Qwen4-35B-A3B-UD-IQ4_NL-00001-of-00002.gguf` + shard 2 |
 | Host weights | 2.5 GB repacked, 40 main layers, load + build 30.827 s |
 | Expert hot set | 10.00 GiB budget; 5,993 experts / 10.00 GiB resident; 46,476 misses |
 | Context | 2,048-token prompt + 8 generated tokens (ctx 2,064) |
@@ -43,7 +43,7 @@ command passes those ids directly, so tokenization is outside the measured run.
 ```bash
 IDS=$(cat docs/benchmarks/2026-12-11-i7-8086k-arc-a770-qwen4-native-2k/prompt-2k.ids)
 python tools/qwen4_arc_c_host.py \
-  --model "T:/qwen4-models/Qwen4-35B-A3B-UD-IQ4_NL-00001-of-00002.gguf" \
+  --model "~/qwen4-models/Qwen4-35B-A3B-UD-IQ4_NL-00001-of-00002.gguf" \
   --device Arc --hot-gb 10 --ids "$IDS" --n-new 8 --runs 1 --warmup 0 --json
 ```
 

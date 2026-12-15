@@ -33,7 +33,7 @@
   "ntokens": 8,
   "ok": true,
   "pack": {
-    "dir": "T:/kindi-packs/bonsai-2.5-27b-trit5",
+    "dir": "~/.kindi/packs/bonsai-2.5-27b-trit5",
     "trit_pack": 5
   },
   "platform": "Intel(R) OpenCL Graphics (discrete)",

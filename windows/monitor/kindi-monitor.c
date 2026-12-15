@@ -5013,7 +5013,7 @@ static int draw_scan(HDC mem, int x, int y, int w, const State *st) {
     {   /* add a network: a label and its addresses */
         int lw = min(D(170), w / 3), bw = D(130), sw = w - lw - bw - D(16);
         field(mem, x, y, lw, ED_NLABEL, L"label, e.g. Office");
-        field(mem, x + lw + D(8), y, sw, ED_NSPEC, L"10.0.5.0/24, 10.0.6.10-40, host names");
+        field(mem, x + lw + D(8), y, sw, ED_NSPEC, L"192.0.2.0/24, 192.0.2.10-40, host names");
         dbutton(mem, x + w - bw, y - D(2), bw, D(30), L"ADD NETWORK", 1, H_NET_ADD, 0);
         y += D(40);
     }

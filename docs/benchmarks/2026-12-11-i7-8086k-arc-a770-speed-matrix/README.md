@@ -19,7 +19,7 @@ for the 4K prompt, 32 greedy tokens. Each JSON records
 `engine.attn_split`/`attn_split_auto`/`attn_split_calls` from the engine's own
 report, so the K column is measured, not inferred. (The older K=2 rows on the
 server pages predate that field.) The two 5-trit 27B cells use the same command
-with `--pack T:/kindi-packs/bonsai-2.5-27b-trit5`, and the 8K cells use
+with `--pack ~/.kindi/packs/bonsai-2.5-27b-trit5`, and the 8K cells use
 `prompt-8k.txt` at ctx 12,288. Run 1 is cold; runs 2-3 hit the default
 prompt cache. The 4-trit packs are the measured Bonsai 2 2B/4B/9B and Bonsai 2.5
 27B; the last two rows use the 5-trit 27B pack.
@@ -88,7 +88,7 @@ and the 3-token decode median is 13.66 to 14.95), and **327.43 to 299.60 s** and
 **10.4 to 11.1 tok/s** at 4K with 32 tokens (**-8.5% / +6.7%**). Both prompts
 return the same reply hash
 as the 4-trit pack, so this is a speed choice, not a different answer on these
-two prompts. Pack `T:/kindi-packs/bonsai-2.5-27b-trit5`; engine evidence
+two prompts. Pack `~/.kindi/packs/bonsai-2.5-27b-trit5`; engine evidence
 [`../2026-12-11-i7-8086k-arc-a770-27b-5trit/`](../2026-12-11-i7-8086k-arc-a770-27b-5trit/README.md).
 
 ## The K sweep that changed the rule

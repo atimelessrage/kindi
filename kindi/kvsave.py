@@ -19,6 +19,7 @@ A saved state is only valid for the same model file, engine build and settings (
 another build is refused (409), never loaded. Settings: KINDI_KV_RAM_MB (default 2048) and KINDI_KV_DISK_MB (default
 16384) cap the two tiers; the least recently used state goes first. The disk tier is state_dir/kv/<fingerprint>/."""
 import collections
+import contextlib
 import hashlib
 import json
 import os
@@ -26,12 +27,22 @@ import re
 import shutil
 import threading
 import time
+import uuid
 
 import numpy as np
 
+from . import http_guard, statefile
 from .cache import _private_dir, _private_file
 
-KEY_RE = re.compile(r"^[A-Za-z0-9._-]{1,128}$")
+KEY_RE = re.compile(r"^(?!\.{1,2}$)[A-Za-z0-9._-]{1,128}$")
+
+
+def _valid_key(key):
+    """Return a safe session key or raise ValueError; '.' and '..' are never valid."""
+    key = str(key)
+    if not KEY_RE.fullmatch(key):
+        raise ValueError("key: 1-128 of A-Z a-z 0-9 . _ - (not . or ..)")
+    return key
 
 
 class NotSupported(Exception):
@@ -66,31 +77,54 @@ class Store(object):
             self.log("saved sessions: %s left RAM (the RAM tier is full)" % old)
         return True
 
+    @contextlib.contextmanager
+    def _guard(self):
+        """Thread lock plus a cross-process lock for the disk tier."""
+        with self.lock:
+            if self.disk_cap <= 0:
+                yield
+                return
+            with statefile.file_lock(os.path.join(self.root, ".lock")):
+                yield
+
     # ---- disk
     def _dir(self, key):
-        return os.path.join(self.root, key)
+        key = _valid_key(key)
+        root = os.path.realpath(self.root)
+        target = os.path.realpath(os.path.join(root, key))
+        if os.path.commonpath([root, target]) != root or os.path.dirname(target) != root:
+            raise ValueError("key escapes the session store: %r" % key)
+        return target
 
     def _disk_put(self, key, blob):
         if self.disk_cap <= 0 or _nbytes(blob) > self.disk_cap:
             return False
-        d, tmp = self._dir(key), self._dir(key) + ".tmp%d" % os.getpid()
-        shutil.rmtree(tmp, ignore_errors=True)
-        _private_dir(tmp)
-        tokens_path = os.path.join(tmp, "tokens.npy")
-        np.save(tokens_path, np.asarray(blob["tokens"], np.int32))
-        _private_file(tokens_path)
-        for name, a in blob["arrays"].items():
-            path = os.path.join(tmp, "a_%s.npy" % name)
-            np.save(path, np.ascontiguousarray(a))
-            _private_file(path)
-        meta = dict(blob["meta"], arrays=sorted(blob["arrays"]), saved=time.time(), used=time.time(),
-                    bytes=_nbytes(blob))
-        meta_path = os.path.join(tmp, "meta.json")
-        with open(meta_path, "w") as f:
-            json.dump(meta, f)
-        _private_file(meta_path)
-        shutil.rmtree(d, ignore_errors=True)
-        os.replace(tmp, d)
+        d, tmp = self._dir(key), "%s.tmp-%s" % (self._dir(key), uuid.uuid4().hex[:8])
+        try:
+            shutil.rmtree(tmp, ignore_errors=True)
+            _private_dir(tmp)
+            tokens_path = os.path.join(tmp, "tokens.npy")
+            np.save(tokens_path, np.asarray(blob["tokens"], np.int32))
+            _private_file(tokens_path)
+            statefile.fsync_file(tokens_path)
+            for name, a in blob["arrays"].items():
+                path = os.path.join(tmp, "a_%s.npy" % name)
+                np.save(path, np.ascontiguousarray(a))
+                _private_file(path)
+                statefile.fsync_file(path)
+            meta = dict(blob["meta"], arrays=sorted(blob["arrays"]), saved=time.time(), used=time.time(),
+                        bytes=_nbytes(blob))
+            meta_path = os.path.join(tmp, "meta.json")
+            with open(meta_path, "w") as f:
+                json.dump(meta, f)
+            _private_file(meta_path)
+            statefile.fsync_file(meta_path)
+            shutil.rmtree(d, ignore_errors=True)
+            os.replace(tmp, d)
+            statefile.fsync_dir(self.root)
+        except BaseException:
+            shutil.rmtree(tmp, ignore_errors=True)
+            raise
         self._disk_gc(keep=key)
         return True
 
@@ -104,14 +138,15 @@ class Store(object):
     def _disk_keys(self):
         if self.disk_cap <= 0 or not os.path.isdir(self.root):
             return []
-        return [k for k in os.listdir(self.root) if KEY_RE.match(k) and ".tmp" not in k
+        return [k for k in os.listdir(self.root) if KEY_RE.fullmatch(k) and ".tmp" not in k
+                and os.path.isdir(os.path.join(self.root, k))
                 and os.path.exists(os.path.join(self.root, k, "meta.json"))]
 
     def _disk_gc(self, keep=None):
         ents = [(k, self._disk_meta(k)) for k in self._disk_keys()]
         ents = sorted([(m.get("used", 0), k, m.get("bytes", 0)) for k, m in ents if m])
         total = sum(e[2] for e in ents)
-        for used, k, n in ents:
+        for _used, k, n in ents:
             if total <= self.disk_cap:
                 break
             if k == keep:
@@ -130,8 +165,7 @@ class Store(object):
         meta["used"] = time.time()
         try:
             meta_path = os.path.join(d, "meta.json")
-            with open(meta_path, "w") as f:
-                json.dump(meta, f)
+            statefile.atomic_write_text(meta_path, json.dumps(meta))
             _private_file(meta_path)               # a store made before the private modes
         except OSError:
             pass
@@ -140,8 +174,9 @@ class Store(object):
 
     # ---- public
     def put(self, key, blob, where="both"):
+        key = _valid_key(key)
         tiers = []
-        with self.lock:
+        with self._guard():
             if where in ("both", "ram") and self._ram_put(key, blob):
                 tiers.append("ram")
             if where in ("both", "disk") and self._disk_put(key, blob):
@@ -150,7 +185,8 @@ class Store(object):
 
     def get(self, key):
         """(blob, tier) or (None, None); a disk hit is put in RAM too"""
-        with self.lock:
+        key = _valid_key(key)
+        with self._guard():
             b = self.ram.get(key)
             if b is not None:
                 self.ram.move_to_end(key)
@@ -162,15 +198,17 @@ class Store(object):
         return None, None
 
     def drop(self, key):
-        with self.lock:
+        key = _valid_key(key)
+        with self._guard():
             hit = self.ram.pop(key, None) is not None
-            if os.path.isdir(self._dir(key)):
-                shutil.rmtree(self._dir(key), ignore_errors=True)
+            d = self._dir(key)
+            if os.path.isdir(d):
+                shutil.rmtree(d, ignore_errors=True)
                 hit = True
         return hit
 
     def list(self):
-        with self.lock:
+        with self._guard():
             out = {}
             for k, b in self.ram.items():
                 out[k] = {"tokens": len(b["tokens"]), "bytes": _nbytes(b), "tiers": ["ram"]}
@@ -293,8 +331,7 @@ class Sessions(object):
 
     def save(self, key, where="both", slot=0):
         """on the engine thread, with the engine lock: the state of the last request under key"""
-        if not KEY_RE.match(str(key)):
-            raise ValueError("key: 1-128 of A-Z a-z 0-9 . _ -")
+        key = _valid_key(key)
         V = self._view(slot)
         b = _backend(V)
         if b is None:
@@ -315,6 +352,7 @@ class Sessions(object):
                 "copy_s": round(t1 - t0, 3), "store_s": round(time.time() - t1, 3)}
 
     def restore(self, key, slot=0):
+        key = _valid_key(key)
         V = self._view(slot)
         b = _backend(V)
         if b is None:
@@ -335,9 +373,14 @@ class Sessions(object):
                 "load_s": round(time.time() - t1, 3)}
 
 
-def add_routes(app, K, cfg, auth, err, engine_thread, log=print):
-    """the /v1/kv routes on the server's app (engine_thread: the executor every engine call runs on)"""
+def add_routes(app, K, cfg, auth, err, engine_thread, log=print, read_body=None):
+    """the /v1/kv routes on the server's app (engine_thread: the executor every engine call runs on)
+
+    read_body is the server's bounded JSON-body reader.  Without one, the shared capped
+    reader is used so this module never falls back to an unbounded request.json().
+    """
     import asyncio
+
     from fastapi import Request
 
     S = Sessions(K, cfg, log=log)
@@ -345,8 +388,13 @@ def add_routes(app, K, cfg, auth, err, engine_thread, log=print):
 
     async def _body(request):
         try:
-            return await request.json()
-        except Exception:  # noqa: BLE001
+            if read_body is not None:
+                return await read_body(request)
+            limit = getattr(request.app.state, "max_body_bytes", http_guard.MAX_BODY_BYTES)
+            return await http_guard.read_json_body(request, limit, http_guard.parse_json)
+        except http_guard.RequestTooLarge:
+            raise
+        except ValueError:                    # invalid JSON, depth/node limit or RequestError
             return None
 
     async def _run(fn, *a):
@@ -364,7 +412,10 @@ def add_routes(app, K, cfg, auth, err, engine_thread, log=print):
     async def kv_save(request: Request):
         if not auth(request):
             return err(401, "invalid API key", "authentication_error")
-        b = await _body(request)
+        try:
+            b = await _body(request)
+        except http_guard.RequestTooLarge as e:
+            return err(413, str(e), "request_too_large")
         if not isinstance(b, dict) or "key" not in b:
             return err(400, "send {\"key\": ...}")
         where = b.get("where", "both")
@@ -375,7 +426,10 @@ def add_routes(app, K, cfg, auth, err, engine_thread, log=print):
     async def kv_restore(request: Request):
         if not auth(request):
             return err(401, "invalid API key", "authentication_error")
-        b = await _body(request)
+        try:
+            b = await _body(request)
+        except http_guard.RequestTooLarge as e:
+            return err(413, str(e), "request_too_large")
         if not isinstance(b, dict) or "key" not in b:
             return err(400, "send {\"key\": ...}")
         return await _run(S.restore, str(b["key"]), int(b.get("slot", 0)))
@@ -389,7 +443,12 @@ def add_routes(app, K, cfg, auth, err, engine_thread, log=print):
     async def kv_drop(request: Request, key: str):
         if not auth(request):
             return err(401, "invalid API key", "authentication_error")
-        if not S.store.drop(key):
+        try:
+            key = _valid_key(key)
+            hit = await asyncio.get_event_loop().run_in_executor(engine_thread(), S.store.drop, key)
+        except ValueError as e:
+            return err(400, str(e))
+        if not hit:
             return err(404, "no saved session %s" % key)
         return {"key": key, "dropped": True}
 

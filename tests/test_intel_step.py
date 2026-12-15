@@ -1298,8 +1298,8 @@ def test_the_scalar_kv_loads_cast_the_ushort_cache_to_half():
     """``vload_half`` takes ``const __global half *``, and the cache is ``ushort`` storage: an
     uncast call is a type error on every driver (the half8 path already casts)."""
     src = intel_step.GATES_SOURCE
-    assert src.count("vload_half(") == 10                 # 8 existing + 2 split-K
-    assert src.count("(const __global half *)") == 18     # 10 scalar + 8 half8 loads
+    assert src.count("vload_half(") == 12                 # 8 existing + 2 split-K + 2 grouped
+    assert src.count("(const __global half *)") == 21     # 12 scalar + 9 half8 loads
     assert "vload_half(base + j, Kdev)" not in src
     assert "vload_half(base + j, Vdev)" not in src
 
@@ -1624,10 +1624,12 @@ def test_resident_fusions_are_one_launch_each(monkeypatch):
 
     assert [x[0] for x in launched] == ["clEnqueueNormFold", "clEnqueueSiluFold",
                                        "clEnqueueGdnMixFold"]
-    assert [x[1] for x in launched] == [256, 17 * 256, 6 * 256]
+    assert [x[1] for x in launched] == [1024, 17 * 256, 6 * 256]
     # norm_fold keeps every Hadamard block of the vector resident, so all blocks share one
-    # stage barrier; the old kernel held one block and serialized the rest.
-    assert locals_seen == [1024, 1024, 5120 * 4, 4, 4096, 4096]
+    # stage barrier; the old kernel held one block and serialized the rest.  It runs 1024
+    # lanes (the device work-group limit) so its reduction and stage walk divide four
+    # times finer than 256.
+    assert locals_seen == [4096, 4096, 5120 * 4, 4, 4096, 4096]
     assert step.dev.enqueues == 3
 
     # Every h element is written in the reduction phase and read after the
@@ -2036,3 +2038,55 @@ def test_the_attention_cap_follows_the_device_local_memory():
     assert intel_step._attn_cap_for(32) == 4096
     assert intel_step._attn_cap_for(16) == 2048
     assert intel_step._attn_cap_for(None) == intel_step.ATTN_WG_MAX
+
+
+@pytest.mark.parametrize("limit,expected_local", [(1024, 4096), (768, 2048), (512, 2048), (256, 1024)])
+def test_norm_fold_local_size_is_a_power_of_two_within_the_device_limit(limit, expected_local, monkeypatch):
+    """A device limit that is not a power of two (e.g. 768) must round down, not launch 768 lanes."""
+    locals_seen = []
+
+    class _Dev(object):
+        lib, queue = object(), 77
+        norm_fold, norm_program = object(), None
+        max_work_group = limit
+        enqueues = 0
+
+    def fake_launch(_lib, _queue, _kernel, total, local, _report, key):
+        assert total == local
+
+    def fake_local(_lib, _kernel, _index, nbytes):
+        locals_seen.append(nbytes)
+
+    monkeypatch.setattr(intel_step, "_launch", fake_launch)
+    monkeypatch.setattr(intel_step, "_local_arg", fake_local)
+    monkeypatch.setattr(intel_step, "_set_arg", lambda *a: None)
+
+    step = intel_step.ArcStep.__new__(intel_step.ArcStep)
+    step.dev = _Dev()
+    step.report = {"returncodes": {}}
+    step.use_fused = True
+    step.D, step.HB = 5120, 1024
+    step.h, step.norm_buf, step.sign_buf = 1, {"w": 8}, {5120: 9}
+    step.xn, step.xp = 3, 4
+    step._norm_fold_resident("w", 100)
+    assert locals_seen == [expected_local, expected_local, 5120 * 4, 4]
+
+
+def test_norm_fold_rejects_a_device_below_the_reduction_lane_count(monkeypatch):
+    class _Dev(object):
+        lib, queue = object(), 77
+        norm_fold, norm_program = object(), None
+        max_work_group = 128
+        enqueues = 0
+
+    monkeypatch.setattr(intel_step, "_local_arg", lambda *a: None)
+    monkeypatch.setattr(intel_step, "_set_arg", lambda *a: None)
+    step = intel_step.ArcStep.__new__(intel_step.ArcStep)
+    step.dev = _Dev()
+    step.report = {"returncodes": {}}
+    step.use_fused = True
+    step.D, step.HB = 5120, 1024
+    step.h, step.norm_buf, step.sign_buf = 1, {"w": 8}, {5120: 9}
+    step.xn, step.xp = 3, 4
+    with pytest.raises(ValueError, match="work-group of at least"):
+        step._norm_fold_resident("w", 100)

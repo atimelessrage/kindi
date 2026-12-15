@@ -297,16 +297,31 @@ static int env_huge(void) {
     if (v < 0) { const char* e = getenv("KINDI_FNCPU_HUGE"); v = !e || !*e || strcmp(e, "dense") == 0 ? 1 : strcmp(e, "all") == 0 ? 2 : 0; }
     return v;
 }
+#define BIG_HDR 4096                    /* one leading page records the mapping size; keeps p page-aligned */
 static void* big_alloc_h(size_t n, int huge) {
     if (!n) return NULL;
 #ifdef _WIN32
     (void)huge;                          /* no huge-page hint; the allocator gives 64-byte alignment */
     return _aligned_malloc(n, 64);
 #else
-    void* p = mmap(NULL, n, PROT_READ | PROT_WRITE, MAP_PRIVATE | MAP_ANONYMOUS | MAP_NORESERVE, -1, 0);
-    if (p == MAP_FAILED) return NULL;
+    if (n > (size_t)-1 - BIG_HDR) return NULL;
+    const size_t total = n + BIG_HDR;
+    void* base = mmap(NULL, total, PROT_READ | PROT_WRITE, MAP_PRIVATE | MAP_ANONYMOUS | MAP_NORESERVE, -1, 0);
+    if (base == MAP_FAILED) return NULL;
+    *(size_t*)base = total;
+    void* p = (char*)base + BIG_HDR;
     if (n >= (2u << 20)) madvise(p, n, huge ? MADV_HUGEPAGE : MADV_NOHUGEPAGE);
     return p;
+#endif
+}
+static void big_free(void* p) {
+    if (!p) return;
+#ifdef _WIN32
+    _aligned_free(p);
+#else
+    char* base = (char*)p - BIG_HDR;
+    const size_t total = *(size_t*)base;
+    munmap(base, total);
 #endif
 }
 static void* big_alloc(size_t n) { return big_alloc_h(n, env_huge() != 0); }
@@ -335,9 +350,18 @@ static inline float src_float(int ty, const uint8_t* p, long i) {
     uint32_t u = (uint32_t)h << 16; float v; memcpy(&v, &u, 4); return v;
 }
 
+void fc_free(fc_tensor* T) {
+    if (!T) return;
+    big_free(T->codes); big_free(T->d); big_free(T->dmin);
+    big_free(T->mult); big_free(T->mn); big_free(T->h);
+    free(T->eptr);
+    free(T);
+}
+
 fc_tensor* fc_new(int ty, int R, int C, int E) {
     if (C % 32) return NULL;
     fc_tensor* T = calloc(1, sizeof(*T));
+    if (!T) return NULL;
     T->R = R; T->C = C; T->E = E; T->src = ty;
     T->nb = C / 32;
     int8_t lut[16]; int idx[256];
@@ -368,7 +392,10 @@ fc_tensor* fc_new(int ty, int R, int C, int E) {
     } else {
         T->h = big_alloc(2 * rows * T->nb); T->bytes += 2 * rows * T->nb;
     }
-    if (!T->codes) { free(T); return NULL; }
+    if (!T->codes || (T->meta == META_SUP ? (!T->d || !T->mult || (T->mins && (!T->dmin || !T->mn))) : !T->h)) {
+        fc_free(T);
+        return NULL;
+    }
     return T;
 }
 
@@ -705,11 +732,13 @@ static void kf_rows(const fc_tensor* T, int e, int r0, int r1, int nt, const int
 fc_tensor* fc_file(int ty, const uint8_t* src, int R, int C, int E) {
     if ((ty != T_Q4_K && ty != T_Q6_K && ty != T_Q3_K) || C % 256) return NULL;
     fc_tensor* T = calloc(1, sizeof(*T));
+    if (!T) return NULL;
     T->R = R; T->C = C; T->E = E; T->src = ty; T->kind = 16; T->Rp = R;
     T->nb = C / 32; T->nsb = C / 256; T->per16 = ty == T_Q6_K || ty == T_Q3_K; T->mins = ty == T_Q4_K;
     T->meta = META_SUP;
     T->fraw = src; T->frb = (long)(C / 256) * block_bytes(ty);
     T->eptr = calloc((size_t)E, sizeof(*T->eptr));
+    if (!T->eptr) { free(T); return NULL; }
     return T;
 }
 /* expert e's bytes at p from now on (NULL: the file's again) */
@@ -1092,7 +1121,7 @@ fc_tensor* fc_repack(int ty, const uint8_t* src, int R, int C, int E) {
     if (!T) return NULL;
     job_t J = {.T = T, .src = src};
     moe_pool_run(job_repack, &J);
-    if (J.rc < 0) { fprintf(stderr, "fncpu: repack of type %d failed (%d)\n", ty, J.rc); return NULL; }
+    if (J.rc < 0) { fprintf(stderr, "fncpu: repack of type %d failed (%d)\n", ty, J.rc); fc_free(T); return NULL; }
     return T;
 }
 /* a float matrix kept as fp32 (the router: its picks decide which experts run, so it gets full precision):
@@ -1100,15 +1129,18 @@ fc_tensor* fc_repack(int ty, const uint8_t* src, int R, int C, int E) {
 fc_tensor* fc_exact(int ty, const uint8_t* src, int R, int C) {
     if (ty != T_BF16 && ty != T_F16 && ty != T_F32) return NULL;
     fc_tensor* T = calloc(1, sizeof(*T));
+    if (!T) return NULL;
     T->R = R; T->C = C; T->E = 1; T->src = ty; T->kind = 32; T->Rp = R; T->nb = C / 32;
     if (ty == T_BF16) {                          /* kept as bf16 (half the bytes; widened in the kernel) */
         T->per16 = 1;
         T->codes = big_alloc(2 * (size_t)R * C);
+        if (!T->codes) { free(T); return NULL; }
         T->bytes = 2 * (size_t)R * C;
         memcpy(T->codes, src, 2 * (size_t)R * C);
         return T;
     }
     T->codes = big_alloc(sizeof(float) * (size_t)R * C);
+    if (!T->codes) { free(T); return NULL; }
     T->bytes = sizeof(float) * (size_t)R * C;
     float* w = (float*)T->codes;
     for (size_t i = 0; i < (size_t)R * C; i++) w[i] = src_float(ty, src, (long)i);

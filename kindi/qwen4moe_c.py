@@ -37,7 +37,6 @@ from .cpu import _find_cc, _llvm_root
 from .fn_cpu import S_SLOTS, T_NAMES, V_NAMES, V_SLOTS, _checked_slice
 from .gguf import GGUF
 from .qwen4exp_meta import main_layer_count, shards
-from .qwen4exp_ref import fused_parts
 
 # fnmodel.c's dynamic row blocks learn each call's base from the previous call's pool threads; this build starts a
 # fresh thread group per call, so fixed slices are the right mode (same arithmetic, same sums).  Model turns them off
@@ -52,7 +51,7 @@ EXPORTS = ("fm_new", "fm_set_t", "fm_set_v", "fm_set_embd", "fm_reset", "fm_forw
            "fm_set_experts_hook", "fm_set_dense_hook", "fm_set_head_hook", "fm_set_gemm", "fm_state_probe",
            "fm_barrier_test",
            "fm_set_mtp", "fm_streams", "fm_mtp", "fm_ckpt", "fm_rollback",
-           "fc_repack", "fc_bytes")
+           "fc_repack", "fc_bytes", "fc_free", "fm_free")
 PROMPT_CHUNK = 256                           # FM_TMAX of the C engine
 PHASES = ("mixers", "gdn", "attention", "router+shared", "experts", "embed+head", "ple", "gdn_recur")
 ROUTED = ("ffn_gate_exps.weight", "ffn_up_exps.weight", "ffn_down_exps.weight")
@@ -154,6 +153,10 @@ def lib():
     V, I, F = ctypes.c_void_p, ctypes.c_int, ctypes.c_float
     L.fm_new.argtypes = [I, I, I, F, F]
     L.fm_new.restype = V
+    L.fm_free.argtypes = [V]
+    L.fm_free.restype = None
+    L.fc_free.argtypes = [V]
+    L.fc_free.restype = None
     L.fm_set_t.argtypes = [V, I, I, V]
     L.fm_set_v.argtypes = [V, I, I, V]
     L.fm_set_embd.argtypes = [V, V, I, ctypes.c_long, V, I, ctypes.c_long, V, V, V, I]
@@ -196,6 +199,8 @@ class Tensor(object):
 
     def __init__(self, ty, raw, R, C, E=1):
         L = lib()
+        self._closed = False
+        self.h = None
         self.ty, self.R, self.C, self.E = ty, R, C, E
         if isinstance(raw, np.ndarray):
             self._raw = raw
@@ -213,6 +218,28 @@ class Tensor(object):
             raise ValueError("qwen4moe_c: cannot repack type %d (%d x %d)" % (ty, R, C))
         self.bytes = L.fc_bytes(self.h)
 
+    def close(self):
+        if getattr(self, "_closed", False):
+            return
+        self._closed = True
+        h = getattr(self, "h", None)
+        self.h = None
+        if h:
+            lib().fc_free(h)
+
+    def __enter__(self):
+        return self
+
+    def __exit__(self, exc_type, exc, tb):
+        self.close()
+        return False
+
+    def __del__(self):
+        try:
+            self.close()
+        except Exception:
+            pass
+
 
 class Model(object):
     """The Qwen4-35B-A3B host path in C, with one hook call per layer for the routed experts."""
@@ -222,104 +249,157 @@ class Model(object):
 
     def __init__(self, path, ctx=8192, log=print, mtp=None):
         L = lib()
-        t0 = time.time()
-        sh = shards(path)
-        kv0 = GGUF(sh[0]).kv
-        a = kv0.get("general.architecture")
-        if a != "qwen4exp":
-            raise ValueError("qwen4moe_c: not a qwen4exp file: %s" % a)
-        if int(kv0.get(a + ".expert_count", 0)) != 256 or int(kv0.get(a + ".embedding_length", 0)) != WIDTH:
-            raise ValueError("qwen4moe_c: this engine is the Qwen4-35B-A3B shape (256 experts, width 2048), "
-                             "not %s experts and width %s" % (kv0.get(a + ".expert_count"),
-                                                              kv0.get(a + ".embedding_length")))
-        t, kv, self._keep = {}, {}, []
-        for p in sh:
-            g = GGUF(p)
-            mm = np.memmap(p, np.uint8, mode="r")
-            self._keep.append(mm)
-            kv.update(g.kv)
-            for name, ne, ty, off in g.tensors:
-                parts = fused_parts(name, ne, kv0)
-                if parts is None:
-                    t[name] = (ty, list(ne), mm, g.data_start + off)
+        self._closed = False
+        self.m = None
+        self._keep = []
+        self._hook = self._experts = None
+        self._dense = self._dense_hook = None
+        self._head = self._head_hook = None
+        try:
+            t0 = time.time()
+            sh = shards(path)
+            kv0 = GGUF(sh[0]).kv
+            a = kv0.get("general.architecture")
+            if a != "qwen4exp":
+                raise ValueError("qwen4moe_c: not a qwen4exp file: %s" % a)
+            if int(kv0.get(a + ".expert_count", 0)) != 256 or int(kv0.get(a + ".embedding_length", 0)) != WIDTH:
+                raise ValueError("qwen4moe_c: this engine is the Qwen4-35B-A3B shape (256 experts, width 2048), "
+                                 "not %s experts and width %s" % (kv0.get(a + ".expert_count"),
+                                                                  kv0.get(a + ".embedding_length")))
+            from .qwen4exp_ref import fused_parts
+
+            t, kv, self._keep = {}, {}, []
+            for p in sh:
+                g = GGUF(p)
+                mm = np.memmap(p, np.uint8, mode="r")
+                self._keep.append(mm)
+                kv.update(g.kv)
+                for name, ne, ty, off in g.tensors:
+                    parts = fused_parts(name, ne, kv0)
+                    if parts is None:
+                        t[name] = (ty, list(ne), mm, g.data_start + off)
+                        continue
+                    for part, r0, n in parts:
+                        t[part] = (ty, [ne[0], n], mm, g.data_start + off + Q.nbytes(ty, r0 * ne[0]))
+            self.nl = main_layer_count(kv, a)
+            self.V = t["output.weight"][1][1]
+            self.m = L.fm_new(self.nl, int(ctx), self.V, float(kv[a + ".attention.layer_norm_rms_epsilon"]),
+                              float(kv[a + ".rope.freq_base"]))
+            if not self.m:
+                raise RuntimeError("qwen4moe_c: the C engine could not allocate")
+            L.fm_set_gemm(-1, -1, -1, -1, DYN_OFF_BARRIER)
+            self.ctx, self.path = int(ctx), path
+            # the metadata ArcExperts reads: name -> (mapping, offset, ne, type), not loaded here
+            self.w = _Weights({k: (mm, off, ne, ty) for k, (ty, ne, mm, off) in t.items()})
+
+            def raw(name):
+                ty, ne, mm, off = t[name]
+                return _checked_slice(mm, off, Q.nbytes(ty, int(np.prod(ne))), name)
+
+            def vec(name):
+                ty, ne, mm, off = t[name]
+                v = np.ascontiguousarray(Q.decode(ty, raw(name).tobytes(), int(np.prod(ne))).astype(np.float32))
+                self._keep.append(v)
+                return v.ctypes.data
+
+            nbytes = 0
+            for name in sorted(t):
+                if routed_expert(name):
                     continue
-                for part, r0, n in parts:
-                    t[part] = (ty, [ne[0], n], mm, g.data_start + off + Q.nbytes(ty, r0 * ne[0]))
-        self.nl = main_layer_count(kv, a)
-        self.V = t["output.weight"][1][1]
-        self.m = L.fm_new(self.nl, int(ctx), self.V, float(kv[a + ".attention.layer_norm_rms_epsilon"]),
-                          float(kv[a + ".rope.freq_base"]))
-        if not self.m:
-            raise RuntimeError("qwen4moe_c: the C engine could not allocate")
-        L.fm_set_gemm(-1, -1, -1, -1, DYN_OFF_BARRIER)
-        self.ctx, self.path = int(ctx), path
-        # the metadata ArcExperts reads: name -> (mapping, offset, ne, type), not loaded here
-        self.w = _Weights({k: (mm, off, ne, ty) for k, (ty, ne, mm, off) in t.items()})
-
-        def raw(name):
-            ty, ne, mm, off = t[name]
-            return _checked_slice(mm, off, Q.nbytes(ty, int(np.prod(ne))), name)
-
-        def vec(name):
-            ty, ne, mm, off = t[name]
-            v = np.ascontiguousarray(Q.decode(ty, raw(name).tobytes(), int(np.prod(ne))).astype(np.float32))
-            self._keep.append(v)
-            return v.ctypes.data
-
-        nbytes = 0
-        for name in sorted(t):
-            if routed_expert(name):
-                continue
-            ty, ne, mm, off = t[name]
-            if name.startswith("blk."):
-                parts = name.split(".")
-                l = int(parts[1])
-                key = ".".join(parts[2:]).replace(".weight", "")
-            else:
-                l, key = -1, name.replace(".weight", "")
-            if l >= self.nl:
-                continue
-            if key in T_NAMES and len(ne) >= 2:
-                C, R, E = ne[0], ne[1], (ne[2] if len(ne) > 2 else 1)
-                T = Tensor(ty, raw(name), R, C, E)
+                ty, ne, mm, off = t[name]
+                if name.startswith("blk."):
+                    parts = name.split(".")
+                    l = int(parts[1])
+                    key = ".".join(parts[2:]).replace(".weight", "")
+                else:
+                    l, key = -1, name.replace(".weight", "")
+                if l >= self.nl:
+                    continue
+                if key in T_NAMES and len(ne) >= 2:
+                    C, R, E = ne[0], ne[1], (ne[2] if len(ne) > 2 else 1)
+                    T = Tensor(ty, raw(name), R, C, E)
+                    nbytes += T.bytes
+                    self._keep.append(T)
+                    L.fm_set_t(self.m, l, S_SLOTS.index(T_NAMES[key]), T.h)
+                elif key in V_NAMES or key == "ffn_gate_inp_shexp":
+                    L.fm_set_v(self.m, l, V_SLOTS.index(V_NAMES[key]), vec(name))
+            for key, slot in (("output_hc_down", "out_down"), ("output_hc_up", "out_up"), ("output", "head")):
+                ty, ne, mm, off = t[key + ".weight"]
+                T = Tensor(ty, raw(key + ".weight"), ne[1], ne[0], 1)
                 nbytes += T.bytes
                 self._keep.append(T)
-                L.fm_set_t(self.m, l, S_SLOTS.index(T_NAMES[key]), T.h)
-            elif key in V_NAMES or key == "ffn_gate_inp_shexp":
-                L.fm_set_v(self.m, l, V_SLOTS.index(V_NAMES[key]), vec(name))
-        for key, slot in (("output_hc_down", "out_down"), ("output_hc_up", "out_up"), ("output", "head")):
-            ty, ne, mm, off = t[key + ".weight"]
-            T = Tensor(ty, raw(key + ".weight"), ne[1], ne[0], 1)
-            nbytes += T.bytes
-            self._keep.append(T)
-            L.fm_set_t(self.m, -1, S_SLOTS.index(slot), T.h)
-        L.fm_set_v(self.m, -1, V_SLOTS.index("out_norm"), vec("output_hc_norm.weight"))
-        ety, ene, emm, eoff = t["token_embd.weight"]
-        pty, pne, pmm, poff = t["per_layer_token_embd.weight"]
-        i64 = lambda k: np.ascontiguousarray(np.array(kv[a + ".ple." + k], dtype=np.int64))   # noqa: E731
-        self._ple = [i64("layer_multipliers"), i64("head_offsets"), i64("head_vocab_sizes")]
-        L.fm_set_embd(self.m, emm.ctypes.data + eoff, ety, Q.nbytes(ety, ene[0]), pmm.ctypes.data + poff, pty,
-                      Q.nbytes(pty, pne[0]), self._ple[0].ctypes.data, self._ple[1].ctypes.data,
-                      self._ple[2].ctypes.data, int(kv[a + ".ple.eos_token_id"]))
-        self.HH = 4 * WIDTH
-        self.has_mtp, self.mtp_path, self.mtp_bytes = False, None, 0
-        mp = mtp if mtp is not None else _mtp_path(path)
-        if mp:
-            self.mtp_bytes = self._load_mtp(mp, t, kv, log)
-            self.mtp_path = mp
-        L.fm_reset(self.m)
-        self.bytes = nbytes
-        self._hook = None
-        self._experts = None
-        self._dense = None
-        self._dense_hook = None
-        self.dense_name = None
-        self._head = None
-        self._head_hook = None
-        self.head_name = None
-        self.dense_s = 0.0
-        log("Qwen4 C host: %d layers, %.1f GB repacked, %s threads, %.0f s (routed experts: hook)"
-            % (self.nl, nbytes / 1e9, L.moe_pool_threads(), time.time() - t0))
+                L.fm_set_t(self.m, -1, S_SLOTS.index(slot), T.h)
+            L.fm_set_v(self.m, -1, V_SLOTS.index("out_norm"), vec("output_hc_norm.weight"))
+            ety, ene, emm, eoff = t["token_embd.weight"]
+            pty, pne, pmm, poff = t["per_layer_token_embd.weight"]
+            i64 = lambda k: np.ascontiguousarray(np.array(kv[a + ".ple." + k], dtype=np.int64))   # noqa: E731
+            self._ple = [i64("layer_multipliers"), i64("head_offsets"), i64("head_vocab_sizes")]
+            L.fm_set_embd(self.m, emm.ctypes.data + eoff, ety, Q.nbytes(ety, ene[0]), pmm.ctypes.data + poff, pty,
+                          Q.nbytes(pty, pne[0]), self._ple[0].ctypes.data, self._ple[1].ctypes.data,
+                          self._ple[2].ctypes.data, int(kv[a + ".ple.eos_token_id"]))
+            self.HH = 4 * WIDTH
+            self.has_mtp, self.mtp_path, self.mtp_bytes = False, None, 0
+            mp = mtp if mtp is not None else _mtp_path(path)
+            if mp:
+                self.mtp_bytes = self._load_mtp(mp, t, kv, log)
+                self.mtp_path = mp
+            L.fm_reset(self.m)
+            self.bytes = nbytes
+            self._hook = None
+            self._experts = None
+            self._dense = None
+            self._dense_hook = None
+            self.dense_name = None
+            self._head = None
+            self._head_hook = None
+            self.head_name = None
+            self.dense_s = 0.0
+            log("Qwen4 C host: %d layers, %.1f GB repacked, %s threads, %.0f s (routed experts: hook)"
+                % (self.nl, nbytes / 1e9, L.moe_pool_threads(), time.time() - t0))
+
+        except BaseException:
+            self.close()
+            raise
+
+    def _require_open(self):
+        if getattr(self, "_closed", False) or not getattr(self, "m", None):
+            raise RuntimeError("qwen4moe_c: the model is closed")
+
+    def close(self):
+        if getattr(self, "_closed", False):
+            return
+        self._closed = True
+        m = getattr(self, "m", None)
+        self.m = None
+        if m:
+            lib().fm_free(m)
+        for obj in reversed(getattr(self, "_keep", [])):
+            if isinstance(obj, Tensor):
+                obj.close()
+            else:
+                mm = getattr(obj, "_mmap", None)
+                if mm is not None:
+                    try:
+                        mm.close()
+                    except Exception:
+                        pass
+        self._keep = []
+        self._hook = self._experts = None
+        self._dense = self._dense_hook = None
+        self._head = self._head_hook = None
+
+    def __enter__(self):
+        return self
+
+    def __exit__(self, exc_type, exc, tb):
+        self.close()
+        return False
+
+    def __del__(self):
+        try:
+            self.close()
+        except Exception:
+            pass
 
     # ---- the MTP head
     def _load_mtp(self, mtp, t, kv, log):
@@ -329,6 +409,9 @@ class Model(object):
         (``nextn.hc_head_{down,up,norm}``) and the draft head: the draft vocabulary's rows of the model's own
         ``output.weight`` (``kindi/qwen4exp-draft-vocab.json``, as the card engine).  Returns its bytes."""
         import json
+
+        from .qwen4exp_ref import fused_parts
+
         L = lib()
         nl = self.nl
         g = GGUF(mtp)
@@ -410,6 +493,7 @@ class Model(object):
         The hook runs on the engine's first thread once per layer; it must return the routed expert sum for the
         rows. `name` is only a label for telemetry."""
         L = lib()
+        self._require_open()
         self._experts = fn
         if fn is None:
             L.fm_set_experts_hook(self.m, None, None)
@@ -451,6 +535,7 @@ class Model(object):
         kind 2: x [nt, 2048] -> y0 [nt, 2048] (the shared expert)
         The buffers are float32 views; a False return makes the forward fail with -3."""
         L = lib()
+        self._require_open()
         self._dense = fn
         self.dense_s = 0.0
         if fn is None:
@@ -482,6 +567,7 @@ class Model(object):
         x is a float32 view [nt, 2048] of the mixed rows and logits a [nt, V] view to fill, as
         ``kindi.qwen4arc_head.ArcHead`` does.  A False return makes this call use the engine's head."""
         L = lib()
+        self._require_open()
         self._head = fn
         if fn is None:
             L.fm_set_head_hook(self.m, None, None)
@@ -504,6 +590,7 @@ class Model(object):
 
     # ---- the state and the forward
     def reset(self):
+        self._require_open()
         lib().fm_reset(self.m)
 
     @property
@@ -512,6 +599,7 @@ class Model(object):
 
     def forward(self, ids, all_rows=False):
         """Logits of the last token (or of every row, up to 8) for ids at the current position."""
+        self._require_open()
         if self._experts is None:
             raise RuntimeError("qwen4moe_c: no routed-expert hook is set (set_experts_hook)")
         ids = [int(v) for v in ids]

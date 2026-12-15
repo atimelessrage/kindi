@@ -33,9 +33,9 @@ def test_routed_expert_matches_the_three_routed_tensors():
 
 
 def test_the_exports_carry_the_hook_the_dyn_switch_and_the_probes():
-    for name in ("fm_new", "fm_set_experts_hook", "fm_set_dense_hook", "fm_set_gemm", "fm_state_probe",
+    for name in ("fm_new", "fm_free", "fm_set_experts_hook", "fm_set_dense_hook", "fm_set_gemm", "fm_state_probe",
                  "fm_barrier_test", "fm_generate", "fm_set_mtp", "fm_streams", "fm_mtp", "fm_ckpt",
-                 "fm_rollback", "fm_set_head_hook"):
+                 "fm_rollback", "fm_set_head_hook", "fc_free"):
         assert name in qwen4moe_c.EXPORTS
         assert ("  %s\n" % name) in qwen4moe_c._def_text()
 
@@ -187,3 +187,65 @@ def test_generate_chunks_a_prompt_over_the_engine_row_limit():
     tokens, t_prompt, times = m.generate([760] * 300, 1)
     assert len(tokens) == 1 and times == [] and t_prompt > 0
     assert m.pos == 300
+
+
+def test_native_tensors_and_models_have_a_free_path():
+    from kindi.qwen4exp_quant import Q8_0
+
+    L = qwen4moe_c.lib()
+    t = qwen4moe_c.Tensor(Q8_0, bytes(34), 1, 32, 1)
+    assert t.h and t.bytes > 0
+    t.close()
+    assert t.h is None
+    t.close()                                    # idempotent
+    m = L.fm_new(1, 32, 64, 1e-5, 10000.0)
+    assert m
+    L.fm_free(m)
+    L.fm_free(None)
+
+
+def test_model_close_frees_once_and_clears_its_kept_objects(monkeypatch):
+    from kindi.qwen4moe_c import Model, Tensor
+
+    freed = []
+
+    class FakeLib(object):
+        def fm_free(self, ptr):
+            freed.append(ptr)
+
+        def fc_free(self, ptr):
+            freed.append(ptr)
+
+    monkeypatch.setattr(qwen4moe_c, "lib", lambda: FakeLib())
+    t = object.__new__(Tensor)
+    t._closed = False
+    t.h = 99
+    model = object.__new__(Model)
+    model._closed = False
+    model.m = 1234
+    model._keep = [t]
+    model._hook = model._experts = model._dense = model._dense_hook = model._head = model._head_hook = None
+    model.close()
+    model.close()
+    assert freed == [1234, 99]
+    assert model.m is None and t.h is None and model._keep == []
+    with pytest.raises(RuntimeError, match="closed"):
+        model.reset()
+
+
+def test_close_handles_a_partially_built_model(monkeypatch):
+    """A failed construction path can call close() on a model that only has fm_new."""
+    from kindi.qwen4moe_c import Model
+
+    freed = []
+    class FakeLib(object):
+        def fm_free(self, ptr):
+            freed.append(ptr)
+
+    monkeypatch.setattr(qwen4moe_c, "lib", lambda: FakeLib())
+    m = object.__new__(Model)
+    m._closed = False
+    m.m = 1234
+    m._keep = []
+    m.close()
+    assert freed == [1234] and m.m is None
