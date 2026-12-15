@@ -685,8 +685,8 @@ def build_parser():
     parser.add_argument("--expected-ids", default=None)
     parser.add_argument("--attn-split", default="0",
                         help="B1: 0 keeps attn_decode_wg; 2..16 split keys/head; "
-                             "auto uses the measured K (8 on the 8-head 2B, 4 on the "
-                             "16-head 4B/9B, 0 on the 24-head 27B)")
+                             "auto uses the measured K (32 on the 8-head 2B and 24-head "
+                             "27B, 16 on the 16-head 4B/9B)")
     parser.add_argument("--save-logits", default=None)
     parser.add_argument("--golden", default=None)
     parser.add_argument("--save-golden", default=None)

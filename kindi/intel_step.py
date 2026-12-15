@@ -1594,9 +1594,11 @@ __kernel void attn_fused(__global const float *qn, __global const float *kr,
 }
 
 /// `argmax_row` (K11) reduces one logits row to its argmax on the device: one work-group
-/// of 256 lanes, each striding the row and keeping its local best with strict `>` (first
-/// max wins, like np.argmax and kcpu.c's head loop), then lane 0 reduces the 256 locals
-/// in lane order. The index lands in out[0]; out[1] carries the value bits for debugging.
+/// of 256 lanes, each striding the row in aligned float4 blocks and keeping its local
+/// best with strict `>` (first max wins, like np.argmax and kcpu.c's head loop), then lane
+/// 0 reduces the 256 locals with value-then-lower-index comparison so tied maxima always
+/// resolve to the lowest index regardless of stride order. The index lands in out[0];
+/// out[1] carries the value bits for debugging.
 __kernel void argmax_row(__global const float *row, uint n, __global uint *out) {
     uint lid = get_local_id(0);
     uint nloc = get_local_size(0);
@@ -1604,7 +1606,15 @@ __kernel void argmax_row(__global const float *row, uint n, __global uint *out) 
     __local uint besti[256];
     float bv = -3.402823e38f;
     uint bi = 0u;
-    for (uint i = lid; i < n; i += nloc) {
+    uint stride = nloc * 4u;
+    for (uint i = lid * 4u; i + 3u < n; i += stride) {
+        float4 v = vload4(0, row + i);
+        if (v.s0 > bv) { bv = v.s0; bi = i; }
+        if (v.s1 > bv) { bv = v.s1; bi = i + 1u; }
+        if (v.s2 > bv) { bv = v.s2; bi = i + 2u; }
+        if (v.s3 > bv) { bv = v.s3; bi = i + 3u; }
+    }
+    for (uint i = (n & ~3u) + lid; i < n; i += nloc) {
         float v = row[i];
         if (v > bv) { bv = v; bi = i; }
     }
@@ -1615,7 +1625,9 @@ __kernel void argmax_row(__global const float *row, uint n, __global uint *out) 
         float gv = bestv[0];
         uint gi = besti[0];
         for (uint w = 1u; w < nloc; w++) {
-            if (bestv[w] > gv) { gv = bestv[w]; gi = besti[w]; }
+            float v = bestv[w];
+            uint i = besti[w];
+            if (v > gv || (v == gv && i < gi)) { gv = v; gi = i; }
         }
         out[0] = gi;
         out[1] = as_uint(gv);
@@ -1643,27 +1655,20 @@ def _attn_split_auto(nh):
     """The measured best K per head count, or 0 for no split.
 
     The A770 has 32 Xe cores, but the measured K is not capped at 32 groups.
-    Eight heads take K=8 (64 groups): the 2B prefill is 18.67/37.11/92.91 s at
-    K=4 and 17.21/32.66/74.80 s at K=8 for 2K/4K/8K, same ids.  Sixteen heads
-    take K=4: at 4K it took 58.08/92.10 s against 69.89/104.20 s at K=2 and
-    93.54/127.33 s at K=0, and K=8 did not beat it at 4K (58.46/92.34 s) or 8K
-    (140.50 vs 140.01 s on the 4B).  A 24-head 27B already has 24 groups and K=2
-    did not finish in 10 minutes against a 285 s reference, so auto leaves it on
-    the existing kernel.
+    The 2026-12-15 decode sweep at n=2,049 (ctx 8192, 6 steps x 3 rounds) picked
+    K=32 for 8 heads (7.18 ms/token against 7.93 at K=8, -9.5%) and K=16 for 16
+    heads (11.61/19.02 ms on 4B/9B against 13.53/20.94 at K=4).  The 24-head 27B
+    also peaks at K=32 (43.87 ms against 44.50 at K=16); 48 and 64 are slower on
+    every head count (2B 7.36-7.40 ms, 27B 44.56 ms).  Other head counts keep the
+    16-head/default rules.
     """
     nh = max(1, int(nh))
-    if nh >= 17:
-        # The 24-head 27B spent 34% of its step in attention (16 layers, n=2,049) with
-        # one work-group per head: 24 groups on 32 cores, and every group walked all
-        # 2,049 keys one lane at a time in its V pass.  K=16 cuts that walk to 128 keys
-        # per group: 79.18 -> 62.64 ms/token at 2,049 keys, and K=8/12/24/32 are within
-        # 1.5% of it (2026-12-14 A770 page).  The measured K=2 that did not finish was
-        # the CPU oracle's time, not the split path.
-        return 16
-    if nh == 8:
-        return 8
+    if nh in (8, 24):
+        return 32
     if nh == 16:
-        return 4
+        return 16
+    if nh >= 17:
+        return 16
     groups = ATTN_SPLIT_TARGET // nh
     if groups < 2:
         return 0
@@ -2726,16 +2731,17 @@ class ArcStep(object):
             if value < 1:
                 raise ValueError("KINDI_INTEL_PARTS must be at least 1")
             return max(1, min(phases, MAX_PARTS, value))
-        # 28 parts measured best on the 27B after the GEMV groups and the launch argument
-        # cache made submission cheaper (61.4 ms/token vs 64.7 at 32); narrow tensors still
-        # cap below it.  When the phase count divides evenly by 36 or 32, use that split so
-        # every part runs the same number of phases: 9B's 32/96-phase tensors measured
-        # 21.92 vs 24.51 ms/token at 28 (16.98 vs 18.88 at 512 fill), and 4B's 72-phase
-        # tensors measured 10.77 ms at auto/36 vs 11.47 at 28.
+        # When the phase count divides evenly by 36 or 32, use that split so every part
+        # runs the same number of phases: 9B's 32/96-phase tensors measured 21.92 vs 24.51
+        # ms/token at 28 (16.98 vs 18.88 at 512 fill), and 4B's 72-phase tensors measured
+        # 10.77 ms at auto/36 vs 11.47 at 28.  For other >28-phase shapes, 24 parts measured
+        # best on the 27B (40/136-phase: 43.19 ms/token vs 28 at 43.47 in the 2026-12-15
+        # sweep; narrow tensors still cap below it).
         if phases > 28:
             for parts in (36, 32):
                 if phases % parts == 0:
                     return parts
+            return max(1, min(phases, MAX_PARTS, 24))
         return max(1, min(phases, MAX_PARTS, 28))
 
     def _gemv_queue(self, name, out):

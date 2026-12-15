@@ -229,22 +229,22 @@ def test_the_server_engine_defaults_to_auto_split_k(tmp_path, monkeypatch):
     monkeypatch.delenv("KINDI_INTEL_ATTN_SPLIT", raising=False)
     step = _resident_step(8)
     eng = _engine(tmp_path, step)
-    assert step.attn_split == 8
-    assert step.report["attn_split"] == 8
+    assert step.attn_split == 32
+    assert step.report["attn_split"] == 32
     assert step.report["attn_split_auto"] is True
     eng.close()
-    # 8 heads measured K=8 at 2K/4K/8K (18.67/37.11/92.91 s at K=4).
-    # 16 heads measured K=4 at 4K (58.08 s against 69.89 s at K=2).
+    # 2026-12-15 sweep: K=32 for 8 heads (7.18 vs 7.93 ms at K=8), K=16 for 16 heads
+    # (11.61/19.02 ms on 4B/9B vs 13.53/20.94 at K=4).
     step = _resident_step(16)
     eng = _engine(tmp_path, step)
-    assert step.attn_split == 4
-    assert step.report["attn_split"] == 4
+    assert step.attn_split == 16
+    assert step.report["attn_split"] == 16
     assert step.report["attn_split_auto"] is True
     eng.close()
-    # 24 heads measured K=16 at 2,049 keys (79.18 -> 62.64 ms/token), so auto splits it.
+    # 24 heads peaks at K=32 at 2,049 keys (43.87 vs 44.50 ms/token at K=16).
     step = _resident_step(24)
     eng = _engine(tmp_path, step)
-    assert step.attn_split == 16
+    assert step.attn_split == 32
     eng.close()
     # An explicit 0 stays off, and a fused step keeps the fused kernel.
     monkeypatch.setenv("KINDI_INTEL_ATTN_SPLIT", "0")

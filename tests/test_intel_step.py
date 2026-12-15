@@ -734,16 +734,16 @@ def test_attn_split_env_is_opt_in(monkeypatch):
 
 
 def test_attn_split_auto_picks_the_measured_k_per_head_count():
-    """Auto gives K=8 to 8 heads, K=4 to 16 and K=16 to the 24-head 27B.
+    """Auto gives K=32 to 8 and 24 heads, K=16 to 16 heads and other >=17-head packs.
 
     The 27B attention was 34% of its step at 2,049 keys; K=16 measured 62.64 ms/token
     against 79.18 without a split (A770, 2026-12-14 page).
     """
-    assert intel_step._attn_split_auto(8) == 8
-    assert intel_step._attn_split_auto(16) == 4
+    assert intel_step._attn_split_auto(8) == 32
+    assert intel_step._attn_split_auto(16) == 16
     assert intel_step._attn_split_auto(1) == 16
     assert intel_step._attn_split_auto(17) == 16
-    assert intel_step._attn_split_auto(24) == 16
+    assert intel_step._attn_split_auto(24) == 32
     assert intel_step._attn_split_auto(64) == 16
 
 
@@ -1457,9 +1457,9 @@ def test_every_gemv_takes_the_phase_split(monkeypatch):
     dev = step.dev
 
     assert step._gemv_queue("wide", 5000) == 17408
-    assert seen["gemv"][-1]["parts"] == 28 and seen["gemv"][-1]["out"] == 5000
+    assert seen["gemv"][-1]["parts"] == 24 and seen["gemv"][-1]["out"] == 5000
     assert seen["gemv"][-1]["kernel"] is dev.gemv_wg
-    assert launched == [("2d-local", "clEnqueueGemv", 4352, 28, 8, 28)]
+    assert launched == [("2d-local", "clEnqueueGemv", 4352, 24, 8, 24)]
 
     seen["gemv"].clear(), launched.clear()
     assert step._gemv_queue("thin", 6000) == 1024
@@ -1504,13 +1504,13 @@ def test_gemv_group_concatenates_row_blocks_into_one_launch(monkeypatch):
 
     bufs, rows = step._gemv_group(list(shapes), [1, 2, 3])
     assert bufs == (1, 2, 3) and rows == [6144, 1024, 1024]
-    assert launched == [("clEnqueueGemv", 2048, 28, 8, 28)]
+    assert launched == [("clEnqueueGemv", 2048, 24, 8, 24)]
     assert step.dev.enqueues == 1 and len(built) == 1
     program, name, args = built[0]
     assert program is step.dev.gemv_program and name == "pack_gemv4_group"
     assert [args[i].value for i in (3, 9, 15, 21)] == [6144, 1024, 1024, 0]
     assert [args[i].value for i in (24, 25, 26, 27, 28, 29, 30, 31)] == [
-        3, 5120, 28, 1536, 1792, 2048, 2048, 1000]
+        3, 5120, 24, 1536, 1792, 2048, 2048, 1000]
 
 
 def test_a_pack_code_file_must_match_its_declared_trit_width():
