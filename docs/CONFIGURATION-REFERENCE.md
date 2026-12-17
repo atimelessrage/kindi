@@ -381,18 +381,17 @@ direct sites.
 | `KINDI_INKLING_XT` | `1` | `kindi/inkling2_gpu.py:692` |
 | `KINDI_INKLING_XT_I` | `1` | `kindi/inkling2_gpu.py:707` |
 | `KINDI_INKLING_XT_NV_COMPACT` | (unset) | `kindi/inkling2_gpu.py:708` |
-| `KINDI_INTEL_ARGMAX` | `1` | `kindi/intel_step.py:2081` |
-| `KINDI_INTEL_ATTN` | `0` | `kindi/intel_step.py:2054` (+1 more) |
-| `KINDI_INTEL_ATTN_FUSED` | `0` | `kindi/intel_step.py:2065` |
+| `KINDI_INTEL_ARGMAX` | `1` | `kindi/intel_step.py:2330` |
+| `KINDI_INTEL_ATTN` | `0` | `kindi/intel_step.py:2303` (+1 more) |
+| `KINDI_INTEL_ATTN_FUSED` | `0` | `kindi/intel_step.py:2314` |
 | `KINDI_INTEL_ATTN_SPLIT` | (unset) | `kindi/intel_engine.py:136` (+1 more) |
-| `KINDI_INTEL_DELTA` | `1` | `kindi/intel_step.py:2035` |
+| `KINDI_INTEL_DELTA` | `1` | `kindi/intel_step.py:2284` |
 | `KINDI_INTEL_DEVICES` | (empty) | `kindi/intel_engine.py:41` |
 | `KINDI_INTEL_DEVICE_NAME` | (unset) | `kindi/intel_engine.py:96` |
-| `KINDI_INTEL_FUSE` | `1` | `kindi/intel_step.py:2045` |
-| `KINDI_INTEL_GATES` | `1` | `kindi/intel_step.py:2034` |
-| `KINDI_INTEL_PARTS` | (empty) | `kindi/intel_step.py:2728` (+1 more) |
+| `KINDI_INTEL_FUSE` | `1` | `kindi/intel_step.py:2294` |
+| `KINDI_INTEL_GATES` | `1` | `kindi/intel_step.py:2283` |
 | `KINDI_INTEL_PREFILL` | (empty) | `kindi/intel_engine.py:153` |
-| `KINDI_INTEL_PROFILE` | (empty) | `kindi/intel_step.py:2029` |
+| `KINDI_INTEL_PROFILE` | (empty) | `kindi/intel_step.py:2278` |
 | `KINDI_INTEL_RESIDENT` | `0` | `kindi/__main__.py:634` (+2 more) |
 | `KINDI_INTEL_SERVER_RESIDENT` | `1` | `kindi/intel_engine.py:67` |
 | `KINDI_IO_REPORT` | (unset) | `kindi/autotune.py:40` (+1 more) |
@@ -405,7 +404,7 @@ direct sites.
 | `KINDI_KV` | (empty) or `q8_0` | `kindi/cpu.py:99` (+9 more) |
 | `KINDI_KV_CACHE` | (unset) | `kindi/nanbeige.py:298` (+1 more) |
 | `KINDI_KV_DISK_MB` | `16384` | `kindi/kvsave.py:475` |
-| `KINDI_KV_EXPERIMENTAL` | `0` | `kindi/intel_step.py:400` (+6 more) |
+| `KINDI_KV_EXPERIMENTAL` | `0` | `kindi/intel_step.py:414` (+6 more) |
 | `KINDI_KV_RAM_MB` | `2048` | `kindi/kvsave.py:474` |
 | `KINDI_LEGACY_ENGINE_PATH` | (unset) | `kindi/engine.py:1177` |
 | `KINDI_LFM_PCHUNK` | `256` | `kindi/lfm3.py:214` |

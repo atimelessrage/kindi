@@ -218,16 +218,24 @@ __kernel void norm_fold(__global float *h, __global const float *res,
     }
     barrier(CLK_LOCAL_MEM_FENCE);
     uint sh = 0;
+    /* All blocks' pairs are independent, so flatten them over the whole work-group:
+       every lane takes a pair stride instead of walking the blocks serially inside
+       one q.  For 2B this turns four serial pairs per lane into one; for 27B it
+       replaces five serial pairs on half the lanes with two or three on all lanes. */
+    uint total_pairs = blocks * pairs;
+    uint pmask = pairs - 1;
+    uint lpair = 0;
+    for (uint tmp = pairs; tmp > 1; tmp >>= 1) { ++lpair; }
     for (uint step = 1; step < hb; step <<= 1, ++sh) {
-        uint per = step << 1, mask = step - 1;
-        for (uint q = t; q < pairs; q += nt) {
-            uint j = ((q >> sh) << (sh + 1)) + (q & mask);
-            for (uint b = 0; b < blocks; ++b) {
-                uint i = b * hb + j;
-                float a = o[i], c = o[i + step];
-                o[i] = a + c;
-                o[i + step] = a - c;
-            }
+        uint mask = step - 1;
+        for (uint q = t; q < total_pairs; q += nt) {
+            uint b = q >> lpair;
+            uint qj = q & pmask;
+            uint j = ((qj >> sh) << (sh + 1)) + (qj & mask);
+            uint i = b * hb + j;
+            float a = o[i], c = o[i + step];
+            o[i] = a + c;
+            o[i + step] = a - c;
         }
         barrier(CLK_LOCAL_MEM_FENCE);
     }
@@ -369,7 +377,7 @@ def _launch(lib, queue, kernel, total, local, report, key):
     wait = (ctypes.c_void_p * 1)(event) if event is not None else None
     code = int(lib.clEnqueueNDRangeKernel(queue, kernel, 1, None, global_size, local_size,
                                           0, None, wait))
-    report["returncodes"][key] = _hex(code)
+    report["returncodes"][key] = "0x0" if code == CL_SUCCESS else _hex(code)
     if code != CL_SUCCESS:
         raise ValueError("%s returned %s" % (key, _hex(code)))
     if wait is not None:

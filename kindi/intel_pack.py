@@ -568,8 +568,12 @@ __kernel void pack_gemv_reduce(__global const float *partial,
    but the 400 reduce launches and their partial-buffer traffic leave the token.  The global
    row axis is padded to the local row-block count; out-of-range blocks compute zeros and
    only the in-range part-0 lanes write y. */
+#ifndef WG_MAX_PARTS
 #define WG_MAX_PARTS 64
+#endif
+#ifndef WG_MAX_BLOCKS
 #define WG_MAX_BLOCKS 8
+#endif
 __kernel void pack_gemv4_wg(__global const uchar *codes,
                             __global const float *scales,
                             __global const float *x,

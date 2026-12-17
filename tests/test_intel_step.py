@@ -1432,6 +1432,7 @@ def test_every_gemv_takes_the_phase_split(monkeypatch):
         lib, queue = object(), 77
         gemv, gemv_wg = object(), object()
         enqueues = 0
+        max_work_group = 1024
 
     def fake_set_gemv_args(_lib, _kernel, codes, scales, x, out, rows, cols, parts, coff, soff):
         seen["gemv"].append({"kernel": _kernel, "out": out, "rows": rows, "cols": cols,
@@ -1457,9 +1458,11 @@ def test_every_gemv_takes_the_phase_split(monkeypatch):
     dev = step.dev
 
     assert step._gemv_queue("wide", 5000) == 17408
-    assert seen["gemv"][-1]["parts"] == 24 and seen["gemv"][-1]["out"] == 5000
+    # 5120 columns is 40 phases; the shape rule picks 20 parts and 16 row blocks
+    # in a 512-thread work-group.
+    assert seen["gemv"][-1]["parts"] == 20 and seen["gemv"][-1]["out"] == 5000
     assert seen["gemv"][-1]["kernel"] is dev.gemv_wg
-    assert launched == [("2d-local", "clEnqueueGemv", 4352, 24, 8, 24)]
+    assert launched == [("2d-local", "clEnqueueGemv", 4352, 20, 16, 20)]
 
     seen["gemv"].clear(), launched.clear()
     assert step._gemv_queue("thin", 6000) == 1024
@@ -1484,6 +1487,7 @@ def test_gemv_group_concatenates_row_blocks_into_one_launch(monkeypatch):
         lib, queue = object(), 77
         gemv_program = object()
         enqueues = 0
+        max_work_group = 1024
 
         def cached_kernel(self, program, name, args):
             built.append((program, name, args))
@@ -1504,13 +1508,13 @@ def test_gemv_group_concatenates_row_blocks_into_one_launch(monkeypatch):
 
     bufs, rows = step._gemv_group(list(shapes), [1, 2, 3])
     assert bufs == (1, 2, 3) and rows == [6144, 1024, 1024]
-    assert launched == [("clEnqueueGemv", 2048, 24, 8, 24)]
+    assert launched == [("clEnqueueGemv", 2048, 20, 16, 20)]
     assert step.dev.enqueues == 1 and len(built) == 1
     program, name, args = built[0]
     assert program is step.dev.gemv_program and name == "pack_gemv4_group"
     assert [args[i].value for i in (3, 9, 15, 21)] == [6144, 1024, 1024, 0]
     assert [args[i].value for i in (24, 25, 26, 27, 28, 29, 30, 31)] == [
-        3, 5120, 24, 1536, 1792, 2048, 2048, 1000]
+        3, 5120, 20, 1536, 1792, 2048, 2048, 1000]
 
 
 def test_a_pack_code_file_must_match_its_declared_trit_width():
@@ -1624,7 +1628,7 @@ def test_resident_fusions_are_one_launch_each(monkeypatch):
 
     assert [x[0] for x in launched] == ["clEnqueueNormFold", "clEnqueueSiluFold",
                                        "clEnqueueGdnMixFold"]
-    assert [x[1] for x in launched] == [1024, 17 * 256, 6 * 256]
+    assert [x[1] for x in launched] == [1024, 17 * 512, 6 * 512]
     # norm_fold keeps every Hadamard block of the vector resident, so all blocks share one
     # stage barrier; the old kernel held one block and serialized the rest.  It runs 1024
     # lanes (the device work-group limit) so its reduction and stage walk divide four
@@ -1656,7 +1660,7 @@ def test_gdn_delta_batches_m_loads_without_changing_the_serial_sum():
     assert "o += mm0 * qs[i];" in body and "o += mm7 * qs[i + 7u];" in body
     assert "(HK & 7u) == 0u" in body
     call = "gdn_delta_cell(M, moff, h, j, HK, e, ks, qs, dd, vv[j], gbh, go);"
-    assert src.count(call) == 2          # gdn_delta and gdn_delta_l2 share one owner
+    assert src.count(call) == 3          # gdn_delta, gdn_delta_l2 and the column split share one owner
 
 
 def test_norm_fold_stage_walk_covers_every_pair_once():
@@ -1726,7 +1730,8 @@ def test_norm_fold_butterflies_every_block_in_one_stage_pass():
     body = src[src.index("__kernel void norm_fold"):]
     stage = body[body.index("for (uint step = 1; step < hb;"):]
     stage = stage[:stage.index("float sc = 1.0f / sqrt")]
-    assert "for (uint b = 0; b < blocks; ++b)" in stage
+    assert "uint total_pairs = blocks * pairs;" in body
+    assert "for (uint q = t; q < total_pairs; q += nt)" in stage
     assert "o[j]" not in body
     assert "o[e] = sg[e] * x" in body
     assert "xp[e] = o[e] * sc" in body
@@ -1969,6 +1974,56 @@ def test_fused_delta_is_one_launch_and_skips_the_l2_pass(monkeypatch):
     assert built == ["gdn_delta_l2"]
     assert launched == [("clEnqueueGdnDelta", step.dev.delta_l2, 2, 128, 1, 128)]
     assert step.dev.enqueues == 1
+
+
+def test_resident_gdn_split_rows_launches_split_kernel_and_norm_mix(monkeypatch):
+    """The fused resident GDN layer uses the row-split raw delta and norm mix kernels."""
+    launched, built = [], []
+
+    class _Dev(object):
+        lib, queue = object(), 77
+        gates_program = object()
+        delta_l2, delta_l2_split, delta_l2_split_rows = object(), object(), object()
+        gdn_mix_fold_norm = object()
+        max_work_group = 1024
+        enqueues = 0
+
+        def cached_kernel(self, program, name, args):
+            built.append(name)
+            return object()
+
+    def fake_launch(_lib, _queue, _kernel, total, local, _report, key):
+        launched.append((key, total, local))
+
+    def fake_2d(_lib, _queue, _kernel, dim0, dim1, loc0, loc1, _report, key):
+        launched.append((key, dim0, dim1, loc0, loc1))
+
+    monkeypatch.setattr(intel_step, "_launch", fake_launch)
+    monkeypatch.setattr(intel_step, "_launch_2d_local", fake_2d)
+    monkeypatch.setattr(intel_step, "_local_arg", lambda *a: None)
+    monkeypatch.setattr(intel_step, "_set_arg", lambda *a: None)
+
+    step = intel_step.ArcStep.__new__(intel_step.ArcStep)
+    step.dev = _Dev()
+    step.report = {"returncodes": {}}
+    step.use_fused = True
+    step.NV, step.NK, step.HK, step.CC, step.HB = 16, 16, 128, 6144, 512
+    step.outn, step.cs, step.gb, step.gg, step.Mdev = 1, 2, 3, 4, 5
+    step._pending, step.ybuf = 0, 13
+    step.gate = {0: {"nw": 6}}
+    step.sign_buf = {2048: 7}
+    step.xn, step.xp = 8, 9
+    step._norm_fold_resident = lambda *a, **k: None
+    step._gemv_queue = lambda *a, **k: None
+    step._gdn_device = lambda *a, **k: ([10, 11], 12)
+
+    step._gdn_resident(0)
+    assert built == ["gdn_delta_l2_split_rows", "gdn_mix_fold_norm"]
+    # 128 columns = 4 slices of 32 columns, 4 row chunks per column; the mix
+    # fold has 4 Hadamard blocks of 256 lanes at HB=512.
+    assert launched == [("clEnqueueGdnDelta", 2048, 4, 32, 4),
+                        ("clEnqueueGdnMixFold", 1024, 256)]
+    assert step.dev.enqueues == 2
 
 
 def test_attention_uses_the_short_context_work_group_and_falls_back(monkeypatch):

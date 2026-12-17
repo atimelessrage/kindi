@@ -77,7 +77,7 @@ from .intel_cl import (
     _set_arg,
     pick_device,
 )
-from .intel_layer import FOLD_LANES, RMS_LANES, _launch, _local_arg, _row, _signs
+from .intel_layer import RMS_LANES, _launch, _local_arg, _row, _signs
 from .intel_layer import SOURCE as NORM_SOURCE
 from .intel_pack import SOURCE as GEMV_SOURCE
 from .intel_pack import _set_args as _set_gemv_args
@@ -91,6 +91,20 @@ CODES_CHUNK = 2 << 30
 
 DEFAULT_STEPS = 4
 LOCAL_MEM_BYTES = 64 * 1024       # one Xe core's local memory budget
+# GEMV work-group shape: pub row blocks times parts phase parts in one work-group.
+# Sixteen row blocks make each phase's row bytes a 64-byte contiguous segment; the
+# 512-thread cap lets pub reach 16 for the 20-32 part shapes.  WG_MAX_PARTS is 37
+# (an odd stride) so the local reduction array is 9.5 KiB instead of 16 KiB.
+GEMV_WG_BLOCKS = 16
+GEMV_WG_THREADS = 512
+GEMV_WG_PARTS = 37
+
+
+def _gemv_pub(dev, parts):
+    limit = min(GEMV_WG_THREADS, int(getattr(dev, "max_work_group", 256)))
+    return max(1, min(GEMV_WG_BLOCKS, limit // parts))
+
+
 # The work-group attention rows are two float32 arrays of ATTN_WG_MAX entries.
 ATTN_WG_MAX = 8192
 if 2 * 4 * ATTN_WG_MAX > LOCAL_MEM_BYTES:
@@ -576,7 +590,7 @@ def _launch_2d_local(lib, queue, kernel, dim0, dim1, loc0, loc1, report, key):
     wait = (ctypes.c_void_p * 1)(event) if event is not None else None
     code = int(lib.clEnqueueNDRangeKernel(queue, kernel, 2, None, global_size, local_size,
                                           0, None, wait))
-    report["returncodes"][key] = _hex(code)
+    report["returncodes"][key] = "0x0" if code == CL_SUCCESS else _hex(code)
     if code != CL_SUCCESS:
         raise ValueError("%s returned %s" % (key, _hex(code)))
     if wait is not None:
@@ -792,10 +806,12 @@ __kernel void gdn_mix(__global const float *outn, __global const float *zv,
    xn and xp directly, in the same operation order as the pair it replaces.  One
    work-group per Hadamard block, the same block shape fold_sign uses. */
 inline void fwht_local(__local float *o, uint hb, uint t, uint nt) {
-    for (uint step = 1; step < hb; step <<= 1) {
-        uint per = step << 1;
-        for (uint m = t; m < (hb >> 1); m += nt) {
-            uint i = (m / step) * per + (m % step);
+    uint pairs = hb >> 1;
+    uint sh = 0;
+    for (uint step = 1; step < hb; step <<= 1, ++sh) {
+        uint mask = step - 1;
+        for (uint m = t; m < pairs; m += nt) {
+            uint i = ((m >> sh) << (sh + 1)) + (m & mask);
             float a = o[i], c = o[i + step];
             o[i] = a + c;
             o[i + step] = a - c;
@@ -835,6 +851,69 @@ __kernel void gdn_mix_fold(__global const float *outn, __global const float *zv,
         uint src = hd + HK * ((grp / rep) + NK * (grp % rep));
         float g = zv[src];
         float m = (g / (1.0f + exp(-g))) * outn[src];
+        xn[i] = m;
+        o[j] = sg[i] * m;
+    }
+    barrier(CLK_LOCAL_MEM_FENCE);
+    fwht_local(o, hb, t, nt);
+    float sc = 1.0f / sqrt((float)hb);
+    for (uint j = t; j < hb; j += nt) { xp[base + j] = o[j] * sc; }
+}
+
+/* Column-split delta kernel output is raw per-head `go`; this mix and fold applies
+   the per-head RMS norm in the same launch, with the exact sequential Kahan order
+   of `gdn_delta_l2` over the source head's HK values. */
+__kernel void gdn_mix_fold_norm(__global const float *gout, __global const float *zv,
+                                __global const float *nw, __global const float *sg,
+                                __global float *xn, __global float *xp,
+                                uint NV, uint HK, uint NK, uint hb, __local float *o) {
+    uint b = get_group_id(0), t = get_local_id(0), nt = get_local_size(0);
+    uint base = b * hb;
+    uint rep = NV / NK;
+    uint per = hb / HK;
+    uint grp0 = base / HK;
+    __local float scs[64];
+    if (t < per) {
+        uint grp = grp0 + t;
+        uint srch = grp / rep + NK * (grp % rep);
+        __global const float *gp = gout + (size_t)srch * HK;
+        float acc = 0.0f, cc = 0.0f;
+        if ((HK & 7u) == 0u) {
+            for (uint e = 0; e < HK; e += 8u) {
+                float g0 = gp[e], g1 = gp[e + 1u], g2 = gp[e + 2u], g3 = gp[e + 3u];
+                float g4 = gp[e + 4u], g5 = gp[e + 5u], g6 = gp[e + 6u], g7 = gp[e + 7u];
+                float r0 = g0 * g0, r1 = g1 * g1, r2 = g2 * g2, r3 = g3 * g3;
+                float r4 = g4 * g4, r5 = g5 * g5, r6 = g6 * g6, r7 = g7 * g7;
+                float y0 = r0 - cc; float t0 = acc + y0; cc = (t0 - acc) - y0; acc = t0;
+                float y1 = r1 - cc; float t1 = acc + y1; cc = (t1 - acc) - y1; acc = t1;
+                float y2 = r2 - cc; float t2 = acc + y2; cc = (t2 - acc) - y2; acc = t2;
+                float y3 = r3 - cc; float t3 = acc + y3; cc = (t3 - acc) - y3; acc = t3;
+                float y4 = r4 - cc; float t4 = acc + y4; cc = (t4 - acc) - y4; acc = t4;
+                float y5 = r5 - cc; float t5 = acc + y5; cc = (t5 - acc) - y5; acc = t5;
+                float y6 = r6 - cc; float t6 = acc + y6; cc = (t6 - acc) - y6; acc = t6;
+                float y7 = r7 - cc; float t7 = acc + y7; cc = (t7 - acc) - y7; acc = t7;
+            }
+        } else {
+            for (uint e = 0; e < HK; e++) {
+                float gv = gp[e];
+                float r = gv * gv;
+                float y = r - cc;
+                float tt = acc + y;
+                cc = (tt - acc) - y;
+                acc = tt;
+            }
+        }
+        scs[t] = 1.0f / sqrt(acc / (float)HK + 1e-6f);
+    }
+    barrier(CLK_LOCAL_MEM_FENCE);
+    for (uint j = t; j < hb; j += nt) {
+        uint i = base + j;
+        uint grp = i / HK, hd = i % HK;
+        uint src = hd + HK * ((grp / rep) + NK * (grp % rep));
+        uint q = j / HK;
+        float g = (gout[src] * scs[q]) * nw[hd];
+        float z = zv[src];
+        float m = (z / (1.0f + exp(-z))) * g;
         xn[i] = m;
         o[j] = sg[i] * m;
     }
@@ -1030,6 +1109,170 @@ __kernel void gdn_delta_l2(__global const float *qk, uint qoff,
     barrier(CLK_LOCAL_MEM_FENCE);
     float sc = 1.0f / sqrt(red[0] / (float)n + 1e-6f);
     outn[(size_t)h * HK + j] = go[j] * sc * nw[j];
+}
+
+/* Column-split form of gdn_delta_l2: each work-group owns a contiguous slice of
+   one value head's HK columns.  Every column still runs the same i-ascending cell
+   loop; the raw per-column outputs go to outn and the fused resident mix kernel
+   `gdn_mix_fold_norm` applies the per-head RMS norm in the same launch. */
+__kernel void gdn_delta_l2_split(__global const float *qk, uint qoff,
+                                 __global const float *cs, uint voff,
+                                 __global const float *gb, __global const float *gg,
+                                 __global float *M, uint moff,
+                                 __global const float *nw,
+                                 __global float *outn,
+                                 uint NK, uint NV, uint HK, uint chunks) {
+    uint gid = get_group_id(0);
+    uint h = gid / chunks;
+    uint ch = gid - h * chunks;
+    uint jl = get_local_id(1);
+    uint chunk = get_local_size(1);
+    uint j = ch * chunk + jl;
+    __local float ks[128], qs[128], vv[128], dd[128], go[128], scs[2];
+    uint kh = h % NK;
+    for (uint e = jl; e < HK; e += chunk) {
+        ks[e] = qk[qoff + (size_t)(NK + kh) * HK + e];
+        qs[e] = qk[qoff + (size_t)kh * HK + e];
+    }
+    barrier(CLK_LOCAL_MEM_FENCE);
+    if (jl == 0) {
+        float sum = 0.0f, c = 0.0f;
+        for (uint e = 0; e < HK; e++) {
+            float y = qs[e] * qs[e] - c;
+            float t = sum + y;
+            c = (t - sum) - y;
+            sum = t;
+        }
+        scs[0] = 1.0f / fmax(sqrt(sum), 1e-6f);
+        sum = 0.0f; c = 0.0f;
+        for (uint e = 0; e < HK; e++) {
+            float y = ks[e] * ks[e] - c;
+            float t = sum + y;
+            c = (t - sum) - y;
+            sum = t;
+        }
+        scs[1] = 1.0f / fmax(sqrt(sum), 1e-6f);
+    }
+    vv[j] = cs[voff + (size_t)h * HK + j];
+    barrier(CLK_LOCAL_MEM_FENCE);
+    float e = exp(gg[h]);
+    float gbh = gb[h];
+    for (uint k = jl; k < HK; k += chunk) {
+        ks[k] *= scs[1];
+        qs[k] *= scs[0];
+    }
+    barrier(CLK_LOCAL_MEM_FENCE);
+    gdn_delta_cell(M, moff, h, j, HK, e, ks, qs, dd, vv[j], gbh, go);
+    outn[(size_t)h * HK + j] = go[j];
+}
+
+/* Row-split form of the sliced delta kernel: R row chunks share each state column
+   (local dim 1) while P columns are owned by local dim 0.  Columns still walk rows
+   in ascending order inside each chunk; the R partial sums are combined in chunk
+   order, which the token comparison absorbs.  This raises the active threads from
+   NV*HK to NV*HK*R and shortens each thread's M stride walk. */
+__kernel void gdn_delta_l2_split_rows(__global const float *qk, uint qoff,
+                                      __global const float *cs, uint voff,
+                                      __global const float *gb, __global const float *gg,
+                                      __global float *M, uint moff,
+                                      __global const float *nw,
+                                      __global float *outn,
+                                      uint NK, uint NV, uint HK, uint slices) {
+    uint P = get_local_size(0);
+    uint R = get_local_size(1);
+    uint wg = get_group_id(0);
+    uint h = wg / slices;
+    uint slice = wg - h * slices;
+    uint jl = get_local_id(0);
+    uint rg = get_local_id(1);
+    uint j = slice * P + jl;
+    uint tid = rg * P + jl;
+    uint nt = R * P;
+    __local float ks[128], qs[128], dd[128], red[256], scs[2];
+    uint kh = h % NK;
+    for (uint t = tid; t < HK; t += nt) {
+        ks[t] = qk[qoff + (size_t)(NK + kh) * HK + t];
+        qs[t] = qk[qoff + (size_t)kh * HK + t];
+    }
+    barrier(CLK_LOCAL_MEM_FENCE);
+    if (tid == 0) {
+        float sum = 0.0f, c = 0.0f;
+        for (uint e = 0; e < HK; e++) {
+            float y = qs[e] * qs[e] - c;
+            float t = sum + y;
+            c = (t - sum) - y;
+            sum = t;
+        }
+        scs[0] = 1.0f / fmax(sqrt(sum), 1e-6f);
+        sum = 0.0f; c = 0.0f;
+        for (uint e = 0; e < HK; e++) {
+            float y = ks[e] * ks[e] - c;
+            float t = sum + y;
+            c = (t - sum) - y;
+            sum = t;
+        }
+        scs[1] = 1.0f / fmax(sqrt(sum), 1e-6f);
+    }
+    barrier(CLK_LOCAL_MEM_FENCE);
+    for (uint t = tid; t < HK; t += nt) {
+        ks[t] *= scs[1];
+        qs[t] *= scs[0];
+    }
+    barrier(CLK_LOCAL_MEM_FENCE);
+    float e = exp(gg[h]);
+    float gbh = gb[h];
+    size_t stride = (size_t)R * HK;
+    float sk = 0.0f;
+    uint i = rg;
+    for (; i + 3u * R < HK; i += 4u * R) {
+        size_t mb = moff + ((size_t)h * HK + i) * HK + j;
+        float m0 = M[mb], m1 = M[mb + stride], m2 = M[mb + 2u * stride], m3 = M[mb + 3u * stride];
+        sk += m0 * e * ks[i];
+        sk += m1 * e * ks[i + R];
+        sk += m2 * e * ks[i + 2u * R];
+        sk += m3 * e * ks[i + 3u * R];
+    }
+    for (; i < HK; i += R) {
+        size_t mb = moff + ((size_t)h * HK + i) * HK + j;
+        sk += M[mb] * e * ks[i];
+    }
+    red[rg * P + jl] = sk;
+    barrier(CLK_LOCAL_MEM_FENCE);
+    if (rg == 0) {
+        float skall = 0.0f;
+        for (uint r = 0; r < R; ++r) { skall += red[r * P + jl]; }
+        float v = cs[voff + (size_t)h * HK + j];
+        dd[jl] = (v - skall) * gbh;
+    }
+    barrier(CLK_LOCAL_MEM_FENCE);
+    float d = dd[jl];
+    float o = 0.0f;
+    i = rg;
+    for (; i + 3u * R < HK; i += 4u * R) {
+        size_t mb = moff + ((size_t)h * HK + i) * HK + j;
+        float m0 = M[mb], m1 = M[mb + stride], m2 = M[mb + 2u * stride], m3 = M[mb + 3u * stride];
+        float mm0 = m0 * e + ks[i] * d;
+        float mm1 = m1 * e + ks[i + R] * d;
+        float mm2 = m2 * e + ks[i + 2u * R] * d;
+        float mm3 = m3 * e + ks[i + 3u * R] * d;
+        M[mb] = mm0; o += mm0 * qs[i];
+        M[mb + stride] = mm1; o += mm1 * qs[i + R];
+        M[mb + 2u * stride] = mm2; o += mm2 * qs[i + 2u * R];
+        M[mb + 3u * stride] = mm3; o += mm3 * qs[i + 3u * R];
+    }
+    for (; i < HK; i += R) {
+        size_t mb = moff + ((size_t)h * HK + i) * HK + j;
+        float mm = M[mb] * e + ks[i] * d;
+        M[mb] = mm;
+        o += mm * qs[i];
+    }
+    red[rg * P + jl] = o;
+    barrier(CLK_LOCAL_MEM_FENCE);
+    if (rg == 0) {
+        float oall = 0.0f;
+        for (uint r = 0; r < R; ++r) { oall += red[r * P + jl]; }
+        outn[(size_t)h * HK + j] = oall * (1.0f / sqrt((float)HK));
+    }
 }
 
 /// `qk_norm_rope` (ARC-1/K9) runs the attention head prep exactly like kcpu.c's attn head
@@ -1803,7 +2046,9 @@ class _Device(object):
         self.fold = self._kernel(self.rms_program, b"fold_sign")
         self.norm_fold = (self._kernel(self.rms_program, b"norm_fold")
                           if self.fused else None)
-        gemv_program = self._build(GEMV_SOURCE, "pack_gemv4")
+        gemv_program = self._build(GEMV_SOURCE, "pack_gemv4",
+                                   options=b"-DWG_MAX_BLOCKS=%d -DWG_MAX_PARTS=%d"
+                                   % (GEMV_WG_BLOCKS, GEMV_WG_PARTS))
         self.gemv_program = gemv_program
         self.gemv4 = self._kernel(gemv_program, b"pack_gemv4")
         self.gemv5 = self._kernel(gemv_program, b"pack_gemv5")
@@ -1833,6 +2078,8 @@ class _Device(object):
         self.l2norm = self._kernel(gates_program, b"l2norm_heads")
         self.delta = self._kernel(gates_program, b"gdn_delta")
         self.delta_l2 = self._kernel(gates_program, b"gdn_delta_l2")
+        self.delta_l2_split = self._kernel(gates_program, b"gdn_delta_l2_split")
+        self.delta_l2_split_rows = self._kernel(gates_program, b"gdn_delta_l2_split_rows")
         self.qkrope = self._kernel(gates_program, b"qk_norm_rope")
         self.qkrope_wg = self._kernel(gates_program, b"qk_norm_rope_wg")
         self.attndec = self._kernel(gates_program, b"attn_decode")
@@ -1845,6 +2092,8 @@ class _Device(object):
                           if self.fused else None)
         self.gdn_mix_fold = (self._kernel(gates_program, b"gdn_mix_fold")
                              if self.fused else None)
+        self.gdn_mix_fold_norm = (self._kernel(gates_program, b"gdn_mix_fold_norm")
+                                  if self.fused else None)
 
     def _fused_options(self, base=None):
         """The build options that include the fused resident kernels.
@@ -2422,6 +2671,40 @@ class ArcStep(object):
         self.dev.write(self.Mdev, self._M_zeros, "clEnqueueWriteMState")
 
     # -- device calls --
+    def _env(self, name):
+        """One hot environment read per step instead of per matrix launch."""
+        cache = getattr(self, "_step_env", None)
+        if cache is not None:
+            return cache.get(name)
+        return os.environ.get(name)
+
+    def _fold_lanes(self):
+        """Threads per Hadamard block for the resident fold kernels.
+
+        Each work-group owns one Hadamard block and every butterfly stage needs hb/2
+        independent pairs.  The old fixed 256 lanes left four pairs per lane at the
+        9B's 4096-wide block and only one to three work-groups on the card; use a
+        power-of-two lane count up to hb/2 and the device limit instead.  Each pair
+        still follows the same stage order, so values stay bit-identical.
+        """
+        cached = getattr(self, "_step_fold_lanes", None)
+        if cached is not None:
+            return cached
+        raw = self._env("KINDI_INTEL_FOLD_LANES")
+        lanes = 0
+        if raw not in (None, ""):
+            try:
+                lanes = int(raw)
+            except ValueError:
+                lanes = 0
+        if lanes <= 0:
+            cap = min(1024, int(getattr(self.dev, "max_work_group", 1024)))
+            limit = max(1, min(self.HB // 2, cap))
+            lanes = 1 << (limit.bit_length() - 1)
+        if getattr(self, "_step_env", None) is not None:
+            self._step_fold_lanes = lanes
+        return lanes
+
     def _norm_fold(self, h, w_name):
         """rms_sum + fold_sign for width D; leaves the folded input in xp.
 
@@ -2451,7 +2734,8 @@ class ArcStep(object):
         _set_arg(lib, fold, 8, ctypes.c_uint32(HB))
         _set_arg(lib, fold, 9, ctypes.c_uint32(0))
         _local_arg(lib, fold, 10, HB * 4)
-        _launch(lib, dev.queue, fold, (D // HB) * FOLD_LANES, FOLD_LANES, self.report,
+        lanes = self._fold_lanes()
+        _launch(lib, dev.queue, fold, (D // HB) * lanes, lanes, self.report,
                 "clEnqueueFoldSign")
         dev.enqueues += 1
 
@@ -2470,7 +2754,8 @@ class ArcStep(object):
         _set_arg(lib, fold, 8, ctypes.c_uint32(self.HB))
         _set_arg(lib, fold, 9, ctypes.c_uint32(0))
         _local_arg(lib, fold, 10, self.HB * 4)
-        _launch(lib, dev.queue, fold, (width // self.HB) * FOLD_LANES, FOLD_LANES,
+        lanes = self._fold_lanes()
+        _launch(lib, dev.queue, fold, (width // self.HB) * lanes, lanes,
                 self.report, "clEnqueueFoldOnly")
         dev.enqueues += 1
 
@@ -2490,7 +2775,8 @@ class ArcStep(object):
         _set_arg(lib, fold, 8, ctypes.c_uint32(self.HB))
         _set_arg(lib, fold, 9, ctypes.c_uint32(0))
         _local_arg(lib, fold, 10, self.HB * 4)
-        _launch(lib, dev.queue, fold, (width // self.HB) * FOLD_LANES, FOLD_LANES,
+        lanes = self._fold_lanes()
+        _launch(lib, dev.queue, fold, (width // self.HB) * lanes, lanes,
                 self.report, "clEnqueueFoldOnly")
         dev.enqueues += 1
 
@@ -2600,7 +2886,8 @@ class ArcStep(object):
         _set_arg(lib, fold, 8, ctypes.c_uint32(HB))
         _set_arg(lib, fold, 9, ctypes.c_uint32(0))
         _local_arg(lib, fold, 10, HB * 4)
-        _launch(lib, dev.queue, fold, (D // HB) * FOLD_LANES, FOLD_LANES, self.report,
+        lanes = self._fold_lanes()
+        _launch(lib, dev.queue, fold, (D // HB) * lanes, lanes, self.report,
                 "clEnqueueFoldSign")
         dev.enqueues += 1
 
@@ -2628,7 +2915,8 @@ class ArcStep(object):
                                 (4, ctypes.c_void_p(int(self.xp))), (5, ctypes.c_uint32(HB))):
                 _set_arg(lib, k, slot, value)
             _local_arg(lib, k, 6, HB * 4)
-        _launch(lib, dev.queue, k, (width // HB) * FOLD_LANES, FOLD_LANES,
+        lanes = self._fold_lanes()
+        _launch(lib, dev.queue, k, (width // HB) * lanes, lanes,
                 self.report, "clEnqueueSiluFold")
         dev.enqueues += 1
 
@@ -2659,7 +2947,8 @@ class ArcStep(object):
                                 (8, ctypes.c_uint32(HB))):
                 _set_arg(lib, k, slot, value)
             _local_arg(lib, k, 9, HB * 4)
-        _launch(lib, dev.queue, k, (width // HB) * FOLD_LANES, FOLD_LANES,
+        lanes = self._fold_lanes()
+        _launch(lib, dev.queue, k, (width // HB) * lanes, lanes,
                 self.report, "clEnqueueGdnMixFold")
         dev.enqueues += 1
 
@@ -2693,7 +2982,8 @@ class ArcStep(object):
                                 (9, ctypes.c_uint32(0))):
                 _set_arg(lib, fold, slot, value)
             _local_arg(lib, fold, 10, self.HB * 4)
-        _launch(lib, dev.queue, fold, (width // self.HB) * FOLD_LANES, FOLD_LANES,
+        lanes = self._fold_lanes()
+        _launch(lib, dev.queue, fold, (width // self.HB) * lanes, lanes,
                 self.report, "clEnqueueFoldResident")
         dev.enqueues += 1
 
@@ -2711,8 +3001,7 @@ class ArcStep(object):
         """One ternary GEMV with the folded input in xp; returns the output row."""
         return self._gemv_multi([name])[0]
 
-    @staticmethod
-    def _parts(rows, cols):
+    def _parts(self, rows, cols):
         """Parts per GEMV, enough to fill the card without flooding the reduce.
 
         One part per phase was the measured best on `intel-ternary`'s 4,096-row probe, but at
@@ -2724,25 +3013,42 @@ class ArcStep(object):
 
         `KINDI_INTEL_PARTS=<n>` forces one value for a sweep; the default is adaptive.
         """
+        cache = getattr(self, "_step_parts", None)
+        if cache is not None:
+            got = cache.get((rows, cols))
+            if got is not None:
+                return got
         phases = int(cols) // PHASE
-        force = os.environ.get("KINDI_INTEL_PARTS")
+        force = self._env("KINDI_INTEL_PARTS")
         if force not in (None, ""):
             value = int(force)
             if value < 1:
                 raise ValueError("KINDI_INTEL_PARTS must be at least 1")
-            return max(1, min(phases, MAX_PARTS, value))
-        # When the phase count divides evenly by 36 or 32, use that split so every part
-        # runs the same number of phases: 9B's 32/96-phase tensors measured 21.92 vs 24.51
-        # ms/token at 28 (16.98 vs 18.88 at 512 fill), and 4B's 72-phase tensors measured
-        # 10.77 ms at auto/36 vs 11.47 at 28.  For other >28-phase shapes, 24 parts measured
-        # best on the 27B (40/136-phase: 43.19 ms/token vs 28 at 43.47 in the 2026-12-15
-        # sweep; narrow tensors still cap below it).
-        if phases > 28:
-            for parts in (36, 32):
-                if phases % parts == 0:
-                    return parts
-            return max(1, min(phases, MAX_PARTS, 24))
-        return max(1, min(phases, MAX_PARTS, 28))
+            parts = max(1, min(phases, MAX_PARTS, GEMV_WG_PARTS, value))
+        elif rows >= 65536:
+            # The 248,320-row head already has enough row blocks at parts=1 (measured
+            # 1.131 ms against 1.298 at 24, and the plain 4-row kernel needs no work-group
+            # reduction).
+            parts = 1
+        elif phases > 28:
+            # Divisible shapes keep every part at the same phase count: 9B's 96-phase
+            # tensors prefer 32, 4B's 72-phase tensors prefer 36.  The 40-phase shapes
+            # like 20 parts, and 48/136-phase shapes like 32.
+            parts = max(1, min(phases, MAX_PARTS, 24))
+            for cand in (36, 32):
+                if phases % cand == 0:
+                    parts = cand
+                    break
+            else:
+                if phases == 40:
+                    parts = max(1, min(phases, MAX_PARTS, 20))
+                elif phases in (48, 136):
+                    parts = max(1, min(phases, MAX_PARTS, 32))
+        else:
+            parts = max(1, min(phases, MAX_PARTS, 28))
+        if cache is not None:
+            cache[(rows, cols)] = parts
+        return parts
 
     def _gemv_queue(self, name, out):
         """Queue one ternary GEMV into `out`, split over its 128-weight phases.
@@ -2771,7 +3077,7 @@ class ArcStep(object):
                 kname = ("pack_gemv4" if parts == 1 else "pack_gemv4_wg")
                 if self.trit_pack == 5:
                     kname = ("pack_gemv5" if parts == 1 else "pack_gemv5_wg")
-                pub = max(1, min(8, 256 // parts))
+                pub = _gemv_pub(dev, parts)
                 kernel = dev.cached_kernel(dev.gemv_program, kname, (
                     ctypes.c_void_p(int(codes)), ctypes.c_void_p(int(self.scales[name])),
                     ctypes.c_void_p(int(self.xp)), ctypes.c_void_p(int(out)),
@@ -2799,9 +3105,9 @@ class ArcStep(object):
             return rows
         # All parts for a row block share one work-group, so the phase sum finishes in the
         # same launch: `partial` and the 400 reduce enqueues are gone.  pub is the local
-        # row-block count; WG_MAX_BLOCKS is 8, so keep it at or below 8 while reaching 256
-        # threads for the 32/64-part shapes.
-        pub = max(1, min(8, 256 // parts))
+        # row-block count; WG_MAX_BLOCKS is 16 and the thread cap is 512, so pub reaches 16
+        # for the 20-32 part shapes.
+        pub = _gemv_pub(dev, parts)
         blocks = (rows + 3) // 4
         grid0 = (blocks + pub - 1) // pub * pub
         _set_gemv_args(lib, dev.gemv_wg, int(codes), int(self.scales[name]), int(self.xp),
@@ -2840,7 +3146,7 @@ class ArcStep(object):
         blocks = [(row + 3) // 4 for row in rows]
         total = sum(blocks)
         key = (tuple(names), tuple(int(out) for out in outs),
-               os.environ.get("KINDI_INTEL_PARTS", ""))
+               self._env("KINDI_INTEL_PARTS") or "")
         cache = self.__dict__.setdefault("_gemv_groups", {})
         entry = cache.get(key)
         if entry is not None:
@@ -2876,7 +3182,7 @@ class ArcStep(object):
             if kernel is None:
                 bufs = tuple(outs)
                 return bufs, [self._gemv_queue(n, outs[i]) for i, n in enumerate(names)]
-            pub = max(1, min(8, 256 // parts0))
+            pub = _gemv_pub(dev, parts0)
             grid0 = (total + pub - 1) // pub * pub
             entry = (kernel, parts0, pub, grid0)
             cache[key] = entry
@@ -2984,20 +3290,31 @@ class ArcStep(object):
         p = "blk.%d." % il
         self._norm_fold_resident(p + "attn_norm.weight", self._pending)
         self._pending = None
-        bufs, _gate_rows = self._gdn_delta_launch(il, p, CC, NV, NK, HK)
-        if self.use_fused:
-            self._gdn_mix_fold_resident(bufs[1], NV * HK)
+        slices, rows = 4, 4
+        split_ok = (self.use_fused and HK <= 128 and HK % slices == 0
+                    and HK // slices >= 32 and rows * (HK // slices) <= 256
+                    and self.HB % HK == 0 and self.HB // HK <= 64
+                    and getattr(self.dev, "gates_program", None) is not None
+                    and getattr(self.dev, "delta_l2_split_rows", None) is not None
+                    and getattr(self.dev, "gdn_mix_fold_norm", None) is not None)
+        if split_ok:
+            bufs, _gate_rows = self._gdn_delta_split_launch(il, p, CC, NV, NK, HK, slices, rows)
+            self._gdn_mix_fold_norm_resident(il, bufs[1], NV * HK)
         else:
-            dev, lib = self.dev, self.dev.lib
-            _set_arg(lib, dev.gdn_mix, 0, ctypes.c_void_p(int(self.outn)))
-            _set_arg(lib, dev.gdn_mix, 1, ctypes.c_void_p(int(bufs[1])))
-            _set_arg(lib, dev.gdn_mix, 2, ctypes.c_void_p(int(self.res)))
-            _set_arg(lib, dev.gdn_mix, 3, ctypes.c_uint32(NV))
-            _set_arg(lib, dev.gdn_mix, 4, ctypes.c_uint32(HK))
-            _set_arg(lib, dev.gdn_mix, 5, ctypes.c_uint32(NK))
-            _launch(lib, dev.queue, dev.gdn_mix, NV * HK, 1, self.report, "clEnqueueGdnMix")
-            dev.enqueues += 1
-            self._fold_resident(self.res, NV * HK, NV * HK)
+            bufs, _gate_rows = self._gdn_delta_launch(il, p, CC, NV, NK, HK)
+            if self.use_fused:
+                self._gdn_mix_fold_resident(bufs[1], NV * HK)
+            else:
+                dev, lib = self.dev, self.dev.lib
+                _set_arg(lib, dev.gdn_mix, 0, ctypes.c_void_p(int(self.outn)))
+                _set_arg(lib, dev.gdn_mix, 1, ctypes.c_void_p(int(bufs[1])))
+                _set_arg(lib, dev.gdn_mix, 2, ctypes.c_void_p(int(self.res)))
+                _set_arg(lib, dev.gdn_mix, 3, ctypes.c_uint32(NV))
+                _set_arg(lib, dev.gdn_mix, 4, ctypes.c_uint32(HK))
+                _set_arg(lib, dev.gdn_mix, 5, ctypes.c_uint32(NK))
+                _launch(lib, dev.queue, dev.gdn_mix, NV * HK, 1, self.report, "clEnqueueGdnMix")
+                dev.enqueues += 1
+                self._fold_resident(self.res, NV * HK, NV * HK)
         self._gemv_queue(p + "ssm_out.weight", self.ybuf)
         self._pending = self.ybuf
 
@@ -3152,6 +3469,74 @@ class ArcStep(object):
                          "clEnqueueGdnDelta")
         dev.enqueues += 1
         return bufs, gate_rows
+
+    def _gdn_delta_split_launch(self, il, p, CC, NV, NK, HK, slices, rows):
+        """Launch the raw-output split delta kernel for the fused resident path."""
+        dev, lib = self.dev, self.dev.lib
+        bufs, gate_rows = self._gdn_device(il, p, CC, NV)
+        cache = self.__dict__.setdefault("_delta_split_kernels", {})
+        key = (il, slices, rows)
+        delta = cache.get(key)
+        if delta is None and getattr(dev, "gates_program", None) is not None:
+            kname = "gdn_delta_l2_split_rows" if rows > 1 else "gdn_delta_l2_split"
+            delta = dev.cached_kernel(dev.gates_program, kname, (
+                ctypes.c_void_p(int(self.cs)), ctypes.c_uint32(0),
+                ctypes.c_void_p(int(self.cs)), ctypes.c_uint32(2 * NK * HK),
+                ctypes.c_void_p(int(self.gb)), ctypes.c_void_p(int(self.gg)),
+                ctypes.c_void_p(int(self.Mdev)), ctypes.c_uint32(il * NV * HK * HK),
+                ctypes.c_void_p(int(self.gate[il]["nw"])), ctypes.c_void_p(int(self.outn)),
+                ctypes.c_uint32(NK), ctypes.c_uint32(NV), ctypes.c_uint32(HK),
+                ctypes.c_uint32(slices)))
+            cache[key] = delta
+        if delta is None:
+            raise RuntimeError("kindi: the split GDN delta kernel is unavailable")
+        p_local = HK // slices
+        if rows > 1:
+            _launch_2d_local(lib, dev.queue, delta, NV * HK, rows, p_local, rows,
+                             self.report, "clEnqueueGdnDelta")
+        else:
+            _launch_2d_local(lib, dev.queue, delta, NV * slices, p_local, 1, p_local,
+                             self.report, "clEnqueueGdnDelta")
+        dev.enqueues += 1
+        return bufs, gate_rows
+
+    def _gdn_mix_fold_norm_resident(self, il, zv, width):
+        """Mix/fold reading raw split-delta output, normalizing each source head."""
+        dev, lib = self.dev, self.dev.lib
+        HB, HK = self.HB, self.HK
+        if width % HB or HB % HK:
+            raise ValueError("kindi: width %d / HB %d / HK %d do not align for the norm mix"
+                             % (width, HB, HK))
+        cache = self.__dict__.setdefault("_mix_norm_kernels", {})
+        k = cache.get(il)
+        nw = self.gate[il]["nw"]
+        if k is None and getattr(dev, "gates_program", None) is not None:
+            k = dev.cached_kernel(dev.gates_program, "gdn_mix_fold_norm", (
+                ctypes.c_void_p(int(self.outn)), ctypes.c_void_p(int(zv)),
+                ctypes.c_void_p(int(nw)), ctypes.c_void_p(int(self.sign_buf[width])),
+                ctypes.c_void_p(int(self.xn)), ctypes.c_void_p(int(self.xp)),
+                ctypes.c_uint32(self.NV), ctypes.c_uint32(HK), ctypes.c_uint32(self.NK),
+                ctypes.c_uint32(HB)))
+            _local_arg(lib, k, 10, HB * 4)
+            cache[il] = k
+        if k is None:
+            k = dev.gdn_mix_fold_norm
+            for slot, value in ((0, ctypes.c_void_p(int(self.outn))),
+                                (1, ctypes.c_void_p(int(zv))),
+                                (2, ctypes.c_void_p(int(nw))),
+                                (3, ctypes.c_void_p(int(self.sign_buf[width]))),
+                                (4, ctypes.c_void_p(int(self.xn))),
+                                (5, ctypes.c_void_p(int(self.xp))),
+                                (6, ctypes.c_uint32(self.NV)),
+                                (7, ctypes.c_uint32(HK)),
+                                (8, ctypes.c_uint32(self.NK)),
+                                (9, ctypes.c_uint32(HB))):
+                _set_arg(lib, k, slot, value)
+            _local_arg(lib, k, 10, HB * 4)
+        lanes = self._fold_lanes()
+        _launch(lib, dev.queue, k, (width // HB) * lanes, lanes,
+                self.report, "clEnqueueGdnMixFold")
+        dev.enqueues += 1
 
     def _gdn_delta(self, il, p, CC, NV, NK, HK):
         # K7 on the device, then the group read the host path needs: [outn|zv].
@@ -3867,25 +4252,34 @@ class ArcStep(object):
         if not 0 <= int(pos) < self.ctx:
             # the K/V cache is indexed by pos: an out-of-range position would write past it
             raise ValueError("kindi: position %d is outside the context (0..%d)" % (pos, self.ctx - 1))
-        if self.use_resident:
-            return self._step_resident(tok, pos, head=head)
-        h = self._embed(tok)
-        for il in range(self.NL):
-            if il in self.attn_layers:
-                _, y = self._attn(il, h, pos)
-            else:
-                _, y = self._gdn(il, h, pos)
-            h = (h + y).astype(np.float32)
-            y = self._ffn(il, h)
-            h = (h + y).astype(np.float32)
-        if not head:
-            return h
-        self._norm_fold(h, "output_norm.weight")
-        if self.use_argmax:
-            bufs, _ = self._gemv_launch([self.head])
-            return self._argmax_device(bufs[0], self.vocab)
-        logits = self._gemv(self.head)
-        return int(np.argmax(logits)), logits
+        self._step_env = {name: os.environ.get(name)
+                          for name in ("KINDI_INTEL_PARTS", "KINDI_INTEL_FOLD_LANES")}
+        self._step_parts = {}
+        self._step_fold_lanes = None
+        try:
+            if self.use_resident:
+                return self._step_resident(tok, pos, head=head)
+            h = self._embed(tok)
+            for il in range(self.NL):
+                if il in self.attn_layers:
+                    _, y = self._attn(il, h, pos)
+                else:
+                    _, y = self._gdn(il, h, pos)
+                h = (h + y).astype(np.float32)
+                y = self._ffn(il, h)
+                h = (h + y).astype(np.float32)
+            if not head:
+                return h
+            self._norm_fold(h, "output_norm.weight")
+            if self.use_argmax:
+                bufs, _ = self._gemv_launch([self.head])
+                return self._argmax_device(bufs[0], self.vocab)
+            logits = self._gemv(self.head)
+            return int(np.argmax(logits)), logits
+        finally:
+            self._step_env = None
+            self._step_parts = None
+            self._step_fold_lanes = None
 
     def _mtp_eng(self):
         """The output-projection stub the blk.64 head needs: the pack's own head GEMV.
