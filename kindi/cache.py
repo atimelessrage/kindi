@@ -558,6 +558,7 @@ class Openings(object):
         self.eng, self.root, self.keep, self.log = eng, root, keep, log
         self.fp = fingerprint                     # (hash, description) of the engine; entries of another are ignored
         self.entries = {}
+        self._index_lock = threading.RLock()      # views of one engine share this store
         self.limit = max(0, int(disk_mb)) * 2 ** 20   # 0: the count cap is the only cap
         self.save_failures = 0
         self._pending = set()                      # keys whose background write is queued/running
@@ -621,21 +622,36 @@ class Openings(object):
     def has(self, tokens):
         key = self.key_of(tokens)
         with self._pending_lock:
-            return key in self.entries or key in self._pending
+            with self._index_lock:
+                return key in self.entries or key in self._pending
 
     def best(self, T, lo, hi):
         """The longest saved opening with lo < p <= hi that T starts with: (key, p) or None."""
-        if not self.entries:
+        with self._index_lock:
+            items = list(self.entries.items())
+        if not items:
             return None
         Ta = np.asarray(T[:hi], dtype=np.int32)
         best = None
-        for key, e in self.entries.items():
+        for key, e in items:
             p = e["p"]
             if lo < p <= hi and (best is None or p > best[1]) and np.array_equal(e["tokens"], Ta[:p]):
                 best = (key, p)
         return best
 
-    def save(self, tokens, Ms, Cs, background=False):
+    def drop(self, key):
+        """Remove one entry and its files after a failed load (shared by all slot views)."""
+        with self._index_lock:
+            self.entries.pop(key, None)
+        with self._pending_lock:
+            self._pending.discard(key)
+        try:
+            with _cache_lock(self.root):
+                shutil.rmtree(os.path.join(self.root, key), ignore_errors=True)
+        except OSError as e:
+            self.log("could not remove saved opening %s: %s" % (key, e))
+
+    def save(self, tokens, Ms, Cs, background=False, eng=None):
         """Save an opening; ``background=True`` moves the disk write off the request thread.
 
         The host copy is still made before this call returns: the engine continues to
@@ -646,11 +662,11 @@ class Openings(object):
         ``wait`` waits for the queue to drain at shutdown or in a test.
         """
         if background:
-            self._save_async(tokens, Ms, Cs)
+            self._save_async(tokens, Ms, Cs, eng)
             return
         try:
             with _cache_lock(self.root):
-                self._save_locked(tokens, Ms, Cs)
+                self._save_locked(tokens, Ms, Cs, eng)
         except OSError as e:
             # A cache root that cannot be locked is a skipped save, not a request failure.
             self.save_failures += 1
@@ -686,25 +702,30 @@ class Openings(object):
 
     def _gc(self):
         """Drop the oldest entries until both the count and byte budgets fit."""
-        while self.entries and (len(self.entries) > self.keep
-                                or (self.limit and sum(e.get("bytes", 0)
-                                                       for e in self.entries.values()) > self.limit)):
-            old = min(self.entries, key=lambda k: self.entries[k]["used"])
-            self.entries.pop(old, None)
+        with self._index_lock:
+            dead = []
+            while self.entries and (len(self.entries) > self.keep
+                                    or (self.limit and sum(e.get("bytes", 0)
+                                                           for e in self.entries.values()) > self.limit)):
+                old = min(self.entries, key=lambda k: self.entries[k]["used"])
+                self.entries.pop(old, None)
+                dead.append(old)
+        for old in dead:
             shutil.rmtree(os.path.join(self.root, old), ignore_errors=True)
 
-    def _snapshot_need(self, p, Ms, Cs):
+    def _snapshot_need(self, p, Ms, Cs, eng=None):
         """Estimated host bytes of a snapshot: K/V rows plus recurrent state."""
+        e = self.eng if eng is None else eng
         try:
-            per_row = sum(int(a.nbytes) for a in list(self.eng.Kc) + list(self.eng.Vc)) // max(1, int(self.eng.ctx))
+            per_row = sum(int(a.nbytes) for a in list(e.Kc) + list(e.Vc)) // max(1, int(e.ctx))
             state_bytes = sum(int(a.nbytes) for a in list(Ms) + list(Cs) if hasattr(a, "nbytes"))
         except (AttributeError, TypeError):
             per_row, state_bytes = 0, 0
         return p * per_row + state_bytes
 
-    def _room_for(self, p, Ms, Cs):
+    def _room_for(self, p, Ms, Cs, eng=None):
         """False when this snapshot plus queued ones would take more than half of free RAM."""
-        need = self._snapshot_need(p, Ms, Cs)
+        need = self._snapshot_need(p, Ms, Cs, eng)
         with self._pending_lock:
             pending_bytes = self._pending_bytes
         from . import hostram
@@ -716,12 +737,14 @@ class Openings(object):
             return False
         return True
 
-    def _reserve(self, p, key, Ms, Cs):
+    def _reserve(self, p, key, Ms, Cs, eng=None):
         """Reserve one pending key and its estimated host bytes, or return None when it cannot fit."""
         from . import hostram
-        need = self._snapshot_need(p, Ms, Cs)
+        need = self._snapshot_need(p, Ms, Cs, eng)
         with self._pending_lock:
-            if self.keep <= 0 or key in self.entries or key in self._pending:
+            with self._index_lock:
+                duplicate = key in self.entries or key in self._pending
+            if self.keep <= 0 or duplicate:
                 return None
             free = hostram.available()
             if free is not None and need + self._pending_bytes > free // 2:
@@ -733,16 +756,17 @@ class Openings(object):
             self._pending_bytes += need
             return need
 
-    def _host_arrays(self, p, Ms, Cs):
+    def _host_arrays(self, p, Ms, Cs, eng=None):
         """Take the host snapshot while the engine is parked; K/V changes after this."""
+        e = self.eng if eng is None else eng
         arrs = {}
         for i, m in enumerate(Ms):
             arrs["M%d" % i] = _host(m)
         for i, c in enumerate(Cs):
             arrs["C%d" % i] = _host(c)
-        for i in range(len(self.eng.Kc)):
-            arrs["K%d" % i] = _host(self.eng.Kc[i][:p])
-            arrs["V%d" % i] = _host(self.eng.Vc[i][:p])
+        for i in range(len(e.Kc)):
+            arrs["K%d" % i] = _host(e.Kc[i][:p])
+            arrs["V%d" % i] = _host(e.Vc[i][:p])
         return arrs
 
     def _write_arrays(self, p, key, toks, arrs, t0):
@@ -772,7 +796,8 @@ class Openings(object):
                 meta["engine"], meta["engine_config"] = self.fp
             _dump_json(os.path.join(tmpd, "meta.json"), meta)
             _replace_dir(tmpd, d)
-            self.entries[key] = {"p": p, "used": now, "tokens": toks, "bytes": nbytes}
+            with self._index_lock:
+                self.entries[key] = {"p": p, "used": now, "tokens": toks, "bytes": nbytes}
             self._gc()
             self.log("saved an opening of %d tokens (%.1fs)" % (p, time.time() - t0))
         except Exception as e:  # noqa: BLE001 - a full disk must not break serving
@@ -780,27 +805,28 @@ class Openings(object):
             self.log("could not save an opening: %s" % e)
             shutil.rmtree(tmpd, ignore_errors=True)
 
-    def _save_locked(self, tokens, Ms, Cs):
+    def _save_locked(self, tokens, Ms, Cs, eng=None):
         p, key = len(tokens), self.key_of(tokens)
         with self._pending_lock:
-            duplicate = key in self.entries or key in self._pending
-        if duplicate or self.keep <= 0 or not self._room_for(p, Ms, Cs):
+            with self._index_lock:
+                duplicate = key in self.entries or key in self._pending
+        if duplicate or self.keep <= 0 or not self._room_for(p, Ms, Cs, eng):
             return
         t0 = time.time()
         self._write_arrays(p, key, np.asarray(tokens, dtype=np.int32),
-                           self._host_arrays(p, Ms, Cs), t0)
+                           self._host_arrays(p, Ms, Cs, eng), t0)
 
-    def _save_async(self, tokens, Ms, Cs):
+    def _save_async(self, tokens, Ms, Cs, eng=None):
         with self._cv:
             if self._closed:
                 return
         p, key = len(tokens), self.key_of(tokens)
-        need = self._reserve(p, key, Ms, Cs)
+        need = self._reserve(p, key, Ms, Cs, eng)
         if need is None:
             return
         try:
             toks = np.asarray(tokens, dtype=np.int32)
-            arrs = self._host_arrays(p, Ms, Cs)
+            arrs = self._host_arrays(p, Ms, Cs, eng)
         except BaseException:
             with self._pending_lock:
                 self._pending.discard(key)
@@ -841,7 +867,9 @@ class Openings(object):
             try:
                 try:
                     with _cache_lock(self.root):
-                        if job["key"] not in self.entries:
+                        with self._index_lock:
+                            duplicate = job["key"] in self.entries
+                        if not duplicate:
                             self._write_arrays(job["p"], job["key"], job["toks"], job["arrs"], job["t0"])
                 except OSError as e:
                     self.save_failures += 1
@@ -855,16 +883,16 @@ class Openings(object):
                     self._cv.notify_all()
                 job = None                  # release the finished snapshot before waiting for the next one
 
-    def load(self, key):
+    def load(self, key, eng=None):
         """Read one opening under the cache lock, so a concurrent save or GC cannot remove
         its files between meta.json and state.npz.  The engine restore runs under the same
         lock; that serializes a save with a load, which is the cache's existing contract."""
         with _cache_lock(self.root):
-            return self._load_locked(key)
+            return self._load_locked(key, eng)
 
-    def _load_locked(self, key):
+    def _load_locked(self, key, eng=None):
         t0 = time.time()
-        eng = self.eng
+        eng = self.eng if eng is None else eng
         d = os.path.join(self.root, key)
         p = self.entries[key]["p"]
         if not isinstance(p, int) or isinstance(p, bool) or not 0 <= p < eng.ctx:
@@ -919,7 +947,9 @@ class Openings(object):
         _state_restored(eng, p)
         if hasattr(eng, "kv_changed"):
             eng.kv_changed()
-        self.entries[key]["used"] = time.time()
+        with self._index_lock:
+            if key in self.entries:
+                self.entries[key]["used"] = time.time()
         try:
             meta["used"] = time.time()
             # load() holds the cache lock, so this recency stamp cannot race a save.
@@ -1054,7 +1084,7 @@ class Turns(object):
     def _block_keys(self, T):
         return _kv_block_keys(T, self.B)
 
-    def _validate_saved_turn(self, key, p, tokens, blocks):
+    def _validate_saved_turn(self, key, p, tokens, blocks, eng=None):
         """A turn's block list must be the content keys of its own token prefix.
 
         ``meta['blocks']`` is untrusted on restart: a damaged or edited index could name a valid
@@ -1062,7 +1092,8 @@ class Turns(object):
         state.  The writer derives the list with `_kv_block_keys`, so a valid turn passes without
         a rewrite; a mismatch is dropped by `Runner` and the prompt is read from scratch.
         """
-        if not isinstance(p, int) or isinstance(p, bool) or not 0 < p < int(self.eng.ctx):
+        e = self.eng if eng is None else eng
+        if not isinstance(p, int) or isinstance(p, bool) or not 0 < p < int(e.ctx):
             raise ValueError("saved turn %s has invalid length %r" % (key, p))
         T = np.asarray(tokens)
         if T.ndim != 1 or T.shape[0] != p or not np.issubdtype(T.dtype, np.integer):
@@ -1077,7 +1108,7 @@ class Turns(object):
             raise ValueError("saved turn %s blocks do not match its tokens" % key)
 
     # ---- the engine thread
-    def capture(self, tokens, state=None):
+    def capture(self, tokens, state=None, eng=None):
         """copy the engine state after `tokens` to host memory and queue the disk write (returns at once; True
         queued, False skipped because the copy would not fit in half the free host RAM).
         state: (Ms, Cs) host copies of the recurrent state after `tokens` (a checkpoint), else the engine's current
@@ -1085,7 +1116,7 @@ class Turns(object):
         the engine either way: they do not change when the engine reads more."""
         if not self.on or not tokens:
             return
-        eng = self.eng
+        eng = self.eng if eng is None else eng
         T = np.asarray(tokens, dtype=np.int32)
         p = len(T)
         keys = self._block_keys(T)
@@ -1178,9 +1209,9 @@ class Turns(object):
                     best = (key, p)
         return best
 
-    def load(self, key):
+    def load(self, key, eng=None):
         t0 = time.time()
-        eng = self.eng
+        eng = self.eng if eng is None else eng
         used = time.time()             # a load counts as a use only once it has succeeded
         with self.cv:
             e = self.entries[key]
@@ -1205,7 +1236,7 @@ class Turns(object):
             raise ValueError("saved turn %s metadata blocks do not match its entry" % key)
         # Recompute the content keys before opening any block: a damaged index that names another
         # turn's valid block would otherwise restore the wrong K/V rows without an error.
-        self._validate_saved_turn(key, p, tokens, blocks)
+        self._validate_saved_turn(key, p, tokens, blocks, eng)
         parts = []
         for b in blocks:
             with np.load(os.path.join(self.root, "blocks", b + ".npz"), allow_pickle=False) as f:
@@ -1216,7 +1247,7 @@ class Turns(object):
                 tail = {name: f[name] for name in f.files}
         with np.load(os.path.join(d, "state.npz"), allow_pickle=False) as f:
             z = {name: f[name] for name in f.files}
-        self._check_turn(key, p, parts, tail, z)
+        self._check_turn(key, p, parts, tail, z, eng)
         _restore_begin(eng)
         try:
             Ms = [z["M%d" % i] for i in range(len(eng.M))]
@@ -1248,7 +1279,7 @@ class Turns(object):
         self.log("loaded a saved turn of %d tokens (%.1fs)" % (p, time.time() - t0))
         return p, Ms, Cs
 
-    def _check_turn(self, key, p, parts, tail, z):
+    def _check_turn(self, key, p, parts, tail, z, eng=None):
         """Refuse a saved turn whose parts do not fit this engine, before any of it reaches the device.
 
         `_to_dev` copies `src[:p]`, so metadata that claims more rows than the blocks hold used to
@@ -1256,7 +1287,7 @@ class Turns(object):
         `Openings.load`: exact key sets, the engine's shapes and dtypes, and the row arithmetic that
         says where the tail starts.
         """
-        eng = self.eng
+        eng = self.eng if eng is None else eng
         want = {"M%d" % i for i in range(len(eng.M))} | {"C%d" % i for i in range(len(eng.conv))}
         if set(z) != want:
             raise ValueError("saved turn %s has state keys %s, expected %s" % (key, sorted(z), sorted(want)))
@@ -1606,8 +1637,9 @@ except ImportError:
 class Runner(object):
     """The engine plus the cache. self.tokens = the tokens whose effect is in the engine state."""
 
-    def __init__(self, eng, cfg, pack_id, log, progress=None):
+    def __init__(self, eng, cfg, pack_id, log, progress=None, openings=None, turns=None):
         self.eng, self.log = eng, log
+        self._shared_openings, self._shared_turns = openings is not None, turns is not None
         self.every = max(16, int(cfg["checkpoint_every"]))
         self.park_max = int(cfg["park_max"])
         # host-memory budget: a checkpoint is a copy of the recurrent state (19 MB on the 2B, 50 MB on the 9B), and a
@@ -1644,13 +1676,15 @@ class Runner(object):
         self.fingerprint = engine_fingerprint(eng, cfg)
         log("engine fingerprint %s: %s" % (self.fingerprint[0], json.dumps({k: v for k, v in self.fingerprint[1].items()
                                                                            if k != "code"})))
-        self.openings = Openings(eng, os.path.join(cfg["state_dir"], "openings", pack_id + "-e" + self.fingerprint[0]),
-                                 int(cfg["prefix_max"]), log, fingerprint=self.fingerprint,
-                                 disk_mb=int(cfg.get("opening_disk_mb", 4096)))
+        self.openings = openings if openings is not None else Openings(
+            eng, os.path.join(cfg["state_dir"], "openings", pack_id + "-e" + self.fingerprint[0]),
+            int(cfg["prefix_max"]), log, fingerprint=self.fingerprint,
+            disk_mb=int(cfg.get("opening_disk_mb", 4096)))
         on = int(cfg.get("turn_save", 1)) == 1 and os.environ.get("KINDI_PROMPT_CACHE", "1") != "0"
-        self.turns = Turns(eng, os.path.join(cfg["state_dir"], "turns", pack_id + "-e" + self.fingerprint[0]),
-                           int(cfg.get("turn_keep", 4)) if on else 0, int(cfg.get("turn_disk_mb", 4096)), log,
-                           fingerprint=self.fingerprint)
+        self.turns = turns if turns is not None else Turns(
+            eng, os.path.join(cfg["state_dir"], "turns", pack_id + "-e" + self.fingerprint[0]),
+            int(cfg.get("turn_keep", 4)) if on else 0, int(cfg.get("turn_disk_mb", 4096)), log,
+            fingerprint=self.fingerprint)
         self.turn_min = int(cfg.get("turn_min", 64))
         self.session = None                                  # the active conversation's session (prepare)
         self._turn_saved = None                              # the tokens of the last turn written (or queued)
@@ -1996,7 +2030,10 @@ class Runner(object):
                 del self.tokens[start:]
                 if (start >= self.prefix_min and L < nS and L <= opening_end + 16
                         and not self.openings.has(self.tokens[:start])):
-                    self.openings.save(self.tokens[:start], *self.ckpt[start], background=True)
+                    if getattr(self, "_shared_openings", False):
+                        self.openings.save(self.tokens[:start], *self.ckpt[start], background=True, eng=self.eng)
+                    else:
+                        self.openings.save(self.tokens[:start], *self.ckpt[start], background=True)
             else:
                 self.eng.reset()
                 self.tokens = []
@@ -2008,7 +2045,8 @@ class Runner(object):
         turn = None if off else self.turns.best(T, max(start, hit[1] if hit else 0), len(T) - 1)
         if turn is not None:                      # a saved turn (after a restart) that goes further than any opening
             try:
-                p, Ms, Cs = self.turns.load(turn[0])
+                p, Ms, Cs = (self.turns.load(turn[0], eng=self.eng) if getattr(self, "_shared_turns", False)
+                             else self.turns.load(turn[0]))
             except Exception as e:  # noqa: BLE001 - a missing or damaged turn: try the opening, else read the prompt
                 self.log("saved turn %s is not usable (%s)" % (turn[0], e))
                 self.turns.drop(turn[0])
@@ -2022,7 +2060,8 @@ class Runner(object):
                 start, hit = p, None
         if hit is not None:
             try:
-                p, Ms, Cs = self.openings.load(hit[0])
+                p, Ms, Cs = (self.openings.load(hit[0], eng=self.eng) if getattr(self, "_shared_openings", False)
+                             else self.openings.load(hit[0]))
             except CacheLockError as e:
                 self.cache_errors += 1
                 self.last_cache_error = "saved opening lock: %s" % e
@@ -2033,8 +2072,7 @@ class Runner(object):
                 self.cache_errors += 1
                 self.last_cache_error = "saved opening: %s" % e
                 self.log("saved opening %s is not usable (%s): reading the prompt" % (hit[0], e))
-                self.openings.entries.pop(hit[0], None)
-                shutil.rmtree(os.path.join(self.openings.root, hit[0]), ignore_errors=True)
+                self.openings.drop(hit[0])
                 self.eng.reset()                  # the load may have set part of the state
                 self.tokens, self.ckpt, start = [], {}, 0
             else:
@@ -2105,7 +2143,9 @@ class Runner(object):
         if b < self.turn_min or toks == self._turn_saved:
             return
         try:
-            if self.turns.capture(toks, st) is not False:   # False: skipped (no room); the next turn_end tries again
+            saved = (self.turns.capture(toks, st, eng=self.eng) if getattr(self, "_shared_turns", False)
+                     else self.turns.capture(toks, st))
+            if saved is not False:   # False: skipped (no room); the next turn_end tries again
                 self._turn_saved = list(toks)
         except Exception as e:  # noqa: BLE001 - saving is a convenience; serving goes on
             self.log("could not copy the turn for saving: %s" % e)

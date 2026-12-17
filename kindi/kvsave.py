@@ -637,6 +637,35 @@ def add_routes(app, K, cfg, auth, err, engine_thread, log=print, read_body=None,
     async def _io(fn, *a):
         return await _call(io_thread, fn, *a)
 
+    checkout = getattr(K, "checkout_slot", None) if getattr(K, "slot_views", None) else None
+
+    async def _checkout(slot):
+        """Hold a named slot view while a KV operation touches it (decode slots only)."""
+        if checkout is None:
+            return None, None
+        loop = asyncio.get_event_loop()
+        try:
+            V = await loop.run_in_executor(None, checkout, slot)
+        except ValueError as e:
+            return None, err(400, str(e))
+        except RuntimeError as e:
+            return None, err(503, str(e), "server_error")
+        return V, None
+
+    def _begin_kv():
+        """Register a KV operation so Kindi.close waits for its engine/view work."""
+        begin = getattr(K, "begin_turn", None)
+        if not callable(begin):
+            return None
+        ok = begin()
+        return ok
+
+    def _end_kv(tracked):
+        if tracked:
+            done = getattr(K, "turn_done", None)
+            if callable(done):
+                done()
+
     async def kv_save(request: Request):
         if not auth(request):
             return err(401, "invalid API key", "authentication_error")
@@ -653,11 +682,24 @@ def add_routes(app, K, cfg, auth, err, engine_thread, log=print, read_body=None,
             slot = _slot_param(b.get("slot", 0))
         except ValueError as e:
             return err(400, str(e))
-        exported = await _engine(S.export, str(b["key"]), slot)
-        if not (isinstance(exported, tuple) and len(exported) == 3):
-            return exported                  # an error response from the engine call
-        key, blob, copy_s = exported
-        return await _io(S.store_export, key, blob, where, copy_s)
+        tracked = _begin_kv()
+        if tracked is False:
+            return err(503, "server is shutting down", "server_error")
+        try:
+            V, error = await _checkout(slot)
+            if error is not None:
+                return error
+            try:
+                exported = await _engine(S.export, str(b["key"]), slot)
+            finally:
+                if V is not None:
+                    await _engine(K.release_slot, V)
+            if not (isinstance(exported, tuple) and len(exported) == 3):
+                return exported              # an error response from the engine call
+            key, blob, copy_s = exported
+            return await _io(S.store_export, key, blob, where, copy_s)
+        finally:
+            _end_kv(tracked)
 
     async def kv_restore(request: Request):
         if not auth(request):
@@ -672,15 +714,28 @@ def add_routes(app, K, cfg, auth, err, engine_thread, log=print, read_body=None,
             slot = _slot_param(b.get("slot", 0))
         except ValueError as e:
             return err(400, str(e))
-        prepared = await _engine(S.prepare_restore, str(b["key"]), slot)
-        if not (isinstance(prepared, tuple) and len(prepared) == 3):
-            return prepared                  # an error response from the engine call
-        key, V, backend = prepared
-        loaded = await _io(S.load_saved, key)
-        if not (isinstance(loaded, tuple) and len(loaded) == 3):
-            return loaded
-        blob, tier, read_s = loaded
-        return await _engine(S.apply_restore, V, backend, key, blob, tier, read_s)
+        tracked = _begin_kv()
+        if tracked is False:
+            return err(503, "server is shutting down", "server_error")
+        try:
+            held, error = await _checkout(slot)
+            if error is not None:
+                return error
+            try:
+                prepared = await _engine(S.prepare_restore, str(b["key"]), slot)
+                if not (isinstance(prepared, tuple) and len(prepared) == 3):
+                    return prepared          # an error response from the engine call
+                key, V, backend = prepared
+                loaded = await _io(S.load_saved, key)
+                if not (isinstance(loaded, tuple) and len(loaded) == 3):
+                    return loaded
+                blob, tier, read_s = loaded
+                return await _engine(S.apply_restore, V, backend, key, blob, tier, read_s)
+            finally:
+                if held is not None:
+                    await _engine(K.release_slot, held)
+        finally:
+            _end_kv(tracked)
 
     async def kv_list(request: Request):
         if not auth(request):

@@ -216,23 +216,24 @@ class Gate(object):
     The count is the number admitted (one running + up to max_queue waiting); rejections are counted for /metrics.
     """
 
-    def __init__(self, max_queue):
+    def __init__(self, max_queue, active=1):
         self.max_queue = max(0, int(max_queue))
+        self.active = max(1, int(active))       # decode slots: this many requests run at once
         self._lock = threading.Lock()
         self.admitted = 0
         self.rejected = 0
 
     def enter(self):
         with self._lock:
-            if self.admitted >= self.max_queue + 1:
+            if self.admitted >= self.max_queue + self.active:
                 self.rejected += 1
-                raise QueueFull(self._busy_message(self.admitted, self.max_queue))
+                raise QueueFull(self._busy_message(self.admitted, self.max_queue, self.active))
             self.admitted += 1
 
     @staticmethod
-    def _busy_message(admitted, max_queue):
+    def _busy_message(admitted, max_queue, active=1):
         return ("the server is busy: %d request(s) queued (KINDI_QUEUE_MAX=%d)"
-                % (admitted - 1, max_queue))
+                % (max(0, admitted - active), max_queue))
 
     def pre_reject(self):
         """Saturation hint before the body is read: the QueueFull message, or None.
@@ -243,8 +244,8 @@ class Gate(object):
         It holds no slot, so it cannot leak one; enter()/release() pairing is untouched.
         """
         with self._lock:
-            if self.admitted >= self.max_queue + 1:
-                return self._busy_message(self.admitted, self.max_queue)
+            if self.admitted >= self.max_queue + self.active:
+                return self._busy_message(self.admitted, self.max_queue, self.active)
         return None
 
     def release(self):
@@ -255,7 +256,7 @@ class Gate(object):
     @property
     def waiting(self):
         with self._lock:
-            return max(0, self.admitted - 1)
+            return max(0, self.admitted - self.active)
 
 class RateLimiter(object):
     """A fixed-window per-source limit for generation requests.
@@ -687,6 +688,10 @@ class Kindi(GrammarPrewarm):
     eng: Any
     runner: Any
     tok: Any
+    slot: int
+    last_used: float
+    _checked_out: bool
+    gate: Any
 
     def __init__(self, cfg, log=print):
         try:
@@ -804,6 +809,7 @@ class Kindi(GrammarPrewarm):
         self.stats = {"requests": 0, "prompt_tokens": 0, "cached_tokens": 0, "completion_tokens": 0,
                       "spec_passes": 0, "spec_drafted": 0, "spec_accepted": 0,
                       "errors": 0, "gen_seconds": 0.0, "last_tok_s": 0.0, "last_ttft_s": 0.0}
+        self.stats_lock = threading.Lock()    # one view per slot updates the shared counters
         self.t0 = time.time()
         self._grammar_texts = None
         self._grammar_texts_lock = threading.Lock()
@@ -828,21 +834,91 @@ class Kindi(GrammarPrewarm):
         c2 = dict(cfg)
         budget = int(cfg.get("checkpoint_budget_mb") or 0) or _ram_bytes() // 5 // 2 ** 20
         c2["checkpoint_budget_mb"] = max(64, budget // ss.n)
+        base_runner = getattr(self, "runner", None)
+        shared_openings = getattr(base_runner, "openings", None)
+        shared_turns = getattr(base_runner, "turns", None)
         views = []
         for k in range(ss.n):
             v = copy.copy(self)
-            v.slot, v.slot_views = k, None
+            v.slot = k
+            v.slot_views = None
             v.eng = Slot(ss, self.batcher, k)
             v.busy = {"active": False, "phase": "", "prompt_tokens": 0, "cached": 0, "read": 0, "generated": 0,
                       "started": 0.0}
-            v.runner = Runner(v.eng, c2, self.pack_id, log, progress=v.busy)
+            kwargs = {}
+            if shared_openings is not None:
+                kwargs["openings"] = shared_openings
+            if shared_turns is not None:
+                kwargs["turns"] = shared_turns
+            v.runner = Runner(v.eng, c2, self.pack_id, log, progress=v.busy, **kwargs)
             v.sample = Sampler(v.eng)
             v.lock = threading.RLock()
             v.last_used = 0.0
+            v._checked_out = False
             views.append(v)
         self.slot_views, self.slot_free = views, list(views)
         self.slot_cv = threading.Condition()
+        self.slot_sched = SlotScheduler(ss.n, log=log)
         log("decode slots: %d requests at a time; drafting (KINDI_SPEC, the MTP head, DSpine) is off with slots" % ss.n)
+
+    def acquire_slot(self):
+        """Wait for a free slot view. Raises RuntimeError during shutdown."""
+        cv = getattr(self, "slot_cv", None)
+        if cv is None:
+            return self
+        with cv:
+            while True:
+                if getattr(self, "_closed", False) or getattr(self, "_closing", False):
+                    raise RuntimeError("server is shutting down")
+                free = getattr(self, "slot_free", None)
+                if free:
+                    v = free.pop(0)
+                    v._checked_out = True
+                    v.last_used = time.time()
+                    return v
+                cv.wait(0.05)
+
+    def checkout_slot(self, slot):
+        """Wait for one named slot view (KV save/restore uses this)."""
+        views = list(getattr(self, "slot_views", None) or [])
+        if not views:
+            raise ValueError("this server has no decode slots")
+        slot = int(slot)
+        if not 0 <= slot < len(views):
+            raise ValueError("no slot %s (this server has %d)" % (slot, len(views)))
+        target = views[slot]
+        with self.slot_cv:
+            while True:
+                if getattr(self, "_closed", False) or getattr(self, "_closing", False):
+                    raise RuntimeError("server is shutting down")
+                if (not getattr(target, "_checked_out", False)
+                        and target in self.slot_free):
+                    self.slot_free.remove(target)
+                    target._checked_out = True
+                    target.last_used = time.time()
+                    return target
+                self.slot_cv.wait(0.05)
+
+    def release_slot(self, view):
+        """Return a checked-out slot view to the pool after its engine release."""
+        if view is None or view is self or not getattr(view, "_checked_out", False):
+            return
+        try:
+            rel = getattr(getattr(view, "eng", None), "release", None)
+            if callable(rel):
+                rel()
+        except Exception as e:  # noqa: BLE001 - a broken release must not leak the pool entry
+            getattr(self, "log", lambda *a: None)("decode slot release failed: %s" % e)
+        finally:
+            cv = getattr(self, "slot_cv", None)
+            if cv is not None:
+                with cv:
+                    view._checked_out = False
+                    if (not getattr(self, "_closed", False)
+                            and view in (getattr(self, "slot_views", None) or ())
+                            and view not in self.slot_free):
+                        self.slot_free.append(view)
+                    cv.notify_all()
 
     def close(self):
         """Release every engine-owned resource once, and be safe to call twice.
@@ -865,6 +941,8 @@ class Kindi(GrammarPrewarm):
         if cv is not None:
             with cv:
                 self._closing = True          # no new turn saves may be registered from here on
+        for view in getattr(self, "slot_views", None) or ():
+            view._closing = True
         owner = Kindi._turn_owner(self, writer=True)   # a runner without the hook still owns its write queue
         turns = getattr(owner, "turns", None)
         if owner is not None:
@@ -921,8 +999,18 @@ class Kindi(GrammarPrewarm):
                 return
         backend = getattr(self, "nanbeige", None)
         eng = getattr(self, "eng", None)
+        views = list(getattr(self, "slot_views", None) or ())
+        sched = getattr(self, "slot_sched", None)
+        if sched is not None:
+            sched.close(CLOSE_TURN_WAIT_S)
 
         def release():
+            batcher = getattr(self, "batcher", None)
+            if batcher is not None:
+                getattr(batcher, "close", lambda: None)()
+            slots = getattr(eng, "slots", None) if eng is not None else None
+            if slots is not None:
+                getattr(slots, "close", lambda: None)()
             closed = False
             if backend is not None:
                 close_backend = getattr(backend, "close", None)
@@ -935,6 +1023,12 @@ class Kindi(GrammarPrewarm):
                 backend.eng = None                 # a backend without close() must not retain the engine
 
         _on_engine_thread(release)
+        for view in views:
+            view.eng, view.runner, view.sample, view.tok = None, None, None, None
+        self.slot_views = None
+        self.slot_free = []
+        self.slot_sched = None
+        self.batcher = None
         self.eng = None
         self.nanbeige = None
         self.g4cache = None
@@ -1377,8 +1471,9 @@ class Kindi(GrammarPrewarm):
 
     def progress(self):
         """the request being served: phase, tokens reused, read and to read, generated"""
-        if getattr(self, "slot_views", None):
-            act = [v for v in self.slot_views if v.busy["active"]]
+        views = self.slot_views or []
+        if views:
+            act = [v for v in views if v.busy["active"]]
             if not act:
                 return None
             p = act[0].progress()
@@ -1673,19 +1768,21 @@ class Kindi(GrammarPrewarm):
         if sp and sp["passes"]:
             self.log("speculative: %d tokens in %d passes, %d of %d drafted tokens accepted" % (
                 len(gen), sp["passes"], sp["accepted"], sp["drafted"]))
-            self.stats["spec_passes"] += sp["passes"]
-            self.stats["spec_drafted"] += sp["drafted"]
-            self.stats["spec_accepted"] += sp["accepted"]
+            with (getattr(self, "stats_lock", None) or threading.Lock()):
+                self.stats["spec_passes"] += sp["passes"]
+                self.stats["spec_drafted"] += sp["drafted"]
+                self.stats["spec_accepted"] += sp["accepted"]
         if st["think"] and len(text) > st["sent"]:
             yield "reasoning", text[st["sent"]:]
         t2 = time.time()
         self.log("done: %d tokens in %.1fs (%s)" % (len(gen), t2 - t1, finish))
-        self.stats["gen_seconds"] += t2 - t1
-        self.stats["last_tok_s"] = round(len(gen) / (t2 - t1), 2) if t2 > t1 else 0.0
-        self.stats["last_ttft_s"] = round(ttft, 3)
-        for k, v in (("requests", 1), ("prompt_tokens", len(T)), ("cached_tokens", cached),
-                     ("completion_tokens", len(gen))):
-            self.stats[k] += v
+        with (getattr(self, "stats_lock", None) or threading.Lock()):
+            self.stats["gen_seconds"] += t2 - t1
+            self.stats["last_tok_s"] = round(len(gen) / (t2 - t1), 2) if t2 > t1 else 0.0
+            self.stats["last_ttft_s"] = round(ttft, 3)
+            for k, v in (("requests", 1), ("prompt_tokens", len(T)), ("cached_tokens", cached),
+                         ("completion_tokens", len(gen))):
+                self.stats[k] += v
         reasoning = ""
         if "</think>" in text:
             reasoning, text = text.split("</think>", 1)
@@ -1807,6 +1904,81 @@ class Scheduler(object):
             n += 1
 
 SCHED = Scheduler()
+
+
+class SlotScheduler(object):
+    """Priority jobs on a fixed worker pool for decode slots.
+
+    Batcher needs one live thread per writing slot, so slot requests cannot all run on
+    GPU_THREAD. Each worker takes the best priority job from the same heap order as SCHED.
+    """
+
+    def __init__(self, workers, log=None):
+        import heapq
+        self.heapq, self.heap, self.lk = heapq, [], threading.Lock()
+        self.cv, self.seq, self.closed, self.log = threading.Condition(), 0, False, log
+        self.threads = []
+        for i in range(max(1, int(workers))):
+            t = threading.Thread(target=self._worker, name="kindi-slot-%d" % i, daemon=True)
+            t.start()
+            self.threads.append(t)
+
+    def submit(self, fn, prio=PRIO_CHAT):
+        f = concurrent.futures.Future()
+        with self.cv:
+            if self.closed:
+                raise RuntimeError("slot scheduler is closed")
+            self.heapq.heappush(self.heap, (prio, self.seq, fn, f))
+            self.seq += 1
+            self.cv.notify()
+        return f
+
+    @staticmethod
+    def _run(fn, f):
+        if not f.set_running_or_notify_cancel():
+            return
+        try:
+            f.set_result(fn())
+        except BaseException as e:  # noqa: BLE001 - the waiting request reports it
+            f.set_exception(e)
+
+    def _worker(self):
+        while True:
+            with self.cv:
+                while not self.heap and not self.closed:
+                    self.cv.wait()
+                if not self.heap and self.closed:
+                    return
+                _, _, fn, f = self.heapq.heappop(self.heap)
+            self._run(fn, f)
+
+    def counts(self):
+        with self.cv:
+            return {"chat": sum(1 for j in self.heap if j[0] == PRIO_CHAT),
+                    "background": sum(1 for j in self.heap if j[0] == PRIO_BACKGROUND)}
+
+    def __len__(self):
+        with self.cv:
+            return len(self.heap)
+
+    def close(self, timeout=5.0):
+        """Stop the workers and fail jobs that never started (shutdown only)."""
+        with self.cv:
+            if self.closed:
+                return
+            self.closed = True
+            pending, self.heap = self.heap, []
+            self.cv.notify_all()
+        for _, _, _, f in pending:
+            if f.cancel():
+                continue
+            try:
+                f.set_exception(RuntimeError("slot scheduler is closed"))
+            except Exception:  # noqa: BLE001 - already running or finished
+                pass
+        for t in self.threads:
+            if t is not threading.current_thread():
+                t.join(max(0.0, float(timeout)))
 
 
 def _schedule_turn(K, force: bool | None = False):
@@ -1931,7 +2103,8 @@ def _engine_error_plan(K, e):
     """Log/count an engine error once and return the engine mutation that must run on GPU_THREAD."""
     stats = getattr(K, "stats", None)
     if isinstance(stats, dict):
-        stats["errors"] = stats.get("errors", 0) + 1
+        with (getattr(K, "stats_lock", None) or threading.Lock()):
+            stats["errors"] = stats.get("errors", 0) + 1
     # every engine error reaches the journal (0.9.5: a CUDA out-of-memory went back to the client with no log line)
     import traceback
     oom = "out of memory" in str(e).lower() or type(e).__name__ == "OutOfMemoryError"
@@ -2018,6 +2191,12 @@ def _pump_to_queue(loop, q, items, end, gate, cancel=None, space=None):
             if not put(item):
                 break
     finally:
+        close = getattr(items, "close", None)      # release a generator's engine/slot before the gate
+        if callable(close):
+            try:
+                close()
+            except Exception:  # noqa: BLE001 - the producer already ended or failed
+                pass
         try:
             put(end)
         finally:
@@ -2086,9 +2265,16 @@ async def relay_sse(produce, prio, progress_note, cancel, gate, keepalive_s=None
     END = object()
     sched = SCHED if sched is None else sched
     keepalive_s = KEEPALIVE_S if keepalive_s is None else float(keepalive_s)
+    started = threading.Event()
 
     def pump():
-        _pump_to_queue(loop, q, produce(), END, gate, cancel=cancel, space=space)
+        started.set()
+        try:
+            produced = produce()
+        except BaseException:
+            gate.release()
+            raise
+        _pump_to_queue(loop, q, produced, END, gate, cancel=cancel, space=space)
     fut = None
     error = None
     done_sent = False
@@ -2114,6 +2300,8 @@ async def relay_sse(produce, prio, progress_note, cancel, gate, keepalive_s=None
             await asyncio.wait([fut], timeout=wait_s)
             if fut.done() and not fut.cancelled():
                 error = fut.exception()
+            if fut.done() and not started.is_set():
+                gate.release()          # the queued pump was cancelled before it ran
     if error is not None:
         # The response already started; keep the failure observable instead of dropping it on an
         # unretrieved future. The producer normally reports its own error event, so this is the
@@ -2150,6 +2338,64 @@ def create_app(cfg, log=print):
     # requests could put an unbounded number of full prompts on the default executor. Keep the
     # fast 400/413 path, but bound the expensive counts to the queue budget's size.
     preflight = threading.BoundedSemaphore(2)
+    slots_on = bool(getattr(K, "slot_views", None))
+
+    def _view_of(error):
+        return getattr(error, "_kindi_view", K)
+
+    def _tag_error(error, **tags):
+        try:
+            vars(error).update(tags)
+            return True
+        except Exception:  # noqa: BLE001 - built-in errors may reject attributes
+            return False
+
+    def _run_on_slot(fn):
+        """Run fn(view) on a slot worker with one checked-out slot view.
+
+        A generic failure keeps the view checked out until _engine_error_async runs the
+        cleanup, so no waiting request can take the half-updated slot first. Client errors
+        (ValueError/OverflowError) have no engine cleanup and return the view immediately.
+        """
+        try:
+            V = K.acquire_slot()
+        except RuntimeError as e:
+            _tag_error(e, _kindi_no_cleanup=True)
+            raise
+        held = False
+        try:
+            return fn(V)
+        except BaseException as e:  # noqa: BLE001 - the route reports it and cleans the right view
+            held = isinstance(e, Exception) and not isinstance(e, (ValueError, OverflowError))
+            tags = {"_kindi_view": V}
+            if held:
+                tags["_kindi_slot_held"] = True
+            if not _tag_error(e, **tags):
+                held = False
+            raise
+        finally:
+            if not held:
+                K.release_slot(V)
+
+    async def _engine_error_async(e):
+        """Run an engine-error cleanup on the failed slot view, then release the held slot."""
+        if getattr(e, "_kindi_no_cleanup", False):
+            return
+        V = _view_of(e)
+        try:
+            await _after_engine_error_async(V, e)
+        finally:
+            if slots_on and getattr(e, "_kindi_slot_held", False):
+                K.release_slot(V)
+
+    def _submit(fn, prio):
+        """Run fn(view) on the slot pool, or fn(K) on the single engine thread."""
+        if not slots_on:
+            return SCHED.submit(lambda: fn(K), prio)
+        sched = getattr(K, "slot_sched", None)
+        if sched is None:
+            raise RuntimeError("slot scheduler is closed")
+        return sched.submit(lambda: _run_on_slot(fn), prio)
 
     async def preflight_async(req):
         """Count a prompt in the bounded worker set, or reject before an unbounded executor queue forms."""
@@ -2230,7 +2476,11 @@ def create_app(cfg, log=print):
     max_body_mb = cfg.get("max_body_mb")
     app.state.max_body_bytes = (MAX_BODY_BYTES if max_body_mb is None
                                 else _env_int("max_body_mb", max_body_mb, 1) * 1024 * 1024)
-    gate = K.gate = Gate(cfg.get("queue_max", MAX_QUEUE))
+    if slots_on:
+        gate = Gate(cfg.get("queue_max", MAX_QUEUE), active=len(K.slot_views or []))
+    else:
+        gate = Gate(cfg.get("queue_max", MAX_QUEUE))
+    K.gate = gate
     limiter = RateLimiter(cfg.get("rate_limit_per_min", 0))
     access_log = bool(cfg.get("log_json"))
 
@@ -2366,7 +2616,8 @@ def create_app(cfg, log=print):
         return bearer_matches(request.headers.get("authorization", ""), cfg["api_key"])
 
     def _relay(produce, prio, progress_note, cancel):
-        return relay_sse(produce, prio, progress_note, cancel, gate)
+        return relay_sse(produce, prio, progress_note, cancel, gate,
+                         sched=K.slot_sched if slots_on else None)
 
     def _rate_limited(request):
         """A 429 response when this source address exhausted its generation budget, else None."""
@@ -2435,7 +2686,7 @@ def create_app(cfg, log=print):
             line["message"] = msg
         return line
 
-    async def _relay_ndjson(gen, cancel, gate, prio, meta):
+    async def _relay_ndjson(gen, cancel, gate, prio, meta, sched=None):
         """Run a blocking generator on the priority scheduler and relay its lines.
 
         The pump owns the gate slot: it releases it exactly once after `gen` stops, and the relay
@@ -2447,14 +2698,17 @@ def create_app(cfg, log=print):
         q = asyncio.Queue()               # the semaphore is the single bound
         space = threading.BoundedSemaphore(RELAY_QUEUE_MAX)
         END = object()
+        sched = SCHED if sched is None else sched
+        started = threading.Event()
 
         def pump():
+            started.set()
             _pump_to_queue(loop, q, gen, END, gate, cancel=cancel, space=space)
 
         fut = None
         error = None
         try:
-            fut = asyncio.wrap_future(SCHED.submit(pump, prio))
+            fut = asyncio.wrap_future(sched.submit(pump, prio))
             while True:
                 item, terminal = await _relay_next(q, fut, None, space)
                 if terminal or item is END:
@@ -2468,6 +2722,8 @@ def create_app(cfg, log=print):
                 await asyncio.wait([fut], timeout=30)
                 if fut.done() and not fut.cancelled():
                     error = fut.exception()
+                if fut.done() and not started.is_set():
+                    gate.release()         # the queued pump was cancelled before it ran
         if error is not None:
             _log_internal(error, meta)
             yield json.dumps({"error": _internal_message(error)}, ensure_ascii=False) + "\n"
@@ -2507,11 +2763,13 @@ def create_app(cfg, log=print):
                 return _err(503, "server is shutting down", "server_error")
 
             def events():
+                V = None
                 try:
+                    V = K.acquire_slot() if slots_on else K
                     t_wait = time.time()
-                    with K.lock:
+                    with V.lock:
                         meta["wait"] = time.time() - t_wait
-                        for kind, val in _logged(K.generate(req, cancel), meta, True):
+                        for kind, val in _logged(V.generate(req, cancel), meta, True):
                             if kind == "text":
                                 line = {"model": model_id, "created_at": created, "done": False}
                                 if prompt_mode:
@@ -2528,7 +2786,7 @@ def create_app(cfg, log=print):
                                                  ensure_ascii=False) + "\n"
                         if not cancel.is_set():
                             try:
-                                K.after_turn(locked=True)     # the Ollama paths used to skip the end-of-turn save
+                                V.after_turn(locked=True)     # the Ollama paths used to skip the end-of-turn save
                             except Exception as e:  # noqa: BLE001 - a failed save must not turn the answer into an error
                                 _log_internal(e, meta)
                 except (OverflowError, ValueError) as e:
@@ -2536,8 +2794,14 @@ def create_app(cfg, log=print):
                 except Exception as e:  # noqa: BLE001 - report it on the stream, as the SSE path does
                     _log_internal(e, meta)
                     yield json.dumps({"error": _internal_message(e)}, ensure_ascii=False) + "\n"
-                    _after_engine_error(K, e)
-            return StreamingResponse(_relay_ndjson(events(), cancel, gate, prio, meta), media_type="application/x-ndjson",
+                    if V is not None:
+                        _after_engine_error(V, e)
+                finally:
+                    if slots_on and V is not None:
+                        K.release_slot(V)
+            return StreamingResponse(_relay_ndjson(events(), cancel, gate, prio, meta,
+                                                   sched=K.slot_sched if slots_on else None),
+                                     media_type="application/x-ndjson",
                                      background=BackgroundTask(_end_turn, K, cancel) if tracked else None)
 
         tracked = _begin_turn(K, cancel)
@@ -2545,17 +2809,22 @@ def create_app(cfg, log=print):
             gate.release()
             return _err(503, "server is shutting down", "server_error")
 
-        def run():
+        def run(V):
             t_wait = time.time()
-            with K.lock:
+            with V.lock:
                 meta["wait"] = time.time() - t_wait
                 info = None
-                for kind, val in _logged(K.generate(req, cancel), meta, False):
+                for kind, val in _logged(V.generate(req, cancel), meta, False):
                     if kind == "done":
                         info = val
+                if slots_on and info is not None and not cancel.is_set():
+                    try:
+                        V.after_turn(locked=True)
+                    except Exception as e:  # noqa: BLE001 - a failed save must not fail the answer
+                        _log_internal(e, meta)
                 return info
         try:
-            fut = asyncio.wrap_future(SCHED.submit(run, prio))
+            fut = asyncio.wrap_future(_submit(run, prio))
             while not fut.done():
                 done, _ = await asyncio.wait([fut], timeout=1.0)
                 if not done and await request.is_disconnected():
@@ -2563,8 +2832,8 @@ def create_app(cfg, log=print):
             info = fut.result()
             if info is None:
                 return _err(499, "request cancelled", "cancelled")
-            if not cancel.is_set():                # a client that went away does not get its turn saved
-                _schedule_turn(K, force=tracked)        # after this answer, before the next request, as OpenAI does
+            if not slots_on and not cancel.is_set():  # a client that went away does not get its turn saved
+                _schedule_turn(K, force=tracked)      # after this answer, before the next request, as OpenAI does
             return _ollama_line(info, created, prompt_mode)
         except OverflowError as e:
             return _err(400, str(e), "context_length_exceeded")
@@ -2572,7 +2841,7 @@ def create_app(cfg, log=print):
             return _err(400, str(e))
         except Exception as e:  # noqa: BLE001 - an engine failure, not a bad request
             _log_internal(e, meta)
-            await _after_engine_error_async(K, e)
+            await _engine_error_async(e)
             return _err(500, _internal_message(e), "server_error")
         finally:
             if tracked:
@@ -2637,13 +2906,14 @@ def create_app(cfg, log=print):
                   "generated": bv["generated"], "elapsed_s": round(time.time() - bv["started"], 1)}
                  if bv else {"phase": "idle"})
         rt = runtime_view.describe(cfg, K.eng, K)
+        queue_sched = (getattr(K, "slot_sched", None) if slots_on else None) or SCHED
         out = dict({"ok": True, "kindi": __version__, "commit": COMMIT, "model": model_id, "ctx": K.eng.ctx,
                     "lora": getattr(K.eng, "lora_hash", None) or (K.adapters() if hasattr(K, "adapters") else None),
                     "state": state,
                     "head": K.head_active(), "uptime_s": round(time.time() - K.t0), "busy": busy, "stats": K.stats,
                     "drafting": K.drafting(),
                     "queue": {"waiting": gate.waiting, "max": gate.max_queue, "rejected": gate.rejected,
-                              "scheduler": dict(SCHED.counts(), yields=getattr(K, "yields", 0))},
+                              "scheduler": dict(queue_sched.counts(), yields=getattr(K, "yields", 0))},
                     "slots": {"n": len(views), "busy": sum(1 for e in each if e),
                               "each": [e or {"phase": "idle"} for e in each]},
                     "last": dict(LAST) or None, "prompt_cache": cachestats.health(),
@@ -3000,8 +3270,14 @@ def create_app(cfg, log=print):
                 return _err(503, "server is shutting down", "server_error")
 
             def stream_chat():
-                for item in _chat_events(K):
-                    yield item
+                V = None
+                try:
+                    V = K.acquire_slot() if slots_on else K
+                    for item in _chat_events(V):
+                        yield item
+                finally:
+                    if slots_on and V is not None:
+                        K.release_slot(V)
 
             def _chat_events(V):
                 with V.lock:
@@ -3086,15 +3362,20 @@ def create_app(cfg, log=print):
             gate.release()
             return _err(503, "server is shutting down", "server_error")
 
-        def run():
+        def run(V):
             t_wait = time.time()
-            with K.lock:
+            with V.lock:
                 meta["wait"] = time.time() - t_wait
                 mine["started"] = True
                 info = None
-                for kind, val in _logged(run_generate(K, req, cancel, prio), meta, False):
+                for kind, val in _logged(run_generate(V, req, cancel, prio), meta, False):
                     if kind == "done":
                         info = val
+                if slots_on and info is not None and not cancel.is_set():
+                    try:
+                        V.after_turn(locked=True)
+                    except Exception as e:  # noqa: BLE001 - a failed save must not fail the answer
+                        _log_internal(e, meta)
                 return info
 
         def answer(info):
@@ -3117,7 +3398,7 @@ def create_app(cfg, log=print):
             if isinstance(e, ValueError):
                 return 400, api_errors.error_body(str(e))
             _log_internal(e, meta)
-            await _after_engine_error_async(K, e)
+            await _engine_error_async(e)
             return 500, api_errors.error_body(_internal_message(e), "server_error")
 
         # kindi_keepalive (or the header X-Kindi-Keepalive: 1): a non-streaming client behind a proxy with an idle
@@ -3126,13 +3407,29 @@ def create_app(cfg, log=print):
         # 200. So it is off unless the client asks for it.
         if req.get("kindi_keepalive") or request.headers.get("x-kindi-keepalive", "") in ("1", "true"):
             async def body():
-                fut = asyncio.wrap_future(SCHED.submit(run, prio))
+                fut = None
+                handled = [False]
+
+                async def drain_abandoned(target):
+                    """A client that disconnects while waiting must not strand a failed slot view."""
+                    try:
+                        await target
+                    except (ValueError, OverflowError):
+                        return
+                    except Exception as e:  # noqa: BLE001
+                        _log_internal(e, meta)
+                        await _engine_error_async(e)
+                    except BaseException:  # noqa: BLE001 - cancelled waiter
+                        return
+
                 try:
+                    fut = asyncio.wrap_future(_submit(run, prio))
                     while True:
                         done, _ = await asyncio.wait([fut], timeout=KEEPALIVE_S)
                         if done:
                             break
                         yield " "
+                    handled[0] = True
                     try:
                         info = fut.result()
                         out = answer(info) if info is not None else api_errors.error_body("request cancelled",
@@ -3140,15 +3437,20 @@ def create_app(cfg, log=print):
                     except Exception as e:  # noqa: BLE001
                         out = (await failed(e))[1]
                     yield json.dumps(out, ensure_ascii=False)
-                    if not cancel.is_set():
+                    if not slots_on and not cancel.is_set():
                         _schedule_turn(K, force=tracked)
                 finally:
                     cancel.set()
                     gate.release()
+                    if fut is not None and not handled[0]:
+                        try:
+                            asyncio.get_running_loop().create_task(drain_abandoned(fut))
+                        except RuntimeError:
+                            pass
             return StreamingResponse(body(), media_type="application/json",
                                      background=BackgroundTask(_end_turn, K, cancel) if tracked else None)
         try:
-            fut = asyncio.wrap_future(SCHED.submit(run, prio))
+            fut = asyncio.wrap_future(_submit(run, prio))
             while not fut.done():
                 done, _ = await asyncio.wait([fut], timeout=1.0)
                 if not done and await request.is_disconnected():
@@ -3157,7 +3459,8 @@ def create_app(cfg, log=print):
             if info is None:
                 return _err(499, "request cancelled", "cancelled")
             # the save of the turn's end state runs on the engine thread after this answer is sent, before the next request
-            _schedule_turn(K, force=tracked)
+            if not slots_on:
+                _schedule_turn(K, force=tracked)
         except Exception as e:  # noqa: BLE001
             code, out = await failed(e)
             return JSONResponse(out, status_code=code)
@@ -3281,23 +3584,29 @@ def create_app(cfg, log=print):
                 return _anthropic_error(503, "server is shutting down", "api_error")
 
             def stream_anthropic():
-                with K.lock:
-                    mine["started"] = True
-                    try:
-                        for item in anthropic.stream(_logged(run_generate(K, req, cancel, prio), meta, True),
-                                                     model_id, msg_id, input_tokens,
-                                                     has_tools=bool(req.get("tools"))):
-                            yield item
-                    except OverflowError as e:
-                        yield anthropic.error_event(str(e))
-                    except ValueError as e:
-                        yield anthropic.error_event(str(e))
-                    except Exception as e:  # noqa: BLE001 - engine failure becomes an SSE error event
-                        _log_internal(e, meta)
-                        yield anthropic.error_event(_internal_message(e))
-                        _after_engine_error(K, e)
-                    if not cancel.is_set():
-                        K.after_turn(locked=True)
+                V = None
+                try:
+                    V = K.acquire_slot() if slots_on else K
+                    with V.lock:
+                        mine["started"] = True
+                        try:
+                            for item in anthropic.stream(_logged(run_generate(V, req, cancel, prio), meta, True),
+                                                         model_id, msg_id, input_tokens,
+                                                         has_tools=bool(req.get("tools"))):
+                                yield item
+                        except OverflowError as e:
+                            yield anthropic.error_event(str(e))
+                        except ValueError as e:
+                            yield anthropic.error_event(str(e))
+                        except Exception as e:  # noqa: BLE001 - engine failure becomes an SSE error event
+                            _log_internal(e, meta)
+                            yield anthropic.error_event(_internal_message(e))
+                            _after_engine_error(V, e)
+                        if not cancel.is_set():
+                            V.after_turn(locked=True)
+                finally:
+                    if slots_on and V is not None:
+                        K.release_slot(V)
             return StreamingResponse(_relay(stream_anthropic, prio, progress_note, cancel),
                                      media_type="text/event-stream",
                                      background=BackgroundTask(_end_turn, K, cancel) if tracked else None)
@@ -3311,17 +3620,22 @@ def create_app(cfg, log=print):
             gate.release()
             return _anthropic_error(503, "server is shutting down", "api_error")
 
-        def run():
-            with K.lock:
+        def run(V):
+            with V.lock:
                 mine["started"] = True
                 info = None
-                for kind, val in _logged(run_generate(K, req, cancel, prio), meta, False):
+                for kind, val in _logged(run_generate(V, req, cancel, prio), meta, False):
                     if kind == "done":
                         info = val
+                if slots_on and info is not None and not cancel.is_set():
+                    try:
+                        V.after_turn(locked=True)
+                    except Exception as e:  # noqa: BLE001 - a failed save must not fail the answer
+                        _log_internal(e, meta)
                 return info
 
         try:
-            fut = asyncio.wrap_future(SCHED.submit(run, prio))
+            fut = asyncio.wrap_future(_submit(run, prio))
             while not fut.done():
                 done, _ = await asyncio.wait([fut], timeout=1.0)
                 if not done and await request.is_disconnected():
@@ -3329,14 +3643,15 @@ def create_app(cfg, log=print):
             info = fut.result()
             if info is None:
                 return _anthropic_error(400, "request cancelled")
-            _schedule_turn(K, force=tracked)
+            if not slots_on:
+                _schedule_turn(K, force=tracked)
         except OverflowError as e:
             return _anthropic_error(400, str(e))
         except ValueError as e:
             return _anthropic_error(400, str(e))
         except Exception as e:  # noqa: BLE001
             _log_internal(e, meta)
-            await _after_engine_error_async(K, e)
+            await _engine_error_async(e)
             return _anthropic_error(500, _internal_message(e), "api_error")
         finally:
             if tracked:

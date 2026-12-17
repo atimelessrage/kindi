@@ -97,6 +97,26 @@ class SlotSet(object):
         free = cp.cuda.runtime.memGetInfo()[0] // 2 ** 20
         log("decode slots: %d, ctx %d each (%.1fs; %d MiB free on the card)" % (n, eng.ctx, time.time() - t0, free))
 
+    def close(self):
+        """Release the extra slot states and plans after all requests stop (idempotent).
+
+        Slot 0 is the engine's own state, so activate it first and leave the shard bound to it.
+        The engine close that follows owns the card resources.
+        """
+        with self.lock:
+            if getattr(self, "_closed", False):
+                return
+            self._closed = True
+            try:
+                if self.views:
+                    self.activate(0)
+            except Exception:  # noqa: BLE001 - teardown continues to the engine close
+                pass
+            self.views = []
+            self.batch = {}
+            self.plans = []
+            self.state = []
+
     def warm(self):
         """run every plan once (a graph's first launch uploads it, and a slot's first request paid for that), then
         clear every slot's state"""
@@ -174,6 +194,7 @@ class Batcher(object):
         self.cv = threading.Condition()
         self.pending, self.results, self.writing = {}, {}, set()
         self.running = False
+        self.closed = False
         self.passes = self.rows = 0
         self.debug = {} if os.environ.get("KINDI_SLOTS_DEBUG") == "1" else None
         self.log = getattr(ss, "log", print)
@@ -192,8 +213,16 @@ class Batcher(object):
             d[1] += time.time() - t_in
         return r
 
+    def close(self):
+        """Wake every waiter and refuse new decode steps after shutdown."""
+        with self.cv:
+            self.closed = True
+            self.cv.notify_all()
+
     def _step(self, k, tok, pos):
         with self.cv:
+            if self.closed:
+                raise RuntimeError("decode slots are closed")
             # A thread that died between a pass and its own pop leaves its result in `results[k]`, and
             # the slot index is reused by the next request on that slot - which would then take the
             # dead request's token as its own. One thread per slot means no live waiter can own an
@@ -204,6 +233,8 @@ class Batcher(object):
             self.cv.notify_all()
             t0 = time.time()
             while k not in self.results:
+                if self.closed:
+                    raise RuntimeError("decode slots are closed")
                 ready = len(self.pending) >= len(self.writing) or time.time() - t0 >= self.wait
                 if not self.running and self.pending and ready:
                     rows, self.pending = self.pending, {}
@@ -275,6 +306,20 @@ class Slot(object):
         T = self._T
         for i in range(0, len(toks), T):          # one chunk per engine turn: the other slots' passes go in between
             self._run(self._eng.feed_batch, toks[i:i + T], pos + i)
+
+    def state_restored(self, n=None):
+        hook = getattr(self._eng, "state_restored", None)
+        if hook is None:
+            return None
+        if n is None:
+            return self._run(hook)
+        return self._run(hook, n)
+
+    def kv_changed(self):
+        hook = getattr(self._eng, "kv_changed", None)
+        if hook is not None:
+            return self._run(hook)
+        return None
 
     def step(self, tok, pos):
         t = self._b.step(self.slot, tok, pos)
