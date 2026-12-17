@@ -4,11 +4,11 @@ language modelling.
 """
 import os
 
-VERSION = "1.1.3-fork"
+VERSION = "1.1.4-fork"
 
 
 def _distribution_version(version):
-    """The PEP 440 form of the display version: 1.1.3-fork -> 1.1.3+fork.
+    """The PEP 440 form of the display version: 1.1.4-fork -> 1.1.4+fork.
 
     The fork suffix is part of the product identity and stays in VERSION/`kindi --version`;
     PEP 440 local-version syntax is what package metadata requires. Keeping the conversion

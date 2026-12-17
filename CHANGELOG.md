@@ -1,5 +1,15 @@
 # Changelog
 
+## 1.1.4-fork (2026-12-17)
+
+- Official Kindi 1.1.4 (commit `c5bc22d`) is merged into `main`; the fork reports `1.1.4-fork`; version literals, installers, images and docs move with it.
+- HIF-1 decode slots are wired into the server: checked-out views, shared cache stores, KV slot targeting and shutdown cleanup.
+
+## 1.1.4 (2026-12-16)
+
+- Qwen4-35B-A3B now starts and serves on Maxwell cards such as the Quadro M4000. In 1.1.3 the server stopped at
+  start-up with "Flash-Next self-check failed".
+
 ## 1.1.3-fork (2026-12-15)
 
 - Official Kindi 1.1.3 (commit `841e488`) and 1.1.2 are merged into `main`; the fork reports `1.1.3-fork`; version literals, installers, images and the generated config reference move with it.
