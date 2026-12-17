@@ -887,10 +887,24 @@ class Kindi(GrammarPrewarm):
                     "saved turns: the write queue did not drain in %g s; the newest turn may not be on disk"
                     % CLOSE_TURN_WAIT_S)
             openings = getattr(owner, "openings", None)
-            if hasattr(openings, "wait") and not openings.wait(CLOSE_TURN_WAIT_S):
+            close_openings = getattr(openings, "close", None)
+            wait_openings = getattr(openings, "wait", None)
+            if callable(close_openings):
+                drained = close_openings(CLOSE_TURN_WAIT_S)
+            elif callable(wait_openings):
+                drained = wait_openings(CLOSE_TURN_WAIT_S)
+            else:
+                drained = True
+            if not drained:
                 getattr(self, "log", lambda *a: None)(
                     "saved openings: an in-flight opening did not finish in %g s; the newest opening may not be on disk"
                     % CLOSE_TURN_WAIT_S)
+        kv = getattr(self, "kv_sessions", None)
+        if kv is not None:
+            close_kv = getattr(kv, "close", None)
+            if close_kv is not None:
+                close_kv()
+            self.kv_sessions = None
         if cv is not None and getattr(self, "_turn_saves", 0):
             active = self.cancel_streams()
             getattr(self, "log", lambda *a: None)(
@@ -2264,29 +2278,54 @@ def create_app(cfg, log=print):
         finally:
             _access(meta, status, info, error)
 
-    @app.middleware("http")
-    async def _request_meta(request, call_next):
-        rid = request.headers.get("x-request-id", "")
-        if not (8 <= len(rid) <= 64 and all(c.isalnum() or c in "-._" for c in rid)):
-            rid = "req-" + uuid.uuid4().hex[:16]
-        meta = {"id": rid, "method": request.method, "path": request.url.path,
-                "t0": time.time(), "wait": 0.0, "stream": False, "logged": False}
-        _CURRENT.set(meta)
-        request.state.kindi_meta = meta
-        response = await call_next(request)
-        response.headers["X-Request-ID"] = rid
-        # Every surface is JSON or text; these do not change the body or the streaming path.
-        if "X-Content-Type-Options" not in response.headers:
-            response.headers["X-Content-Type-Options"] = "nosniff"
-        if "X-Frame-Options" not in response.headers:
-            response.headers["X-Frame-Options"] = "DENY"
-        if "Referrer-Policy" not in response.headers:
-            response.headers["Referrer-Policy"] = "no-referrer"
-        content_type = response.headers.get("content-type", "")
-        if ("Content-Security-Policy" not in response.headers
-                and not content_type.startswith("text/html")):      # keep /docs usable
-            response.headers["Content-Security-Policy"] = "default-src 'none'; frame-ancestors 'none'"
-        return response
+    class _RequestMetaMiddleware(object):
+        """Set request metadata and response headers as plain ASGI middleware.
+
+        BaseHTTPMiddleware wraps receive in an anyio task group; on Starlette 1.10 a
+        non-stream request.is_disconnected() behind it always returns False, so cancelled
+        clients kept generating. Passing receive straight through keeps disconnect checks working.
+        """
+
+        def __init__(self, asgi_app):
+            self.app = asgi_app
+
+        async def __call__(self, scope, receive, send):
+            if scope.get("type") != "http":
+                await self.app(scope, receive, send)
+                return
+            raw_headers = dict(scope.get("headers") or [])
+            rid = raw_headers.get(b"x-request-id", b"").decode("latin-1")
+            if not (8 <= len(rid) <= 64 and all(c.isalnum() or c in "-._" for c in rid)):
+                rid = "req-" + uuid.uuid4().hex[:16]
+            meta = {"id": rid, "method": scope.get("method", ""), "path": scope.get("path", ""),
+                    "t0": time.time(), "wait": 0.0, "stream": False, "logged": False}
+            token = _CURRENT.set(meta)
+            scope.setdefault("state", {})["kindi_meta"] = meta
+
+            async def send_with_headers(message):
+                if message["type"] == "http.response.start":
+                    from starlette.datastructures import MutableHeaders
+                    headers = MutableHeaders(scope=message)
+                    headers["X-Request-ID"] = rid
+                    # Every surface is JSON or text; these do not change the body or the streaming path.
+                    if "X-Content-Type-Options" not in headers:
+                        headers["X-Content-Type-Options"] = "nosniff"
+                    if "X-Frame-Options" not in headers:
+                        headers["X-Frame-Options"] = "DENY"
+                    if "Referrer-Policy" not in headers:
+                        headers["Referrer-Policy"] = "no-referrer"
+                    content_type = headers.get("content-type", "")
+                    if ("Content-Security-Policy" not in headers
+                            and not content_type.startswith("text/html")):      # keep /docs usable
+                        headers["Content-Security-Policy"] = "default-src 'none'; frame-ancestors 'none'"
+                await send(message)
+
+            try:
+                await self.app(scope, receive, send_with_headers)
+            finally:
+                _CURRENT.reset(token)
+
+    app.add_middleware(_RequestMetaMiddleware)
 
     def _err(code, msg, typ="invalid_request_error", headers=None, param=None, error_code=None):
         _access(_CURRENT.get(), code, error=msg)
@@ -3385,8 +3424,16 @@ def create_app(cfg, log=print):
                 done, _ = await asyncio.wait([task], timeout=1.0)
                 if not done and await request.is_disconnected():
                     task.cancel()
+                    await asyncio.gather(task, return_exceptions=True)   # the consumer must stop before aclose()
                     await gen.aclose()
                     return _err(400, "request cancelled")
+            try:
+                await task
+            except asyncio.CancelledError:
+                return _err(400, "request cancelled")
+            except Exception as e:  # noqa: BLE001 - a broken inner chat stream is this request's failure
+                _log_internal(e)
+                return _err(500, _internal_message(e), "server_error")
             if tr.failed:
                 return JSONResponse(tr.failed[1], status_code=tr.failed[0])
             return tr.object()

@@ -171,7 +171,12 @@ jobs:
           tests/test_server_sessions.py
           tests/test_cli_chat.py
           tests/test_cache_atomic.py
+          tests/test_cache_decisions.py
+          tests/test_kvsave.py
+          tests/test_slots_batcher.py
           tests/test_turn_durability.py
+      - name: Run the Responses boundary tests
+        run: python -m pytest -q tests/test_server.py -k responses_non_stream
 
   installer-shell:
     name: Installer shell checks

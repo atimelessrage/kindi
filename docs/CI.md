@@ -9,7 +9,7 @@ The normal GitHub-hosted workflow is
 - `Runtime pins (Python 3.10)`: installs the CPU-only server subset of the documented runtime
   pins and runs the shared-client server and session tests, so the FastAPI 0.79/Pydantic 1.9
   installation is exercised behaviorally rather than only compile-imported;
-- `Windows CPU and config boundary`: the Windows-safe config, CPU, startup and tokenizer tests;
+- `Windows CPU and config boundary`: the Windows-safe config, CPU, startup, tokenizer, session, cache and KV boundary tests (including lock retry, writer-queue, batcher and Responses disconnect/error tests);
 - `Installer shell checks`: `bash -n` and ShellCheck on the committed LF installer.
 - `Secret scan`: detect-secrets 1.5.0 scans every tracked file against `.secrets.baseline`, and
   [tools/check_secret_baseline.py](../tools/check_secret_baseline.py) rejects a stale baseline.

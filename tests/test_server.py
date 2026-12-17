@@ -2338,6 +2338,83 @@ def test_responses_releases_the_turn_when_the_client_disconnects(app_client):
     assert K._active_cancels == set()
 
 
+def test_responses_non_stream_disconnect_returns_cancelled(app_client):
+    """On disconnect the drain task must stop before events() is closed; the handler returns 400."""
+    client, K = app_client
+    K._closed, K._closing, K._turn_saves = False, False, 0
+    K._turn_saves_cv = threading.Condition()
+    K._active_cancels = set()
+    K.begin_turn = MethodType(server.Kindi.begin_turn, K)
+    K.turn_done = MethodType(server.Kindi.turn_done, K)
+    started = threading.Event()
+
+    def slow(req, cancel=None):
+        started.set()
+        for _ in range(1000):
+            if cancel is not None and cancel.is_set():
+                return
+            time.sleep(0.01)
+            yield "text", "x"
+
+    K.generate = slow
+    raw = json.dumps({"input": "hi", "stream": False}).encode()
+
+    async def scenario():
+        gone = asyncio.Event()
+        first = [True]
+        sent = []
+
+        async def receive():
+            if first[0]:
+                first[0] = False
+                return {"type": "http.request", "body": raw, "more_body": False}
+            await gone.wait()
+            return {"type": "http.disconnect"}
+
+        async def send(message):
+            sent.append(message)
+
+        scope = {"type": "http", "asgi": {"version": "3.0"}, "http_version": "1.1",
+                 "method": "POST", "scheme": "http", "path": "/v1/responses",
+                 "raw_path": b"/v1/responses", "query_string": b"", "root_path": "",
+                 "headers": [(b"content-type", b"application/json"),
+                             (b"content-length", str(len(raw)).encode())],
+                 "client": ("127.0.0.1", 12345), "server": ("127.0.0.1", 8000)}
+        task = asyncio.ensure_future(client.app(scope, receive, send))
+        for _ in range(500):
+            if started.is_set():
+                break
+            await asyncio.sleep(0.01)
+        assert started.is_set(), "generation never started"
+        gone.set()
+        await asyncio.wait_for(task, 15)
+        return sent
+
+    loop = asyncio.new_event_loop()
+    try:
+        sent = loop.run_until_complete(scenario())
+    finally:
+        loop.close()
+    start = next(m for m in sent if m["type"] == "http.response.start")
+    assert start["status"] == 400
+    assert K._turn_saves == 0
+    assert K._active_cancels == set()
+
+
+def test_responses_non_stream_inner_failure_returns_500(app_client, monkeypatch):
+    """An exception in the inner event iterator must not leave a 200 partial response."""
+    client, _ = app_client
+
+    def fail(self, line):
+        raise RuntimeError("translator failed")
+
+    monkeypatch.setattr(server.responses_api.Stream, "line", fail)
+    r = client.post("/v1/responses", json={"input": "hello"})
+    assert r.status_code == 500, r.text
+    assert r.json()["error"]["type"] == "server_error"
+    assert "internal server error" in r.text and "translator failed" not in r.text
+
+
 def test_responses_rejects_tool_choice_without_tools(app_client):
     client, _ = app_client
     r = client.post("/v1/responses", json={"input": "hello", "tool_choice": "required"})

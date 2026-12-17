@@ -4,6 +4,7 @@ import contextlib
 import json
 import os
 import threading
+import time
 from types import SimpleNamespace
 
 import numpy as np
@@ -265,8 +266,10 @@ def test_kindi_close_drains_a_pending_background_opening_save(tmp_path, monkeypa
         return real_wait(timeout)
 
     openings.wait = spy_wait
+    kv_closed = []
     turns = SimpleNamespace(wait=lambda timeout=None: True)
-    obj = SimpleNamespace(eng=None, runner=SimpleNamespace(turns=turns, openings=openings))
+    obj = SimpleNamespace(eng=None, runner=SimpleNamespace(turns=turns, openings=openings),
+                          kv_sessions=SimpleNamespace(close=lambda: kv_closed.append(True)))
     closer = threading.Thread(target=server.Kindi.close, args=(obj,))
     closer.start()
     try:
@@ -282,6 +285,107 @@ def test_kindi_close_drains_a_pending_background_opening_save(tmp_path, monkeypa
     p, Ms, Cs = openings.load(openings.key_of(tokens))
     assert p == 3 and Ms[0][0] == 7 and Cs[0][0] == 8
     assert obj.runner is None
+    assert kv_closed == [True] and obj.kv_sessions is None
+    assert openings._writer_thread is None
+
+
+def test_opening_writer_close_stops_thread_and_releases_engine(tmp_path):
+    import gc
+    import weakref
+
+    eng = _FakeOpeningEngine()
+    ref = weakref.ref(eng)
+    openings = cache.Openings(eng, str(tmp_path / "openings"), 4, lambda *a: None)
+    tokens = [41, 42, 43]
+    openings.save(tokens, [np.array([7], dtype=np.float32)], [np.array([8], dtype=np.float32)],
+                  background=True)
+    assert openings.wait(5)
+    thread = openings._writer_thread
+    assert thread is not None and thread.is_alive()
+    assert openings.close(5)
+    assert not thread.is_alive()
+    assert openings._writer_thread is None
+    del thread, openings, eng
+    gc.collect()
+    assert ref() is None
+
+
+def test_an_opening_background_save_burst_uses_one_bounded_writer(tmp_path, monkeypatch):
+    """A burst of background saves must not start one thread or keep every snapshot per save."""
+    eng = _FakeOpeningEngine()
+    openings = cache.Openings(eng, str(tmp_path / "openings"), 4, lambda *a: None)
+    existing_writers = [t for t in threading.enumerate() if t.name == "kindi-opening-writer"]
+    first_started, release = threading.Event(), threading.Event()
+    real_write = openings._write_arrays
+    calls, threads_used = [], set()
+
+    def slow_write(*args):
+        calls.append(args[1])
+        threads_used.add(threading.current_thread().name)
+        if len(calls) == 1:
+            first_started.set()
+            assert release.wait(5), "the test did not release the opening writer"
+        return real_write(*args)
+
+    monkeypatch.setattr(openings, "_write_arrays", slow_write)
+    tokens_list = [[100 + i, 101 + i, 102 + i] for i in range(6)]
+    for i, tokens in enumerate(tokens_list):
+        openings.save(tokens, [np.array([i], dtype=np.float32)], [np.array([i + 1], dtype=np.float32)],
+                      background=True)
+    assert first_started.wait(2), "the opening writer did not start"
+    deadline = time.time() + 2
+    while time.time() < deadline:
+        with openings._cv:
+            if openings._busy and len(openings._queue) == openings.MAX_QUEUED:
+                break
+        time.sleep(0.01)
+    with openings._cv:
+        assert openings._busy
+        assert len(openings._queue) <= openings.MAX_QUEUED
+    with openings._pending_lock:
+        assert 0 < len(openings._pending) <= openings.MAX_QUEUED + 1
+    assert not hasattr(openings, "_threads")
+    release.set()
+    assert openings.wait(5)
+    with openings._pending_lock:
+        assert not openings._pending and openings._pending_bytes == 0
+    with openings._cv:
+        assert not openings._queue and not openings._busy
+    assert len(calls) <= openings.MAX_QUEUED + 1
+    assert threads_used == {"kindi-opening-writer"}
+    assert len(openings.entries) <= openings.MAX_QUEUED + 1
+    after_writers = [t for t in threading.enumerate() if t.name == "kindi-opening-writer"]
+    assert len(after_writers) <= len(existing_writers) + 1
+
+
+def test_queued_opening_snapshot_bytes_count_against_the_host_ram_budget(tmp_path, monkeypatch):
+    from kindi import hostram
+
+    eng = _FakeOpeningEngine()
+    openings = cache.Openings(eng, str(tmp_path / "openings"), 4, lambda *a: None)
+    Ms, Cs = [np.array([7], dtype=np.float32)], [np.array([8], dtype=np.float32)]
+    need = openings._snapshot_need(3, Ms, Cs)
+    monkeypatch.setattr(hostram, "available", lambda: 3 * need)
+    started, release = threading.Event(), threading.Event()
+    real_write = openings._write_arrays
+
+    def blocked_write(*args):
+        started.set()
+        assert release.wait(5), "the test did not release the opening writer"
+        return real_write(*args)
+
+    monkeypatch.setattr(openings, "_write_arrays", blocked_write)
+    first = [11, 12, 13]
+    second = [21, 22, 23]
+    openings.save(first, Ms, Cs, background=True)
+    assert started.wait(2), "the opening writer did not start"
+    openings.save(second, Ms, Cs, background=True)
+    assert openings.has(first) and not openings.has(second)
+    assert openings.save_failures == 1
+    release.set()
+    assert openings.wait(5)
+    p, loaded_Ms, loaded_Cs = openings.load(openings.key_of(first))
+    assert p == 3 and loaded_Ms[0][0] == 7 and loaded_Cs[0][0] == 8
 
 
 def test_a_saved_opening_load_cannot_race_a_gc_that_removes_it(tmp_path, monkeypatch):
@@ -731,6 +835,36 @@ def test_drop_releases_the_shared_blocks():
     assert r._kv_blocks
     r._drop_parked()
     assert not r.parked and r._kv_blocks == {}      # refcount hit zero: blocks dropped with the entry
+
+
+def test_near_duplicate_park_releases_the_replaced_entrys_blocks():
+    """The near-duplicate filter drops an entry, so its shared block references must drop too."""
+    r = _share_runner()
+    r._park()
+    first = r.parked[0]
+    assert first["block_keys"] and len(r.parked) == 1
+    assert all(blk["refs"] == 1 for blk in r._kv_blocks.values())
+
+    # 1900 of 2000 tokens shared (95 %) makes the new park replace the old entry.
+    r.tokens = list(first["tokens"][:1900]) + [999999] * 100
+    r._park()
+    assert len(r.parked) == 1 and r.parked[0]["tokens"] != first["tokens"]
+    assert all(blk["refs"] == 1 for blk in r._kv_blocks.values())
+    r._drop_parked()
+    assert r._kv_blocks == {}                      # no stale reference keeps the blocks alive
+
+
+def test_cache_off_reset_releases_parked_blocks_and_clears_cache():
+    r = _share_runner()
+    r._park()
+    r.ckpt = {0: object()}
+    resets = []
+    r.eng.reset = lambda: resets.append(1)
+    assert r.parked and r._kv_blocks and r._held() > 0
+    r._reset_cache_off()
+    assert resets == [1]
+    assert r.tokens == [] and r.ckpt == {} and r.parked == []
+    assert r._kv_blocks == {} and r._held() == 0
 
 
 def test_three_parked_sessions_share_their_opening_blocks():

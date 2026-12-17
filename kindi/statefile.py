@@ -7,11 +7,58 @@ small: a lock file that works on POSIX and Windows, a unique temporary name, fsy
 the rename and cleanup on failure.
 """
 import contextlib
+import errno
 import os
 import threading
+import time
 import uuid
 
 _LOCK = threading.RLock()
+_LOCK_CONTENDED = {errno.EACCES, errno.EAGAIN, getattr(errno, "EDEADLK", errno.EACCES)}
+
+
+def _lock_fd_windows(fd, retry_s=0.05):
+    """Windows byte lock loop; LK_LOCK gives up after about ten seconds, so retry LK_NBLCK."""
+    while True:
+        os.lseek(fd, 0, os.SEEK_SET)
+        try:
+            import msvcrt
+            msvcrt.locking(fd, msvcrt.LK_NBLCK, 1)
+            return
+        except OSError as exc:
+            if exc.errno not in _LOCK_CONTENDED and getattr(exc, "winerror", None) not in (33, 36):
+                raise
+            time.sleep(retry_s)
+
+
+def lock_fd(fd):
+    """Take an exclusive blocking byte lock at offset 0.
+
+    POSIX uses flock. Windows retries `msvcrt.LK_NBLCK` until the holder releases the byte or
+    exits (the OS drops its lock), instead of `LK_LOCK`'s ~10 s give-up on long cache/KV writes.
+    """
+    if os.name == "nt":
+        _lock_fd_windows(fd)
+    else:
+        import fcntl
+        fcntl.flock(fd, fcntl.LOCK_EX)
+
+
+def unlock_fd(fd):
+    """Release a lock taken by lock_fd; best effort because closing the fd also releases it."""
+    if os.name == "nt":
+        try:
+            os.lseek(fd, 0, os.SEEK_SET)
+            import msvcrt
+            msvcrt.locking(fd, msvcrt.LK_UNLCK, 1)
+        except OSError:
+            pass
+    else:
+        try:
+            import fcntl
+            fcntl.flock(fd, fcntl.LOCK_UN)
+        except OSError:
+            pass
 
 
 @contextlib.contextmanager
@@ -28,28 +75,10 @@ def file_lock(path):
         try:
             if os.fstat(fd).st_size == 0:
                 os.write(fd, b"\0")
-            os.lseek(fd, 0, os.SEEK_SET)
-            if os.name == "nt":
-                import msvcrt
-                msvcrt.locking(fd, msvcrt.LK_LOCK, 1)
-            else:
-                import fcntl
-                fcntl.flock(fd, fcntl.LOCK_EX)
+            lock_fd(fd)
             yield
         finally:
-            if os.name == "nt":
-                try:
-                    os.lseek(fd, 0, os.SEEK_SET)
-                    import msvcrt
-                    msvcrt.locking(fd, msvcrt.LK_UNLCK, 1)
-                except OSError:
-                    pass
-            else:
-                try:
-                    import fcntl
-                    fcntl.flock(fd, fcntl.LOCK_UN)
-                except OSError:
-                    pass
+            unlock_fd(fd)
             os.close(fd)
 
 

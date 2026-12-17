@@ -22,19 +22,22 @@ import collections
 import contextlib
 import hashlib
 import json
+import math
 import os
 import re
 import shutil
 import threading
 import time
 import uuid
+from typing import Any
 
 import numpy as np
 
 from . import http_guard, statefile
-from .cache import _private_dir, _private_file
+from .cache import Openings, _private_dir, _private_file
 
 KEY_RE = re.compile(r"^(?!\.{1,2}$)[A-Za-z0-9._-]{1,128}$")
+_ARRAY_RE = re.compile(r"^[A-Za-z0-9_]+$")
 
 
 def _valid_key(key):
@@ -45,12 +48,75 @@ def _valid_key(key):
     return key
 
 
+def _slot_param(value):
+    """Parse an HTTP `slot` field as a non-negative integer, rejecting booleans, null and containers."""
+    bad = ValueError("slot: a non-negative integer")
+    if isinstance(value, bool) or value is None:
+        raise bad
+    if isinstance(value, str):
+        try:
+            value = int(value)
+        except ValueError:
+            raise bad from None
+    elif not isinstance(value, int):
+        raise bad
+    if value < 0:
+        raise bad
+    return value
+
+
 class NotSupported(Exception):
     pass
 
 
 def _nbytes(blob):
     return sum(int(a.nbytes) for a in blob["arrays"].values()) + 4 * len(blob["tokens"])
+
+
+def _recover_store_swaps(root):
+    """Finish or roll back a KV directory swap left by a killed writer."""
+    try:
+        names = os.listdir(root)
+    except OSError:
+        return
+    for name in names:
+        path = os.path.join(root, name)
+        if name.endswith("~old"):
+            dest = path[:-4]
+            try:
+                if os.path.exists(dest):
+                    shutil.rmtree(path, ignore_errors=True)
+                else:
+                    os.replace(path, dest)
+            except OSError:
+                continue
+        elif "~tmp-" in name:
+            shutil.rmtree(path, ignore_errors=True)
+
+
+def _replace_store_dir(tmpd, dest):
+    """Swap a complete KV entry directory into place and restore the old one on failure.
+
+    The backup suffix uses `~`, which `KEY_RE` rejects, so a key whose name ends in `.old`
+    cannot collide with a swap backup.
+    """
+    backup = dest + "~old"
+    if os.path.exists(backup) and not os.path.exists(dest):
+        os.replace(backup, dest)          # a crash left only the last valid backup: restore it first
+    if os.path.exists(backup):
+        shutil.rmtree(backup, ignore_errors=True)
+    moved = os.path.exists(dest)
+    if moved:
+        os.replace(dest, backup)
+    try:
+        os.replace(tmpd, dest)
+    except BaseException:
+        if moved and not os.path.exists(dest):
+            os.replace(backup, dest)
+        raise
+    if moved:
+        shutil.rmtree(backup, ignore_errors=True)
+    statefile.fsync_dir(os.path.dirname(dest))
 
 
 class Store(object):
@@ -64,6 +130,11 @@ class Store(object):
         if self.disk_cap > 0:
             # The disk tier holds prompt tokens and K/V rows: only this user may enter it.
             _private_dir(root)
+            try:
+                with statefile.file_lock(os.path.join(root, ".lock")):
+                    _recover_store_swaps(root)
+            except OSError as e:
+                self.log("saved sessions: could not recover the disk tier: %s" % e)
 
     # ---- RAM
     def _ram_put(self, key, blob):
@@ -99,7 +170,7 @@ class Store(object):
     def _disk_put(self, key, blob):
         if self.disk_cap <= 0 or _nbytes(blob) > self.disk_cap:
             return False
-        d, tmp = self._dir(key), "%s.tmp-%s" % (self._dir(key), uuid.uuid4().hex[:8])
+        d, tmp = self._dir(key), "%s~tmp-%s" % (self._dir(key), uuid.uuid4().hex[:8])
         try:
             shutil.rmtree(tmp, ignore_errors=True)
             _private_dir(tmp)
@@ -119,9 +190,7 @@ class Store(object):
                 json.dump(meta, f)
             _private_file(meta_path)
             statefile.fsync_file(meta_path)
-            shutil.rmtree(d, ignore_errors=True)
-            os.replace(tmp, d)
-            statefile.fsync_dir(self.root)
+            _replace_store_dir(tmp, d)
         except BaseException:
             shutil.rmtree(tmp, ignore_errors=True)
             raise
@@ -131,14 +200,23 @@ class Store(object):
     def _disk_meta(self, key):
         try:
             with open(os.path.join(self._dir(key), "meta.json")) as f:
-                return json.load(f)
+                meta = json.load(f)
         except (OSError, ValueError):
             return None
+        if not isinstance(meta, dict):
+            return None
+        for name in ("tokens", "bytes", "saved", "used"):
+            if name in meta:
+                value = meta[name]
+                if isinstance(value, bool) or not isinstance(value, (int, float)) or not math.isfinite(value):
+                    return None
+        return meta
 
     def _disk_keys(self):
         if self.disk_cap <= 0 or not os.path.isdir(self.root):
             return []
         return [k for k in os.listdir(self.root) if KEY_RE.fullmatch(k) and ".tmp" not in k
+                and "~tmp-" not in k and not k.endswith("~old")
                 and os.path.isdir(os.path.join(self.root, k))
                 and os.path.exists(os.path.join(self.root, k, "meta.json"))]
 
@@ -159,9 +237,18 @@ class Store(object):
         meta = self._disk_meta(key)
         if meta is None:
             return None
+        names = meta.get("arrays", [])
+        if not isinstance(names, list) or any(not isinstance(n, str) or not _ARRAY_RE.fullmatch(n) for n in names):
+            raise ValueError("saved session %s has invalid array metadata" % key)
         d = self._dir(key)
-        arrays = {n: np.load(os.path.join(d, "a_%s.npy" % n)) for n in meta.get("arrays", [])}
-        tokens = np.load(os.path.join(d, "tokens.npy")).tolist()
+        try:
+            arrays = {n: np.load(os.path.join(d, "a_%s.npy" % n), allow_pickle=False) for n in names}
+            tokens_arr = np.load(os.path.join(d, "tokens.npy"), allow_pickle=False)
+        except (OSError, ValueError, EOFError) as e:
+            raise ValueError("saved session %s is unreadable: %s" % (key, e)) from e
+        if tokens_arr.ndim != 1 or not np.issubdtype(tokens_arr.dtype, np.integer):
+            raise ValueError("saved session %s has invalid tokens" % key)
+        tokens = tokens_arr.tolist()
         meta["used"] = time.time()
         try:
             meta_path = os.path.join(d, "meta.json")
@@ -213,7 +300,9 @@ class Store(object):
             for k, b in self.ram.items():
                 out[k] = {"tokens": len(b["tokens"]), "bytes": _nbytes(b), "tiers": ["ram"]}
             for k in self._disk_keys():
-                m = self._disk_meta(k) or {}
+                m = self._disk_meta(k)
+                if m is None:
+                    continue
                 e = out.setdefault(k, {"tokens": m.get("tokens", 0), "bytes": m.get("bytes", 0), "tiers": []})
                 e["tiers"].append("disk")
                 e["saved"] = round(m.get("saved", 0), 1)
@@ -273,7 +362,7 @@ class _Dense(object):
         # Runner.turn_end); else the live state
         b = getattr(r, "_boundary", None)
         st = r.ckpt.get(b) if b else None
-        if isinstance(st, tuple) and len(st) == 2 and b <= len(r.tokens):
+        if isinstance(b, int) and not isinstance(b, bool) and isinstance(st, tuple) and len(st) == 2 and b <= len(r.tokens):
             n, (Ms, Cs) = b, st
         else:
             n = len(r.tokens)
@@ -292,24 +381,86 @@ class _Dense(object):
         return {"tokens": list(r.tokens[:n]), "arrays": arrays,
                 "meta": {"kind": "dense", "nM": len(Ms), "nC": len(Cs), "nK": len(eng.Kc)}}
 
+    @staticmethod
+    def _validate_blob(eng, blob):
+        """Return (n, tokens, Ms, Cs, Ks, Vs) or raise ValueError without touching engine state."""
+        if not isinstance(blob, dict):
+            raise ValueError("saved state is not a mapping")
+        m, a, tokens = blob.get("meta"), blob.get("arrays"), blob.get("tokens")
+        if not isinstance(m, dict) or not isinstance(a, dict):
+            raise ValueError("saved state is missing metadata or arrays")
+        if (m.get("kind") != "dense" or m.get("nM") != len(eng.M) or m.get("nC") != len(eng.conv)
+                or m.get("nK") != len(eng.Kc)):
+            raise ValueError("not a state of this engine")
+        if not isinstance(tokens, (list, tuple)):
+            raise ValueError("saved state has invalid tokens")
+        if any(isinstance(t, bool) or not isinstance(t, (int, np.integer)) or int(t) < 0 for t in tokens):
+            raise ValueError("saved state has invalid tokens")
+        n = len(tokens)
+        if n >= eng.ctx:
+            raise ValueError("the saved state (%d tokens) does not fit the context (%d)" % (n, eng.ctx))
+        expected = {"%s%d" % (label, i) for label, dsts in (("M", eng.M), ("C", eng.conv))
+                    for i in range(len(dsts))}
+        expected |= {"%s%d" % (label, i) for label, dsts in (("K", eng.Kc), ("V", eng.Vc))
+                     for i in range(len(dsts))}
+        if set(a) != expected:
+            raise ValueError("saved state arrays do not match this engine (missing %s, unexpected %s)"
+                             % (sorted(expected - set(a)), sorted(set(a) - expected)))
+        for label, dsts in (("M", eng.M), ("C", eng.conv)):
+            for i, dst in enumerate(dsts):
+                src = a["%s%d" % (label, i)]
+                if not isinstance(src, np.ndarray):
+                    raise ValueError("saved state %s%d is not an array" % (label, i))
+                shape = Openings._expected_host_shape(dst)
+                if tuple(src.shape) != tuple(shape):
+                    raise ValueError("saved state %s%d shape %s does not match engine shape %s"
+                                     % (label, i, tuple(src.shape), shape))
+                dst_dtype = getattr(dst, "dtype", None)
+                if dst_dtype is not None and not hasattr(dst, "parts") and src.dtype != np.dtype(dst_dtype):
+                    raise ValueError("saved state %s%d dtype %s does not match engine dtype %s"
+                                     % (label, i, src.dtype, np.dtype(dst_dtype)))
+        for label, dsts in (("K", eng.Kc), ("V", eng.Vc)):
+            for i, dst in enumerate(dsts):
+                src = a["%s%d" % (label, i)]
+                if not isinstance(src, np.ndarray):
+                    raise ValueError("saved state %s%d is not an array" % (label, i))
+                shape = (n,) + tuple(Openings._expected_host_shape(dst)[1:])
+                if tuple(src.shape) != shape:
+                    raise ValueError("saved state %s%d shape %s does not match engine shape %s"
+                                     % (label, i, tuple(src.shape), shape))
+                dst_dtype = getattr(dst, "dtype", None)
+                if dst_dtype is not None and not hasattr(dst, "parts") and src.dtype != np.dtype(dst_dtype):
+                    raise ValueError("saved state %s%d dtype %s does not match engine dtype %s"
+                                     % (label, i, src.dtype, np.dtype(dst_dtype)))
+        Ms = [a["M%d" % i] for i in range(len(eng.M))]
+        Cs = [a["C%d" % i] for i in range(len(eng.conv))]
+        Ks = [a["K%d" % i] for i in range(len(eng.Kc))]
+        Vs = [a["V%d" % i] for i in range(len(eng.Vc))]
+        return n, [int(t) for t in tokens], Ms, Cs, Ks, Vs
+
     def state_import(self, blob):
         from .cache import _to_dev
         r, eng = self.r, self.r.eng
-        m, a = blob["meta"], blob["arrays"]
-        if m.get("kind") != "dense" or m.get("nM") != len(eng.M) or m.get("nK") != len(eng.Kc):
-            raise ValueError("not a state of this engine")
-        n = len(blob["tokens"])
-        if n >= eng.ctx:
-            raise ValueError("the saved state (%d tokens) does not fit the context (%d)" % (n, eng.ctx))
-        if r.tokens:
-            r._park()                       # the active conversation is kept (parked), as for any other switch
-        Ms = [a["M%d" % i] for i in range(m["nM"])]
-        Cs = [a["C%d" % i] for i in range(m["nC"])]
-        r._set_state(Ms, Cs)
-        for i in range(len(eng.Kc)):
-            _to_dev(eng.Kc[i], n, a["K%d" % i])
-            _to_dev(eng.Vc[i], n, a["V%d" % i])
-        r.tokens = list(blob["tokens"])
+        n, tokens, Ms, Cs, Ks, Vs = self._validate_blob(eng, blob)
+        try:
+            if r.tokens:
+                r._park()                       # the active conversation is kept (parked), as for any other switch
+            r._set_state(Ms, Cs)
+            for i in range(len(eng.Kc)):
+                _to_dev(eng.Kc[i], n, Ks[i])
+                _to_dev(eng.Vc[i], n, Vs[i])
+        except BaseException:
+            reset = getattr(eng, "reset", None)
+            if reset is not None:
+                try:
+                    reset()
+                except Exception:  # noqa: BLE001 - rollback must not hide the original failure
+                    pass
+            r.tokens, r.ckpt = [], {}
+            r._turn_saved = None
+            r._boundary = None
+            raise
+        r.tokens = tokens
         r.ckpt = {n: (Ms, Cs)}
 
 
@@ -322,6 +473,7 @@ class Sessions(object):
         root = os.path.join(os.path.expanduser(cfg.get("state_dir") or "~/.kindi/state"), "kv", fp_id(self.fp))
         self.store = Store(root, int(os.environ.get("KINDI_KV_RAM_MB", "2048")),
                            int(os.environ.get("KINDI_KV_DISK_MB", "16384")), log=log)
+        self._io_pool: Any = None
 
     def _view(self, slot):
         views = getattr(self.K, "slot_views", None) or [self.K]
@@ -329,8 +481,8 @@ class Sessions(object):
             raise ValueError("no slot %s (this server has %d)" % (slot, len(views)))
         return views[int(slot)]
 
-    def save(self, key, where="both", slot=0):
-        """on the engine thread, with the engine lock: the state of the last request under key"""
+    def export(self, key, slot=0):
+        """On the engine thread, with the engine lock: snapshot the state for saving."""
         key = _valid_key(key)
         V = self._view(slot)
         b = _backend(V)
@@ -342,40 +494,95 @@ class Sessions(object):
         if blob is None:
             raise ValueError("nothing to save: the engine holds no prompt yet")
         blob["meta"] = dict(blob["meta"], fp=self.fp, tokens=len(blob["tokens"]))
+        return key, blob, time.time() - t0
+
+    def store_export(self, key, blob, where, copy_s):
+        """On the I/O executor: store a snapshot and return the save response shape."""
         t1 = time.time()
         tiers = self.store.put(key, blob, where)
         if not tiers:
             raise ValueError("the state (%.0f MB) does not fit the %s tier" % (_nbytes(blob) / 2 ** 20, where))
+        store_s = time.time() - t1
         self.log("saved session %s: %d tokens, %.0f MB, %s (%.2fs copy, %.2fs store)" % (
-            key, len(blob["tokens"]), _nbytes(blob) / 2 ** 20, "+".join(tiers), t1 - t0, time.time() - t1))
+            key, len(blob["tokens"]), _nbytes(blob) / 2 ** 20, "+".join(tiers), copy_s, store_s))
         return {"key": key, "tokens": len(blob["tokens"]), "bytes": _nbytes(blob), "tiers": tiers,
-                "copy_s": round(t1 - t0, 3), "store_s": round(time.time() - t1, 3)}
+                "copy_s": round(copy_s, 3), "store_s": round(store_s, 3)}
 
-    def restore(self, key, slot=0):
+    def save(self, key, where="both", slot=0):
+        """Save on the caller thread (direct API compatibility; routes split engine and I/O)."""
+        key, blob, copy_s = self.export(key, slot)
+        return self.store_export(key, blob, where, copy_s)
+
+    def prepare_restore(self, key, slot=0):
+        """On the engine thread: validate the key, slot and backend before disk I/O."""
         key = _valid_key(key)
         V = self._view(slot)
         b = _backend(V)
         if b is None:
             raise NotSupported("saved sessions are not available on this engine (%s) yet" % getattr(V, "variant", "?"))
+        return key, V, b
+
+    @staticmethod
+    def _validate_blob(blob):
+        """Reject a malformed saved blob before any backend can mutate engine state."""
+        if not isinstance(blob, dict) or not isinstance(blob.get("meta"), dict):
+            raise ValueError("the saved state is malformed")
+        tokens = blob.get("tokens")
+        if not isinstance(tokens, (list, tuple)) or any(
+                isinstance(t, bool) or not isinstance(t, (int, np.integer)) or int(t) < 0 for t in tokens):
+            raise ValueError("the saved state has invalid tokens")
+        arrays = blob.get("arrays")
+        if not isinstance(arrays, dict) or any(
+                not isinstance(k, str) or not isinstance(v, np.ndarray) for k, v in arrays.items()):
+            raise ValueError("the saved state has invalid arrays")
+        if "tokens" in blob["meta"]:
+            mt = blob["meta"]["tokens"]
+            if isinstance(mt, bool) or not isinstance(mt, (int, np.integer)) or int(mt) != len(tokens):
+                raise ValueError("the saved state token count does not match its metadata")
+
+    def load_saved(self, key):
+        """On the I/O executor: read, validate and fingerprint-check one saved state."""
         t0 = time.time()
         blob, tier = self.store.get(key)
         if blob is None:
             raise KeyError(key)
+        self._validate_blob(blob)
         if blob["meta"].get("fp") != self.fp:
             raise PermissionError("the saved state %s is from another model, build or setting: %s" % (
                 key, json.dumps(blob["meta"].get("fp"))))
+        return blob, tier, time.time() - t0
+
+    def apply_restore(self, V, b, key, blob, tier, read_s):
+        """On the engine thread: import a validated blob and return the restore response shape."""
+        self._validate_blob(blob)
         t1 = time.time()
         with V.lock:
             b.state_import(blob)
+        load_s = time.time() - t1
         self.log("restored session %s: %d tokens from %s (%.2fs read, %.2fs load)" % (
-            key, len(blob["tokens"]), tier, t1 - t0, time.time() - t1))
-        return {"key": key, "tokens": len(blob["tokens"]), "from": tier, "read_s": round(t1 - t0, 3),
-                "load_s": round(time.time() - t1, 3)}
+            key, len(blob["tokens"]), tier, read_s, load_s))
+        return {"key": key, "tokens": len(blob["tokens"]), "from": tier,
+                "read_s": round(read_s, 3), "load_s": round(load_s, 3)}
+
+    def restore(self, key, slot=0):
+        """Restore on the caller thread (direct API compatibility; routes split engine and I/O)."""
+        key, V, b = self.prepare_restore(key, slot)
+        blob, tier, read_s = self.load_saved(key)
+        return self.apply_restore(V, b, key, blob, tier, read_s)
+
+    def close(self):
+        """Stop the private KV I/O executor owned by add_routes (idempotent)."""
+        pool = getattr(self, "_io_pool", None)
+        if pool is not None:
+            self._io_pool = None
+            pool.shutdown(wait=True)
 
 
-def add_routes(app, K, cfg, auth, err, engine_thread, log=print, read_body=None):
+def add_routes(app, K, cfg, auth, err, engine_thread, log=print, read_body=None, io_thread=None):
     """the /v1/kv routes on the server's app (engine_thread: the executor every engine call runs on)
 
+    Disk tier work runs on `io_thread` (a callable returning an executor), never on the
+    engine thread or the event loop; without one a private single-worker executor is made.
     read_body is the server's bounded JSON-body reader.  Without one, the shared capped
     reader is used so this module never falls back to an unbounded request.json().
     """
@@ -383,7 +590,22 @@ def add_routes(app, K, cfg, auth, err, engine_thread, log=print, read_body=None)
 
     from fastapi import Request
 
+    owned_io_pool = None
+    if io_thread is None:
+        import concurrent.futures
+        owned_io_pool = concurrent.futures.ThreadPoolExecutor(max_workers=1, thread_name_prefix="kindi-kv-io")
+
+        def default_io_thread():
+            return owned_io_pool
+        io_thread = default_io_thread
+
     S = Sessions(K, cfg, log=log)
+    S._io_pool = owned_io_pool
+    if owned_io_pool is not None:
+        router = getattr(app, "router", None)
+        add_handler = getattr(router, "add_event_handler", None) or getattr(app, "add_event_handler", None)
+        if add_handler is not None:
+            add_handler("shutdown", S.close)
     K.kv_sessions = S
 
     async def _body(request):
@@ -397,9 +619,9 @@ def add_routes(app, K, cfg, auth, err, engine_thread, log=print, read_body=None)
         except ValueError:                    # invalid JSON, depth/node limit or RequestError
             return None
 
-    async def _run(fn, *a):
+    async def _call(pool, fn, *a):
         try:
-            return await asyncio.get_event_loop().run_in_executor(engine_thread(), fn, *a)
+            return await asyncio.get_event_loop().run_in_executor(pool(), fn, *a)
         except NotSupported as e:
             return err(501, str(e))
         except KeyError as e:
@@ -408,6 +630,12 @@ def add_routes(app, K, cfg, auth, err, engine_thread, log=print, read_body=None)
             return err(409, str(e))
         except ValueError as e:
             return err(400, str(e))
+
+    async def _engine(fn, *a):
+        return await _call(engine_thread, fn, *a)
+
+    async def _io(fn, *a):
+        return await _call(io_thread, fn, *a)
 
     async def kv_save(request: Request):
         if not auth(request):
@@ -421,7 +649,15 @@ def add_routes(app, K, cfg, auth, err, engine_thread, log=print, read_body=None)
         where = b.get("where", "both")
         if where not in ("both", "ram", "disk"):
             return err(400, "where: both, ram or disk")
-        return await _run(S.save, str(b["key"]), where, int(b.get("slot", 0)))
+        try:
+            slot = _slot_param(b.get("slot", 0))
+        except ValueError as e:
+            return err(400, str(e))
+        exported = await _engine(S.export, str(b["key"]), slot)
+        if not (isinstance(exported, tuple) and len(exported) == 3):
+            return exported                  # an error response from the engine call
+        key, blob, copy_s = exported
+        return await _io(S.store_export, key, blob, where, copy_s)
 
     async def kv_restore(request: Request):
         if not auth(request):
@@ -432,22 +668,38 @@ def add_routes(app, K, cfg, auth, err, engine_thread, log=print, read_body=None)
             return err(413, str(e), "request_too_large")
         if not isinstance(b, dict) or "key" not in b:
             return err(400, "send {\"key\": ...}")
-        return await _run(S.restore, str(b["key"]), int(b.get("slot", 0)))
+        try:
+            slot = _slot_param(b.get("slot", 0))
+        except ValueError as e:
+            return err(400, str(e))
+        prepared = await _engine(S.prepare_restore, str(b["key"]), slot)
+        if not (isinstance(prepared, tuple) and len(prepared) == 3):
+            return prepared                  # an error response from the engine call
+        key, V, backend = prepared
+        loaded = await _io(S.load_saved, key)
+        if not (isinstance(loaded, tuple) and len(loaded) == 3):
+            return loaded
+        blob, tier, read_s = loaded
+        return await _engine(S.apply_restore, V, backend, key, blob, tier, read_s)
 
     async def kv_list(request: Request):
         if not auth(request):
             return err(401, "invalid API key", "authentication_error")
-        return {"fingerprint": S.fp, "sessions": S.store.list(),
-                "ram_mb": S.store.ram_cap // 2 ** 20, "disk_mb": S.store.disk_cap // 2 ** 20}
+        def listing():
+            return {"fingerprint": S.fp, "sessions": S.store.list(),
+                    "ram_mb": S.store.ram_cap // 2 ** 20, "disk_mb": S.store.disk_cap // 2 ** 20}
+        return await _io(listing)
 
     async def kv_drop(request: Request, key: str):
         if not auth(request):
             return err(401, "invalid API key", "authentication_error")
         try:
             key = _valid_key(key)
-            hit = await asyncio.get_event_loop().run_in_executor(engine_thread(), S.store.drop, key)
         except ValueError as e:
             return err(400, str(e))
+        hit = await _io(S.store.drop, key)
+        if not isinstance(hit, bool):
+            return hit
         if not hit:
             return err(404, "no saved session %s" % key)
         return {"key": key, "dropped": True}
@@ -462,6 +714,7 @@ def add_routes(app, K, cfg, auth, err, engine_thread, log=print, read_body=None)
 # ------------------------------------------------------------------ the CLI: kindi kv ...
 def cli(argv):
     import argparse
+    import urllib.error
     import urllib.request
     ap = argparse.ArgumentParser(prog="kindi kv", description="save and restore a running server's sessions")
     ap.add_argument("action", choices=["save", "restore", "list", "rm"])

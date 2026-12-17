@@ -34,6 +34,7 @@ from typing import Any
 
 import numpy as np
 
+from . import statefile
 from .jsonio import load_json
 
 cp: Any = None
@@ -45,6 +46,10 @@ except ImportError:               # the CPU engine (no VRAM checkpoint slot)
 
 
 _CACHE_THREAD_LOCK = threading.RLock()
+
+
+class CacheLockError(OSError):
+    """The cache lock file could not be opened or locked (the cache data was not read)."""
 
 
 @contextlib.contextmanager
@@ -59,26 +64,20 @@ def _cache_lock(root):
     serving path.
     """
     with _CACHE_THREAD_LOCK:
-        fd = os.open(os.fspath(root) + ".writer.lock", os.O_RDWR | os.O_CREAT, 0o600)
         try:
-            if os.fstat(fd).st_size == 0:
-                os.write(fd, b"\0")
-            os.lseek(fd, 0, os.SEEK_SET)
-            if os.name == "nt":
-                import msvcrt
-                msvcrt.locking(fd, msvcrt.LK_LOCK, 1)
-            else:
-                import fcntl
-                fcntl.flock(fd, fcntl.LOCK_EX)
+            fd = os.open(os.fspath(root) + ".writer.lock", os.O_RDWR | os.O_CREAT, 0o600)
+        except OSError as e:
+            raise CacheLockError("could not open the cache lock: %s" % e) from e
+        try:
+            try:
+                if os.fstat(fd).st_size == 0:
+                    os.write(fd, b"\0")
+                statefile.lock_fd(fd)
+            except OSError as e:
+                raise CacheLockError("could not lock the cache: %s" % e) from e
             yield
         finally:
-            if os.name == "nt":
-                try:
-                    os.lseek(fd, 0, os.SEEK_SET)
-                    import msvcrt
-                    msvcrt.locking(fd, msvcrt.LK_UNLCK, 1)
-                except OSError:
-                    pass
+            statefile.unlock_fd(fd)
             os.close(fd)
 
 
@@ -551,6 +550,10 @@ def engine_fingerprint(eng, cfg):
 class Openings(object):
     """Saved prompt openings on disk: tokens[:p] and the engine state after them (GDN state + K/V below p)."""
 
+    # Waiting snapshots behind the one write in flight. One slot keeps host RAM bounded while
+    # the freshest opening survives a burst of saves; the oldest waiting snapshot is dropped.
+    MAX_QUEUED = 1
+
     def __init__(self, eng, root, keep, log, fingerprint=None, disk_mb=0):
         self.eng, self.root, self.keep, self.log = eng, root, keep, log
         self.fp = fingerprint                     # (hash, description) of the engine; entries of another are ignored
@@ -558,8 +561,13 @@ class Openings(object):
         self.limit = max(0, int(disk_mb)) * 2 ** 20   # 0: the count cap is the only cap
         self.save_failures = 0
         self._pending = set()                      # keys whose background write is queued/running
+        self._pending_bytes = 0                    # estimated host bytes of those snapshots
         self._pending_lock = threading.Lock()
-        self._threads = []
+        self._queue = collections.deque()          # finished snapshots waiting for the writer
+        self._busy = False                         # the single writer is writing one snapshot
+        self._cv = threading.Condition()
+        self._writer_thread = None
+        self._closed = False
         try:
             _private_dir(root)
             # The startup scan removes crash-left `.tmp` directories. A save from another
@@ -633,8 +641,9 @@ class Openings(object):
         The host copy is still made before this call returns: the engine continues to
         change the K/V rows, so the snapshot must be taken while the engine is parked.
         The expensive part after that point (np.savez, fsync and the directory swap) runs
-        on one daemon thread per save, serialized by the cache lock.  ``wait`` joins them
-        at shutdown or in a test.
+        on one long-lived writer thread; at most ``MAX_QUEUED`` snapshots wait behind the
+        one in flight, and the oldest waiting snapshot is dropped when the queue is full.
+        ``wait`` waits for the queue to drain at shutdown or in a test.
         """
         if background:
             self._save_async(tokens, Ms, Cs)
@@ -648,12 +657,32 @@ class Openings(object):
             self.log("could not lock the opening cache: %s" % e)
 
     def wait(self, timeout=60.0):
-        """Wait for queued opening writes; True when every snapshot reached disk."""
+        """Wait for queued opening writes; True when no snapshot is queued or running."""
         end = time.time() + max(0.0, float(timeout))
-        for thread in list(self._threads):
-            thread.join(max(0.0, end - time.time()))
+        with self._cv:
+            while (self._queue or self._busy) and time.time() < end:
+                self._cv.wait(min(0.05, max(0.0, end - time.time())))
         with self._pending_lock:
             return not self._pending
+
+    def close(self, timeout=60.0):
+        """Drain queued opening writes and stop the writer thread (idempotent).
+
+        The writer is a daemon thread that holds this Openings object (and through it the
+        engine); stopping it at shutdown releases that reference instead of keeping the
+        engine alive for the process lifetime.
+        """
+        drained = self.wait(timeout)
+        with self._cv:
+            self._closed = True
+            thread = self._writer_thread
+            self._cv.notify_all()
+        if thread is not None and thread is not threading.current_thread():
+            thread.join(max(0.0, float(timeout)))
+        with self._cv:
+            if self._writer_thread is thread and (thread is None or not thread.is_alive()):
+                self._writer_thread = None
+        return drained and (thread is None or not thread.is_alive())
 
     def _gc(self):
         """Drop the oldest entries until both the count and byte budgets fit."""
@@ -664,22 +693,45 @@ class Openings(object):
             self.entries.pop(old, None)
             shutil.rmtree(os.path.join(self.root, old), ignore_errors=True)
 
-    def _room_for(self, p, Ms, Cs):
-        """False when the host copy would take more than half of the free RAM."""
+    def _snapshot_need(self, p, Ms, Cs):
+        """Estimated host bytes of a snapshot: K/V rows plus recurrent state."""
         try:
             per_row = sum(int(a.nbytes) for a in list(self.eng.Kc) + list(self.eng.Vc)) // max(1, int(self.eng.ctx))
             state_bytes = sum(int(a.nbytes) for a in list(Ms) + list(Cs) if hasattr(a, "nbytes"))
         except (AttributeError, TypeError):
             per_row, state_bytes = 0, 0
+        return p * per_row + state_bytes
+
+    def _room_for(self, p, Ms, Cs):
+        """False when this snapshot plus queued ones would take more than half of free RAM."""
+        need = self._snapshot_need(p, Ms, Cs)
+        with self._pending_lock:
+            pending_bytes = self._pending_bytes
         from . import hostram
         free = hostram.available()
-        need = p * per_row + state_bytes
-        if free is not None and need > free // 2:
+        if free is not None and need + pending_bytes > free // 2:
             self.save_failures += 1
-            self.log("could not save an opening: its state needs %.1f GB of host RAM and %.1f GB is free"
-                     % (need / 2 ** 30, free / 2 ** 30))
+            self.log("could not save an opening: its state and queued writes need %.1f GB of host RAM and %.1f GB is free"
+                     % ((need + pending_bytes) / 2 ** 30, free / 2 ** 30))
             return False
         return True
+
+    def _reserve(self, p, key, Ms, Cs):
+        """Reserve one pending key and its estimated host bytes, or return None when it cannot fit."""
+        from . import hostram
+        need = self._snapshot_need(p, Ms, Cs)
+        with self._pending_lock:
+            if self.keep <= 0 or key in self.entries or key in self._pending:
+                return None
+            free = hostram.available()
+            if free is not None and need + self._pending_bytes > free // 2:
+                self.save_failures += 1
+                self.log("could not save an opening: its state and queued writes need %.1f GB of host RAM and %.1f GB is free"
+                         % ((need + self._pending_bytes) / 2 ** 30, free / 2 ** 30))
+                return None
+            self._pending.add(key)
+            self._pending_bytes += need
+            return need
 
     def _host_arrays(self, p, Ms, Cs):
         """Take the host snapshot while the engine is parked; K/V changes after this."""
@@ -739,36 +791,69 @@ class Openings(object):
                            self._host_arrays(p, Ms, Cs), t0)
 
     def _save_async(self, tokens, Ms, Cs):
-        p, key = len(tokens), self.key_of(tokens)
-        if self.keep <= 0 or key in self.entries or not self._room_for(p, Ms, Cs):
-            return
-        with self._pending_lock:
-            if key in self.entries or key in self._pending:
+        with self._cv:
+            if self._closed:
                 return
-            self._pending.add(key)
+        p, key = len(tokens), self.key_of(tokens)
+        need = self._reserve(p, key, Ms, Cs)
+        if need is None:
+            return
         try:
             toks = np.asarray(tokens, dtype=np.int32)
             arrs = self._host_arrays(p, Ms, Cs)
         except BaseException:
             with self._pending_lock:
                 self._pending.discard(key)
+                self._pending_bytes = max(0, self._pending_bytes - need)
             raise
+        job = {"p": p, "key": key, "toks": toks, "arrs": arrs, "t0": time.time(), "need": need}
+        dropped = None
+        with self._cv:
+            if self._closed:
+                with self._pending_lock:
+                    self._pending.discard(key)
+                    self._pending_bytes = max(0, self._pending_bytes - need)
+                return
+            if len(self._queue) >= self.MAX_QUEUED:
+                dropped = self._queue.popleft()
+            self._queue.append(job)
+            if self._writer_thread is None or not self._writer_thread.is_alive():
+                self._writer_thread = threading.Thread(target=self._writer_loop, daemon=True,
+                                                       name="kindi-opening-writer")
+                self._writer_thread.start()
+            self._cv.notify_all()
+        if dropped is not None:
+            with self._pending_lock:
+                self._pending.discard(dropped["key"])
+                self._pending_bytes = max(0, self._pending_bytes - dropped["need"])
+            self.save_failures += 1
+            self.log("opening writes fell behind; dropped the oldest queued opening of %d tokens" % dropped["p"])
 
-        def write():
+    def _writer_loop(self):
+        while True:
+            with self._cv:
+                while not self._queue and not self._closed:
+                    self._cv.wait()
+                if not self._queue and self._closed:
+                    return
+                job = self._queue.popleft()
+                self._busy = True
             try:
                 try:
                     with _cache_lock(self.root):
-                        if key not in self.entries:
-                            self._write_arrays(p, key, toks, arrs, time.time())
+                        if job["key"] not in self.entries:
+                            self._write_arrays(job["p"], job["key"], job["toks"], job["arrs"], job["t0"])
                 except OSError as e:
                     self.save_failures += 1
                     self.log("could not lock the opening cache: %s" % e)
             finally:
                 with self._pending_lock:
-                    self._pending.discard(key)
-        thread = threading.Thread(target=write, daemon=True, name="kindi-opening-writer")
-        self._threads.append(thread)
-        thread.start()
+                    self._pending.discard(job["key"])
+                    self._pending_bytes = max(0, self._pending_bytes - job["need"])
+                with self._cv:
+                    self._busy = False
+                    self._cv.notify_all()
+                job = None                  # release the finished snapshot before waiting for the next one
 
     def load(self, key):
         """Read one opening under the cache lock, so a concurrent save or GC cannot remove
@@ -1748,7 +1833,13 @@ class Runner(object):
         toks = list(self.tokens)
         if self.slot is not None and self.slot.pending():      # the parked copy keeps it: its host copy first
             self.slot.complete(self.slot.owner)
-        self.parked = [P for P in self.parked if _lcp(P["tokens"], toks) < 0.9 * len(P["tokens"])]
+        kept = []
+        for P in self.parked:
+            if _lcp(P["tokens"], toks) < 0.9 * len(P["tokens"]):
+                kept.append(P)
+            else:
+                self._release_blocks(P)              # the filtered entry's K/V blocks must not leak
+        self.parked = kept
         while len(self.parked) > self.park_max - 1:         # make room first: never two parked K/V copies at once
             self._drop_parked()
         # the K/V rows of the shared prefix are not copied per conversation: every full block is
@@ -1824,6 +1915,15 @@ class Runner(object):
             Vs.append(np.concatenate(vrows) if len(vrows) > 1 else (vrows[0].copy() if vrows else np.empty((0,) + tuple(self.eng.Vc[l].shape[1:]), self.eng.Vc[l].dtype)))
         return Ks, Vs
 
+    def _reset_cache_off(self):
+        """KINDI_PROMPT_CACHE=0: release parked block references and clear the cache state."""
+        for P in getattr(self, "parked", ()):
+            self._release_blocks(P)
+        blocks = getattr(self, "_kv_blocks", None)
+        if blocks is not None:
+            blocks.clear()
+        self.eng.reset(); self.tokens = []; self.ckpt.clear(); self.parked = []
+
     # ---- the request path
     def prepare(self, T, boundary, opening_end=None, cancel=None, session=None):
         """Make the engine state = T processed. Returns (greedy next token, tokens reused).
@@ -1849,7 +1949,7 @@ class Runner(object):
             self.keep_pos = (self.keep_pos + [opening_end])[-2:]      # checkpointed below; kept across turns
         off = os.environ.get("KINDI_PROMPT_CACHE", "1") == "0"     # read every prompt from the start (for comparisons)
         if off:
-            self.eng.reset(); self.tokens = []; self.ckpt.clear(); self.parked = []
+            self._reset_cache_off()
         S = self.tokens
         nS = len(S)
         L = _lcp(S, T)
@@ -1923,6 +2023,12 @@ class Runner(object):
         if hit is not None:
             try:
                 p, Ms, Cs = self.openings.load(hit[0])
+            except CacheLockError as e:
+                self.cache_errors += 1
+                self.last_cache_error = "saved opening lock: %s" % e
+                self.log("saved opening %s could not be locked (%s): reading the prompt" % (hit[0], e))
+                self.eng.reset()                  # keep the saved entry: only the lock was unavailable
+                self.tokens, self.ckpt, start = [], {}, 0
             except Exception as e:  # noqa: BLE001 - a missing or damaged opening: read the prompt instead
                 self.cache_errors += 1
                 self.last_cache_error = "saved opening: %s" % e

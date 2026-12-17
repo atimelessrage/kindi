@@ -19,6 +19,8 @@ import threading
 import time
 import uuid
 
+from . import statefile
+
 STATUSES = ("open", "needs-review", "resolved")
 _SID_RE = re.compile(r"[0-9a-f]{12}")
 
@@ -47,22 +49,10 @@ def _store_lock(root):
         try:
             if os.fstat(fd).st_size == 0:
                 os.write(fd, b"\0")
-            os.lseek(fd, 0, os.SEEK_SET)
-            if os.name == "nt":
-                import msvcrt
-                msvcrt.locking(fd, msvcrt.LK_LOCK, 1)
-            else:
-                import fcntl
-                fcntl.flock(fd, fcntl.LOCK_EX)
+            statefile.lock_fd(fd)
             yield
         finally:
-            if os.name == "nt":
-                try:
-                    os.lseek(fd, 0, os.SEEK_SET)
-                    import msvcrt
-                    msvcrt.locking(fd, msvcrt.LK_UNLCK, 1)
-                except OSError:
-                    pass
+            statefile.unlock_fd(fd)
             os.close(fd)
 
 

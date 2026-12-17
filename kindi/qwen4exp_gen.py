@@ -479,14 +479,42 @@ class CPUDecode:
                 "meta": {"kind": "fncpu-live"}}
 
     def state_import(self, blob):
-        a, kind = blob["arrays"], blob["meta"].get("kind")
+        if not isinstance(blob, dict) or not isinstance(blob.get("meta"), dict):
+            raise ValueError("saved state is malformed")
+        a = blob.get("arrays")
+        if not isinstance(a, dict):
+            raise ValueError("saved state is missing arrays")
+        tokens = blob.get("tokens")
+        if not isinstance(tokens, (list, tuple)) or any(
+                isinstance(t, bool) or not isinstance(t, (int, np.integer)) or int(t) < 0 for t in tokens):
+            raise ValueError("saved state has invalid tokens")
+        if len(tokens) >= self.ctx:
+            raise ValueError("the saved state (%d tokens) does not fit the context (%d)" % (len(tokens), self.ctx))
+        kind = blob["meta"].get("kind")
         if kind == "fncpu-psnap":
-            self.model.psnap = {"tokens": list(blob["tokens"]), "state": a["state"], "pending": a["pending"]}
+            if set(a) != {"state", "pending"}:
+                raise ValueError("saved state arrays do not match this engine")
+            state, pending = a["state"], a["pending"]
+            if not isinstance(state, np.ndarray) or state.ndim != 1 or state.dtype != np.uint8:
+                raise ValueError("saved state has an invalid state array")
+            if pending is not None and not isinstance(pending, np.ndarray):
+                raise ValueError("saved state has an invalid pending array")
+            self.model.psnap = {"tokens": [int(t) for t in tokens], "state": state, "pending": pending}
             self.reset()
             self.history.clear()
         elif kind == "fncpu-live":
-            self.model.state_load(a["state"])
-            self.history[:] = list(blob["tokens"])
+            if set(a) != {"state"}:
+                raise ValueError("saved state arrays do not match this engine")
+            state = a["state"]
+            if not isinstance(state, np.ndarray) or state.ndim != 1 or state.dtype != np.uint8:
+                raise ValueError("saved state has an invalid state array")
+            try:
+                self.model.state_load(state)
+            except BaseException:
+                self.history.clear()
+                self.row = None
+                raise
+            self.history[:] = [int(t) for t in tokens]
             self.row = None
         else:
             raise ValueError("not a state of this engine (%s)" % kind)
