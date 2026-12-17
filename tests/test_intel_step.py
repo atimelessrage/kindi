@@ -1976,6 +1976,35 @@ def test_fused_delta_is_one_launch_and_skips_the_l2_pass(monkeypatch):
     assert step.dev.enqueues == 1
 
 
+def test_step_env_snapshot_caches_parts_and_fold_lanes(monkeypatch):
+    """The step snapshot fixes env values, clamps fold lanes, and resets after the step."""
+    class _Dev(object):
+        max_work_group = 512
+
+    step = intel_step.ArcStep.__new__(intel_step.ArcStep)
+    step.dev = _Dev()
+    step.HB = 4096
+    monkeypatch.setenv("KINDI_INTEL_PARTS", "8")
+    monkeypatch.setenv("KINDI_INTEL_FOLD_LANES", "2048")
+    step._step_env = {"KINDI_INTEL_PARTS": "8", "KINDI_INTEL_FOLD_LANES": "2048"}
+    step._step_parts = {}
+    step._step_fold_lanes = None
+    assert step._parts(4096, 5120) == 8
+    assert step._fold_lanes() == 512
+    monkeypatch.setenv("KINDI_INTEL_PARTS", "1")
+    monkeypatch.setenv("KINDI_INTEL_FOLD_LANES", "1")
+    assert step._parts(4096, 5120) == 8
+    assert step._fold_lanes() == 512
+    step._step_env = None
+    step._step_parts = None
+    step._step_fold_lanes = None
+    assert step._parts(4096, 5120) == 1
+    assert step._fold_lanes() == 1
+    step._step_env = {"KINDI_INTEL_PARTS": "64", "KINDI_INTEL_FOLD_LANES": None}
+    step._step_parts = {}
+    assert step._parts(4096, 5120) == intel_step.GEMV_WG_PARTS
+
+
 def test_resident_gdn_split_rows_launches_split_kernel_and_norm_mix(monkeypatch):
     """The fused resident GDN layer uses the row-split raw delta and norm mix kernels."""
     launched, built = [], []
@@ -2024,6 +2053,30 @@ def test_resident_gdn_split_rows_launches_split_kernel_and_norm_mix(monkeypatch)
     assert launched == [("clEnqueueGdnDelta", 2048, 4, 32, 4),
                         ("clEnqueueGdnMixFold", 1024, 256)]
     assert step.dev.enqueues == 2
+
+
+def test_resident_gdn_split_falls_back_when_width_is_not_block_aligned(monkeypatch):
+    """The fused norm mix needs whole Hadamard blocks; a misaligned pack keeps the old path."""
+    class _Dev(object):
+        lib, queue = object(), 77
+        gates_program = object()
+        delta_l2_split_rows = object()
+        gdn_mix_fold_norm = object()
+        enqueues = 0
+
+    step = intel_step.ArcStep.__new__(intel_step.ArcStep)
+    step.dev = _Dev()
+    step.report = {"returncodes": {}}
+    step.use_fused = True
+    step.NV, step.NK, step.HK, step.CC, step.HB = 15, 15, 128, 5760, 512
+    step._pending, step.ybuf = 0, 13
+    calls = []
+    step._norm_fold_resident = lambda *a, **k: None
+    step._gdn_delta_launch = lambda *a, **k: ([10, 11], 12)
+    step._gdn_mix_fold_resident = lambda *a, **k: calls.append(a)
+    step._gemv_queue = lambda *a, **k: None
+    step._gdn_resident(0)
+    assert len(calls) == 1 and calls[0][0] == 11
 
 
 def test_attention_uses_the_short_context_work_group_and_falls_back(monkeypatch):

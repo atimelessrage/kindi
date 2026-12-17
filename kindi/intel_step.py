@@ -590,7 +590,7 @@ def _launch_2d_local(lib, queue, kernel, dim0, dim1, loc0, loc1, report, key):
     wait = (ctypes.c_void_p * 1)(event) if event is not None else None
     code = int(lib.clEnqueueNDRangeKernel(queue, kernel, 2, None, global_size, local_size,
                                           0, None, wait))
-    report["returncodes"][key] = "0x0" if code == CL_SUCCESS else _hex(code)
+    report["returncodes"][key] = _hex(code)
     if code != CL_SUCCESS:
         raise ValueError("%s returned %s" % (key, _hex(code)))
     if wait is not None:
@@ -873,8 +873,8 @@ __kernel void gdn_mix_fold_norm(__global const float *gout, __global const float
     uint per = hb / HK;
     uint grp0 = base / HK;
     __local float scs[64];
-    if (t < per) {
-        uint grp = grp0 + t;
+    for (uint q = t; q < per; q += nt) {
+        uint grp = grp0 + q;
         uint srch = grp / rep + NK * (grp % rep);
         __global const float *gp = gout + (size_t)srch * HK;
         float acc = 0.0f, cc = 0.0f;
@@ -903,7 +903,7 @@ __kernel void gdn_mix_fold_norm(__global const float *gout, __global const float
                 acc = tt;
             }
         }
-        scs[t] = 1.0f / sqrt(acc / (float)HK + 1e-6f);
+        scs[q] = 1.0f / sqrt(acc / (float)HK + 1e-6f);
     }
     barrier(CLK_LOCAL_MEM_FENCE);
     for (uint j = t; j < hb; j += nt) {
@@ -2676,7 +2676,11 @@ class ArcStep(object):
         cache = getattr(self, "_step_env", None)
         if cache is not None:
             return cache.get(name)
-        return os.environ.get(name)
+        if name == "KINDI_INTEL_PARTS":
+            return os.environ.get("KINDI_INTEL_PARTS")
+        if name == "KINDI_INTEL_FOLD_LANES":
+            return os.environ.get("KINDI_INTEL_FOLD_LANES")
+        return None
 
     def _fold_lanes(self):
         """Threads per Hadamard block for the resident fold kernels.
@@ -2697,10 +2701,12 @@ class ArcStep(object):
                 lanes = int(raw)
             except ValueError:
                 lanes = 0
+        cap = min(1024, int(getattr(self.dev, "max_work_group", 1024)))
         if lanes <= 0:
-            cap = min(1024, int(getattr(self.dev, "max_work_group", 1024)))
             limit = max(1, min(self.HB // 2, cap))
             lanes = 1 << (limit.bit_length() - 1)
+        else:
+            lanes = min(lanes, cap)
         if getattr(self, "_step_env", None) is not None:
             self._step_fold_lanes = lanes
         return lanes
@@ -3294,6 +3300,7 @@ class ArcStep(object):
         split_ok = (self.use_fused and HK <= 128 and HK % slices == 0
                     and HK // slices >= 32 and rows * (HK // slices) <= 256
                     and self.HB % HK == 0 and self.HB // HK <= 64
+                    and (NV * HK) % self.HB == 0
                     and getattr(self.dev, "gates_program", None) is not None
                     and getattr(self.dev, "delta_l2_split_rows", None) is not None
                     and getattr(self.dev, "gdn_mix_fold_norm", None) is not None)
@@ -4252,8 +4259,10 @@ class ArcStep(object):
         if not 0 <= int(pos) < self.ctx:
             # the K/V cache is indexed by pos: an out-of-range position would write past it
             raise ValueError("kindi: position %d is outside the context (0..%d)" % (pos, self.ctx - 1))
-        self._step_env = {name: os.environ.get(name)
-                          for name in ("KINDI_INTEL_PARTS", "KINDI_INTEL_FOLD_LANES")}
+        self._step_env = {
+            "KINDI_INTEL_PARTS": os.environ.get("KINDI_INTEL_PARTS"),
+            "KINDI_INTEL_FOLD_LANES": os.environ.get("KINDI_INTEL_FOLD_LANES"),
+        }
         self._step_parts = {}
         self._step_fold_lanes = None
         try:

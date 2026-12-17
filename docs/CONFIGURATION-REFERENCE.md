@@ -388,8 +388,10 @@ direct sites.
 | `KINDI_INTEL_DELTA` | `1` | `kindi/intel_step.py:2284` |
 | `KINDI_INTEL_DEVICES` | (empty) | `kindi/intel_engine.py:41` |
 | `KINDI_INTEL_DEVICE_NAME` | (unset) | `kindi/intel_engine.py:96` |
+| `KINDI_INTEL_FOLD_LANES` | (unset) | `kindi/intel_step.py:2682` (+1 more) |
 | `KINDI_INTEL_FUSE` | `1` | `kindi/intel_step.py:2294` |
 | `KINDI_INTEL_GATES` | `1` | `kindi/intel_step.py:2283` |
+| `KINDI_INTEL_PARTS` | (unset) | `kindi/intel_step.py:2680` (+1 more) |
 | `KINDI_INTEL_PREFILL` | (empty) | `kindi/intel_engine.py:153` |
 | `KINDI_INTEL_PROFILE` | (empty) | `kindi/intel_step.py:2278` |
 | `KINDI_INTEL_RESIDENT` | `0` | `kindi/__main__.py:634` (+2 more) |
