@@ -977,6 +977,11 @@ class Kindi(GrammarPrewarm):
                 getattr(self, "log", lambda *a: None)(
                     "saved openings: an in-flight opening did not finish in %g s; the newest opening may not be on disk"
                     % CLOSE_TURN_WAIT_S)
+                copying = getattr(openings, "is_copying", None)
+                if (callable(copying) and copying()) or getattr(openings, "_preparing", 0):
+                    getattr(self, "log", lambda *a: None)(
+                        "saved openings: a host snapshot is still copying engine state; engine and runner left open")
+                    return
         kv = getattr(self, "kv_sessions", None)
         if kv is not None:
             close_kv = getattr(kv, "close", None)

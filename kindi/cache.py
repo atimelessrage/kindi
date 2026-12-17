@@ -566,6 +566,7 @@ class Openings(object):
         self._pending_lock = threading.Lock()
         self._queue = collections.deque()          # finished snapshots waiting for the writer
         self._busy = False                         # the single writer is writing one snapshot
+        self._preparing = 0                        # host snapshots being copied from an engine
         self._cv = threading.Condition()
         self._writer_thread = None
         self._closed = False
@@ -673,24 +674,28 @@ class Openings(object):
             self.log("could not lock the opening cache: %s" % e)
 
     def wait(self, timeout=60.0):
-        """Wait for queued opening writes; True when no snapshot is queued or running."""
+        """Wait for queued or copying opening snapshots; True when none remain."""
         end = time.time() + max(0.0, float(timeout))
         with self._cv:
-            while (self._queue or self._busy) and time.time() < end:
+            while (self._queue or self._busy or self._preparing) and time.time() < end:
                 self._cv.wait(min(0.05, max(0.0, end - time.time())))
         with self._pending_lock:
             return not self._pending
 
     def close(self, timeout=60.0):
-        """Drain queued opening writes and stop the writer thread (idempotent).
+        """Drain opening snapshots and stop the writer thread (idempotent).
 
-        The writer is a daemon thread that holds this Openings object (and through it the
-        engine); stopping it at shutdown releases that reference instead of keeping the
-        engine alive for the process lifetime.
+        Closing starts before the wait so a later background save is refused, while a
+        snapshot that already reserved its budget is still copied and queued for the
+        writer. The writer is a daemon thread that holds this Openings object (and through
+        it the engine); stopping it at shutdown releases that reference instead of keeping
+        the engine alive for the process lifetime.
         """
-        drained = self.wait(timeout)
         with self._cv:
             self._closed = True
+            self._cv.notify_all()
+        drained = self.wait(timeout)
+        with self._cv:
             thread = self._writer_thread
             self._cv.notify_all()
         if thread is not None and thread is not threading.current_thread():
@@ -699,6 +704,11 @@ class Openings(object):
             if self._writer_thread is thread and (thread is None or not thread.is_alive()):
                 self._writer_thread = None
         return drained and (thread is None or not thread.is_alive())
+
+    def is_copying(self):
+        """True while a host snapshot is still copying engine state (shutdown guard)."""
+        with self._cv:
+            return self._preparing > 0
 
     def _gc(self):
         """Drop the oldest entries until both the count and byte budgets fit."""
@@ -736,6 +746,11 @@ class Openings(object):
                      % ((need + pending_bytes) / 2 ** 30, free / 2 ** 30))
             return False
         return True
+
+    def _release_pending(self, key, need):
+        with self._pending_lock:
+            self._pending.discard(key)
+            self._pending_bytes = max(0, self._pending_bytes - need)
 
     def _reserve(self, p, key, Ms, Cs, eng=None):
         """Reserve one pending key and its estimated host bytes, or return None when it cannot fit."""
@@ -820,45 +835,46 @@ class Openings(object):
         with self._cv:
             if self._closed:
                 return
-        p, key = len(tokens), self.key_of(tokens)
-        need = self._reserve(p, key, Ms, Cs, eng)
-        if need is None:
-            return
+            self._preparing += 1
         try:
-            toks = np.asarray(tokens, dtype=np.int32)
-            arrs = self._host_arrays(p, Ms, Cs, eng)
-        except BaseException:
-            with self._pending_lock:
-                self._pending.discard(key)
-                self._pending_bytes = max(0, self._pending_bytes - need)
-            raise
-        job = {"p": p, "key": key, "toks": toks, "arrs": arrs, "t0": time.time(), "need": need}
-        dropped = None
-        with self._cv:
-            if self._closed:
-                with self._pending_lock:
-                    self._pending.discard(key)
-                    self._pending_bytes = max(0, self._pending_bytes - need)
+            p, key = len(tokens), self.key_of(tokens)
+            need = self._reserve(p, key, Ms, Cs, eng)
+            if need is None:
                 return
-            if len(self._queue) >= self.MAX_QUEUED:
-                dropped = self._queue.popleft()
-            self._queue.append(job)
-            if self._writer_thread is None or not self._writer_thread.is_alive():
-                self._writer_thread = threading.Thread(target=self._writer_loop, daemon=True,
-                                                       name="kindi-opening-writer")
-                self._writer_thread.start()
-            self._cv.notify_all()
-        if dropped is not None:
-            with self._pending_lock:
-                self._pending.discard(dropped["key"])
-                self._pending_bytes = max(0, self._pending_bytes - dropped["need"])
-            self.save_failures += 1
-            self.log("opening writes fell behind; dropped the oldest queued opening of %d tokens" % dropped["p"])
+            try:
+                toks = np.asarray(tokens, dtype=np.int32)
+                arrs = self._host_arrays(p, Ms, Cs, eng)
+            except BaseException as e:
+                self._release_pending(key, need)
+                self.save_failures += 1
+                self.log("could not save an opening: host snapshot failed: %s" % e)
+                raise
+            job = {"p": p, "key": key, "toks": toks, "arrs": arrs, "t0": time.time(), "need": need}
+            dropped = None
+            with self._cv:
+                if len(self._queue) >= self.MAX_QUEUED:
+                    dropped = self._queue.popleft()
+                self._queue.append(job)
+                if self._writer_thread is None or not self._writer_thread.is_alive():
+                    self._writer_thread = threading.Thread(target=self._writer_loop, daemon=True,
+                                                           name="kindi-opening-writer")
+                    self._writer_thread.start()
+                self._cv.notify_all()
+            if dropped is not None:
+                self._release_pending(dropped["key"], dropped["need"])
+                self.save_failures += 1
+                self.log("opening writes fell behind; dropped the oldest queued opening of %d tokens" % dropped["p"])
+        finally:
+            with self._cv:
+                self._preparing -= 1
+                self._cv.notify_all()
 
     def _writer_loop(self):
         while True:
             with self._cv:
-                while not self._queue and not self._closed:
+                # Stay alive while an admitted host snapshot is still copying: close() sets
+                # `_closed` before that snapshot reaches `_queue`, and it must not be stranded.
+                while not self._queue and (not self._closed or self._preparing):
                     self._cv.wait()
                 if not self._queue and self._closed:
                     return

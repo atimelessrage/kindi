@@ -289,6 +289,139 @@ def test_kindi_close_drains_a_pending_background_opening_save(tmp_path, monkeypa
     assert openings._writer_thread is None
 
 
+def test_close_waits_for_an_inflight_host_snapshot_and_drains_it(tmp_path, monkeypatch):
+    """Close must not stop the writer while a background save is still copying engine state."""
+    eng = _FakeOpeningEngine()
+    openings = cache.Openings(eng, str(tmp_path / "openings"), 4, lambda *a: None)
+    tokens = [51, 52, 53]
+    entered, release = threading.Event(), threading.Event()
+    real_host = openings._host_arrays
+
+    def slow_host(*args):
+        entered.set()
+        assert release.wait(5), "the test did not release the host snapshot"
+        return real_host(*args)
+
+    monkeypatch.setattr(openings, "_host_arrays", slow_host)
+    saver = threading.Thread(target=lambda: openings.save(
+        tokens, [np.array([7], dtype=np.float32)], [np.array([8], dtype=np.float32)], background=True))
+    saver.start()
+    assert entered.wait(2), "the host snapshot did not start"
+    wait_entered, results = threading.Event(), []
+    real_wait = openings.wait
+
+    def spy_wait(timeout=None):
+        wait_entered.set()
+        return real_wait(timeout)
+
+    monkeypatch.setattr(openings, "wait", spy_wait)
+    closer = threading.Thread(target=lambda: results.append(openings.close(5)))
+    closer.start()
+    assert wait_entered.wait(2), "close did not enter wait"
+    assert closer.is_alive(), "close did not wait for the in-flight host snapshot"
+    entry = os.path.join(openings.root, openings.key_of(tokens))
+    assert not os.path.exists(entry)
+    release.set()
+    saver.join(5)
+    closer.join(5)
+    assert not saver.is_alive() and not closer.is_alive()
+    assert results == [True]
+    assert os.path.isdir(entry)
+    assert openings._writer_thread is None and openings._preparing == 0
+    with openings._pending_lock:
+        assert not openings._pending and openings._pending_bytes == 0
+    p, Ms, Cs = openings.load(openings.key_of(tokens))
+    assert p == 3 and Ms[0][0] == 7 and Cs[0][0] == 8
+
+
+def test_close_keeps_an_idle_writer_alive_for_an_admitted_host_snapshot(tmp_path, monkeypatch):
+    """An idle writer must not exit on close() before an admitted snapshot reaches the queue."""
+    eng = _FakeOpeningEngine()
+    openings = cache.Openings(eng, str(tmp_path / "openings"), 4, lambda *a: None)
+    first = [61, 62, 63]
+    openings.save(first, [np.array([1], dtype=np.float32)], [np.array([2], dtype=np.float32)], background=True)
+    assert openings.wait(5)
+    writer = openings._writer_thread
+    assert writer is not None and writer.is_alive()
+    second = [71, 72, 73]
+    entered, release = threading.Event(), threading.Event()
+    real_host = openings._host_arrays
+
+    def slow_host(*args):
+        entered.set()
+        assert release.wait(5), "the test did not release the host snapshot"
+        return real_host(*args)
+
+    monkeypatch.setattr(openings, "_host_arrays", slow_host)
+    saver = threading.Thread(target=lambda: openings.save(
+        second, [np.array([9], dtype=np.float32)], [np.array([10], dtype=np.float32)], background=True))
+    saver.start()
+    assert entered.wait(2), "the second host snapshot did not start"
+    wait_entered, results = threading.Event(), []
+    real_wait = openings.wait
+
+    def spy_wait(timeout=None):
+        wait_entered.set()
+        return real_wait(timeout)
+
+    monkeypatch.setattr(openings, "wait", spy_wait)
+    closer = threading.Thread(target=lambda: results.append(openings.close(5)))
+    closer.start()
+    assert wait_entered.wait(2), "close did not enter wait"
+    release.set()
+    saver.join(5)
+    closer.join(5)
+    assert not saver.is_alive() and not closer.is_alive()
+    assert results == [True]
+    p, Ms, Cs = openings.load(openings.key_of(second))
+    assert p == 3 and Ms[0][0] == 9 and Cs[0][0] == 10
+    assert openings._writer_thread is None
+
+
+def test_kindi_close_does_not_release_the_engine_during_a_host_snapshot_timeout(tmp_path, monkeypatch):
+    from kindi import server
+
+    monkeypatch.setattr(server, "CLOSE_TURN_WAIT_S", 0.05)
+    eng = _FakeOpeningEngine()
+    openings = cache.Openings(eng, str(tmp_path / "openings"), 4, lambda *a: None)
+    entered, release = threading.Event(), threading.Event()
+    real_host = openings._host_arrays
+
+    def slow_host(*args):
+        entered.set()
+        assert release.wait(5), "the test did not release the host snapshot"
+        return real_host(*args)
+
+    monkeypatch.setattr(openings, "_host_arrays", slow_host)
+    saver = threading.Thread(target=lambda: openings.save(
+        [81, 82, 83], [np.array([7], dtype=np.float32)], [np.array([8], dtype=np.float32)], background=True))
+    saver.start()
+    assert entered.wait(2), "the host snapshot did not start"
+    closed, kv_closed = [], []
+
+    class _Eng(object):
+        def close(self):
+            closed.append(True)
+
+    obj = SimpleNamespace(eng=_Eng(),
+                          runner=SimpleNamespace(turns=SimpleNamespace(wait=lambda timeout=None: True),
+                                                 openings=openings),
+                          kv_sessions=SimpleNamespace(close=lambda: kv_closed.append(True)),
+                          log=lambda *a: None)
+    closer = threading.Thread(target=server.Kindi.close, args=(obj,))
+    closer.start()
+    closer.join(5)
+    assert not closer.is_alive()
+    assert not closed, "engine closed while a host snapshot still holds its buffers"
+    assert obj.runner is not None and obj.eng is not None
+    assert kv_closed == []
+    release.set()
+    saver.join(5)
+    assert openings.wait(5)
+    assert openings.close(5)
+    assert os.path.isdir(os.path.join(openings.root, openings.key_of([81, 82, 83])))
+
+
 def test_opening_writer_close_stops_thread_and_releases_engine(tmp_path):
     import gc
     import weakref
