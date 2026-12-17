@@ -471,8 +471,10 @@ class CPUDecode:
         """the reusable state: the drafted path's prompt snapshot, else the live sequence (plain decode)"""
         s = getattr(self.model, "psnap", None)
         if s is not None:
-            return {"tokens": list(s["tokens"]), "arrays": {"state": s["state"], "pending": s["pending"]},
-                    "meta": {"kind": "fncpu-psnap"}}
+            arrays = {"state": s["state"]}
+            if s["pending"] is not None:
+                arrays["pending"] = s["pending"]
+            return {"tokens": list(s["tokens"]), "arrays": arrays, "meta": {"kind": "fncpu-psnap"}}
         if not self.history or self.model.pos != len(self.history):
             return None
         return {"tokens": list(self.history), "arrays": {"state": self.model.state_save()},
@@ -492,13 +494,18 @@ class CPUDecode:
             raise ValueError("the saved state (%d tokens) does not fit the context (%d)" % (len(tokens), self.ctx))
         kind = blob["meta"].get("kind")
         if kind == "fncpu-psnap":
-            if set(a) != {"state", "pending"}:
+            if set(a) not in ({"state"}, {"state", "pending"}):
                 raise ValueError("saved state arrays do not match this engine")
-            state, pending = a["state"], a["pending"]
+            state, pending = a["state"], a.get("pending")
             if not isinstance(state, np.ndarray) or state.ndim != 1 or state.dtype != np.uint8:
                 raise ValueError("saved state has an invalid state array")
-            if pending is not None and not isinstance(pending, np.ndarray):
-                raise ValueError("saved state has an invalid pending array")
+            if pending is not None:
+                if (not isinstance(pending, np.ndarray) or pending.ndim != 2 or pending.shape[0] != 1
+                        or pending.shape[1] < 1 or pending.dtype != np.float32):
+                    raise ValueError("saved state has an invalid pending array")
+                H = getattr(self.model, "H", None)
+                if H is not None and pending.shape[1] != int(H):
+                    raise ValueError("saved state pending array does not match this engine")
             self.model.psnap = {"tokens": [int(t) for t in tokens], "state": state, "pending": pending}
             self.reset()
             self.history.clear()

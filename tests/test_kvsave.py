@@ -461,6 +461,7 @@ def test_cpu_decode_state_import_validates_before_mutating():
             self.loads = 0
             self.resets = 0
             self.psnap = None
+            self.H = 2
 
         def state_load(self, buf):
             self.loads += 1
@@ -480,9 +481,16 @@ def test_cpu_decode_state_import_validates_before_mutating():
         {"meta": {"kind": "fncpu-live"}, "arrays": {"state": state}},
         {"meta": {"kind": "fncpu-live"}, "tokens": "12", "arrays": {"state": state}},
         {"meta": {"kind": "fncpu-live"}, "tokens": [1, 2], "arrays": {"state": "bad"}},
-        {"meta": {"kind": "fncpu-psnap"}, "tokens": [1, 2], "arrays": {"state": state}},
+        {"meta": {"kind": "fncpu-psnap"}, "tokens": [1, 2],
+         "arrays": {"pending": np.zeros((1, 2), np.float32)}},
         {"meta": {"kind": "fncpu-psnap"}, "tokens": [1, 2],
          "arrays": {"state": state, "pending": "bad"}},
+        {"meta": {"kind": "fncpu-psnap"}, "tokens": [1, 2],
+         "arrays": {"state": state, "pending": np.zeros((1, 2), np.float16)}},
+        {"meta": {"kind": "fncpu-psnap"}, "tokens": [1, 2],
+         "arrays": {"state": state, "pending": np.zeros((2, 2), np.float32)}},
+        {"meta": {"kind": "fncpu-psnap"}, "tokens": [1, 2],
+         "arrays": {"state": state, "pending": np.zeros((1, 3), np.float32)}},
         {"meta": {"kind": "other"}, "tokens": [1, 2], "arrays": {}},
         {"meta": {"kind": "fncpu-live"}, "tokens": list(range(8)), "arrays": {"state": state}},
     ]
@@ -490,13 +498,87 @@ def test_cpu_decode_state_import_validates_before_mutating():
         with pytest.raises(ValueError):
             obj.state_import(blob)
         assert obj.model.loads == 0 and obj.history == [1, 2] and obj.row is not None
+        assert obj.model.psnap is None
     obj.state_import({"meta": {"kind": "fncpu-live"}, "tokens": [3, 4], "arrays": {"state": state}})
     assert obj.model.loads == 1 and obj.history == [3, 4] and obj.row is None
-    pending = np.zeros((1, 2), np.float32)
     obj.state_import({"meta": {"kind": "fncpu-psnap"}, "tokens": [5, 6],
-                      "arrays": {"state": state, "pending": pending}})
-    assert obj.model.psnap["tokens"] == [5, 6] and obj.model.psnap["pending"] is pending
+                      "arrays": {"state": state}})
+    assert obj.model.psnap["tokens"] == [5, 6] and obj.model.psnap["pending"] is None
     assert obj.history == [] and obj.row is None
+    pending = np.zeros((1, 2), np.float32)
+    obj.state_import({"meta": {"kind": "fncpu-psnap"}, "tokens": [7, 8],
+                      "arrays": {"state": state, "pending": pending}})
+    assert obj.model.psnap["tokens"] == [7, 8] and obj.model.psnap["pending"] is pending
+    assert obj.history == [] and obj.row is None
+
+
+def test_cpu_decode_snapshot_without_pending_saves_and_restores(tmp_path):
+    import threading
+    from types import SimpleNamespace
+
+    from fastapi import FastAPI
+    from fastapi.responses import JSONResponse
+    from fastapi.testclient import TestClient
+
+    from kindi.qwen4exp_gen import CPUDecode
+
+    class _Model(object):
+        def __init__(self):
+            self.H = 2
+            self.psnap = {"tokens": [5, 6], "state": np.arange(4, dtype=np.uint8), "pending": None}
+            self.resets = 0
+
+        def state_load(self, buf):
+            pass
+
+        def reset(self):
+            self.resets += 1
+
+    obj = CPUDecode.__new__(CPUDecode)
+    obj.model = _Model()
+    obj.ctx = 8
+    obj.history = []
+    obj.row = None
+    obj._gen = None
+    backend = SimpleNamespace(eng=obj, path=None, cpu=True)
+
+    class _K(object):
+        eng = obj
+        variant = "qwen4exp"
+        pack_id = None
+        runner = None
+        nanbeige = backend
+        lock = threading.Lock()
+
+    def err(code, msg, typ="invalid_request_error", headers=None):
+        return JSONResponse({"error": {"message": msg, "type": typ}}, status_code=code)
+
+    exported = obj.state_export()
+    assert exported["meta"]["kind"] == "fncpu-psnap"
+    assert set(exported["arrays"]) == {"state"}
+    kvsave.Sessions._validate_blob(exported)
+    assert kvsave._nbytes(exported) == 4 + 4 * 2
+
+    app = FastAPI()
+    app.state.max_body_bytes = 4096
+    S = kvsave.add_routes(app, _K(), {"state_dir": str(tmp_path)}, lambda request: True, err,
+                          lambda: None, log=lambda *a: None)
+    try:
+        with TestClient(app) as client:
+            r = client.post("/v1/kv/save", json={"key": "cpu", "where": "disk"})
+            assert r.status_code == 200, r.text
+            assert r.json()["tiers"] == ["disk"] and r.json()["tokens"] == 2
+            obj.model.psnap = None
+            r = client.post("/v1/kv/restore", json={"key": "cpu"})
+            assert r.status_code == 200, r.text
+            assert r.json()["tokens"] == 2 and r.json()["from"] == "disk"
+        assert obj.model.psnap["tokens"] == [5, 6]
+        assert obj.model.psnap["pending"] is None
+        assert np.array_equal(obj.model.psnap["state"], np.arange(4, dtype=np.uint8))
+        assert obj.history == [] and obj.row is None
+        assert S._io_pool is None
+    finally:
+        S.close()
 
 
 def test_kv_http_rejects_bad_keys_and_oversized_bodies(tmp_path):
