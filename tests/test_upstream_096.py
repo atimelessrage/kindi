@@ -174,6 +174,7 @@ def test_a_prompt_read_out_of_memory_is_retried_once_from_a_clean_state(monkeypa
     """0.9.6: drop the kept state, free the cached blocks and read the prompt again."""
     calls = []
     drops = []
+    modes = []
 
     class OOM(Exception):
         pass
@@ -186,8 +187,9 @@ def test_a_prompt_read_out_of_memory_is_retried_once_from_a_clean_state(monkeypa
     backend.log = lambda *a: None
     backend.drop_state = lambda: drops.append(1)
 
-    def read(ids):
+    def read(ids, *, joint_checkpoints=True):
         calls.append(list(ids))
+        modes.append(joint_checkpoints)
         if len(calls) == 1:
             raise OOM("CUDA out of memory")
         return 7, 0
@@ -196,11 +198,13 @@ def test_a_prompt_read_out_of_memory_is_retried_once_from_a_clean_state(monkeypa
     assert backend._read([1, 2, 3]) == (7, 0)
     assert calls == [[1, 2, 3], [1, 2, 3]]
     assert drops == [1]
+    assert modes == [True, False]
 
 
 def test_a_second_prompt_read_out_of_memory_is_a_named_error(monkeypatch):
     calls = []
     drops = []
+    modes = []
 
     class OOM(Exception):
         pass
@@ -213,14 +217,16 @@ def test_a_second_prompt_read_out_of_memory_is_a_named_error(monkeypatch):
     backend.log = lambda *a: None
     backend.drop_state = lambda: drops.append(1)
 
-    def read(ids):
+    def read(ids, *, joint_checkpoints=True):
         calls.append(list(ids))
+        modes.append(joint_checkpoints)
         raise OOM("still out of memory")
 
     backend._read_once = read
     with pytest.raises(RuntimeError, match="lower the context"):
         backend._read([1, 2, 3])
     assert len(calls) == 2 and drops == [1, 1]
+    assert modes == [True, False]
 
 
 def test_flashnext_does_not_stop_on_its_protocol_tags():

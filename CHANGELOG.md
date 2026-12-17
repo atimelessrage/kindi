@@ -3,6 +3,7 @@
 ## 1.1.4-fork (2026-12-17)
 
 - Official Kindi 1.1.4 (commit `c5bc22d`) is merged into `main`; the fork reports `1.1.4-fork`; version literals, installers, images and docs move with it.
+- The Qwen4 runtime now includes upstream 1.1.0-1.1.4 engine changes (including the Maxwell start-up fix) merged with the fork's KV-share, OOM and validation fixes.
 - HIF-1 decode slots are wired into the server: checked-out views, shared cache stores, KV slot targeting and shutdown cleanup.
 
 ## 1.1.4 (2026-12-16)
