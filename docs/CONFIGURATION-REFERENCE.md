@@ -745,7 +745,7 @@ direct sites.
 | `KINDI_TP` | (empty) | `kindi/engine.py:1291` (+2 more) |
 | `KINDI_TP_SPLIT` | `equal` or `auto` | `kindi/tp.py:1063` (+1 more) |
 | `KINDI_TURBO` | (unset) | `kindi/__main__.py:376` (+3 more) |
-| `KINDI_URL` | `http://127.0.0.1:8080` | `kindi/kvsave.py:845` |
+| `KINDI_URL` | `http://127.0.0.1:8080` | `kindi/kvsave.py:846` |
 | `KINDI_VERIFY_CACHE` | `~/.kindi/verified.json` | `kindi/fingerprint.py:632` |
 | `KINDI_VERIFY_ON_START` | (unset) | `kindi/container.py:402` |
 | `KINDI_VK_NDISP` | `1000000` | `kindi/vk/vkc.py:412` |
