@@ -110,7 +110,7 @@ Configuration precedence is built-in default < config file < environment < CLI f
 | [REQ-0032](requirements/REQ-0032.md) | `pyproject.toml`, `kindi/__init__.py`, `kindi/__main__.py`, packaging tests |
 | [REQ-0033](requirements/REQ-0033.md) | `.github/workflows/ci.yml`, `tests/requirements-runtime-server.txt`, shared-client server tests |
 | [REQ-0034](requirements/REQ-0034.md) | `tests/coverage_floors.json`, `tools/check_coverage.py`, coverage requirement tests |
-| [REQ-0038](requirements/REQ-0038.md) | `kindi/slots.py`, `kindi/kvsave.py`, slot KV tests |
+| [REQ-0038](requirements/REQ-0038.md) | `kindi/slots.py`, `kindi/kvsave.py`, `kindi/cache.py`, slot KV and prompt-cache tests (`tests/test_slots_server.py`, `tests/test_slots_batcher.py`, `tests/test_kvsave.py`, `tests/test_cache_decisions.py`) |
 
 ## Changing the architecture
 

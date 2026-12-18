@@ -332,10 +332,11 @@ Use this shape:
 - Context: The saved-session KV barrier left the prompt-cache restore path outside the slot
   guard: loading an opening or saved turn, restoring a checkpoint, or unparking a conversation
   replaced slot engine state directly while another slot could be running a batched pass.
-- Decision: `kindi.cache` wraps engine-state replacement in `_engine_guard(eng)`, which holds
-  `eng.state_guard()` when the view provides it. `Openings.load`, `Turns.load`,
-  `Runner._set_state` and `Runner._unpark` (including the parked K/V upload) use it; read-only
-  snapshots and captures keep the side-stream path unlocked.
+- Decision: the shared `kindi.slots.engine_guard(eng)` wraps engine-state replacement and
+  holds `eng.state_guard()` when the view provides it. `kindi.cache` uses it for `Openings.load`,
+  `Turns.load`, `Runner._set_state` and `Runner._unpark` (including the parked K/V upload);
+  `kindi.kvsave` uses it for saved-session export and import. Read-only snapshots and captures
+  keep the side-stream path unlocked.
 - Consequences: prompt-cache restores serialize with passes on the same slot barrier and may
   wait for one pass; non-slot engines are unchanged. CPU, Arc and CUDA slot views follow one
   invariant for all state replacements that can mutate the engine's state.

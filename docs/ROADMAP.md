@@ -57,14 +57,14 @@ q8_0 remains the default and its kernels and arithmetic are untouched.
   serialize with other slot passes, and shield checkout and engine jobs so cancellation waits
   for them and releases any checked-out view directly. `Kindi.checkout_slot` accepts a cancel
   event.   `tests/test_slots_server.py` adds guard, property-based round-trip, integration and
-  save/checkout/restore cancellation tests; focused slot/KV/session suites pass (46 passed,
+  save/checkout/restore cancellation tests; focused slot/KV/session suites pass (48 passed,
   1 skipped; 10 passed; broader focused 313 passed, 3 skipped). **Hardware validation
   2026-12-18:** `slots.EngineSlots` gives CPU/Arc one engine per slot; `tests/test_slots_hardware.py`
   passes on CPU and Arc A770 (Bonsai 2B): two concurrent slots match baseline outputs, KV
   save/restore wait for an active pass with zero copy/pass overlap, cancelled KV jobs and a
   streaming disconnect release slots with no leak. Prompt-cache restores (`Openings.load`,
-  `Turns.load`, `Runner._set_state`, `Runner._unpark`) now also hold `Slot.state_guard()`
-  while replacing engine state; `tests/test_cache_decisions.py` passes (50 passed, 2 skipped).
+  `Turns.load`, `Runner._set_state`, `Runner._unpark`) now also hold the shared
+  `slots.engine_guard` (`Slot.state_guard()`) while replacing engine state; `tests/test_cache_decisions.py` passes (50 passed, 2 skipped).
   CUDA plan-engine hardware concurrency and the full-suite run remain open.
 
 - **4K Arc attention fast path ([REQ-0037](development/requirements/REQ-0037.md), done
