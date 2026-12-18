@@ -65,6 +65,7 @@ class ArcInklingEngine(object):
             top, gap = self.m.prefill(ids[i:i + step])
             if progress:
                 progress(min(i + step, len(ids)))
+        assert top is not None and gap is not None
         return (int(top[-1]), float(gap[-1])) if return_gap else int(top[-1])
 
     def prefill_body(self, ids, pos, progress=None, checkpoint=None):
@@ -100,7 +101,9 @@ class ArcInklingEngine(object):
     def step(self, tok, return_gap=False):
         if self.m.pos >= self.ctx:
             raise AssertionError("context full (%d)" % self.ctx)
-        top, gap = self.m.forward([int(tok)])
+        out = self.m.forward([int(tok)])
+        assert out is not None
+        top, gap = out
         return (int(top[0]), float(gap[0])) if return_gap else int(top[0])
 
     def forward_logits(self, ids, pos=None):
@@ -109,7 +112,9 @@ class ArcInklingEngine(object):
             self.m.pos = int(pos)
         rows = []
         for i in range(0, len(ids), self.I.TMAX):
-            _, _, lg = self.m.forward(list(ids[i:i + self.I.TMAX]), logits=True)
+            out = self.m.forward(list(ids[i:i + self.I.TMAX]), logits=True)
+            assert out is not None
+            _, _, lg = out
             rows.append(lg)
         lg = np.concatenate(rows)
         return (CAP * np.tanh(lg / CAP)).astype(np.float32)
@@ -129,7 +134,7 @@ class ArcInklingEngine(object):
 
     def _copy_state(self, dest, source):
         d = self.m.dev
-        for dst, src in zip(dest, source):
+        for dst, src in zip(dest, source, strict=True):
             d.copy(dst, src, src.nbytes)
         d.sync()
 

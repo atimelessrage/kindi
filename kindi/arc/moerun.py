@@ -109,7 +109,7 @@ def main(argv=None):
     for kd in [int(x) for x in a.spec.split(",") if x]:
         if m.mtp:
             R.spec(m, max(a.speed, 128), kd, plain)
-    for i, (pf, tp) in enumerate(pfs or [(M.MOE_PF, Q.TP)]):
+    for _i, (pf, tp) in enumerate(pfs or [(M.MOE_PF, Q.TP)]):
         if not a.bench:
             break
         if pfs:

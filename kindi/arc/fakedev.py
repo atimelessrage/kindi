@@ -10,6 +10,7 @@ Copyright (c) 2026 Amir Husain. SPDX-License-Identifier: AGPL-3.0-only. See LICE
 import os
 import re
 import sys
+from typing import Any
 
 import numpy as np
 
@@ -40,6 +41,7 @@ def signatures(path, seen=None):
         for val in re.findall(r"\b%s\((\w+)\)" % mac, plain):
             b = body.replace("##" + par, val)
             m = re.search(r"kernel\s+void\s+(\w+)\s*\(([^)]*)\)", b)
+            assert m is not None
             out[m.group(1)] = _kinds(m.group(2))
     return out
 
@@ -80,14 +82,32 @@ class Kernel(object):
     def append(self, cl, groups, local, args):
         assert len(args) == len(self.kinds), "%s: %d arguments, the kernel takes %d" % (
             self.name, len(args), len(self.kinds))
-        for i, (a, k) in enumerate(zip(args, self.kinds)):
+        def dtype_of(x):
+            return getattr(x, "dtype", None)
+
+        def is_int(x):
+            if isinstance(x, bool):
+                return False
+            d = dtype_of(x)
+            return isinstance(x, int) or (d is not None and np.issubdtype(d, np.integer))
+
+        def is_long(x):
+            d = dtype_of(x)
+            return d is not None and np.issubdtype(d, np.signedinteger) and d.itemsize == 8
+
+        def is_float(x):
+            d = dtype_of(x)
+            return isinstance(x, float) or (d is not None and np.issubdtype(d, np.floating))
+
+        for i, (a, k) in enumerate(zip(args, self.kinds, strict=True)):
             ok = {"ptr": a is None or isinstance(a, Buf),
-                  "int": isinstance(a, (int, np.integer)) and not isinstance(a, (bool, np.int64)),
-                  "long": isinstance(a, np.int64),
-                  "float": isinstance(a, (float, np.floating))}[k]
+                  "int": is_int(a) and not is_long(a),
+                  "long": is_long(a),
+                  "float": is_float(a)}[k]
             assert ok, "%s: argument %d is %r, the kernel takes %s" % (self.name, i, type(a).__name__, k)
             if k == "int":
-                assert -2 ** 31 <= int(a) < 2 ** 31, "%s: argument %d = %d overflows int" % (self.name, i, a)
+                iv = int(np.asarray(a).item())
+                assert -2 ** 31 <= iv < 2 ** 31, "%s: argument %d = %d overflows int" % (self.name, i, iv)
         g = tuple(groups) if isinstance(groups, (tuple, list)) else (groups,)
         assert all(int(x) >= 1 for x in g), "%s: groups %r" % (self.name, g)
         if cl is not None:
@@ -141,7 +161,7 @@ class Device(object):
     def upload(self, buf, arr, off=0):
         assert off + np.asarray(arr).nbytes <= buf.nbytes, "upload past the end"
 
-    def download(self, buf, dtype=np.float32, count=None, off=0):
+    def download(self, buf, dtype: Any = np.float32, count: int | None = None, off: int = 0):
         n = count if count is not None else buf.nbytes // np.dtype(dtype).itemsize
         assert off + n * np.dtype(dtype).itemsize <= buf.nbytes, "download past the end"
         return np.zeros(n, dtype)
@@ -172,12 +192,18 @@ def main(argv):
     n = 0
     for T in list(range(1, Q.TMAX + 1)) + [Q.TP]:
         for hist in ((False, True) if m.mtp else (False,)):
-            n += len(m.record(T, hist).cl)
+            g = m.record(T, hist)
+            assert isinstance(g.cl, list)
+            n += len(g.cl)
     if m.mtp:
         for T in (1, 3, Q.TP):
             for kd in (0, 2):
-                n += len(m.record_mtp(T, kd, "host").cl)
-        n += len(m.record_mtp(2, 2, "dev").cl) + len(m.record_roll(1).cl)
+                g = m.record_mtp(T, kd, "host")
+                assert isinstance(g.cl, list)
+                n += len(g.cl)
+        g, r = m.record_mtp(2, 2, "dev"), m.record_roll(1)
+        assert isinstance(g.cl, list) and isinstance(r.cl, list)
+        n += len(g.cl) + len(r.cl)
     print("fakedev: %d launches recorded and checked, %.2f GB would be on the card" % (n, dev.allocated / 1e9))
     # a whole call path through the Python side (uploads, downloads, prefill chunks, drafting)
     m.reset()

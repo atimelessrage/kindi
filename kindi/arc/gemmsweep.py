@@ -14,7 +14,6 @@ import numpy as np
 from kindi.arc import kquant as KQ
 from kindi.arc.probe import rand_raw, timed
 
-
 LRF = "-ze-opt-large-register-file"
 
 
@@ -57,7 +56,7 @@ def make(d):
     D["bf_wp"] = np.ascontiguousarray((Wb[:, 0::2].astype(np.uint32) | (Wb[:, 1::2].astype(np.uint32) << 16)).T)
     xr = (D["c_Q4_K_x"].astype(np.uint32) << 16).view(np.float32).astype(np.float64)
     D["bf_want"] = xr @ (Wb.astype(np.uint32) << 16).view(np.float32).astype(np.float64).T
-    for i, (ty, rows, K, name) in enumerate(SHAPES):
+    for i, (ty, rows, K, _name) in enumerate(SHAPES):
         D["t%d_raw" % i] = np.frombuffer(rand_raw(ty, rows, K, rng), np.uint8)
         xf = rng.standard_normal((512, K)).astype(np.float32)
         D["t%d_x" % i] = bf16(xf)
@@ -69,7 +68,8 @@ def make(d):
 
 
 def main(argv):
-    arg = lambda k, dflt=None: argv[argv.index(k) + 1] if k in argv else dflt        # noqa: E731
+    def arg(k, dflt=""):
+        return argv[argv.index(k) + 1] if k in argv else dflt
     if "--make" in argv:
         make(arg("--make"))
         return 0
@@ -103,7 +103,7 @@ def main(argv):
             w = [m.p["QS"], m.p["HD"]] if ty == KQ.Q4_K else [m.p["QL"], m.p["QH"], m.p["SC"], m.p["D"]]
             for T in (256, 512):
                 xbd, y = dev.to_dev(D["t%d_x" % i][:T]), dev.alloc(4 * T * rows)
-                dt = timed(dev, lambda cl: k.append(cl, ((T + bt - 1) // bt, (rows + 127) // 128), (128,),
+                dt = timed(dev, lambda cl, K=K, T=T, bt=bt, k=k, rows=rows, w=w, xbd=xbd, y=y: k.append(cl, ((T + bt - 1) // bt, (rows + 127) // 128), (128,),
                                                     w + [rows, K, xbd, T, T, y, rows, 0]), 5)
                 print(json.dumps({"bt": bt, "lrf": lrf, "shape": name, "rows": rows, "K": K, "T": T, "us": round(dt * 1e6, 1),
                                   "tflops": round(2.0 * rows * K * T / dt / 1e12, 1)}), flush=True)
@@ -124,7 +124,7 @@ def main(argv):
               flush=True)
         for x in (wp, xbd, y):
             dev.free(x)
-        for i, (ty, rows, K, name) in enumerate(SHAPES):
+        for i, (_ty, rows, K, name) in enumerate(SHAPES):
             nw = rows * K // 2
             wp = dev.alloc(4 * nw)
             mod.k_fillbf(((nw + 255) // 256,), (256,), wp, np.int64(nw), i + 1)
@@ -132,7 +132,7 @@ def main(argv):
                 xs_ = D["t%d_x" % i]
                 xh = np.ascontiguousarray(np.tile(xs_, (T // 512 + 1, 1))[:T]) if T > 512 else xs_[:T]
                 xbd, y = dev.to_dev(xh), dev.alloc(4 * T * rows)
-                dt = timed(dev, lambda cl: mod.gemm_bf16.append(cl, ((T + 63) // 64, (rows + 255) // 256), (128,), [
+                dt = timed(dev, lambda cl, K=K, T=T, rows=rows, wp=wp, xbd=xbd, y=y: mod.gemm_bf16.append(cl, ((T + 63) // 64, (rows + 255) // 256), (128,), [
                     wp, rows, K, xbd, T, T, y, rows, 0]), 5)
                 print(json.dumps({"bf16": 1, "shape": name, "rows": rows, "K": K, "T": T, "us": round(dt * 1e6, 1),
                                   "tflops": round(2.0 * rows * K * T / dt / 1e12, 1)}), flush=True)
@@ -155,11 +155,11 @@ def main(argv):
             for ks in (2, 4):
                 part = dev.alloc(4 * ks * T * rows)
 
-                def launch(cl):
+                def launch_k(cl, K=K, T=T, k=k, ks=ks, part=part, rows=rows, w=w, xbd=xbd, y=y):
                     k.append(cl, ((T + 63) // 64, (rows + 127) // 128, ks), (128,), w + [rows, K, xbd, T, T, y, rows, 0,
                                                                                          part, None])
                     mod.k_ksum.append(cl, ((T * rows + 255) // 256,), (256,), [part, ks, T, rows, y, rows, 0])
-                dt = timed(dev, launch, 5)
+                dt = timed(dev, launch_k, 5)
                 dev.sync()
                 a, b = dev.download(y, np.float32, T * rows), dev.download(y1, np.float32, T * rows)
                 e = float(np.abs(a - b).max() / (np.abs(b).max() + 1e-30))
@@ -190,11 +190,11 @@ def main(argv):
                 part = dev.alloc(4 * ks * T * rows)
                 res = {}
                 for fx, y in ((0, y0), (1, y1)):
-                    def launch(cl, fx=fx, y=y):
+                    def launch_ksfix(cl, fx=fx, y=y, K=K, T=T, grid=grid, k=k, ks=ks, part=part, rows=rows, w=w, xbd=xbd):
                         k.append(cl, grid, (128,), w + [rows, K, xbd, T, T, y, rows, 0, part, cnt if fx else None])
                         if not fx:
                             mod.k_ksum.append(cl, ((T * rows + 255) // 256,), (256,), [part, ks, T, rows, y, rows, 0])
-                    res[fx] = timed(dev, launch, 8)       # 8 launches per graph, the graph run twice: counter reuse
+                    res[fx] = timed(dev, launch_ksfix, 8) # 8 launches per graph, the graph run twice: counter reuse
                 dev.sync()
                 a, b = dev.download(y0, np.float32, T * rows), dev.download(y1, np.float32, T * rows)
                 same = bool(np.array_equal(a.view(np.uint32), b.view(np.uint32)))
@@ -241,12 +241,12 @@ def main(argv):
                 xbd, y = dev.to_dev(D["t%d_x" % i][:T]), dev.alloc(4 * T * rows)
                 part = dev.alloc(4 * ks * T * rows) if ks > 1 else None
 
-                def launch(cl):
+                def launch_gd(cl, K=K, T=T, k=k, ks=ks, mod=mod, part=part, rows=rows, w=w, xbd=xbd, y=y):
                     k.append(cl, ((T + 255) // 256, (rows + 31) // 32, ks), (128,), w + [rows, K, xbd, T, T, y, rows, 0,
                                                                                          part, None])
                     if ks > 1:
                         mod.k_ksum.append(cl, ((T * rows + 255) // 256,), (256,), [part, ks, T, rows, y, rows, 0])
-                dt = timed(dev, launch, 5)
+                dt = timed(dev, launch_gd, 5)
                 print(json.dumps({"gd": 1, "lrf": lrf, "ks": ks, "shape": name, "rows": rows, "K": K, "T": T,
                                   "us": round(dt * 1e6, 1), "tflops": round(2.0 * rows * K * T / dt / 1e12, 1)}),
                       flush=True)
@@ -261,7 +261,7 @@ def main(argv):
             w = [m.p["QS"], m.p["HD"]] if ty == KQ.Q4_K else [m.p["QL"], m.p["QH"], m.p["SC"], m.p["D"]]
             return w + [rows, K, xbd, T, T, st, y, rows, 0]
 
-        def sums(xbd, T, K, st, cl=None):
+        def sums(xbd, T, K, st, cl=None, mod=mod):
             n = T * (K // 16)
             if cl is None:
                 mod.k_sum16(((n + 255) // 256,), (256,), xbd, T, K, T, st)
@@ -290,7 +290,7 @@ def main(argv):
                 xbd, y = dev.to_dev(D["t%d_x" % i][:T]), dev.alloc(4 * T * rows)
                 st = dev.alloc(4 * (T * K // 16 + 64))
                 a = cargs(ty, m, xbd, st, T, y, rows, K)
-                dt = timed(dev, lambda cl: (sums(xbd, T, K, st, cl), k.append(
+                dt = timed(dev, lambda cl, K=K, T=T, a=a, k=k, rows=rows, st=st, xbd=xbd: (sums(xbd, T, K, st, cl), k.append(
                     cl, ((T + 63) // 64, (rows + 127) // 128), (128,), a)), 5)
                 print(json.dumps({"pb": "c", "lrf": lrf, "shape": name, "rows": rows, "K": K, "T": T, "us": round(dt * 1e6, 1),
                                   "tflops": round(2.0 * rows * K * T / dt / 1e12, 1)}), flush=True)
@@ -329,7 +329,7 @@ def main(argv):
                 b = [dev.to_dev(np.ascontiguousarray(D["t%d_%s" % (i, v)][:T])) for v in ("xq", "xs", "sx")]
                 y = dev.alloc(4 * T * rows)
                 a = args(ty, m, b[0], b[1], b[2], T, y, rows, K)
-                dt = timed(dev, lambda cl: k.append(cl, ((rows + 15) // 16, (T + 255) // 256), loc, a), 5)
+                dt = timed(dev, lambda cl, T=T, a=a, k=k, loc=loc, rows=rows: k.append(cl, ((rows + 15) // 16, (T + 255) // 256), loc, a), 5)
                 print(json.dumps({"gi": gi, "shape": name, "rows": rows, "K": K, "T": T, "us": round(dt * 1e6, 1),
                                   "tops": round(2.0 * rows * K * T / dt / 1e12, 1)}), flush=True)
                 for x in b + [y]:

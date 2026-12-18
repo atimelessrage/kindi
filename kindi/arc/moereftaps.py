@@ -9,13 +9,14 @@ Copyright (c) 2026 Amir Husain. SPDX-License-Identifier: AGPL-3.0-only. See LICE
 """
 import json
 import sys
+from typing import Any, cast
 
 import numpy as np
 
 
 def make(path, out):
-    from kindi.qwen35moe_ref import Model
     from kindi.arc.moerun import default_ref
+    from kindi.qwen35moe_ref import Model
     ids = json.loads(open(default_ref(path)).readline())["ids"]
     m = Model(path)
     rows = []
@@ -23,7 +24,7 @@ def make(path, out):
     def tap(l, h):
         rows.append(h.numpy().reshape(len(ids), -1).copy())
         m.w.cache.clear()
-    m.tap = tap
+    cast(Any, m).tap = tap
     lg = m.logits(ids)
     np.save(out, np.stack(rows))
     print("ref argmax", np.asarray(lg).argmax(-1).tolist()[-5:], "->", out)

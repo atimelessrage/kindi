@@ -184,7 +184,7 @@ def main(argv=None):
         if 0 in res:                          # greedy MTP output against the plain one: tokens until the first change
             for kd, o in res.items():
                 for n in o if kd else ():
-                    same = next((i for i, (x, y) in enumerate(zip(o[n], res[0][n])) if x != y), len(o[n]))
+                    same = next((i for i, (x, y) in enumerate(zip(o[n], res[0][n], strict=False)) if x != y), len(o[n]))
                     print(json.dumps({"name": n, "mtp": kd, "same_as_plain": same, "of": len(o[n])}))
     return 0 if ok else 1
 

@@ -12,6 +12,8 @@ Copyright (c) 2026 Amir Husain. SPDX-License-Identifier: AGPL-3.0-only. See LICE
 """
 import json
 import os
+from operator import methodcaller
+from typing import Any, cast
 
 import numpy as np
 
@@ -35,7 +37,7 @@ class ArcEngine(object):
             from ..gguf import GGUF
             arch = GGUF(path).kv.get("general.architecture")
             if arch == "qwen35moe":                                          # Qwen3.6-35B-A3B, Ornith-1.5 (MoE)
-                from .qwen35moe import Model                                 # (the A3B MTP head: mtpq8.py's file)
+                from .qwen35moe import Model  # (the A3B MTP head: mtpq8.py's file)
             elif arch == "qwen4exp":                                         # Qwen4-35B-A3B (kindi/arc/qwen4.py)
                 from .qwen4 import Model
             else:
@@ -85,6 +87,7 @@ class ArcEngine(object):
         self._begin_prefill(start)
         kd = KD if (self.spec and self.m.mtp) else 0
         out = self.m.prefill(list(ids), kd=kd)
+        assert out is not None
         self.pos = self.m.pos
         self.row = len(out) - 1
         self._lg = None
@@ -100,12 +103,11 @@ class ArcEngine(object):
 
     def prefill_body(self, ids, start):
         """Advance Qwen4 before a prompt snapshot without its unused output head."""
-        read_body = getattr(self.m, "prefill_body", None)
-        if read_body is None:
+        if getattr(self.m, "prefill_body", None) is None:
             self.prefill(ids, start)
             return
         self._begin_prefill(start)
-        read_body(list(ids))
+        methodcaller("prefill_body", list(ids))(self.m)
         self.pos = self.m.pos
         self.row, self.out, self.expect, self.vbase, self._lg = 0, [], None, None, None
 
@@ -122,6 +124,7 @@ class ArcEngine(object):
                 pass                                       # the drafted path below
             else:
                 top = m.forward([tok])
+                assert top is not None
                 self.pos = m.pos
                 self.row, self._lg = 0, None
                 self.expect = int(top[-1])
@@ -147,7 +150,10 @@ class ArcEngine(object):
             self._snap = snap
 
     def restore(self, edited=False):
-        snap, pos = self._edited_snap if edited else self._snap
+        saved = self._edited_snap if edited else self._snap
+        if saved is None:
+            raise RuntimeError("arc: no snapshot to restore")
+        snap, pos = saved
         m = self.m
         m.load_states(snap)
         m.pos = self.pos = pos
@@ -172,14 +178,14 @@ class ArcBackend(LightningBackend):
     name = "Kindi"
 
     def __init__(self, man, cfg, log=print, engine=None):
+        from .. import lightning_gen as _lg
         from ..gguf import GGUF
         from ..lightning_tokenizer import LightningTokenizer
-        from .. import lightning_gen as _lg
         self.log = log
         self.path = man["model_path"]
         # as Flash-Next's Qwen3.8 files: <think>, </think> and <tool_call> (type 4) are whole tokens
         self.tok = LightningTokenizer(GGUF(self.path).kv, user_defined=True)
-        self.tok.tokens = self.tok.vocab
+        cast(Any, self.tok).tokens = self.tok.vocab
         self.name = man.get("model_id") or "Kindi"
         self.stop_ids = {self.tok.eos} | {i for i, t in enumerate(self.tok.types) if t == 3}
         # Qwen4-35B-A3B's GGUF has the thinking and tool-call tags as control tokens: part of a reply, not its end
@@ -213,7 +219,7 @@ class ArcBackend(LightningBackend):
         # Qwen4: Qwen's sampling defaults for the request's thinking mode, as on the CUDA engine
         # (kindi/qwen4exp_gen.py FlashNextBackend.generate)
         from .. import lightning_gen as _lg
-        from ..qwen4exp_gen import SAMPLING_THINK, SAMPLING_PLAIN
+        from ..qwen4exp_gen import SAMPLING_PLAIN, SAMPLING_THINK
         kw = req.get("chat_template_kwargs") or {}
         thinking = kw.get("enable_thinking", req.get("enable_thinking", True)) is not False
         saved = dict(_lg.MODEL_SAMPLING)

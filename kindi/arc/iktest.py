@@ -10,13 +10,14 @@ import json
 import os
 import sys
 import time
+from typing import Any
 
 import numpy as np
 
 from kindi.arc import inkling as I
 from kindi.arc import inkling_ref as R
 
-fails = []
+fails: list[str] = []
 
 
 def check(name, got, want, tol, **kw):
@@ -213,7 +214,7 @@ def run(d, fake=False):
             g.run()
         return round((time.perf_counter() - t) / reps * 1e6, 1)
 
-    def dl(b, n, dt=np.float32):
+    def dl(b, n, dt: Any = np.float32):
         return dev.download(b, dt, n)
 
     # quant32 + Q8_0 GEMV
@@ -252,23 +253,26 @@ def run(d, fake=False):
             b = w.reshape(-1, 36)
             sc, qb = up(b[:, :4]), up(b[:, 4:])
 
-            def fn(cl):
+            def fn_nv(cl, K=K, n=n, qb=qb, qq=qq, rows=rows, sc=sc, src=src, ss=ss, xr=xr, yb=yb):
                 quant(cl, src, n, qq, ss)
                 k.ik_nv_pairs.append(cl, ((rows + 3) // 4, P), (64,), [sc, qb, rows, K, ids, xr, esc, qq, ss, yb, rows])
+            run = fn_nv
         elif nm == "q5gu":
             wb = up(w)
 
-            def fn(cl):
+            def fn_q5(cl, K=K, n=n, qq=qq, rows=rows, src=src, ss=ss, wb=wb, xr=xr, yb=yb):
                 quant(cl, src, n, qq, ss)
                 k.ik_q5k_pairs.append(cl, ((rows + 3) // 4, P), (64,), [wb, rows, K, ids, xr, qq, ss, yb, rows])
+            run = fn_q5
         else:
             b = w.reshape(-1, 34)
             qs, dw = up(b[:, 2:]), up(b[:, :2])
 
-            def fn(cl):
+            def fn_q8(cl, K=K, dw=dw, n=n, qq=qq, qs=qs, rows=rows, src=src, ss=ss, xr=xr, yb=yb):
                 quant(cl, src, n, qq, ss)
                 k.ik_q80_pairs.append(cl, ((rows + 3) // 4, P), (64,), [qs, dw, rows, K, ids, xr, qq, ss, yb, rows])
-        us = go(fn)
+            run = fn_q8
+        us = go(run)
         got = dl(yb, P * rows).reshape(P, rows)
         check(nm, got, A[nm + "_want"], 1e-5, us=us)
         ty = {"nv": R.NVFP4, "q5": R.Q5_K, "q8": R.Q8_0}[nm[:2]]
@@ -303,12 +307,12 @@ def run(d, fake=False):
             b = w.reshape(-1, 34)
             wargs, kern = [up(b[:, 2:]), up(b[:, :2])], k.ik_gemmg_q80
 
-        def fn(cl):
+        def fn_gemm(cl, K=K, kern=kern, nm=nm, rows=rows, wargs=wargs, xbb=xbb, xr=xr, yb=yb):
             k.k_moe_tiles.append(cl, (1,), (E,), [ids64, P64, E, plist, tiles])
             k.k_moe_gather.append(cl, (P64,), (128,), [plist, P64, xr, xbb, K, xg])
             kern.append(cl, (mt, (rows + 127) // 128), (128,), wargs + [rows, K, tiles, plist, xg, yb, rows] +
                         ([esc] if nm.startswith("nv") else []))
-        us = go(fn)
+        us = go(fn_gemm)
         check(nm + "_gemmg_T%d" % TPc, dl(yb, P64 * rows).reshape(P64, rows), A[nm + "_want64"], 1e-4, us=us)
     # conv
     C, TT = R.GQA, 5
@@ -325,7 +329,7 @@ def run(d, fake=False):
     out = dev.alloc(4 * 3 * T * Dm)
     us = go(lambda cl: k.ik_mix.append(cl, (T,), (256,), [up(A["m_b"]), 3, T, up(A["m_cur"]), up(A["m_q"]), 3, R.EPS,
                                                          out, T, 1]))
-    check("mix", dl(out, 3 * T * Dm).reshape(3, T, Dm).transpose(1, 0, 2), A["m_want"], 1e-5, us=us)
+    check("mix", np.transpose(np.reshape(dl(out, 3 * T * Dm), (3, T, Dm)), (1, 0, 2)), A["m_want"], 1e-5, us=us)
     # router, situ
     rid, rw = dev.alloc(4 * T * NU), dev.alloc(4 * T * NU)
     go(lambda cl: k.ik_route.append(cl, (T,), (R.NE,), [up(A["r_lg"]), up(A["r_bias"]), R.NE, NU, R.EXPS, rid, rw]))

@@ -135,14 +135,17 @@ def main(argv):
     path, arc = argv[0], argv[1]
     ids = [int(x) for x in (argv[argv.index("--ids") + 1] if "--ids" in argv else "760,12515,369,6105,1521").split(",")]
     R = layer0(path, ids)
-    A = np.load(arc) if arc != "-" else {"files": []}
-    A = A if arc != "-" else type("E", (), {"files": []})()
+    if arc == "-":
+        data = {}
+    else:
+        with np.load(arc) as z:
+            data = {k: z[k] for k in z.files}
     order = ["embed_raw", "embed", "norm_x", "norm_rot", "proj", "mix_out", "mix_rot", "norm_x_ffn", "norm_rot_ffn",
              "gu", "swiglu", "swiglu_rot"]
-    keys = sorted(A.files)
-    for k, name in zip(keys, order):
+    keys = sorted(data)
+    for k, name in zip(keys, order, strict=False):
         r = R[name].reshape(-1)
-        g = A[k][:r.size]
+        g = data[k][:r.size]
         e = np.abs(g - r).max() / (np.abs(r).max() + 1e-30)
         print("%-16s %-14s rel max diff %.3g  |ref| %.3g  |arc| %.3g" % (k, name, e, np.abs(r).max(), np.abs(g).max()))
     if "--cpu" in argv:

@@ -22,11 +22,11 @@ Copyright (c) 2026 Amir Husain. SPDX-License-Identifier: AGPL-3.0-only. See LICE
 import mmap
 import os
 import time
+from typing import Any
 
 import numpy as np
 
-from kindi.arc import ze
-from kindi.arc import fitctx
+from kindi.arc import fitctx, ze
 from kindi.arc import kquant as KQ
 from kindi.gguf import GGUF
 
@@ -208,7 +208,7 @@ class Model(object):
         self.out = self.mat(["output.weight"])
         self.out_norm = self.f32("output_norm.weight")
         self.layers = [self.layer(l) for l in range(self.L)]
-        self.mtp = None
+        self.mtp: Any = None
         if mtp and self.nextn:
             p = "blk.%d." % self.L
             self.mtp = Lm = self.layer(self.L, attn=True)
@@ -305,8 +305,8 @@ class Model(object):
         sb, cb = 4 * self.NV * self.DK * self.DV, 4 * 3 * self.C
         self.S = [d.alloc(sb) for _ in range(nG)]
         self.cs = [d.alloc(cb) for _ in range(nG)]
-        self.Sh = [d.alloc(TMAX * sb) for _ in range(nG)] if self.mtp else None
-        self.csh = [d.alloc(TMAX * cb) for _ in range(nG)] if self.mtp else None
+        self.Sh = [d.alloc(TMAX * sb) for _ in range(nG)] if self.mtp else []
+        self.csh = [d.alloc(TMAX * cb) for _ in range(nG)] if self.mtp else []
         nA = sum(1 for Lr in allL if Lr["attn"])
         kvb = 2 * self.ctx * self.NKV * self.HD
         self.Kc = [d.alloc(kvb) for _ in range(nA)]
@@ -335,14 +335,14 @@ class Model(object):
         d = self.dev
         if snap is None:
             snap = [d.alloc(b.nbytes) for b in self.S + self.cs]
-        for dst, src in zip(snap, self.S + self.cs):
+        for dst, src in zip(snap, self.S + self.cs, strict=True):
             d.copy(dst, src, src.nbytes)
         d.sync()
         return snap
 
     def load_states(self, snap):
         d = self.dev
-        for dst, src in zip(self.S + self.cs, snap):
+        for dst, src in zip(self.S + self.cs, snap, strict=True):
             d.copy(dst, src, src.nbytes)
         d.sync()
 
@@ -652,6 +652,7 @@ class Model(object):
             chunk = ids[i:i + TP]
             p0 = self.pos
             out = self.forward(chunk, logits=logits_last and i + TP >= n)
+            assert out is not None
             if self.mtp and kd:
                 top = out[0] if isinstance(out, tuple) else out
                 nxt = list(ids[i + 1:i + 1 + len(chunk)])
@@ -660,8 +661,9 @@ class Model(object):
                     nxt.append(int(top[-1]))
                 self.dev.upload(self.prm2, np.asarray([p0] + nxt, np.int32))
                 g = self.graph(("mtp", len(chunk), kd if last else 0, "host"),
-                               lambda: self.record_mtp(len(chunk), kd if last else 0, "host"))
+                               lambda chunk=chunk, last=last: self.record_mtp(len(chunk), kd if last else 0, "host"))
                 g.run()
+        assert out is not None
         if self.mtp and kd:
             top = out[0] if isinstance(out, tuple) else out
             self.tok = int(top[-1])

@@ -71,6 +71,7 @@ def main(argv=None):
         return out[:n], passes, time.perf_counter() - t
 
     snap = None
+    st = (0, None, [])
     for rnd in range(a.rounds):
         for name in a.names.split(","):
             ids = P[name]
@@ -101,7 +102,7 @@ def main(argv=None):
                     if not timed:
                         continue
                     ref = first.setdefault(kd, out)
-                    same = next((i for i, (x, y) in enumerate(zip(out, ref)) if x != y), len(out))
+                    same = next((i for i, (x, y) in enumerate(zip(out, ref, strict=False)) if x != y), len(out))
                     print(json.dumps({"round": rnd, "name": name, "pcfg": pc, "fax": f, "mtp": kd, "gen": len(out),
                                       "passes": passes, "tok_per_pass": round(len(out) / passes, 3),
                                       "write_tps": round((len(out) - 1) / tw, 2) if kd else round(len(out) / tw, 2),

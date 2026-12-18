@@ -27,12 +27,12 @@ import mmap
 import os
 import re
 import time
+from typing import Any
 
 import numpy as np
 
 from kindi import qwen4exp_quant as QQ
-from kindi.arc import ze
-from kindi.arc import fitctx
+from kindi.arc import fitctx, ze
 from kindi.arc import kquant as KQ
 from kindi.arc import qwen35 as Q
 from kindi.arc import qwen35moe as M
@@ -209,7 +209,7 @@ class _GDNKernels(object):
 
 class _Snap(list):
     """a copy of the recurrent states (the device buffers) and the n-gram context ids"""
-    ctx = None
+    ctx: Any = None
 
 
 class Model(M.Model):
@@ -412,8 +412,8 @@ class Model(M.Model):
             if log and (l + 1) % 10 == 0:
                 log("arc: %d / %d layers, %.2f GB on the card, %.0f s" % (l + 1, self.L, dev.allocated / 1e9,
                                                                           time.time() - t0))
-        self.mtp = None
-        self.ple_ctx = None
+        self.mtp: Any = None
+        self.ple_ctx: Any = None
         self._sparse = False
         self._try_q8_pack(chunk_override, log)
         if (auto_split and self.kq8 is not None and self.q8_pack == "0"
@@ -434,7 +434,7 @@ class Model(M.Model):
                 fitted = fitctx.fit_prompt_chunk(self, 2048)
             self.prompt_chunk = fitted
         self._buffers()
-        self._decode_io = None
+        self._decode_io: Any = None
         if (getattr(dev, "device_id", None) == 0xe223 and
                 os.environ.get("KINDI_ARC_Q4_DECODE_IO", "0") == "1"):
             self._init_decode_io()
@@ -619,6 +619,7 @@ class Model(M.Model):
         self.D, self.wr, self.yb, self.ein = f(T * (self.LR + self.HC)), f(T * self.HC), f(T * H), f(T * H)
         self.eraw = self._embedding_buffer(self.emb, T)
         if self.ple_layers:
+            assert self.ple_tab is not None
             P = next(Lr["ple"] for Lr in self.layers if "ple" in Lr)
             self.PK = P["K"]
             self.pein, self.kvo = f(T * self.PK), f(T * (HCH + H))
@@ -684,7 +685,8 @@ class Model(M.Model):
                 self.k.k_quant.append(cl, ((n // 256 + 3) // 4,), (64,), [self._xa, n // 256, self.xq, self.xs])
                 m.append(cl, T, self.xq, self.xs, y, ystride, acc)
             return
-        if T > Q.TMAX and self.q8_split and isinstance(m, Mat8P) and m.K % 32 == 0 and m.K <= self.HCH:
+        if (T > Q.TMAX and self.q8_split and self.kq8 is not None and isinstance(m, Mat8P)
+                and m.K % 32 == 0 and m.K <= self.HCH):
             n = T * m.K
             self.kq8.k_q80_split.append(cl, ((n + 255) // 256,), (256,), [self._xa, n, self.xb, self.q8_lo])
             rows = self.q4_split_rows
@@ -704,12 +706,13 @@ class Model(M.Model):
                         candidate = (128, 128)
                     elif not acc and (wide_tail or T == 3072) and shape == (8192, 2048):
                         candidate = (128, 128)
-                if candidate in self.q8_shape_products:
+                if candidate is not None and candidate in self.q8_shape_products:
                     tile, rows = candidate
                     product = self.q8_shape_products[candidate]
             product.append(cl, ((T + tile - 1) // tile, (m.rows + rows - 1) // rows), (rows,),
                 [m.prompt_qs, m.prompt_d, m.rows, m.K, self.xb, self.q8_lo, T, y, ystride, acc, m.prompt_rows])
-        elif T > Q.TMAX and self.bf16_split and isinstance(m, MatBF) and m.K % 32 == 0 and m.K <= self.HCH:
+        elif (T > Q.TMAX and self.bf16_split and self.kq8 is not None and isinstance(m, MatBF)
+                and m.K % 32 == 0 and m.K <= self.HCH):
             n = T * m.K
             self.kq8.k_bf16_split.append(cl, ((n + 255) // 256,), (256,),
                 [self._xa, n, self.xb, self.q8_lo, self.bf16_lo2])
@@ -785,6 +788,7 @@ class Model(M.Model):
                                                                    self.LS, self.E, H, T, h])
 
     def _expert_product_i8(self, cl, mat, tiles, pairs, repeats, activation, scales, out, stride):
+        assert self.kmi is not None
         n32 = pairs // repeats * (mat.K // 32)
         self.kqm.k_sx32.append(cl, ((n32 + 255) // 256,), (256,), [activation, n32, self.exsums])
         self.kmi.k_moe_gather_i8.append(cl, (pairs,), (128,), [self.plist, repeats, activation, mat.K, self.xg])
@@ -796,6 +800,7 @@ class Model(M.Model):
         """the MoE on the precise path: fp32 router (as always), the shared expert and the Q4_K experts on fp32 rows
         (decode: moe_q4kf; prompt chunks: the pairs sorted by expert, gathered fp32 rows, moe_gemmp_q4k)"""
         km, k4, kp, H, FE, FS = self.km, self.k4, self.kp, self.H, self.FE, self.FS
+        assert kp is not None
         eg, ed = Lr["egu"], Lr["edn"]
         assert eg.ty == KQ.Q4_K and ed.ty == KQ.Q4_K, "the precise path has Q4_K experts only"
         if T > Q.TMAX and M.ROUTER_TILED:
@@ -939,6 +944,7 @@ class Model(M.Model):
         a8 = QSA8 and self.NH // self.NKV == 8
         ap = PREC and not dec and self.NH // self.NKV == 8
         prog = self.kp if ap else (self.k4l if a8 else k4)
+        assert prog is not None
         name = "k_qsa_attn8p" if ap else ("k_qsa_attn8" if a8 else "k_qsa_attn")
         a8 = a8 or ap
         grid = (ns, self.NKV if a8 else self.NH, T)
@@ -968,6 +974,7 @@ class Model(M.Model):
         g = d.graph()
         cl = g.cl
         if staged:
+            assert self._decode_io is not None
             host, copies, _, _, _ = self._decode_io
             for dst, offset, size in copies:
                 d.copy(dst, host, size, src_off=offset, cl=cl)
@@ -1014,6 +1021,7 @@ class Model(M.Model):
 
     def _record_embedding(self, cl, table, raw, out, rows):
         if raw is not None:
+            assert self.ke is not None
             n = rows * table[2]
             self.ke.k_q4_embedding.append(cl, ((n + 255) // 256,), (256,),
                                           [raw, n, int(table[1] == QQ.IQ4_NL), out])
@@ -1048,13 +1056,15 @@ class Model(M.Model):
             host = self.dev.alloc_host(size)
         except ze.ZeError:
             return
-        data = np.ctypeslib.as_array((ctypes.c_uint8 * size).from_address(host.ptr))
+        assert host.ptr is not None
+        data = np.ctypeslib.as_array((ctypes.c_uint8 * size).from_address(int(host.ptr)))
         params = data[:8].view(np.int32)
         top = data[8:12].view(np.int32)
         rows = [data[offset:offset + length] for _, offset, length in copies[1:]]
         self._decode_io = host, copies, params, top, rows
 
     def _stage_decode_io(self, tok):
+        assert self._decode_io is not None
         _, _, params, _, rows = self._decode_io
         params[:] = self.pos, tok
         rows[0][:] = self.emb[0][tok]
@@ -1089,7 +1099,11 @@ class Model(M.Model):
         if not head:
             return None
         To = T if T <= Q.TMAX else 1
-        top = self._decode_io[3].copy() if staged else self.dev.download(self.ids, np.int32, To)
+        if staged:
+            assert self._decode_io is not None
+            top = self._decode_io[3].copy()
+        else:
+            top = self.dev.download(self.ids, np.int32, To)
         if logits:
             return top, self.dev.download(self.logits, np.float32, To * self.V).reshape(To, self.V)
         return top

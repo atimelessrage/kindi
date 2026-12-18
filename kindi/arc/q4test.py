@@ -21,10 +21,11 @@ import math
 import os
 import sys
 import time
+from typing import Any, cast
 
 import numpy as np
 
-fails = []
+fails: list[str] = []
 
 
 def check(name, got, want, tol, **kw):
@@ -90,10 +91,10 @@ def rope_table(ctx, RD, base):
 
 # ---------------------------------------------------------------- the card
 def card():
-    from kindi.arc import ze
     from kindi.arc import kquant as KQ
     from kindi.arc import qwen4 as Q4
     from kindi.arc import qwen35moe as M
+    from kindi.arc import ze
     rng = np.random.default_rng(7)
     dev = ze.Device()
     k4 = dev.build(Q4.Q4_CL)
@@ -102,7 +103,8 @@ def card():
     kqb = dev.build(KQ.KQ_CL, "-ze-opt-large-register-file")
     f32 = np.float32
     up = lambda a: dev.to_dev(np.ascontiguousarray(a))   # noqa: E731
-    dn = lambda b, n, dt=f32: dev.download(b, dt, n)     # noqa: E731
+    def dn(b, n, dt: Any = np.float32):
+        return dev.download(b, dt, n)
 
     def go(fn, reps=0):
         """run fn's launches once (the results checked); reps > 0: then reps more for the timing (only for launches
@@ -124,7 +126,7 @@ def card():
         w = (1 + 0.1 * rng.standard_normal(HCH)).astype(f32)
         Sd, wd = up(S), up(w)
         hn, xq, xs, xb = dev.alloc(4 * T * HCH), dev.alloc(T * HCH), dev.alloc(4 * T * HCH // 256), dev.alloc(2 * T * HCH)
-        go(lambda cl: k4.k_hc_rms.append(cl, (T * HC,), (H // 16,), [Sd, wd, eps, H, HC, hn, xq, xs, xb]))
+        go(lambda cl, Sd=Sd, T=T, hn=hn, wd=wd, xb=xb, xq=xq, xs=xs: k4.k_hc_rms.append(cl, (T * HC,), (H // 16,), [Sd, wd, eps, H, HC, hn, xq, xs, xb]))
         want = rms(S.astype(np.float64), w, eps, H)
         check("hc_rms_T%d" % T, dn(hn, T * HCH).reshape(T, HCH), want, 1e-5)
         got_q = dn(xq, T * HCH, np.int8).astype(np.float64).reshape(-1, 256) * dn(xs, T * HCH // 256).reshape(-1, 1)
@@ -135,7 +137,7 @@ def card():
         DS = LR + HC
         D = rng.standard_normal((T, DS)).astype(f32) * 4
         Dd, wr = up(D), dev.alloc(4 * T * HC)
-        go(lambda cl: k4.k_hc_mid.append(cl, ((T + 3) // 4,), (64,), [Dd, DS, LR, HC, T, xq, xs, xb, wr]))
+        go(lambda cl, DS=DS, Dd=Dd, T=T, wr=wr, xb=xb, xq=xq, xs=xs: k4.k_hc_mid.append(cl, ((T + 3) // 4,), (64,), [Dd, DS, LR, HC, T, xq, xs, xb, wr]))
         want = silu(D[:, :LR].astype(np.float64) / HC)
         got_q = dn(xq, T * LR, np.int8).astype(np.float64).reshape(-1, 256) * dn(xs, T * LR // 256).reshape(-1, 1)
         check("hc_mid_q_T%d" % T, got_q.reshape(T, LR), want, 1.2e-2)
@@ -147,7 +149,7 @@ def card():
         Hn = rng.standard_normal((T, HCH)).astype(f32)
         Ud, Hd = up(U), up(Hn)
         xf, yz = dev.alloc(4 * T * H), up(np.ones((T, H), f32))
-        go(lambda cl: k4.k_hc_mix.append(cl, ((T * (H // 256) + 3) // 4,), (64,), [Ud, Hd, H, HC, T, xf, xq, xs, xb, yz]))
+        go(lambda cl, Hd=Hd, T=T, Ud=Ud, xb=xb, xf=xf, xq=xq, xs=xs, yz=yz: k4.k_hc_mix.append(cl, ((T * (H // 256) + 3) // 4,), (64,), [Ud, Hd, H, HC, T, xf, xq, xs, xb, yz]))
         want = (sig(U.astype(np.float64)) * Hn).reshape(T, HC, H).mean(1)
         check("hc_mix_T%d" % T, dn(xf, T * H).reshape(T, H), want, 1e-5)
         got_q = dn(xq, T * H, np.int8).astype(np.float64).reshape(-1, 256) * dn(xs, T * H // 256).reshape(-1, 1)
@@ -158,12 +160,12 @@ def card():
         WR = rng.uniform(0, 2, (T, HC)).astype(f32)
         S2 = up(S)
         yd, wrd = up(y), up(WR)
-        go(lambda cl: k4.k_hc_write.append(cl, ((T * HCH + 255) // 256,), (256,), [S2, yd, wrd, H, HC, T]))
+        go(lambda cl, S2=S2, T=T, wrd=wrd, yd=yd: k4.k_hc_write.append(cl, ((T * HCH + 255) // 256,), (256,), [S2, yd, wrd, H, HC, T]))
         want = S + (y[:, None, :] * WR[:, :, None]).reshape(T, HCH)
         check("hc_write_T%d" % T, dn(S2, T * HCH).reshape(T, HCH), want, 1e-6)
         E = rng.standard_normal((T, H)).astype(f32)
         Ed, S3 = up(E), dev.alloc(4 * T * HCH)
-        go(lambda cl: k4.k_hc_embed.append(cl, ((T * HCH + 255) // 256,), (256,), [Ed, H, HC, T, S3]))
+        go(lambda cl, Ed=Ed, S3=S3, T=T: k4.k_hc_embed.append(cl, ((T * HCH + 255) // 256,), (256,), [Ed, H, HC, T, S3]))
         same("hc_embed_T%d" % T, (dn(S3, T * HCH).reshape(T, HCH) == np.tile(E, (1, HC))).all())
 
     # bf16 matrices: gemv (int8 activations) and gemm_bf16 (bf16 activations) through qwen4.MatBF
@@ -176,14 +178,14 @@ def card():
             x = rng.standard_normal((nc, K)).astype(f32)
             q, s = KQ.quant256(x)
             xq_, xs_, y_ = up(q), up(s.astype(f32)), dev.alloc(4 * nc * R)
-            us = go(lambda cl: m.append(cl, nc, xq_, xs_, y_, R), 20)
+            us = go(lambda cl, R=R, m=m, nc=nc, xq_=xq_, xs_=xs_, y_=y_: m.append(cl, nc, xq_, xs_, y_, R), 20)
             check("gemv_bf16p_%dx%d_nc%d" % (R, K, nc), dn(y_, nc * R).reshape(nc, R), q256(x) @ Wf.T, 1e-5,
                   us=round(us, 1))
         for T in (64, 300):
             x = rng.standard_normal((T, K)).astype(f32)
             xb_ = up((x.view(np.uint32) >> 16).astype(np.uint16))
             y_ = dev.alloc(4 * T * R)
-            us = go(lambda cl: m.gemmb(cl, T, xb_, y_, R), 5)
+            us = go(lambda cl, R=R, T=T, m=m, xb_=xb_, y_=y_: m.gemmb(cl, T, xb_, y_, R), 5)
             xbf = ((x.view(np.uint32) >> 16).astype(np.uint32) << 16).view(np.float32).astype(np.float64)
             check("gemm_bf16_%dx%d_T%d" % (R, K, T), dn(y_, T * R).reshape(T, R), xbf @ Wf.T, 1e-4, us=round(us, 1))
 
@@ -203,12 +205,12 @@ def card():
             want = x.astype(np.float64) @ W.T
             for nc in (1, 5):
                 y_ = dev.alloc(4 * nc * R)
-                us = go(lambda cl: m.fgemv(kp, cl, nc, xd, y_, R), 10)
+                us = go(lambda cl, R=R, m=m, nc=nc, xd=xd, y_=y_: m.fgemv(kp, cl, nc, xd, y_, R), 10)
                 g1 = dn(y_, nc * R).reshape(nc, R)
                 check("gemvf_%s_%dx%d_nc%d" % (nm, R, K, nc), g1, want[:nc], 2e-6, us=round(us, 1))
             for T in (64, 300):
                 y_ = dev.alloc(4 * T * R)
-                us = go(lambda cl: m.pgemm(kp, cl, T, xd, y_, R), 5)
+                us = go(lambda cl, R=R, T=T, m=m, xd=xd, y_=y_: m.pgemm(kp, cl, T, xd, y_, R), 5)
                 g2 = dn(y_, T * R).reshape(T, R)
                 check("gemmp_%s_%dx%d_T%d" % (nm, R, K, T), g2, want[:T], 2e-6, us=round(us, 1))
             check("gemmp_vs_gemvf_%s_%dx%d" % (nm, R, K), g2[:5], g1, 3e-6)   # (each about 1.4e-6 from fp64)
@@ -231,7 +233,7 @@ def card():
         ids = rng.integers(0, E_, P_).astype(np.int32)
         x = rng.standard_normal((T, K_)).astype(f32)
         idd, xd, yd = up(ids), up(x), dev.alloc(4 * P_ * R_)
-        go(lambda cl: k4.moe_q4kf.append(cl, ((R_ + 3) // 4, P_), (64,), [em.p["QS"], em.p["HD"], R_, K_, idd, NU_,
+        go(lambda cl, P_=P_, idd=idd, xd=xd, yd=yd: k4.moe_q4kf.append(cl, ((R_ + 3) // 4, P_), (64,), [em.p["QS"], em.p["HD"], R_, K_, idd, NU_,
                                                                         xd, yd, R_]))
         want = np.stack([Wd[ids[pr]] @ x[pr // NU_].astype(np.float64) for pr in range(P_)])
         check("moe_q4kf_T%d" % T, dn(yd, P_ * R_).reshape(P_, R_), want, 2e-6)
@@ -243,7 +245,7 @@ def card():
             i2, x2d, y2 = up(ids2), up(x2), dev.alloc(4 * PP * R_)
             mt = (PP + M.BTE - 1) // M.BTE + E_
             pl, tl, xg = dev.alloc(4 * PP), dev.alloc(4 * (4 + 4 * mt)), dev.alloc(4 * PP * K_)
-            us = go(lambda cl: (km.k_moe_tiles.append(cl, (1,), (E_,), [i2, PP, E_, pl, tl]),
+            us = go(lambda cl, PP=PP, i2=i2, km=km, mt=mt, pl=pl, tl=tl, x2d=x2d, xg=xg, y2=y2: (km.k_moe_tiles.append(cl, (1,), (E_,), [i2, PP, E_, pl, tl]),
                                 kp.k_gather_f.append(cl, (PP,), (128,), [pl, PP, NU_, x2d, K_, xg]),
                                 kp.moe_gemmp_q4k.append(cl, (mt, (R_ + 127) // 128), (128,), [
                                     em.p["QS"], em.p["HD"], R_, K_, tl, pl, xg, y2, R_])))
@@ -251,7 +253,7 @@ def card():
             check("moe_gemmp_q4k_T%d" % TT, dn(y2, PP * R_).reshape(PP, R_), want2, 2e-6, us=round(us, 1))
         gu = rng.standard_normal((P_, 2 * 512)).astype(f32)
         gud, of = up(gu), dev.alloc(4 * P_ * 512)
-        go(lambda cl: k4.k_swiglu_f.append(cl, ((P_ * 512 + 255) // 256,), (256,), [gud, 512, P_, of]))
+        go(lambda cl, P_=P_, gud=gud, of=of: k4.k_swiglu_f.append(cl, ((P_ * 512 + 255) // 256,), (256,), [gud, 512, P_, of]))
         check("swiglu_f_T%d" % T, dn(of, P_ * 512).reshape(P_, 512), silu(gu[:, :512].astype(np.float64)) * gu[:, 512:],
               1e-6)
 
@@ -263,7 +265,7 @@ def card():
         nk, nq, nc_ = [(1 + 0.1 * rng.standard_normal(HCH)).astype(f32) for _ in range(3)]
         KVd, Sd, nkd, nqd, ncd = up(KV), up(S), up(nk), up(nq), up(nc_)
         gv, gvn = dev.alloc(4 * T * HCH), dev.alloc(4 * T * HCH)
-        go(lambda cl: k4.k_ple_gate.append(cl, (T * HC,), (H // 16,), [KVd, KS, Sd, nkd, nqd, ncd, eps, H, HC, gv,
+        go(lambda cl, KS=KS, KVd=KVd, Sd=Sd, T=T, gv=gv, gvn=gvn, ncd=ncd, nkd=nkd, nqd=nqd: k4.k_ple_gate.append(cl, (T * HC,), (H // 16,), [KVd, KS, Sd, nkd, nqd, ncd, eps, H, HC, gv,
                                                                         gvn]))
         key = rms(KV[:, :HCH].astype(np.float64), nk, eps, H).reshape(T, HC, H)
         qry = rms(S.astype(np.float64), nq, eps, H).reshape(T, HC, H)
@@ -279,7 +281,7 @@ def card():
         cw = rng.standard_normal((HCH, KW)).astype(f32) * 0.5
         std, cwd, S4 = up(st), up(cw), up(S)
         gvnv, gvv = up(GVN.astype(f32)), up(GV.astype(f32))
-        go(lambda cl: (k4.k_ple_conv.append(cl, ((HCH + 255) // 256, T), (256, 1), [gvnv, gvv, T, HCH, KW, DIL, std,
+        go(lambda cl, DIL=DIL, KW=KW, S4=S4, T=T, cwd=cwd, gvnv=gvnv, gvv=gvv, std=std: (k4.k_ple_conv.append(cl, ((HCH + 255) // 256, T), (256, 1), [gvnv, gvv, T, HCH, KW, DIL, std,
                                                                                    cwd, S4]),
                        k4.k_ple_state.append(cl, ((HCH + 255) // 256,), (256,), [gvnv, T, HCH, KW, DIL, std])))
         xp = np.concatenate([st.astype(np.float64), GVN.astype(f32).astype(np.float64)])
@@ -298,7 +300,7 @@ def card():
     o64 = O.astype(np.float64)
     want = o64 / np.sqrt((o64 ** 2).mean(-1, keepdims=True) + eps) * nw * sig(P[:, zoff:zoff + NV * 128].reshape(
         T, NV, 128))
-    check("gdn_norm_sig", dn(out, T * NV * 128).reshape(T, NV, 128), want, 1e-5)
+    check("gdn_norm_sig", np.reshape(dn(out, T * NV * 128), (T, NV, 128)), want, 1e-5)
 
     # QSA: the whole selection and attention against kindi.qwen4exp_ref.qsa_mask semantics (float64 here)
     NH, NKV, HD, NI, DI, RD, RA, KB, base = 16, 2, 256, 4, 128, 64, 4, 512, 1e7
@@ -317,7 +319,7 @@ def card():
         prm = dev.alloc(4 * 8)
         qi, iqnd, iknd = dev.alloc(4 * 300 * NI * DI), up(iqn), up(ikn)
 
-        def keys(cl, Pd, Tc, cutoff=0):
+        def keys(cl, Pd, Tc, cutoff=0, BK=BK, PS=PS, RK=RK, iknd=iknd, iqnd=iqnd, koff=koff, prm=prm, qi=qi, qoff=qoff):
             k4.k_qsa_prep.append(cl, ((Tc * (NI + 1) + 3) // 4,), (64,), [Pd, PS, qoff, koff, NI, Tc, iqnd, eps, RD,
                                                                           ropd, prm, qi, RK, cutoff])
             nbt = (Tc + RA - 1) // RA + 1
@@ -326,7 +328,7 @@ def card():
             Tc = min(256, p0 - c0)
             dev.upload(prm, np.asarray([c0], np.int32))
             Pd = up(Pall[c0:c0 + Tc])
-            go(lambda cl: keys(cl, Pd, Tc))
+            go(lambda cl, Pd=Pd, Tc=Tc: keys(cl, Pd, Tc))
         # this call: K/V caches of all positions (fp16, random), queries normed + roped (random Qr)
         Kc = (rng.standard_normal((ctx, NKV, HD)) * 0.5).astype(np.float16)
         Vc = rng.standard_normal((ctx, NKV, HD)).astype(np.float16)
@@ -339,7 +341,7 @@ def card():
         ns = 16 if T <= 5 else 4
         part, o = dev.alloc(4 * T * NH * ns * (HD + 2)), dev.alloc(4 * T * NH * HD)
 
-        def call(cl, a8=False, prog=None, name=None, cutoff=0):
+        def call(cl, a8=False, prog=None, name=None, cutoff=0, BK=BK, Kcd=Kcd, PS=PS, Pd=Pd, Qrd=Qrd, T=T, Vcd=Vcd, ns=ns, o=o, part=part, prm=prm, qi=qi, sc=sc, scs=scs, sel=sel):
             keys(cl, Pd, T, cutoff)
             k4.k_qsa_score.append(cl, (64 if T <= 5 else 4, T), (64, 1), [qi, BK, NI, T, RA, prm, sc, scs, cutoff])
             k4.k_qsa_topk.append(cl, (T,), (256,), [sc, scs, T, RA, KB, prm, sel])
@@ -347,9 +349,9 @@ def card():
                 Qrd, Kcd, Vcd, sel, NH, NKV, T, RA, KB, ns, prm, 1.0 / math.sqrt(HD), part])
             k4.k_qsa_merge.append(cl, (T * NH,), (HD,), [part, Pd, PS, NH, T, ns, o])
         us8 = go(lambda cl: call(cl, True), 3)
-        o8 = dn(o, T * NH * HD).reshape(T, NH, HD)
+        o8 = np.reshape(dn(o, T * NH * HD), (T, NH, HD))
         us8p = go(lambda cl: call(cl, True, kp, "k_qsa_attn8p"), 3)
-        o8p = dn(o, T * NH * HD).reshape(T, NH, HD)
+        o8p = np.reshape(dn(o, T * NH * HD), (T, NH, HD))
         us = go(call, 3)
         # the reference
         P64 = Pall.astype(np.float64)
@@ -365,7 +367,7 @@ def card():
         ok_sc = all(np.allclose(gsc[t, :nvis[t]], scr[t, :nvis[t]], rtol=1e-4, atol=1e-4) for t in range(T))
         same("qsa_score_p%d_T%d" % (p0, T), ok_sc)
         sc8 = dev.alloc(4 * T * scs)
-        go(lambda cl: k4.k_qsa_score8.append(cl, (16 if T <= 5 else 8, (T + 1) // 2), (16, 1), [
+        go(lambda cl, BK=BK, T=T, prm=prm, qi=qi, sc8=sc8, scs=scs: k4.k_qsa_score8.append(cl, (16 if T <= 5 else 8, (T + 1) // 2), (16, 1), [
             qi, BK, NI, T, RA, prm, sc8, scs, 0]))
         g8 = dn(sc8, T * scs).reshape(T, scs)
         e8 = max([float(np.abs(g8[t, :nvis[t]] - scr[t, :nvis[t]]).max() / (np.abs(scr[t, :nvis[t]]).max() + 1e-30))
@@ -397,10 +399,10 @@ def card():
         V64 = Vc[:p0 + T].astype(np.float64).repeat(rep, axis=1)
         s = np.einsum("thd,shd->hts", Qr.astype(np.float64), K64) / math.sqrt(HD)
         s = np.where(mask[None], s, -np.inf)
-        s = np.exp(s - s.max(-1, keepdims=True))
-        att = np.einsum("hts,shd->thd", s / s.sum(-1, keepdims=True), V64)
+        s = np.exp(s - np.max(s, axis=-1, keepdims=True))
+        att = np.einsum("hts,shd->thd", s / np.sum(s, axis=-1, keepdims=True), V64)
         gate = P64[p0:, :NH * 2 * HD].reshape(T, NH, 2 * HD)[..., HD:]
-        check("qsa_attn_p%d_T%d" % (p0, T), dn(o, T * NH * HD).reshape(T, NH, HD), att * sig(gate), 1e-4,
+        check("qsa_attn_p%d_T%d" % (p0, T), np.reshape(dn(o, T * NH * HD), (T, NH, HD)), att * sig(gate), 1e-4,
               us=round(us, 1))
         check("qsa_attn8_p%d_T%d" % (p0, T), o8, att * sig(gate), 4e-3, us=round(us8, 1))
         check("qsa_attn8p_p%d_T%d" % (p0, T), o8p, att * sig(gate), 2e-5, us=round(us8p, 1))
@@ -409,7 +411,7 @@ def card():
             ordinary = dn(o, T * NH * HD, np.uint32)
             dev.fill(qi, 255)
             dev.fill(sc, 255)
-            go(lambda cl: call(cl, cutoff=cutoff))
+            go(lambda cl, cutoff=cutoff: call(cl, cutoff=cutoff))
             same("qsa_skip_crossing_positions", np.array_equal(ordinary, dn(o, T * NH * HD, np.uint32))
                  and np.array_equal(gsel, dn(sel, T * KB, np.int32).reshape(T, KB)))
 
@@ -440,8 +442,8 @@ def card():
 def qsaprof():
     """the card: each QSA kernel's time for a 1,024-token prompt chunk at positions 2,048 / 8,192 / 31,744 and for a
     decode call (T = 1, 5) at 31,744 (random caches; timing only)"""
-    from kindi.arc import ze
     from kindi.arc import qwen4 as Q4
+    from kindi.arc import ze
     rng = np.random.default_rng(3)
     dev = ze.Device()
     k4 = dev.build(Q4.Q4_CL)
@@ -466,24 +468,24 @@ def qsaprof():
         ns = 16 if T <= 5 else 4
         part, o = dev.alloc(4 * T * NH * ns * (HD + 2)), dev.alloc(4 * T * NH * HD)
         ks = {
-            "prep": lambda cl: k4.k_qsa_prep.append(cl, ((T * (NI + 1) + 3) // 4,), (64,), [
+            "prep": lambda cl, P=P, T=T, prm=prm, qi=qi: k4.k_qsa_prep.append(cl, ((T * (NI + 1) + 3) // 4,), (64,), [
                 P, PS, qoff, qoff + NI * DI, NI, T, iqn, 1e-6, RD, rope, prm, qi, RK, 0]),
-            "bkey": lambda cl: k4.k_qsa_bkey.append(cl, (((T + 3) // 4 + 1 + 3) // 4,), (64,), [
+            "bkey": lambda cl, T=T, prm=prm: k4.k_qsa_bkey.append(cl, (((T + 3) // 4 + 1 + 3) // 4,), (64,), [
                 RK, iqn, 1e-6, RD, rope, prm, T, RA, BK]),
-            "score": lambda cl: k4.k_qsa_score.append(cl, (64 if T <= 5 else 4, T), (64, 1), [
+            "score": lambda cl, T=T, prm=prm, qi=qi, sc=sc: k4.k_qsa_score.append(cl, (64 if T <= 5 else 4, T), (64, 1), [
                 qi, BK, NI, T, RA, prm, sc, scs, 0]),
-            "topk": lambda cl: k4.k_qsa_topk.append(cl, (T,), (256,), [sc, scs, T, RA, KB, prm, sel]),
-            "attn": lambda cl: k4.k_qsa_attn.append(cl, (ns, NH, T), (16, 1, 1), [
+            "topk": lambda cl, T=T, prm=prm, sc=sc, sel=sel: k4.k_qsa_topk.append(cl, (T,), (256,), [sc, scs, T, RA, KB, prm, sel]),
+            "attn": lambda cl, Qr=Qr, T=T, ns=ns, part=part, prm=prm, sel=sel: k4.k_qsa_attn.append(cl, (ns, NH, T), (16, 1, 1), [
                 Qr, Kc, Vc, sel, NH, NKV, T, RA, KB, ns, prm, 1 / 16.0, part]),
-            "score8": lambda cl: k4.k_qsa_score8.append(cl, (16 if T <= 5 else 8, (T + 1) // 2), (16, 1), [
+            "score8": lambda cl, T=T, prm=prm, qi=qi, sc=sc: k4.k_qsa_score8.append(cl, (16 if T <= 5 else 8, (T + 1) // 2), (16, 1), [
                 qi, BK, NI, T, RA, prm, sc, scs, 0]),
-            "attn8p": lambda cl: kp.k_qsa_attn8p.append(cl, (ns, NKV, T), (16, 1, 1), [
+            "attn8p": lambda cl, Qr=Qr, T=T, ns=ns, part=part, prm=prm, sel=sel: kp.k_qsa_attn8p.append(cl, (ns, NKV, T), (16, 1, 1), [
                 Qr, Kc, Vc, sel, NH, NKV, T, RA, KB, ns, prm, 1 / 16.0, part]),
-            "attn8": lambda cl: k4l.k_qsa_attn8.append(cl, (ns, NKV, T), (16, 1, 1), [
+            "attn8": lambda cl, Qr=Qr, T=T, ns=ns, part=part, prm=prm, sel=sel: k4l.k_qsa_attn8.append(cl, (ns, NKV, T), (16, 1, 1), [
                 Qr, Kc, Vc, sel, NH, NKV, T, RA, KB, ns, prm, 1 / 16.0, part]),
-            "merge": lambda cl: k4.k_qsa_merge.append(cl, (T * NH,), (HD,), [part, P, PS, NH, T, ns, o]),
+            "merge": lambda cl, P=P, T=T, ns=ns, o=o, part=part: k4.k_qsa_merge.append(cl, (T * NH,), (HD,), [part, P, PS, NH, T, ns, o]),
         }
-        row = {"pos": p0, "T": T}
+        row: dict[str, Any] = {"pos": p0, "T": T}
         for name, fn in ks.items():
             g = dev.graph()
             fn(g.cl)
@@ -500,15 +502,17 @@ def qsaprof():
 # ---------------------------------------------------------------- no card: the fake device
 def fake(path):
     from kindi.arc import fakedev
-    from kindi.arc import qwen35 as Q
     from kindi.arc import qwen4 as Q4
+    from kindi.arc import qwen35 as Q
     dev = fakedev.Device()
     t0 = time.time()
     m = Q4.Model(path, ctx=8192, dev=dev)
     n = 0
     for T in list(range(1, Q.TMAX + 1)) + [Q.TP, 300]:
         for sp in (False, True):
-            n += len(m.record(T, sparse=sp).cl)
+            g = m.record(T, sparse=sp)
+            assert isinstance(g.cl, list)
+            n += len(g.cl)
     print("q4test fake: %d launches recorded and checked, %.2f GB would be on the card (load %.0f s)" % (
         n, dev.allocated / 1e9, time.time() - t0))
     m.reset()
@@ -518,6 +522,7 @@ def fake(path):
     snap = m.save_states()
     m.forward([4])
     m.load_states(snap)
+    assert m.ple_ctx is not None
     print("q4test fake: OK (pos %d, n-gram context %s)" % (m.pos, list(m.ple_ctx)))
     return 0
 
@@ -536,6 +541,7 @@ def _rows_of(n):
 
 def reftaps(path, ids_s, out):
     import torch
+
     from kindi.qwen4exp_ref import Model
     ids = _ids(ids_s)
     torch.set_num_threads(max(1, (os.cpu_count() or 2) - 2))
@@ -546,7 +552,7 @@ def reftaps(path, ids_s, out):
 
     def tap(l, h):
         taps[l] = h[rows].numpy().astype(np.float32)
-    m.tap = tap
+    cast(Any, m).tap = tap
     t0 = time.time()
     lg = m.logits(ids, log=lambda s: print(s, file=sys.stderr, flush=True))
     lg = lg[rows].numpy().astype(np.float32)
@@ -573,8 +579,8 @@ def _cmp(name, g, want, tie=0.35):
 def taps(path, refs, m=None):
     """the card against reference taps files (a comma list): streams by layer (prompts of at most TP ids), the last
     row's logits through prefill, and a decode check (the last up to 8 ids one call of <= TMAX tokens at a time)"""
-    from kindi.arc import qwen35 as Q
     from kindi.arc import qwen4 as Q4
+    from kindi.arc import qwen35 as Q
     Rs = [np.load(f) for f in refs.split(",")]
     need = max(len(R["ids"]) for R in Rs)
     if m is None:
@@ -599,18 +605,24 @@ def taps(path, refs, m=None):
                 fails.append("streams_" + tag)
         t0 = time.time()
         m.reset()
-        top, lg = m.prefill(ids, logits_last=True)
+        res = m.prefill(ids, logits_last=True)
+        assert isinstance(res, tuple)
+        top, lg = res
         dt = time.time() - t0
         _cmp("prefill_last_" + tag, lg[-1], R["logits"][ri[n - 1]])
         print(json.dumps(dict(file=tag, prefill_s=round(dt, 3), tok_s=round(n / dt, 1))), flush=True)
         k = min(8, n - 1)
         m.reset()
-        top, lg = m.prefill(ids[:n - k], logits_last=True)
+        res = m.prefill(ids[:n - k], logits_last=True)
+        assert isinstance(res, tuple)
+        top, lg = res
         _cmp("decode_%s_row%d" % (tag, n - k - 1), lg[-1], R["logits"][ri[n - k - 1]])
         i = n - k
         while i < n:
             ch = ids[i:min(n, i + Q.TMAX if (i - n + k) % 2 == 0 else i + 3)]
-            top, lg = m.forward(ch, logits=True)
+            res = m.forward(ch, logits=True)
+            assert isinstance(res, tuple)
+            top, lg = res
             for j in range(len(ch)):
                 _cmp("decode_%s_T%d_row%d" % (tag, len(ch), i + j), lg[j], R["logits"][ri[i + j]])
             i += len(ch)
@@ -688,12 +700,15 @@ def allrun(path, refs, gate_refs, doc, ctx=40960, reads="2048,8192,16384,32768")
         m.reset()
         t = time.perf_counter()
         top = m.prefill(ids[:n])
+        assert top is not None
         dt = time.perf_counter() - t
         tok = int(top[-1])
         m.forward([tok])
         t = time.perf_counter()
         for _ in range(32):
-            tok = int(m.forward([tok])[0])
+            out = m.forward([tok])
+            assert out is not None
+            tok = int(out[0])
         dd = time.perf_counter() - t
         print(json.dumps(dict(name="read%d" % n, prompt=n, read_s=round(dt, 3), read_tps=round(n / dt, 1),
                               write_tps=round(32 / dd, 1))), flush=True)
@@ -713,8 +728,10 @@ def main(argv=None):
         return reftaps(a[1], a[2], a[3])
     if a[:1] == ["--taps"]:
         return taps(a[1], a[2])
-    if a[:1] == ["--all"]:              # MODEL REFS GATE_REFS DOC [CTX]
-        return allrun(a[1], a[2], a[3], a[4], *([int(a[5])] if len(a) > 5 else []), *a[6:7])
+    if a[:1] == ["--all"]:              # MODEL REFS GATE_REFS DOC [CTX [READS]]
+        ctx = int(a[5]) if len(a) > 5 else 40960
+        reads = a[6] if len(a) > 6 else "2048,8192,16384,32768"
+        return allrun(a[1], a[2], a[3], a[4], ctx, reads)
     print(__doc__)
     return 2
 

@@ -21,8 +21,7 @@ import time
 
 import numpy as np
 
-from kindi.arc import ze
-from kindi.arc import fitctx
+from kindi.arc import fitctx, ze
 from kindi.arc import kquant as KQ
 from kindi.arc import qwen35 as Q
 from kindi.gguf import GGUF

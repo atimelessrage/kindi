@@ -20,7 +20,7 @@ import numpy as np
 from kindi.arc import kquant as KQ
 from kindi.arc import qwen35moe as M
 
-fails = []
+fails: list[str] = []
 
 
 def check(name, got, want, tol, **kw):
@@ -173,7 +173,7 @@ def run(d, fake=False):
     for nc in (1, 2, 5, 8):
         q, s = KQ.quant256(A["q80_x%d" % nc])
         xq, xs, y = up(q), up(s.astype(np.float32)), dev.alloc(4 * nc * R)
-        us = go(lambda cl: m8.append(cl, nc, xq, xs, y, R))
+        us = go(lambda cl, nc=nc, xq=xq, xs=xs, y=y: m8.append(cl, nc, xq, xs, y, R))
         check("gemv_q80_%d" % nc, dev.download(y, np.float32, nc * R).reshape(nc, R), A["q80_want%d" % nc], 1e-5,
               us=round(us, 1))
     x = A["q80b_x"]
@@ -193,7 +193,7 @@ def run(d, fake=False):
             ids = up(A["e%d_ids" % T].reshape(-1))
             q, s = KQ.quant256(A["e%d_xd" % T])
             xq, xs, y = up(q), up(s.astype(np.float32)), dev.alloc(4 * P * H)
-            us = go(lambda cl: edn.append(cl, P, ids, 1, xq, xs, y, H))
+            us = go(lambda cl, P=P, edn=edn, ids=ids, xq=xq, xs=xs, y=y: edn.append(cl, P, ids, 1, xq, xs, y, H))
             check("moe_down_%s_T%d" % (nm, T), dev.download(y, np.float32, P * H).reshape(P, H),
                   A["%s_want%d" % (nm, T)], 1e-5, us=round(us, 1))
     for T in (1, 3, 5):
@@ -201,7 +201,7 @@ def run(d, fake=False):
         ids = up(A["e%d_ids" % T].reshape(-1))
         q, s = KQ.quant256(A["e%d_x" % T])
         xq, xs, y = up(q), up(s.astype(np.float32)), dev.alloc(4 * P * 2 * FE)
-        us = go(lambda cl: egu.append(cl, P, ids, NU, xq, xs, y, 2 * FE))
+        us = go(lambda cl, P=P, ids=ids, xq=xq, xs=xs, y=y: egu.append(cl, P, ids, NU, xq, xs, y, 2 * FE))
         check("moe_gu_q4k_T%d" % T, dev.download(y, np.float32, P * 2 * FE).reshape(P, 2 * FE), A["gu_want%d" % T],
               1e-5, us=round(us, 1))
     # prompt chunks: tiles of pairs by expert, bf16 products on the matrix units
@@ -235,7 +235,7 @@ def run(d, fake=False):
     for nm, ty in (("d4", KQ.Q4_K), ("d6", KQ.Q6_K)):
         edn = M.ExpMat(dev, ty, [A[nm + "_raw"].tobytes()], H, FE, E)
         y = dev.alloc(4 * P * H)
-        us = go(lambda cl: edn.gemmb(cl, mt, tiles, plist, 1, xbd, y, H))
+        us = go(lambda cl, edn=edn, y=y: edn.gemmb(cl, mt, tiles, plist, 1, xbd, y, H))
         check("moe_gemmb_down_%s_T%d" % (nm, T), dev.download(y, np.float32, P * H).reshape(P, H),
               A["%s_want%d" % (nm, T)], 1e-4, us=round(us, 1))
     e8 = M.ExpMat(dev, M.Q8_0, [A["e8g_raw"].tobytes(), A["e8u_raw"].tobytes()], FE, H, E)
@@ -260,7 +260,7 @@ def run(d, fake=False):
         edn = M.ExpMat(dev, ty, [A[nm + "_raw"].tobytes()], H, FE, E)
         yd = dev.alloc(4 * P * H)
 
-        def dn_g(cl):
+        def dn_g(cl, edn=edn, yd=yd):
             km.k_moe_gather.append(cl, (P,), (128,), [plist, P, 1, xbd, FE, xg])
             edn.gemmg(cl, mt, tiles, plist, xg, yd, H)
         us = go(dn_g)
@@ -281,19 +281,19 @@ def run(d, fake=False):
         x, lg = up(A["r%d_x" % T]), dev.alloc(4 * T * LS)
         ids, wts = dev.alloc(4 * T * NU), dev.alloc(4 * T * NU)
 
-        def rt(cl):
+        def rt(cl, T=T, ids=ids, lg=lg, wts=wts, x=x):
             km.k_gemv_f32.append(cl, ((LS + 3) // 4,), (64,), [wr, LS, H, x, T, lg, LS])
             km.k_topk.append(cl, (T,), (256,), [lg, LS, 256, NU, ids, wts])
         us = go(rt)
         lg1 = dev.download(lg, np.float32, T * LS).reshape(T, LS)
         check("router_T%d" % T, lg1, A["r%d_lg" % T], 1e-5, us=round(us, 1))
-        us = go(lambda cl: km.k_gemv_f32t.append(cl, ((LS + 3) // 4, (T + 7) // 8), (64,), [wr, LS, H, x, T, lg, LS]))
+        us = go(lambda cl, T=T, lg=lg, x=x: km.k_gemv_f32t.append(cl, ((LS + 3) // 4, (T + 7) // 8), (64,), [wr, LS, H, x, T, lg, LS]))
         lg2 = dev.download(lg, np.float32, T * LS).reshape(T, LS)
         same = bool(np.array_equal(lg1, lg2))
         print(json.dumps(dict(test="router_t_T%d_same_bits" % T, ok=same, us=round(us, 1))), flush=True)
         if not same:
             fails.append("router_t_T%d" % T)
-        us = go(lambda cl: km.k_gemv_f32r.append(cl, ((LS + 31) // 32, (T + 7) // 8), (64,), [wr, LS, H, x, T, lg, LS]))
+        us = go(lambda cl, T=T, lg=lg, x=x: km.k_gemv_f32r.append(cl, ((LS + 31) // 32, (T + 7) // 8), (64,), [wr, LS, H, x, T, lg, LS]))
         lg3 = dev.download(lg, np.float32, T * LS).reshape(T, LS)
         same = bool(np.array_equal(lg1, lg3))
         print(json.dumps(dict(test="router_r_T%d_same_bits" % T, ok=same, us=round(us, 1))), flush=True)
@@ -346,8 +346,9 @@ def expert_rows(m, ex):
 
 def sim(path, layer):
     import torch
-    from kindi.gguf import GGUF
+
     from kindi import qwen35moe_ref as RF
+    from kindi.gguf import GGUF
     g = GGUF(path)
     t = {n: (ne, ty, g.data_start + off) for n, ne, ty, off in g.tensors}
     mm = open(path, "rb")

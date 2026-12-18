@@ -12,6 +12,7 @@ import json
 import os
 import sys
 import time
+from typing import Any
 
 import numpy as np
 
@@ -21,7 +22,7 @@ NH, NKV, HD = 24, 4, 256
 NK, NV, DK, DV = 16, 48, 128, 128
 SPL, TPF, NS, TMAX = 256, 256, 16, 5        # qwen35.SPL, TP (prompt chunk), PFS splits, TMAX
 EPS = 1e-6
-fails = []
+fails: list[str] = []
 SUFFIX = ""
 DEFAULT_ONLY = False          # --default-path: only the kernels the engine runs by default (no pf2 / pf3 / pfs / spl)
 
@@ -67,7 +68,7 @@ def make(d, ctx):
                                       for t in sel])
         meta["pf"].append({"pos": pos0, "T": TPF})
     np.savez(os.path.join(d, "attn.npz"), **A)
-    G = {"ssm_a": -np.exp(rng.standard_normal(NV)).astype(np.float32),
+    G: dict[str, Any] = {"ssm_a": -np.exp(rng.standard_normal(NV)).astype(np.float32),
          "dtb": rng.standard_normal(NV).astype(np.float32),
          "nw": (1 + 0.1 * rng.standard_normal(DV)).astype(np.float32)}
     C, NVDV = 2 * NK * DK + NV * DV, NV * DV
@@ -93,7 +94,8 @@ def make(d, ctx):
     v = sum(cwc[:, j].astype(np.float64) * xx[j:j + Tc] for j in range(4))
     G["cv_P"], G["cv_cs"], G["cv_cw"] = Pc, csc, cwc
     G["cv_want"], G["cv_state"] = v / (1 + np.exp(-v)), Pc[Tc - 3:, :Cc]
-    np.savez(os.path.join(d, "gdn.npz"), **G)
+    savez: Any = np.savez
+    savez(os.path.join(d, "gdn.npz"), **G)
     json.dump(meta, open(os.path.join(d, "meta.json"), "w"))
     print("made %s: %d split, %d prompt, %d gdn cases" % (d, len(meta["split"]), len(meta["pf"]), len(meta["gdn"])))
 
@@ -173,7 +175,7 @@ def attn_tests(dev, Q, d, meta, kt=False, kb=64, kb2=32, fax=""):
             dev.upload(prm, np.asarray([pos0], np.int32))
             for T in (1, 3):
                 M = T * (NH // NKV)
-                dt = timed(dev, lambda cl: (
+                dt = timed(dev, lambda cl, M=M, T=T, nsp2=nsp2, part2=part2, spl=spl: (
                     ka.k_fa_split.append(cl, ((M + 7) // 8, NKV, nsp2), (16,), [Qr, Kc, Vc, NH, NKV, T, ctx, prm, scale,
                                                                                spl, part2]),
                     ka.k_fa_merge.append(cl, (NKV * M,), (HD,), [part2, Qp, NH * 2 * HD, NH, NKV, T, nsp2, prm, spl,
@@ -199,7 +201,7 @@ def attn_tests(dev, Q, d, meta, kt=False, kb=64, kb2=32, fax=""):
         dev.upload(prm, np.asarray([pos0], np.int32))
         for T in (1, 3):
             M = T * (NH // NKV)
-            dt = timed(dev, lambda cl: (
+            dt = timed(dev, lambda cl, M=M, T=T: (
                 ka.k_fa_split.append(cl, ((M + 7) // 8, NKV, nsp), (16,), [Qr, Kc, Vc, NH, NKV, T, ctx, prm, scale,
                                                                           SPL, part]),
                 ka.k_fa_merge.append(cl, (NKV * M,), (HD,), [part, Qp, NH * 2 * HD, NH, NKV, T, nsp, prm, SPL, O])))
@@ -207,18 +209,18 @@ def attn_tests(dev, Q, d, meta, kt=False, kb=64, kb2=32, fax=""):
                   flush=True)
         if pos0 + TPF <= ctx:
             M = TPF * (NH // NKV)
-            dt = timed(dev, lambda cl: ka.k_fa_pf.append(cl, ((M + 63) // 64, NKV), (128,), [
+            dt = timed(dev, lambda cl, M=M: ka.k_fa_pf.append(cl, ((M + 63) // 64, NKV), (128,), [
                 Qr, Kc, Vc, NH, NKV, TPF, ctx, prm, scale, Qp, NH * 2 * HD, O]), 3)
             print(json.dumps({"time": "fa_pf", "var": var, "pos": pos0, "T": TPF, "us": round(dt * 1e6, 1)}), flush=True)
             if DEFAULT_ONLY:
                 continue
-            dt = timed(dev, lambda cl: ka.k_fa_pf2.append(cl, ((M + 63) // 64, NKV), (128,), [
+            dt = timed(dev, lambda cl, M=M: ka.k_fa_pf2.append(cl, ((M + 63) // 64, NKV), (128,), [
                 Qr, Kc, Vc, NH, NKV, TPF, ctx, prm, scale, Qp, NH * 2 * HD, O]), 3)
             print(json.dumps({"time": "fa_pf2", "var": var, "pos": pos0, "T": TPF, "us": round(dt * 1e6, 1)}), flush=True)
-            dt = timed(dev, lambda cl: ka.k_fa_pf3.append(cl, ((M + 15) // 16, NKV), (64,), [
+            dt = timed(dev, lambda cl, M=M: ka.k_fa_pf3.append(cl, ((M + 15) // 16, NKV), (64,), [
                 Qr, Kc, Vc, NH, NKV, TPF, ctx, prm, scale, Qp, NH * 2 * HD, O]), 3)
             print(json.dumps({"time": "fa_pf3", "var": var, "pos": pos0, "T": TPF, "us": round(dt * 1e6, 1)}), flush=True)
-            dt = timed(dev, lambda cl: (
+            dt = timed(dev, lambda cl, M=M: (
                 ka.k_fa_pfs.append(cl, ((M + 63) // 64, NKV, NS), (128,), [Qr, Kc, Vc, NH, NKV, TPF, ctx, prm, scale,
                                                                           ppart]),
                 ka.k_fa_pmerge.append(cl, (NKV * M,), (HD,), [ppart, Qp, NH * 2 * HD, NH, NKV, TPF, NS, O])), 3)
@@ -281,9 +283,9 @@ def gdn_tests(dev, Q, d, meta):
         if hist:
             check("gdn_scan_hist", dev.download(Sh2, np.float32, T * NV * DK * DV).reshape(T, NV, DK, DV),
                   G["g%d_Sh" % T], 1e-4, T=T)
-        dt1 = timed(dev, lambda cl: k.k_gdn_step.append(cl, (NV,), (512,), [
+        dt1 = timed(dev, lambda cl, O1=O1, S1=S1, T=T, dP=dP, dX=dX: k.k_gdn_step.append(cl, (NV,), (512,), [
             dX, NK, NV, T, dP, PS, zoff, boff, aoff, S1, da, dd, dn, EPS, O1, None]))
-        dt2 = timed(dev, lambda cl: (
+        dt2 = timed(dev, lambda cl, O2=O2, S2=S2, T=T, bt=bt, dP=dP, dX=dX, eg=eg, kn=kn, nu=nu, oraw=oraw, qn=qn: (
             kg.k_gdn_prep.append(cl, ((nu + 3) // 4,), (64,), [dX, C, dP, PS, boff, aoff, da, dd, NK, NV, T, qn, kn,
                                                               bt, eg]),
             kg.k_gdn_scan.append(cl, (NV,), (DV,), [dX, C, qn, kn, bt, eg, NK, NV, T, S2, oraw, None]),
@@ -295,7 +297,8 @@ def gdn_tests(dev, Q, d, meta):
 
 
 def main(argv):
-    arg = lambda k, dflt=None: argv[argv.index(k) + 1] if k in argv else dflt        # noqa: E731
+    def arg(k, dflt=""):
+        return argv[argv.index(k) + 1] if k in argv else dflt
     if "--make" in argv:
         make(arg("--make"), int(arg("--ctx", "40960")))
         return 0
@@ -303,8 +306,8 @@ def main(argv):
     if not d:
         print(__doc__)
         return 2
-    from kindi.arc import ze
     from kindi.arc import qwen35 as Q
+    from kindi.arc import ze
     global DEFAULT_ONLY
     DEFAULT_ONLY = "--default-path" in argv
     meta = json.load(open(os.path.join(d, "meta.json")))

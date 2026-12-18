@@ -63,7 +63,7 @@ def profile(m, T, pos, reps, log=print):
     whole = (time.perf_counter() - t) / 3
     by = OrderedDict()
     for k, gr, lo, args in launches:
-        dt = timed_graph(dev, lambda cl: k.append(cl, gr, lo, args), reps)
+        dt = timed_graph(dev, lambda cl, args=args, gr=gr, k=k, lo=lo: k.append(cl, gr, lo, args), reps)
         e = by.setdefault(k.name, [0, 0.0])
         e[0] += 1
         e[1] += dt

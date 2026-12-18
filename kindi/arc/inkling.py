@@ -13,13 +13,39 @@ Copyright (c) 2026 Amir Husain. SPDX-License-Identifier: AGPL-3.0-only. See LICE
 import mmap
 import os
 import time
+from typing import Any, Literal, overload
 
 import numpy as np
 
-from kindi.arc import ze
-from kindi.arc import fitctx
-from kindi.arc.inkling_ref import (F32, Q8_0, Q5_K, BF16, NVFP4, D, FF, NH, NKV, HD, NREL, QDIM, GQA, NE, NU, NL,
-                                   CORE0, CORE1, NPASS, BLOCK, EPS, EXPS, VU, SWA, FP4, nbytes)
+from kindi.arc import fitctx, ze
+from kindi.arc.inkling_ref import (
+    BF16,
+    BLOCK,
+    CORE0,
+    CORE1,
+    EPS,
+    EXPS,
+    F32,
+    FF,
+    FP4,
+    GQA,
+    HD,
+    NE,
+    NH,
+    NKV,
+    NL,
+    NPASS,
+    NREL,
+    NU,
+    NVFP4,
+    Q5_K,
+    Q8_0,
+    QDIM,
+    SWA,
+    VU,
+    D,
+    nbytes,
+)
 from kindi.gguf import GGUF
 
 HERE = os.path.dirname(os.path.abspath(__file__))
@@ -213,8 +239,8 @@ class Model(object):
         fused_gu = os.environ.get("KINDI_ARC_IK_NV_FUSED_GU", "0") == "1"
         nvdec_options = "-DIK_NV_PACKED_FP4=1" if os.environ.get("KINDI_ARC_IK_NV_PACKED_FP4", default) == "1" else ""
         nvdec = dev.build(NVDEC_CL, nvdec_options) if dot or fused_gu else None
-        self.nvdecode = nvdec.ik_nv_pairs_dot if dot else self.k.ik_nv_pairs
-        self.nvgate = nvdec.ik_nv_gate_up_dot if fused_gu else None
+        self.nvdecode = nvdec.ik_nv_pairs_dot if nvdec is not None and dot else self.k.ik_nv_pairs
+        self.nvgate = nvdec.ik_nv_gate_up_dot if nvdec is not None and fused_gu else None
         fused_quant = os.environ.get("KINDI_ARC_IK_NV_FUSED_QUANT", "0") == "1"
         self.nvquant = dev.build(NVQUANT_CL, nvdec_options).ik_nv_gate_up_quant if fused_quant else None
         self.nvprompt_rows = 128
@@ -377,7 +403,7 @@ class Model(object):
         self.maxtiles = (P + self.BTE - 1) // self.BTE + NE
         self.plist, self.tiles = d.alloc(4 * P), d.alloc(4 * (4 + 4 * self.maxtiles))
         self.kv, self.hist = [], []
-        for il, ip, _ in sorted(visits()):
+        for _il, ip, _ in sorted(visits()):
             cap = (SWA + T) if self.L[ip]["swa"] else self.ctx
             self.kv.append((cap, d.alloc(2 * cap * GQA), d.alloc(2 * cap * GQA)))
             self.hist.append((f(3 * GQA), f(3 * GQA), f(3 * D), f(3 * D)))
@@ -525,7 +551,6 @@ class Model(object):
         self._rms(cl, T, self.ffnin, L["ffn_norm"], self.ffnin)
         self._f32(cl, L["ffn_gate_inp"], NE, D, self.ffnin, D, T, self.probs, NE)
         k.ik_route.append(cl, (T,), (NE,), [self.probs, L["bias"], NE, NU, EXPS, self.ids, self.wts])
-        P = T * NU
         if pf:
             self._experts_pf(cl, T, L)
         else:
@@ -578,10 +603,12 @@ class Model(object):
         quantized = L["gu_ty"] == NVFP4 and self.nvquant is not None
         fused = L["gu_ty"] == NVFP4 and self.nvgate is not None
         if quantized:
+            assert self.nvquant is not None
             sc, qb = L["gu"]
             self.nvquant.append(cl, (FF // 32, P), (256,), [sc, qb, FF, D, self.ids, NU, L["gu_sc"],
                                                            self.xq, self.xs, self.hq, self.hs])
         elif fused:
+            assert self.nvgate is not None
             sc, qb = L["gu"]
             self.nvgate.append(cl, ((FF + 3) // 4, P), (64,), [sc, qb, FF, D, self.ids, NU, L["gu_sc"],
                                                                self.xq, self.xs, self.hh])
@@ -627,6 +654,7 @@ class Model(object):
                 dev.copy(self.blk_pre, self.blk, 4 * nblk * self.TB * D, cl=cl) if nblk else None
             msg = False
             if ps > 0 and ip == CORE0:                    # a new pass: the bank, then the state before the core
+                assert nblk_pre is not None
                 nbank = nblk - (nblk_pre + 1)
                 assert nbank == 1, nbank
                 dev.copy(self.bank, self.blk, 4 * nbank * self.TB * D, src_off=4 * (nblk_pre + 1) * self.TB * D,
@@ -672,6 +700,22 @@ class Model(object):
         return g
 
     # ---------------------------------------------------------------- calls
+    @overload
+    def forward(self, ids, logits: Literal[False] = False, head: Literal[True] = True, capture=None) -> tuple[Any, Any]:
+        ...
+
+    @overload
+    def forward(self, ids, logits: Literal[True], head: Literal[True] = True, capture=None) -> tuple[Any, Any, Any]:
+        ...
+
+    @overload
+    def forward(self, ids, logits: bool = False, head: Literal[False] = False, capture=None) -> None:
+        ...
+
+    @overload
+    def forward(self, ids, logits: bool, head: bool, capture=None) -> tuple[Any, Any] | tuple[Any, Any, Any] | None:
+        ...
+
     def forward(self, ids, logits=False, head=True, capture=None):
         """tokens ids at the current position: the argmax and top-2 gap of every row (decode / verify, at most TMAX)
         or of the last row (a prompt chunk of more than TMAX tokens)"""
@@ -719,9 +763,10 @@ class Model(object):
         self.reset()
         return out
 
-    def prefill(self, ids):
+    def prefill(self, ids) -> tuple[Any, Any]:
         """the prompt in chunks of TP (the last row's argmax and gap)"""
         out = None
         for i in range(0, len(ids), self.TB):
             out = self.forward(ids[i:i + self.TB], head=i + self.TB >= len(ids))
-        return out
+        assert out is not None
+        return out[0], out[1]

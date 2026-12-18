@@ -8,8 +8,8 @@ import time
 
 import numpy as np
 
-from kindi.arc import ze
 from kindi.arc import kquant as KQ
+from kindi.arc import ze
 
 
 def rand_raw(ty, rows, K, rng):
@@ -50,7 +50,7 @@ def main(argv):
     out = dev.alloc(64)
     for wg in (256, 512):
         for groups in (dev.eus * 2, dev.eus * 8, dev.eus * 32):
-            dt = timed(dev, lambda cl: mod.k_readbw.append(cl, (groups,), (wg,), [buf, np.int64(n // 16), out]), 5)
+            dt = timed(dev, lambda cl, groups=groups, wg=wg: mod.k_readbw.append(cl, (groups,), (wg,), [buf, np.int64(n // 16), out]), 5)
             print("readbw wg %d groups %d: %.1f GB/s" % (wg, groups, n / dt / 1e9))
     dev.free(buf)
 
@@ -116,7 +116,7 @@ def main(argv):
             dev.fill(sx, 0)
             k = mod.gemm_q4k if ty == KQ.Q4_K else mod.gemm_q6k
             w = [m.p["QS"], m.p["HD"]] if ty == KQ.Q4_K else [m.p["QL"], m.p["QH"], m.p["SC"], m.p["D"]]
-            dt = timed(dev, lambda cl: k.append(cl, ((rows + 15) // 16, (T + 255) // 256), (128,),
+            dt = timed(dev, lambda cl, K=K, T=T, k=k, rows=rows, sx=sx, w=w, xq=xq, xs=xs, y=y: k.append(cl, ((rows + 15) // 16, (T + 255) // 256), (128,),
                                                 w + [rows, K, xq, xs, sx, T, y, rows, 0]), 5)
             print("gemm %-14s %5d x %5d T %3d: %8.1f us  %6.1f TOPS  %7.0f tok/s-equiv" % (
                 name, rows, K, T, dt * 1e6, 2.0 * rows * K * T / dt / 1e12, T / dt))
@@ -157,7 +157,7 @@ def main(argv):
         for T in (64, 256, 512):
             xbd, y = dev.alloc(2 * T * K), dev.alloc(4 * T * rows)
             dev.fill(xbd, 0)
-            dt = timed(dev, lambda cl: k.append(cl, ((T + 63) // 64, (rows + 127) // 128), (128,),
+            dt = timed(dev, lambda cl, K=K, T=T, k=k, rows=rows, w=w, xbd=xbd, y=y: k.append(cl, ((T + 63) // 64, (rows + 127) // 128), (128,),
                                                 w + [rows, K, xbd, T, T, y, rows, 0]), 5)
             print("gemmb %-14s %5d x %5d T %3d: %8.1f us  %6.1f TFLOPS  %7.0f tok/s-equiv" % (
                 name, rows, K, T, dt * 1e6, 2.0 * rows * K * T / dt / 1e12, T / dt))
@@ -179,7 +179,7 @@ def main(argv):
         dev.fill(xs, 0)
         for nc in (1, 2, 4, 5, 8):
             for rpw in (2, 4, 8):
-                dt = timed(dev, lambda cl: m.append(cl, nc, xq, xs, y, rows_per_wg=rpw), 20)
+                dt = timed(dev, lambda cl, m=m, nc=nc, rpw=rpw, xq=xq, xs=xs, y=y: m.append(cl, nc, xq, xs, y, rows_per_wg=rpw), 20)
                 print("%-18s %6d x %5d nc %d rpw %d: %8.1f us  %6.1f GB/s" % (name, rows, K, nc, rpw, dt * 1e6,
                                                                              m.nbytes / dt / 1e9))
         for b in list(m.p.values()) + [xq, xs, y]:

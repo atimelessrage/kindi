@@ -12,7 +12,7 @@ import time
 
 import numpy as np
 
-fails = []
+fails: list[str] = []
 SHAPES = ((17408 * 2, 5120, "gate/up"), (5120, 17408, "down"), (16384, 5120, "gdn qkv+gate"))
 
 
@@ -157,7 +157,7 @@ def run(d):
         dev.fill(q5, 1)
         dev.fill(s5, 0)
         n = 256 * (k // 128)
-        dt = timed(dev, lambda cl: (
+        dt = timed(dev, lambda cl, k=k, n=n, rows=rows, stt=stt, wt=wt, xt=xt, yt=yt: (
             m.k_sum128.append(cl, ((n + 255) // 256,), (256,), [xt, 256, k, 256, stt]),
             m.gemm_ptq.append(cl, ((256 + 63) // 64, (rows + 127) // 128), (128,), [wt, rows, k, xt, 256, 256, stt,
                                                                                   yt, rows, 0])))
@@ -165,7 +165,7 @@ def run(d):
                           "tflops": round(2.0 * rows * k * 256 / dt / 1e12, 1)}), flush=True)
         for kname in ("gemv_ptq", "gemv_ptq2"):
             for nc in (1, 3):
-                dt = timed(dev, lambda cl: getattr(m, kname).append(cl, ((rows + 3) // 4,), (64,), [
+                dt = timed(dev, lambda cl, k=k, kname=kname, nc=nc, q5=q5, rows=rows, s5=s5, wt=wt, yt=yt: getattr(m, kname).append(cl, ((rows + 3) // 4,), (64,), [
                     wt, rows, k, nc, q5, s5, yt, rows, 0]))
                 print(json.dumps({"time": kname, "shape": name, "nc": nc, "us": round(dt * 1e6, 1),
                                   "GBps": round(rows * k * 28 / 128 / dt / 1e9, 1)}), flush=True)

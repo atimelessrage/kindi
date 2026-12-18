@@ -11,9 +11,8 @@ import time
 
 import numpy as np
 
+from kindi.arc import fitctx, ze
 from kindi.arc import qwen35 as Q
-from kindi.arc import ze
-from kindi.arc import fitctx
 from kindi.gguf import GGUF
 
 TER_CL = os.path.join(os.path.dirname(os.path.abspath(__file__)), "ternary.cl")
@@ -126,18 +125,22 @@ class Model(Q.Model):
             names = [p + "attn_q.weight", p + "attn_k.weight", p + "attn_v.weight"]
             Lr["qn"], Lr["kn"] = self.f32(p + "attn_q_norm.weight"), self.f32(p + "attn_k_norm.weight")
             Lr["o"] = self.mat([p + "attn_output.weight"])
-            Lr["in"] = self.mat(names)
-            Lr["ws"] = Lr["in"][0][0].rows
+            inp = self.mat(names)
+            assert isinstance(inp, list)
+            Lr["in"] = inp
+            Lr["ws"] = inp[0][0].rows
         else:
             names = [p + "attn_qkv.weight", p + "attn_gate.weight"]
             Lr["cw"] = self.f32(p + "ssm_conv1d.weight")
             Lr["ssm_a"], Lr["dtb"] = self.f32(p + "ssm_a"), self.f32(p + "ssm_dt.bias")
             Lr["nw"] = self.f32(p + "ssm_norm.weight")
             Lr["o"] = self.mat([p + "ssm_out.weight"])
-            Lr["in"] = self.mat(names)
+            inp = self.mat(names)
+            assert isinstance(inp, list)
+            Lr["in"] = inp
             beta, alpha = self.f32raw(p + "ssm_beta.weight"), self.f32raw(p + "ssm_alpha.weight")
             Lr["ab"] = self.dev.to_dev(np.concatenate([beta, alpha]))          # [2 NV][H], beta first
-            Lr["ws"] = Lr["in"][0][0].rows + 2 * self.NV
+            Lr["ws"] = inp[0][0].rows + 2 * self.NV
         Lr["gu"] = self.mat([p + "ffn_gate.weight", p + "ffn_up.weight"])
         Lr["down"] = self.mat([p + "ffn_down.weight"])
         return Lr

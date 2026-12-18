@@ -16,8 +16,8 @@ import sys
 import numpy as np
 
 from kindi import qwen4exp_quant as QT
-from kindi.qwen35moe_mtp_import import LAYER, LAYER_MAP
 from kindi.qwen4exp_mtp_import import _bf16, _f32, write_gguf
+from kindi.qwen35moe_mtp_import import LAYER, LAYER_MAP
 
 Q8_0 = 8
 NEXTN = {"mtp.pre_fc_norm_embedding.weight": "nextn.enorm.weight",

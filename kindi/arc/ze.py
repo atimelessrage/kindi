@@ -15,6 +15,7 @@ import os
 import shutil
 import subprocess
 import tempfile
+from typing import Any
 
 import numpy as np
 
@@ -83,10 +84,10 @@ class _Groups(ctypes.Structure):
     _fields_ = [("x", U32), ("y", U32), ("z", U32)]
 
 
-_lib = [None]
+_lib: list[Any] = [None]
 
 
-def lib():
+def lib() -> Any:
     if _lib[0] is None:
         _lib[0] = ctypes.CDLL(os.environ.get("KINDI_ZE_LIB", "libze_loader.so.1"))
     return _lib[0]
@@ -229,11 +230,14 @@ class Kernel(object):
             if isinstance(a, (Buf, Ptr)):
                 v = ctypes.c_void_p(int(a))
             elif isinstance(a, float) or isinstance(a, np.floating):
-                v = ctypes.c_float(a)
-            elif isinstance(a, np.int64):
-                v = ctypes.c_int64(int(a))
-            elif isinstance(a, (int, np.integer)):
-                v = ctypes.c_int32(int(a))
+                v = ctypes.c_float(float(a))
+            elif isinstance(a, np.integer):
+                if a.dtype.kind == "i" and a.dtype.itemsize == 8:
+                    v = ctypes.c_int64(int(a))
+                else:
+                    v = ctypes.c_int32(int(a))
+            elif isinstance(a, int):
+                v = ctypes.c_int32(a)
             elif a is None:
                 v = ctypes.c_void_p(0)
             else:
@@ -395,11 +399,10 @@ class Device(object):
         self.upload(b, a)
         return b
 
-    def download(self, buf, dtype=np.float32, count=None, off=0):
+    def download(self, buf, dtype: Any = np.float32, count: int | None = None, off: int = 0):
         dt = np.dtype(dtype)
-        if count is None:
-            count = (buf.nbytes - off) // dt.itemsize
-        out = np.empty(count, dt)
+        n = count if count is not None else int((buf.nbytes - off) // dt.itemsize)
+        out = np.empty(n, dt)
         self.sync()
         _call("zeCommandListAppendMemoryCopy", self.imm, out.ctypes.data_as(P), P(buf.ptr + off),
               ctypes.c_size_t(out.nbytes), None, U32(0), None)

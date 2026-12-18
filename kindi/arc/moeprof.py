@@ -15,10 +15,10 @@ import collections
 import json
 import sys
 import time
+from typing import Any, cast
 
 import numpy as np
 
-from kindi.arc import ze
 from kindi.arc import qwen35moe as M
 
 
@@ -27,6 +27,10 @@ class _Rec(object):
 
     def __init__(self):
         self.items = []
+
+
+def _record(model, T, **kw):
+    return model.record(T, **kw)
 
 
 def main(argv=None):
@@ -95,17 +99,17 @@ def main(argv=None):
 
             def end(self):
                 pass
-        DC.graph = lambda self: G()          # noqa: E731
+        cast(Any, DC).graph = lambda self: G()          # noqa: E731
         if a.qwen4:
-            m.record(T, sparse=True)
+            _record(m, T, sparse=True)
         else:
             m.record(T)
-        DC.graph = d_graph
+        cast(Any, DC).graph = d_graph
         # Exercise the actual distribution of routed pairs rather than using
         # the same token in every row. Initialize Qwen4's host embedding input.
         ids = [int(x) for x in np.random.default_rng(42).integers(100, 40000, T)]
         if a.qwen4:
-            m._upload_rows(ids)
+            cast(Any, m)._upload_rows(ids)
         dev.upload(m.prm, np.asarray([a.pos] + ids, np.int32))
         whole = replay(rec.items, 3)
         by = collections.OrderedDict()

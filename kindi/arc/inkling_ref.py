@@ -239,7 +239,7 @@ class Ref(object):
             tab = np.concatenate([R[:, h] @ rb.T, np.zeros((T, 1), np.float32)], 1) - sinks[:, h:h + 1]   # [T, RELEXT+1]
             s = Q[:, h] @ K[:, kh].T / np.sqrt(HD) + np.take_along_axis(tab, np.minimum(np.maximum(dist, 0), RELEXT), 1)
             s = np.where(mask, s, -np.inf)
-            m = np.maximum(s.max(1, keepdims=True), 0.0)               # the implicit sink logit 0
+            m = np.maximum(np.max(s, axis=1, keepdims=True), 0.0)      # the implicit sink logit 0
             e = np.exp(s - m)
             out[:, h] = (e @ V[:, kh]) / (e.sum(1, keepdims=True) + np.exp(-m))
         o = (out.reshape(T, QDIM) / (1 + np.exp(-G))) @ self.get(p + "attn_output.weight").T

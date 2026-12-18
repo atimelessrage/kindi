@@ -11,6 +11,7 @@ import argparse
 import json
 import sys
 import time
+from typing import Any
 
 import numpy as np
 
@@ -93,7 +94,8 @@ def main(argv=None):
     if a.taps:
         ids = json.load(open(a.ref))["prompts"][0]["ids"]
         np.save(a.taps + ".npy", m.taps(ids))
-        np.savez(a.taps + "_l0.npz", **m.debug0(ids))
+        savez: Any = np.savez
+        savez(a.taps + "_l0.npz", **m.debug0(ids))
         print(json.dumps({"taps": a.taps, "ids": ids}), flush=True)
     ok = gate(m, a.ref, a.tie) if a.ref else True
     if a.speed:

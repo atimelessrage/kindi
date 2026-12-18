@@ -7,11 +7,12 @@ Copyright (c) 2026 Amir Husain. SPDX-License-Identifier: AGPL-3.0-only. See LICE
 """
 import json
 import sys
+from typing import Any, cast
 
 import numpy as np
 
-from kindi.qwen35dense import RefModel
 from kindi.arc.run import REF
+from kindi.qwen35dense import RefModel
 
 
 def main():
@@ -26,7 +27,7 @@ def main():
         cos = float((a * r).sum() / np.sqrt((a * a).sum() * (r * r).sum()))
         print("layer %2d: rel max err %.3e  cos %.6f  |ref| %.3g" % (l, e, cos, np.abs(r).max()), flush=True)
         m.w.cache.clear()
-    m.tap = tap
+    cast(Any, m).tap = tap
     out = m.logits(ids)
     print("ref argmax", out.argmax(-1).tolist())
 

@@ -15,8 +15,8 @@ import time
 import urllib.error
 import urllib.request
 
-fails = []
-MAXT = [None]                    # --max-tokens: overrides each check's own budget
+fails: list[str] = []
+MAXT: list[int | None] = [None]  # --max-tokens: overrides each check's own budget
 
 
 def post(base, body, timeout=600):
