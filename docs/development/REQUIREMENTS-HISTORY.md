@@ -47,7 +47,7 @@ the state at that commit.
 | [REQ-0035](requirements/REQ-0035.md) | Deterministic Arc A770 regression harness | active | `dbd17c546d98` | `c7fd0eda1d9f` |
 | [REQ-0036](requirements/REQ-0036.md) | Benchmark summaries are derived from their tracked evidence | active | uncommitted | uncommitted |
 | [REQ-0037](requirements/REQ-0037.md) | Device attention keeps its work-group kernel through 4,096 keys | active | uncommitted | uncommitted |
-| [REQ-0038](requirements/REQ-0038.md) | Saved-session KV and prompt-cache slot state operations are slot-barrier-safe and cancellation-safe | active | `e61338aaa1bc` | `e2517f3daae6` |
+| [REQ-0038](requirements/REQ-0038.md) | Saved-session KV and prompt-cache slot state operations are slot-barrier-safe and cancellation-safe | active | `e61338aaa1bc` | `3c90c4936844` |
 
 `uncommitted` means the requirement file is not in `HEAD` yet. Commit the requirement
 and run the generator again to record its real added/last-modified hashes.
