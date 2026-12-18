@@ -1,15 +1,15 @@
-<p align="center"><img src="assets/kindi-banner.svg?v=1.1.4-fork" alt="Kindi 1.1.4-fork: language models on low-cost GPUs, from a 1 GB Quadro K420 to the RTX 50 series, the CMP 170HX and Radeon graphics. Ternary Bonsai 2B to 27B, AH-Nanbeige4.3-33B, Nemotron 3.5 Lightning 30B-A3B, DeepSeek-V4.1-Flash, Qwen3.8-Flash-Next, Qwen3.6-35B-A3B, Qwen4-35B-A3B and Inkling 2 Mini." width="100%"></p>
+<p align="center"><img src="assets/kindi-banner.svg?v=1.1.5-fork" alt="Kindi 1.1.5-fork: language models on low-cost GPUs, from a 1 GB Quadro K420 to the RTX 50 series, the CMP 170HX and Radeon graphics. Ternary Bonsai 2B to 27B, AH-Nanbeige4.3-33B, Nemotron 3.5 Lightning 30B-A3B, DeepSeek-V4.1-Flash, Qwen3.8-Flash-Next, Qwen3.6-35B-A3B, Qwen4-35B-A3B and Inkling 2 Mini." width="100%"></p>
 
-# Kindi 1.1.4-fork
+# Kindi 1.1.5-fork
 
 [![License: AGPL-3.0](https://img.shields.io/badge/license-AGPL--3.0-blue.svg)](LICENSE)
 [![Commercial licenses available](https://img.shields.io/badge/commercial%20licenses-available-green.svg)](COMMERCIAL-LICENSE.md)
-[![Official release v1.1.4](https://img.shields.io/badge/release-v1.1.4-lightgrey.svg)](https://github.com/ahtx/kindi/releases/tag/v1.1.4)
-[![Fork build 1.1.4-fork](https://img.shields.io/badge/release-v1.1.4--fork-lightgrey.svg)](https://github.com/atimelessrage/kindi)
+[![Official release v1.1.5](https://img.shields.io/badge/release-v1.1.5-lightgrey.svg)](https://github.com/ahtx/kindi/releases/tag/v1.1.5)
+[![Fork build 1.1.5-fork](https://img.shields.io/badge/release-v1.1.5--fork-lightgrey.svg)](https://github.com/atimelessrage/kindi)
 
 ## What this fork adds
 
-This is the `1.1.4-fork` line, based on official Kindi 1.1.4; it is not an official Kindi release. Except for this
+This is the `1.1.5-fork` line, based on official Kindi 1.1.5; it is not an official Kindi release. Except for this
 section and the inline fork notes, the rest of this README follows the official 1.0.0 README. The table lists the
 row-level additions to the official [supported cards and models](#supported-cards-and-models) table; the paragraph
 below lists the other fork capabilities.
@@ -192,16 +192,16 @@ The measured cards and the per-card settings: [docs/CARDS.md](docs/CARDS.md).
 Linux x86-64:
 
 ```bash
-curl -fsSL https://github.com/atimelessrage/kindi/releases/download/v1.1.4-fork/install.sh | bash
+curl -fsSL https://github.com/atimelessrage/kindi/releases/download/v1.1.5-fork/install.sh | bash
 ```
 
 Windows 10 and 11 (PowerShell; the installer sets up WSL2):
 
 ```powershell
-irm https://github.com/atimelessrage/kindi/releases/download/v1.1.4-fork/install.ps1 | iex
+irm https://github.com/atimelessrage/kindi/releases/download/v1.1.5-fork/install.ps1 | iex
 ```
 
-Both one-liners fetch the `v1.1.4-fork` release artifacts. That release is not published yet, so until the release
+Both one-liners fetch the `v1.1.5-fork` release artifacts. That release is not published yet, so until the release
 owner uploads it those two URLs return 404; a checkout runs the same installers directly (`bash install.sh --dry-run`).
 
 The installer finds your cards and shows the setups that they support, the recommended setup first. It downloads
@@ -217,7 +217,7 @@ starting a second server. Add `--dry-run` to see each step first. For the checks
 - [CHANGELOG.md](CHANGELOG.md): what changed in each version
 - [docs/BENCHMARKS.md](docs/BENCHMARKS.md) and [docs/CARDS.md](docs/CARDS.md): the measurements and the settings
 - [WHY.md](WHY.md): the one-page summary
-- The manual: [How to get work done with Kindi](https://github.com/ahtx/kindi/releases/download/v1.1.4/How-To-Get-Work-Done-with-Kindi-1.1.4.pdf)
+- The manual: [How to get work done with Kindi](https://github.com/ahtx/kindi/releases/download/v1.1.5/How-To-Get-Work-Done-with-Kindi-1.1.5.pdf)
 - Project page: [amirhusain.com/kindi](https://amirhusain.com/kindi/)
 
 By [Amir Husain](https://www.amirhusain.com).
@@ -293,8 +293,8 @@ context to the free card memory. On the K420 1 GB, Kindi uses about 870 MB of it
 
 ### Containers: ready-made images
 
-The fork's `1.1.4-fork` container tags are **release targets, not published images**: `ghcr.io/atimelessrage/kindi`
-with tags `1.1.4-fork-cuda` (NVIDIA and the CPU engine), `1.1.4-fork-rocm6` (AMD RDNA3) and `1.1.4-fork-rocm7`
+The fork's `1.1.5-fork` container tags are **release targets, not published images**: `ghcr.io/atimelessrage/kindi`
+with tags `1.1.5-fork-cuda` (NVIDIA and the CPU engine), `1.1.5-fork-rocm6` (AMD RDNA3) and `1.1.5-fork-rocm7`
 (AMD RDNA 3.5). They become live only after `kindi verify` passes on a real card for each backend and the release is
 published; the CUDA target also needs its Python 3.10 base first. This release has not pushed them. The moving
 `cuda`, `latest`, `rocm6` and `rocm7` tags move only at publication. Until then, use the native install; the CUDA
@@ -319,12 +319,12 @@ use Python 3.12 and remain the AMD build path.
 CUDA 10.2 is the last toolkit with Kepler sm_30 support; a native Python 3.10 install can use CuPy 10.5, which still
 supports CUDA 10.2 and compute capability 3.0.
 
-For AMD RDNA3 graphics, build `docker/Dockerfile.rocm` (`kindi-rocm:1.1.4-fork`, about 6 GB to download). For
-RDNA 3.5 graphics, build `docker/Dockerfile.rocm7` (`kindi-rocm7:1.1.4-fork`, about 9 GB to download). See
+For AMD RDNA3 graphics, build `docker/Dockerfile.rocm` (`kindi-rocm:1.1.5-fork`, about 6 GB to download). For
+RDNA 3.5 graphics, build `docker/Dockerfile.rocm7` (`kindi-rocm7:1.1.5-fork`, about 9 GB to download). See
 [docs/AMD.md](docs/AMD.md).
 
-The release archive is `kindi-1.1.4-fork.tar.gz` from the
-[v1.1.4-fork release](https://github.com/atimelessrage/kindi/releases/tag/v1.1.4-fork); it carries the same historical
+The release archive is `kindi-1.1.5-fork.tar.gz` from the
+[v1.1.5-fork release](https://github.com/atimelessrage/kindi/releases/tag/v1.1.5-fork); it carries the same historical
 Dockerfile, so it does not lift the Python floor.
 
 The historical image cannot be smoke-tested against this tree; use the native install below. A built ROCm image
@@ -575,6 +575,11 @@ use the 27B for fast steps and the 33B for harder coding steps.
 - **At most two GPUs per model.** Two cards run one model in tensor parallel. More cards run more servers.
 - **Small models make mistakes.** The 2B is good at short code, shell and factual questions, tool calls and
   summaries. Check what it writes.
+- **Qwen4-35B-A3B with a long context on a small card.** The installer's default context fits: 8,192 tokens, or 16,384
+  tokens on a card with about 11 GB free or more. A larger context that you set may not fit in the card's memory
+  together with the model. For example, about 94,000 tokens fit on a 10 GB card. Kindi then starts with the largest
+  context that fits and logs the setting to use. (In 1.1.4, the server stopped with "CUDA out of memory".) Less
+  context fits on 8 GB cards. Kindi will support longer contexts on small cards soon.
 
 ## Troubleshooting
 

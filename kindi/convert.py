@@ -26,12 +26,15 @@ import uuid
 import numpy as np
 
 from . import __version__
+from .catalog_id import catalog_id
 from .dtypes import BF16, FP8_E4M3, FP8_E5M2, bf16_to_f32, fp8_to_f32
 from .gguf import GGUF
 from .trit5 import BYTES_PER_PHASE as TRIT5_BYTES
 from .trit5 import phase_bytes5
 
 PTQ1_0, PQ2_0, Q2_0, F32 = 143, 142, 42, 0
+BONSAI25_27B = "bonsai2.5-27b"
+BONSAI25_27B_NAME = "Ternary-Bonsai-2.5-27B"
 # ternary tensor type -> (weights per scale group, block bytes, name). The pack keeps one fp16 scale per 128
 # weights, so a Q2_0 file (upstream type 42, groups of 64) is folded two groups at a time.
 TERNARY = {PTQ1_0: (128, 28, "PTQ1_0"), PQ2_0: (128, 34, "PQ2_0"), Q2_0: (64, 18, "Q2_0")}
@@ -394,7 +397,13 @@ def convert(gguf_path, out_dir, log=print, trit_pack=4):
             "block": mtp_block, "tensors": head_names,
             "note": "the file's MTP draft head, left out of the pack: Kindi runs the base language model "
                     "and does not draft with the 27B head (docs/MTP.md)"}
-
+    if manifest["model"] == BONSAI25_27B_NAME:
+        manifest["model_id"] = BONSAI25_27B
+    # the release file this is, by its sha256 (kindi.catalog_id): verify and the served model name use it, so a
+    # renamed GGUF still gets its own llama.cpp reference and name
+    cid = catalog_id(manifest["source_sha256"])
+    if cid:
+        manifest["catalog_id"] = cid
     # B16: each pack file's size, fast hash and sha256, checked before the pack is used (kindi.packcheck)
     from .packcheck import record
     manifest["files"] = record(out_dir, log)

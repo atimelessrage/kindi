@@ -12,22 +12,44 @@ import time
 from .jsonio import load_json
 
 
-def reference_for(pack):
-    """the reference file of the pack's model, or None.
-
-    The key is the release plus the size from the manifest (2b, 4b, 9b, 27b, 2.5-27b). The release
-    matters: a Bonsai 2.5 pack compared against Bonsai 2's reference would report a port failure that
-    is really a wrong reference, so an unseen release finds no file and says so.
-    """
+def find_reference(pack):
+    """(reference path or None, why): the llama.cpp reference for the pack's source file. The file is identified by
+    the sha256 kindi convert recorded (kindi.catalog_id), never by its file name: a renamed GGUF keeps its reference,
+    and a file Kindi has no reference for gets a clear message, not another model's reference."""
+    from . import catalog_id
     here = os.path.dirname(os.path.abspath(__file__))
     man = load_json(os.path.join(pack, "kindi_pack.json"))
+    sha = man.get("source_sha256")
+    v = catalog_id.variant_for(man)
+    if v is not None:
+        ref = v.get("reference")
+        if ref and not os.path.exists(os.path.join(here, ref)) and ref == "reference-bonsai25-27b.json":
+            alt = os.path.join(here, "reference-2.5-27b.json")
+            if os.path.exists(alt):
+                return alt, "the llama.cpp reference for %s" % v.get("model_id")
+        if not ref or not os.path.exists(os.path.join(here, ref)):
+            return None, "no llama.cpp reference for %s in this version of Kindi" % v.get("model_id")
+        return os.path.join(here, ref), "the llama.cpp reference for %s" % v.get("model_id")
+    if sha:
+        return None, ("no llama.cpp reference for this source file (%s, sha256 %s...): kindi verify compares against "
+                      "llama.cpp's output for a release file Kindi knows (kindi models lists them), so a re-quantized "
+                      "or edited GGUF has none" % (man.get("source_file") or "?", sha[:12]))
+    # a manifest without the source sha256 (not written by any released kindi convert): its names
+    if man.get("model_id") in ("bonsai25-27b", "bonsai2.5-27b") or man.get("model") == "Ternary-Bonsai-2.5-27B":
+        p = os.path.join(here, "reference-2.5-27b.json")
+        return (p if os.path.exists(p) else None), "no llama.cpp reference for bonsai25-27b in this version of Kindi"
     src = str(man.get("source_file") or "")
     m = re.search(r"-(\d+)B[-_.]", src + ".") or re.search(r"(\d+)B", str(man.get("model") or ""))
     size = (m.group(1) + "b") if m else "2b"
     release = "2.5-" if "bonsai-2.5" in (src + " " + str(man.get("model") or "")).lower() else ""
     key = release + size
     p = os.path.join(here, "reference.json" if key == "2b" else "reference-%s.json" % key)
-    return p if os.path.exists(p) else None
+    return (p if os.path.exists(p) else None), "no llama.cpp reference for a %s model in this version of Kindi" % key
+
+
+def reference_for(pack):
+    """The reference file for the pack's model (find_reference), or None."""
+    return find_reference(pack)[0]
 
 
 def load_reference(path, log=print):
@@ -277,7 +299,8 @@ def run(cfg, log=print, reference=None):
     else:
         rp = reference_for(pack)
         if rp is None:
-            log("no llama.cpp reference for this model in this version of Kindi")
+            _rp, why = find_reference(pack)
+            log(why)
             log("one made with llama.cpp for this exact file can be used: kindi verify --reference FILE")
             return 2
         ref = load_reference(rp, log=log)

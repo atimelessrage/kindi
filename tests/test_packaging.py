@@ -1,6 +1,6 @@
 """REQ-0032: the source tree is installable metadata, not just a checkout.
 
-The display version deliberately carries the fork suffix (`1.1.4-fork`), which is
+The display version deliberately carries the fork suffix (`1.1.5-fork`), which is
 not a valid PEP 440 version. The distribution version is derived from it in one
 place, so `pip install -e .` and the repository cannot drift apart.
 """
@@ -32,13 +32,13 @@ def _pyproject():
 
 
 def test_the_distribution_version_is_valid_pep440_and_comes_from_the_display_version():
-    assert PACKAGE_VERSION == "1.1.4+fork"
+    assert PACKAGE_VERSION == "1.1.5+fork"
     assert Version(PACKAGE_VERSION)
-    assert VERSION == "1.1.4-fork"
+    assert VERSION == "1.1.5-fork"
 
 
 @pytest.mark.parametrize("display, expected", [
-    ("1.1.4-fork", "1.1.4+fork"),
+    ("1.1.5-fork", "1.1.5+fork"),
     ("1.1.1", "1.1.1"),
     ("1.2.3-rc.1", "1.2.3+rc.1"),
     ("10.20.30-fork.2", "10.20.30+fork.2"),
@@ -136,7 +136,7 @@ def test_a_built_wheel_carries_the_declared_artifact_contract(tmp_path):
     )
     assert proc.returncode == 0, proc.stderr
     wheels = list(wheel_dir.glob("*.whl"))
-    assert [wheel.name for wheel in wheels] == ["kindi-1.1.4+fork-py3-none-any.whl"]
+    assert [wheel.name for wheel in wheels] == ["kindi-1.1.5+fork-py3-none-any.whl"]
     with zipfile.ZipFile(wheels[0]) as archive:
         names = set(archive.namelist())
         for required in ("kindi/__init__.py", "kindi/__main__.py", "kindi/kcpu.c",
@@ -145,7 +145,7 @@ def test_a_built_wheel_carries_the_declared_artifact_contract(tmp_path):
                          "kindi/arc/attn.cl", "kindi/vk/shaders/ptq_gemv.spv"):
             assert required in names, required
         metadata = archive.read(next(name for name in names if name.endswith("METADATA"))).decode()
-        assert "Version: 1.1.4+fork" in metadata
+        assert "Version: 1.1.5+fork" in metadata
         assert "Requires-Python: >=3.10" in metadata
         assert 'Requires-Dist: jinja2<4,>=3.0; extra == "server"' in metadata
         entry_points = archive.read(
@@ -180,7 +180,7 @@ def test_a_built_wheel_carries_the_declared_artifact_contract(tmp_path):
         capture_output=True, text=True, timeout=60, check=False,
     )
     assert version.returncode == 0, version.stderr
-    assert version.stdout.strip() == "kindi 1.1.4-fork"
+    assert version.stdout.strip() == "kindi 1.1.5-fork"
 
 
 def test_the_runtime_dependency_set_does_not_force_a_cuda_stack():

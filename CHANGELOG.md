@@ -1,5 +1,19 @@
 # Changelog
 
+## 1.1.5-fork (2026-12-18)
+
+- Official Kindi 1.1.5 (commit `6db3ff5`) is merged into `main`; the fork reports `1.1.5-fork`; version literals, installers, images and docs move with it.
+- Upstream changes: Qwen4-35B-A3B starts with the largest context that fits when the requested context is too large; `kindi verify` picks the llama.cpp reference by the source file's sha256, so renamed GGUFs keep the correct reference. The fork keeps its Bonsai 2.5 `reference-2.5-27b.json` route.
+
+## 1.1.5 (2026-12-18)
+
+- Qwen4-35B-A3B: when the context does not fit in the card's memory, the server now starts with the largest context
+  that fits and logs that context. In 1.1.4 the server stopped at start-up with "CUDA out of memory". If less than
+  4,096 tokens fit, the server stops with a message.
+- `kindi verify` now finds the reference answers from the sha256 of the model file, not from its name. A renamed file
+  gets the correct reference. For a file that Kindi has no reference for, verify stops with a message that names the
+  file. In 1.1.4 such a file got the reference of a different model, and every prompt failed.
+
 ## 1.1.4-fork (2026-12-17)
 
 - Official Kindi 1.1.4 (commit `c5bc22d`) is merged into `main`; the fork reports `1.1.4-fork`; version literals, installers, images and docs move with it.
