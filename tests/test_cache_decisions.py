@@ -922,6 +922,35 @@ def test_parked_conversations_share_their_prefix_blocks():
     assert len(r2.parked[0]["tail"][0][1]) == 1 and r2.parked[0]["tail"][0][1][0].shape[0] == 976
 
 
+def test_parking_uses_host_rows_for_nonzero_dist_slices():
+    """A TP Dist accepts only [:p]; parking later blocks must not slice with a non-zero start."""
+    class DistLike:
+        def __init__(self, data):
+            self.data, self.p = data, None
+
+        def __getitem__(self, sl):
+            if not isinstance(sl, slice) or sl.start not in (None, 0) or sl.step not in (None, 1):
+                raise IndexError("Dist supports [:p] on the K/V cache only")
+            out = object.__new__(DistLike)
+            out.data, out.p = self.data, sl.stop
+            return out
+
+        def __array__(self, dtype=None, copy=None):
+            arr = self.data if self.p is None else self.data[:self.p]
+            return np.array(arr, dtype=dtype, copy=copy) if copy is not None else np.asarray(arr, dtype=dtype)
+
+    r = _share_runner(n_tok=2000, prefix=1536)
+    k = np.full((2000, 2, 2), 3, dtype=np.float16)
+    v = np.full((2000, 2, 2), 4, dtype=np.float16)
+    r.eng.Kc = [DistLike(k)]
+    r.eng.Vc = [DistLike(v)]
+    r._park()
+    P = r.parked[0]
+    block = r._kv_blocks[P["block_keys"][0]]
+    assert np.array_equal(block["K"][0], k[:1024])
+    assert np.array_equal(P["tail"][0][1][0], k[1024:2000])
+
+
 def test_shared_blocks_restore_the_same_rows():
     r = _share_runner()
     r._park()

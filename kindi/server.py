@@ -960,10 +960,19 @@ class Kindi(GrammarPrewarm):
                 getattr(self, "log", lambda *a: None)(
                     "saved turns: an in-flight turn did not finish in %g s; checking for streams to cancel"
                     % CLOSE_TURN_WAIT_S)
-            if hasattr(turns, "wait") and not turns.wait(CLOSE_TURN_WAIT_S):
-                getattr(self, "log", lambda *a: None)(
-                    "saved turns: the write queue did not drain in %g s; the newest turn may not be on disk"
-                    % CLOSE_TURN_WAIT_S)
+            if turns is not None:
+                close_turns = getattr(turns, "close", None)
+                wait_turns = getattr(turns, "wait", None)
+                if callable(close_turns):
+                    drained_turns = close_turns(CLOSE_TURN_WAIT_S)
+                elif callable(wait_turns):
+                    drained_turns = wait_turns(CLOSE_TURN_WAIT_S)
+                else:
+                    drained_turns = True
+                if not drained_turns:
+                    getattr(self, "log", lambda *a: None)(
+                        "saved turns: the write queue did not drain in %g s; the newest turn may not be on disk"
+                        % CLOSE_TURN_WAIT_S)
             openings = getattr(owner, "openings", None)
             close_openings = getattr(openings, "close", None)
             wait_openings = getattr(openings, "wait", None)
@@ -1757,6 +1766,9 @@ class Kindi(GrammarPrewarm):
                         for item in route(piece):
                             yield item
                         nxt = self.runner.step(ft)
+                    if len(gen) >= max_new:
+                        finish = "length"
+                        break
                 allowed = None
                 if name_grammar is not None:
                     allowed = name_grammar.vocab_allowed(name_state, self.grammar_texts())

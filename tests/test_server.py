@@ -443,6 +443,20 @@ def test_stop_seen_while_thinking_still_stops_after_think_closes():
     assert done["finish"] == "stop"
 
 
+def test_forced_think_close_does_not_overshoot_max_tokens():
+    """The closing tags count against max_tokens: stop at the cap, never emit one extra token."""
+    script = [ord(c) for c in "thinking" + "</think>" + "answer"]
+    done, _ = _drive_stop(script, req_extra={"max_tokens": 11, "thinking_budget_tokens": 5}, think=True)
+    assert done["finish"] == "length"
+    assert done["usage"]["completion_tokens"] == 11
+
+
+def test_serve_cli_exposes_the_slots_option():
+    from kindi.__main__ import _build_parser
+    args = _build_parser().parse_args(["serve", "--slots", "4"])
+    assert args.slots == 4
+
+
 def test_max_tokens_inside_thinking_reports_a_truncated_thought():
     """A thinking block cut by max_tokens stays reasoning, never answer content.
 

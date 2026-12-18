@@ -108,9 +108,13 @@ def test_the_console_script_points_at_the_existing_cli_main():
 
 
 def test_kernel_sources_and_bundled_references_ship_with_the_package():
-    package_data = _pyproject()["tool"]["setuptools"]["package-data"]["kindi"]
+    all_data = _pyproject()["tool"]["setuptools"]["package-data"]
+    package_data = all_data["kindi"]
     for pattern in ("*.c", "*.cu", "*.cuh", "*.h", "*.json", "*.jsonl", "COMMIT"):
         assert pattern in package_data, "an installed Kindi would miss %s" % pattern
+    assert "*.cl" in all_data["kindi.arc"], "an installed Kindi would miss the Arc kernels"
+    for pattern in ("*.spv", "*.comp", "*.glsl"):
+        assert pattern in all_data["kindi.vk.shaders"], "an installed Kindi would miss Vulkan shaders"
 
 
 def test_a_built_wheel_carries_the_declared_artifact_contract(tmp_path):
@@ -137,7 +141,8 @@ def test_a_built_wheel_carries_the_declared_artifact_contract(tmp_path):
         names = set(archive.namelist())
         for required in ("kindi/__init__.py", "kindi/__main__.py", "kindi/kcpu.c",
                          "kindi/kindi.cu", "kindi/families.json", "kindi/reference.json",
-                         "kindi/reference-qwen4-35b-a3b.jsonl", "kindi/COMMIT"):
+                         "kindi/reference-qwen4-35b-a3b.jsonl", "kindi/COMMIT",
+                         "kindi/arc/attn.cl", "kindi/vk/shaders/ptq_gemv.spv"):
             assert required in names, required
         metadata = archive.read(next(name for name in names if name.endswith("METADATA"))).decode()
         assert "Version: 1.1.4+fork" in metadata

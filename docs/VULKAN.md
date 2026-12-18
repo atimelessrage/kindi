@@ -1,5 +1,10 @@
 # Vulkan engine (experimental)
 
+> **Not wired in this fork.** The Vulkan engine files and shaders are present, but this fork's
+> `kindi` CLI has no `vulkan` command, `install.sh` has no `--gpu vulkan` option, and `kindi serve`
+> refuses `kindi_vulkan` packs. The commands and measured results below describe the upstream
+> engine, not a working fork path. Use the CUDA or Arc backends for served inference in this fork.
+
 The Vulkan engine runs Ternary-Bonsai 2 (2B and 4B, PTQ1_0 files). It needs a card with a Vulkan 1.1 driver:
 AMD (Mesa RADV), NVIDIA (the proprietary driver) or Intel (Mesa ANV). It reads the GGUF in place. Kindi ships
 the compute shaders as SPIR-V in `kindi/vk/shaders/`, so you do not need a compiler.

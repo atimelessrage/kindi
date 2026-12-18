@@ -1,7 +1,8 @@
 """Kindi's server on the Vulkan engine (backend "kindi_vulkan", experimental): the Lightning backend
 (kindi/lightning_gen.py: the GGUF chat template, thinking, tool calls, sampling, prompt reuse) over an adapter that gives
-the Vulkan Ternary-Bonsai engine (kindi/vk/bonsai.py) its interface. The weights stay in the GGUF;
-`kindi vulkan pack MODEL.gguf [DIR]` writes the pack manifest that `kindi serve` reads.
+the Vulkan Ternary-Bonsai engine (kindi/vk/bonsai.py) its interface. The weights stay in the GGUF.
+The Vulkan engine is not wired into this fork's CLI or HTTP server (`kindi vulkan` and
+`kindi serve` with a `kindi_vulkan` pack are not available); the module is kept for future wiring.
 
 Copyright (c) 2026 Amir Husain. SPDX-License-Identifier: AGPL-3.0-only. See LICENSE and COMMERCIAL-LICENSE.md.
 """

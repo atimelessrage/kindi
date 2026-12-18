@@ -87,13 +87,23 @@ def ensure_service():
     return proc.pid
 
 
+def _try_lock(lock):
+    """Take a non-blocking exclusive lock; True when acquired. No fcntl on Windows."""
+    try:
+        import fcntl
+    except ImportError:
+        return True
+    try:
+        fcntl.flock(lock, fcntl.LOCK_EX | fcntl.LOCK_NB)
+        return True
+    except BlockingIOError:
+        return False
+
+
 def serve(stop=None):
-    import fcntl
     stop = stop or threading.Event()
     with open(state_dir() / "service.lock", "a+") as lock:
-        try:
-            fcntl.flock(lock, fcntl.LOCK_EX | fcntl.LOCK_NB)
-        except BlockingIOError:
+        if not _try_lock(lock):
             return
         store = Store()
         store.setting("service_pid", str(os.getpid()))
@@ -177,11 +187,9 @@ def settle_job(store, job, text, error=None, now=None):
 def worker(ident):
     store = Store()
     agent = store.agent(ident)
-    import fcntl
     lock = open(state_dir() / f"agent-{ident}.lock", "a+")
-    try:
-        fcntl.flock(lock, fcntl.LOCK_EX | fcntl.LOCK_NB)
-    except BlockingIOError:
+    if not _try_lock(lock):
+        lock.close()
         return
     command = json.loads(agent["command"])
     events = queue.Queue()

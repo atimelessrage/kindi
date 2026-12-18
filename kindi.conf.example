@@ -11,8 +11,7 @@ state_dir = ~/.kindi/state
 # --- server
 host = 127.0.0.1
 port = 8093
-# slots = 1   # (0.7.0) requests written at the same time, plan engine with KINDI_TC=1
-#             # registered, not wired into this fork's server yet
+# slots = 1   # requests written at the same time, plan engine with KINDI_TC=1 (kindi serve --slots N)
 # api_key = choose-a-long-random-string
 model_name = auto
 # largest request body accepted (MiB) and requests allowed to wait behind the active one
@@ -64,6 +63,10 @@ kv_cache = auto
 lookup = 5
 # a second draft source; empty: none
 mtp_head =
+# dense Llama-family files: a smaller GGUF of the same vocabulary for lossless speculative decoding
+# (empty: off), and the drafted tokens per round
+draft_model =
+draft_k = 4
 # 27B template: xhigh, medium or low (empty: the template default, xhigh)
 reasoning_effort =
 # saved turns: the state at the end of each turn is written to disk in the background on the dense Runner path,

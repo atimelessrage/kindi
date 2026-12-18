@@ -54,6 +54,8 @@ DEFAULTS = {
     "repeat_stop": "0",                 # 1: stop a reply caught in a repeating loop (close it while thinking)
     "lookup": "5",                      # Nanbeige: prompt-lookup drafting, up to this many tokens per check (0: off)
     "mtp_head": "",                     # Nanbeige: an MTP head file, a second draft source (empty: none)
+    "draft_model": "",                  # dense Llama-family files: a smaller GGUF of the same vocabulary for lossless speculative decoding (empty: off)
+    "draft_k": "4",                     # dense speculative decoding: drafted tokens per round
     "kv_cache": "auto",                 # Nanbeige: the K/V cache, auto, f16 or q8_0 (auto: f16 when it fits, else q8_0)
     "reasoning_effort": "",             # 27B template: xhigh | medium | low (empty: the template default, xhigh)
     # generation defaults (a request's own values win)
@@ -150,6 +152,13 @@ def _validate(cfg):
         ("checkpoint_budget_mb", 0, None),
         ("session_max", 0, None),
         ("session_disk_mb", 0, None),
+        ("slots", 1, 8),
+        ("turn_save", 0, 1),
+        ("turn_keep", 0, None),
+        ("turn_disk_mb", 0, None),
+        ("turn_min", 0, None),
+        ("repeat_stop", 0, 1),
+        ("draft_k", 1, None),
         ("max_tokens", 1, None),
         ("top_k", 0, None),
         ("repeat_last_n", -1, None),

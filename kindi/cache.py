@@ -1048,6 +1048,8 @@ class Turns(object):
         self.cv = threading.Condition()
         self.jobs, self.busy = collections.deque(), False    # oldest first; see _enqueue
         self.save_failures = 0               # a full disk skips the turn; /metrics must show how often
+        self._closed = False
+        self._writer_thread = None
         if not self.on:
             return
         try:
@@ -1089,7 +1091,8 @@ class Turns(object):
             self.on = False
             return
         self._gc()
-        threading.Thread(target=self._writer, daemon=True, name="kindi-turn-writer").start()
+        self._writer_thread = threading.Thread(target=self._writer, daemon=True, name="kindi-turn-writer")
+        self._writer_thread.start()
         log("saved turns: %d in %s (keep %d, %d MB of disk)" % (len(self.entries), root, self.keep,
                                                                   self.limit // 2 ** 20))
 
@@ -1130,7 +1133,7 @@ class Turns(object):
         state: (Ms, Cs) host copies of the recurrent state after `tokens` (a checkpoint), else the engine's current
         state is taken (then `tokens` must be all the engine has read). The K/V rows below len(tokens) are read from
         the engine either way: they do not change when the engine reads more."""
-        if not self.on or not tokens:
+        if not self.on or not tokens or self._closed:
             return
         eng = self.eng if eng is None else eng
         T = np.asarray(tokens, dtype=np.int32)
@@ -1200,6 +1203,8 @@ class Turns(object):
         dropping the *oldest* turn - the writes fell behind and the freshest conversation is worth
         more than the stalest one."""
         with self.cv:
+            if self._closed:
+                return
             for older in self.jobs:
                 for k, v in older["new_blocks"].items():
                     job["new_blocks"].setdefault(k, v)
@@ -1240,30 +1245,31 @@ class Turns(object):
         # and `capture` already refuses an empty turn. Do not "align" this with Openings.
         if not isinstance(p, int) or isinstance(p, bool) or not 0 < p < eng.ctx:
             raise ValueError("saved turn %s has invalid length %r" % (key, p))
-        meta = load_json(os.path.join(d, "meta.json"))
-        if not isinstance(meta, dict):
-            raise ValueError("saved turn %s has invalid metadata" % key)
-        if self.fp is not None and meta.get("engine") != self.fp[0]:
-            raise ValueError("saved turn %s was made by another engine" % key)
-        if meta.get("p") != p:
-            raise ValueError("saved turn %s metadata length does not match its entry" % key)
-        meta_blocks = meta.get("blocks", [])
-        if not isinstance(meta_blocks, list) or meta_blocks != blocks:
-            raise ValueError("saved turn %s metadata blocks do not match its entry" % key)
-        # Recompute the content keys before opening any block: a damaged index that names another
-        # turn's valid block would otherwise restore the wrong K/V rows without an error.
-        self._validate_saved_turn(key, p, tokens, blocks, eng)
-        parts = []
-        for b in blocks:
-            with np.load(os.path.join(self.root, "blocks", b + ".npz"), allow_pickle=False) as f:
-                parts.append({name: f[name] for name in f.files})
-        tail = None
-        if p > len(blocks) * self.B:
-            with np.load(os.path.join(d, "tail.npz"), allow_pickle=False) as f:
-                tail = {name: f[name] for name in f.files}
-        with np.load(os.path.join(d, "state.npz"), allow_pickle=False) as f:
-            z = {name: f[name] for name in f.files}
-        self._check_turn(key, p, parts, tail, z, eng)
+        with _cache_lock(self.root):
+            meta = load_json(os.path.join(d, "meta.json"))
+            if not isinstance(meta, dict):
+                raise ValueError("saved turn %s has invalid metadata" % key)
+            if self.fp is not None and meta.get("engine") != self.fp[0]:
+                raise ValueError("saved turn %s was made by another engine" % key)
+            if meta.get("p") != p:
+                raise ValueError("saved turn %s metadata length does not match its entry" % key)
+            meta_blocks = meta.get("blocks", [])
+            if not isinstance(meta_blocks, list) or meta_blocks != blocks:
+                raise ValueError("saved turn %s metadata blocks do not match its entry" % key)
+            # Recompute the content keys before opening any block: a damaged index that names another
+            # turn's valid block would otherwise restore the wrong K/V rows without an error.
+            self._validate_saved_turn(key, p, tokens, blocks, eng)
+            parts = []
+            for b in blocks:
+                with np.load(os.path.join(self.root, "blocks", b + ".npz"), allow_pickle=False) as f:
+                    parts.append({name: f[name] for name in f.files})
+            tail = None
+            if p > len(blocks) * self.B:
+                with np.load(os.path.join(d, "tail.npz"), allow_pickle=False) as f:
+                    tail = {name: f[name] for name in f.files}
+            with np.load(os.path.join(d, "state.npz"), allow_pickle=False) as f:
+                z = {name: f[name] for name in f.files}
+            self._check_turn(key, p, parts, tail, z, eng)
         _restore_begin(eng)
         try:
             Ms = [z["M%d" % i] for i in range(len(eng.M))]
@@ -1359,7 +1365,9 @@ class Turns(object):
     def drop(self, key):
         with self.cv:
             self.entries.pop(key, None)
-        shutil.rmtree(os.path.join(self.root, "turns", key), ignore_errors=True)
+        with _cache_lock(self.root):
+            shutil.rmtree(os.path.join(self.root, "turns", key), ignore_errors=True)
+        self._gc()
 
     def wait(self, timeout=60.0):
         """until every queued write is on disk (tests, shutdown); True when the queue drained"""
@@ -1369,12 +1377,25 @@ class Turns(object):
                 self.cv.wait(0.05)
             return not self.jobs and not self.busy
 
+    def close(self, timeout=60.0):
+        """Drain the write queue and stop the daemon writer (idempotent)."""
+        drained = self.wait(timeout)
+        with self.cv:
+            self._closed = True
+            self.cv.notify_all()
+        thread = self._writer_thread
+        if thread is not None and thread is not threading.current_thread():
+            thread.join(max(0.0, float(timeout)))
+        return drained
+
     # ---- the writer thread
     def _writer(self):
         while True:
             with self.cv:
-                while not self.jobs:
+                while not self.jobs and not self._closed:
                     self.cv.wait()
+                if not self.jobs and self._closed:
+                    return
                 job, self.busy = self.jobs.popleft(), True
             try:
                 self._write(job)
@@ -1383,7 +1404,8 @@ class Turns(object):
                 self.log("could not save the turn: %s" % e)
                 # The block files were already published; without this they stay outside the
                 # entries/`_held` accounting until a later successful write happens to GC them.
-                self._gc()
+                with _cache_lock(self.root):
+                    self._gc()
             finally:
                 with self.cv:
                     self.busy = False
@@ -1901,12 +1923,12 @@ class Runner(object):
             lo, hi = i * B, (i + 1) * B
             blk = self._kv_blocks.get(k)
             if blk is None:
-                blk = {"K": [_host(a[lo:hi]) if lo else _host(a[:hi]) for a in self.eng.Kc],
-                       "V": [_host(v[lo:hi]) if lo else _host(v[:hi]) for v in self.eng.Vc], "refs": 0}
+                blk = {"K": [_host_rows(a, lo, hi) for a in self.eng.Kc],
+                       "V": [_host_rows(v, lo, hi) for v in self.eng.Vc], "refs": 0}
                 self._kv_blocks[k] = blk
             blk["refs"] += 1
         lo = len(keys) * B
-        tail = ("K", [_host(a[lo:n]) for a in self.eng.Kc]), ("V", [_host(v[lo:n]) for v in self.eng.Vc])
+        tail = ("K", [_host_rows(a, lo, n) for a in self.eng.Kc]), ("V", [_host_rows(v, lo, n) for v in self.eng.Vc])
         P = {"tokens": toks, "ckpt": dict(self.ckpt), "kv_bytes": kvb, "session": self.session,
              "end": ([_host(m) for m in self.eng.M], [_host(c) for c in self.eng.conv]),
              "block_keys": keys, "tail": tail}
@@ -2064,6 +2086,8 @@ class Runner(object):
                 p, Ms, Cs = (self.turns.load(turn[0], eng=self.eng) if getattr(self, "_shared_turns", False)
                              else self.turns.load(turn[0]))
             except Exception as e:  # noqa: BLE001 - a missing or damaged turn: try the opening, else read the prompt
+                self.cache_errors += 1
+                self.last_cache_error = "saved turn %s: %s" % (turn[0], e)
                 self.log("saved turn %s is not usable (%s)" % (turn[0], e))
                 self.turns.drop(turn[0])
                 self.eng.reset()

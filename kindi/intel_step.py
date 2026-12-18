@@ -102,6 +102,8 @@ GEMV_WG_PARTS = 37
 
 def _gemv_pub(dev, parts):
     limit = min(GEMV_WG_THREADS, int(getattr(dev, "max_work_group", 256)))
+    if parts < 1 or limit < parts:
+        return 1
     return max(1, min(GEMV_WG_BLOCKS, limit // parts))
 
 
@@ -1847,7 +1849,7 @@ __kernel void argmax_row(__global const float *row, uint n, __global uint *out) 
     uint nloc = get_local_size(0);
     __local float bestv[256];
     __local uint besti[256];
-    float bv = -3.402823e38f;
+    float bv = as_float(0xff800000u);
     uint bi = 0u;
     uint stride = nloc * 4u;
     for (uint i = lid * 4u; i + 3u < n; i += stride) {
@@ -1935,7 +1937,7 @@ def _attn_split_k():
         k = int(raw)
     except ValueError:
         return 0
-    return k if 2 <= k <= 16 else 0
+    return k if 2 <= k <= 32 else 0
 
 
 def _attn_build_options(hd):
@@ -3073,11 +3075,14 @@ class ArcStep(object):
         entry = self.bc[name]
         rows, cols = int(entry["rows"]), int(entry["ne0"])
         parts = self._parts(rows, cols)
+        limit = min(GEMV_WG_THREADS, int(getattr(dev, "max_work_group", 256)))
+        if parts > 1 and parts > limit:
+            parts = max(1, limit)
         codes, coff = self._codes_args(name)
         cached = getattr(dev, "gemv_program", None)
         if cached is not None:
             cache = self.__dict__.setdefault("_gemv_kernels", {})
-            key = (name, int(out))
+            key = (name, int(out), parts, self.trit_pack)
             entry = cache.get(key)
             if entry is None:
                 kname = ("pack_gemv4" if parts == 1 else "pack_gemv4_wg")
@@ -3149,9 +3154,13 @@ class ArcStep(object):
             bufs = tuple(outs)
             return bufs, [self._gemv_queue(name, outs[i]) for i, name in enumerate(names)]
         cols0, parts0 = cols[0], parts[0]
+        limit = min(GEMV_WG_THREADS, int(getattr(dev, "max_work_group", 256)))
+        if parts0 > 1 and parts0 > limit:
+            bufs = tuple(outs)
+            return bufs, [self._gemv_queue(name, outs[i]) for i, name in enumerate(names)]
         blocks = [(row + 3) // 4 for row in rows]
         total = sum(blocks)
-        key = (tuple(names), tuple(int(out) for out in outs),
+        key = (tuple(names), tuple(int(out) for out in outs), parts0, self.trit_pack,
                self._env("KINDI_INTEL_PARTS") or "")
         cache = self.__dict__.setdefault("_gemv_groups", {})
         entry = cache.get(key)
@@ -3299,6 +3308,7 @@ class ArcStep(object):
         slices, rows = 4, 4
         split_ok = (self.use_fused and HK <= 128 and HK % slices == 0
                     and HK // slices >= 32 and rows * (HK // slices) <= 256
+                    and rows * (HK // slices) <= int(getattr(self.dev, "max_work_group", 256))
                     and self.HB % HK == 0 and self.HB // HK <= 64
                     and (NV * HK) % self.HB == 0
                     and getattr(self.dev, "gates_program", None) is not None
@@ -4476,6 +4486,13 @@ def run_step(pack_dir, prefix_ids, nsteps, loader=None, opener=None, device=0, d
         report["traceback"] = traceback.format_exc()
     finally:
         if runner is not None:
+            # Queue-profile events are valid only while the device is open: total them before
+            # close() releases it. A profiling failure must not hide the run itself.
+            if report.get("profile_mode") == "queue":
+                try:
+                    runner.profile_finish()
+                except Exception:
+                    pass
             try:
                 runner.close()
             except Exception:

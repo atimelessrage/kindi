@@ -93,7 +93,8 @@ class SlotSet(object):
                 "Kc": [_tp.Dist([(s.card, st["Kq"][i]), (s.card, st["Kd"][i])], rows=True) for i in range(s.NATT)],
                 "Vc": [_tp.Dist([(s.card, st["Vq"][i]), (s.card, st["Vd"][i])], rows=True) for i in range(s.NATT)]})
         self.active = 0
-        self.warm()
+        with cp.cuda.Device(s.card):
+            self.warm()
         free = cp.cuda.runtime.memGetInfo()[0] // 2 ** 20
         log("decode slots: %d, ctx %d each (%.1fs; %d MiB free on the card)" % (n, eng.ctx, time.time() - t0, free))
 
@@ -167,15 +168,16 @@ class SlotSet(object):
             else:
                 vals.update({"tok%d" % k: 0, "p%d" % k: eng.ctx, "q%d" % k: 1, "w%d" % k: 0})
         rv = [vals["p%d" % k] for k in range(m)] + [vals["q%d" % k] for k in range(m)] + [vals["w%d" % k] for k in range(m)]
-        with self.lock:
-            g = self.batch[m]
-            g.plan.rv.set(np.array(rv, dtype=np.int32))     # the row kernels' per-row values (spec.cu *_R)
-            g.launch(vals=vals)
-            out = _spec.argmaxes(eng, m)
-            if keep is not None:
-                for k in rows:
-                    keep[0][k][:] = self.logits(k)
-                    keep[1][k][0] = out[k]
+        with cp.cuda.Device(self.s.card):
+            with self.lock:
+                g = self.batch[m]
+                g.plan.rv.set(np.array(rv, dtype=np.int32))     # the row kernels' per-row values (spec.cu *_R)
+                g.launch(vals=vals)
+                out = _spec.argmaxes(eng, m)
+                if keep is not None:
+                    for k in rows:
+                        keep[0][k][:] = self.logits(k)
+                        keep[1][k][0] = out[k]
         return {k: out[k] for k in rows}
 
     def logits(self, k):
@@ -292,9 +294,10 @@ class Slot(object):
         return getattr(self._eng, name)
 
     def _run(self, fn, *a):
-        with self._ss.lock:
-            self._ss.activate(self.slot)
-            return fn(*a)
+        with cp.cuda.Device(self._ss.s.card):
+            with self._ss.lock:
+                self._ss.activate(self.slot)
+                return fn(*a)
 
     def reset(self):
         self._run(self._eng.reset)

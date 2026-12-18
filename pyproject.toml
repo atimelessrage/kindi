@@ -24,6 +24,8 @@ include = ["kindi*"]
 
 [tool.setuptools.package-data]
 kindi = ["*.c", "*.cu", "*.cuh", "*.h", "*.json", "*.jsonl", "COMMIT"]
+"kindi.arc" = ["*.cl"]
+"kindi.vk.shaders" = ["*.spv", "*.comp", "*.glsl"]
 
 [tool.setuptools.dynamic]
 version = { attr = "kindi.PACKAGE_VERSION" }

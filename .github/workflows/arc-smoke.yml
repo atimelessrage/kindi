@@ -68,7 +68,7 @@ jobs:
         shell: bash
         run: |
           args=(--check 27b --pack-27b "$KINDI_PACK_27B" --ctx 2048 --fill-to 512
-                --n-new 3 --attn-split 16 --json-out "$RUNNER_TEMP/$KINDI_ARC_JSON")
+                --n-new 3 --attn-split auto --json-out "$RUNNER_TEMP/$KINDI_ARC_JSON")
           if [ -n "$KINDI_ARC_GOLDEN" ]; then
             args+=(--golden "$KINDI_ARC_GOLDEN")
           fi

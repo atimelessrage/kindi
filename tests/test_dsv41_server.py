@@ -1036,6 +1036,67 @@ def test_the_dsv41_cli_defaults_to_loopback(monkeypatch):
     assert seen["host"] == "127.0.0.1"
 
 
+def test_dsv41_cli_slot_dir_default_is_portable(monkeypatch):
+    import tempfile
+    seen = {}
+
+    class Stop(Exception):
+        pass
+
+    class FakeEngine:
+        def __init__(self, a):
+            seen["slot_dir"] = a.slot_dir
+            raise Stop
+
+    monkeypatch.setattr(dsv41_server, "Engine", FakeEngine)
+    monkeypatch.setattr(dsv41_server, "find_encoding", lambda a: None)
+    with pytest.raises(Stop):
+        dsv41_server.main(["model"])
+    assert seen["slot_dir"] == dsv41_server.os.path.join(tempfile.gettempdir(), "kindi-dsv41-slots")
+
+
+def test_a_chat_failure_returns_a_generic_500():
+    class Reservation:
+        @staticmethod
+        def wait(timeout=None):
+            return True
+
+        @staticmethod
+        def cancel():
+            return None
+
+    class Lock:
+        @staticmethod
+        def reserve(**kwargs):
+            return Reservation()
+
+        @staticmethod
+        def release():
+            return None
+
+    class Engine:
+        a = type("A", (), {"api_key": ""})()
+        model = type("M", (), {"ctx": 1024})()
+        state = {}
+        lock = Lock()
+
+        @staticmethod
+        def count(req):
+            return [1] * 4
+
+        @staticmethod
+        def run(*args, **kwargs):
+            raise RuntimeError("sensitive-detail-xyz")
+
+    body = json.dumps({"messages": [{"role": "user", "content": "hello"}]}).encode()
+    h, sent, answered = _router(Engine(), "/v1/chat/completions",
+                                {"Content-Length": str(len(body)), "Authorization": ""}, body)
+    h.do_POST()
+    assert not sent, sent
+    assert answered and answered[-1][0] == 500, answered
+    assert "sensitive-detail-xyz" not in json.dumps(answered[-1][1])
+
+
 def test_the_dsv41_cli_refuses_a_keyless_lan_bind(monkeypatch):
     monkeypatch.delenv("KINDI_ALLOW_NO_AUTH", raising=False)
     with pytest.raises(SystemExit, match="refusing to serve"):

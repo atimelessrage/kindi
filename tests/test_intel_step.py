@@ -720,15 +720,15 @@ def test_attn_decode_helper_matches_host_math():
 
 
 def test_attn_split_env_is_opt_in(monkeypatch):
-    """B1 is off by default; 2..16 keys per head or auto turn it on."""
+    """B1 is off by default; 2..32 keys per head or auto turn it on."""
     monkeypatch.delenv("KINDI_INTEL_ATTN_SPLIT", raising=False)
     assert intel_step._attn_split_k() == 0
-    for raw in ("", "0", "1", "17", "x", "-4"):
+    for raw in ("", "0", "1", "33", "x", "-4"):
         monkeypatch.setenv("KINDI_INTEL_ATTN_SPLIT", raw)
         assert intel_step._attn_split_k() == 0
     monkeypatch.setenv("KINDI_INTEL_ATTN_SPLIT", "auto")
     assert intel_step._attn_split_k() == -1
-    for raw, want in (("2", 2), ("4", 4), ("16", 16)):
+    for raw, want in (("2", 2), ("4", 4), ("16", 16), ("32", 32)):
         monkeypatch.setenv("KINDI_INTEL_ATTN_SPLIT", raw)
         assert intel_step._attn_split_k() == want
 

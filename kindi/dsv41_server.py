@@ -38,6 +38,7 @@ next only near its end (an agent's session id or date before the tool schemas), 
 sessions' prefixes (cache-dir/prefixes.json) gets a saved state too, so a new session starts from there.
 --no-prompt-cache computes every prompt from the start (the reference for the cache check)."""
 import argparse
+import tempfile
 import codecs
 import importlib.util
 import json
@@ -1816,7 +1817,7 @@ def make_handler(E):
                         _log("request failed:", repr(e))
                         if not stream:
                             try:
-                                reply(500, {"error": {"message": repr(e), "type": "server_error", "code": "server_error"}})
+                                reply(500, {"error": {"message": "internal server error", "type": "server_error", "code": "server_error"}})
                             except OSError:
                                 pass
                     finally:
@@ -1860,7 +1861,7 @@ def main(argv=None):
     ap.add_argument("--slots", type=_non_negative_int, default=0,
                     help="RAM slots for other conversations: save on evict writes to --slot-dir (a tmpfs) and keeps the "
                          "newest N (0: save on evict to --cache-dir)")
-    ap.add_argument("--slot-dir", default="/dev/shm/kindi-dsv41-slots")
+    ap.add_argument("--slot-dir", default=os.path.join(tempfile.gettempdir(), "kindi-dsv41-slots"))
     ap.add_argument("--sampling", choices=("auto", "off"), default="auto",
                     help="auto: a request's temperature, top_p, top_k and min_p are used; off: always greedy")
     ap.add_argument("--temperature", type=_non_negative_float, default=0.0,

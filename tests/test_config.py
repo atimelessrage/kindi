@@ -63,12 +63,30 @@ def test_built_in_defaults():
     assert cfg["presence_penalty"] == 0.0 and isinstance(cfg["presence_penalty"], float)
     assert cfg["sampling_profile"] == "default"
     assert cfg["max_body_mb"] == 16
+    assert cfg["draft_model"] == "" and cfg["draft_k"] == 4
     assert cfg["queue_max"] == 8
     assert cfg["rate_limit_per_min"] == 0
     assert cfg["opening_disk_mb"] == 4096
     assert cfg["session_max"] == 0
     assert cfg["session_disk_mb"] == 0
     assert cfg["explicit"] == frozenset()
+
+
+def test_slots_turn_and_draft_bounds_are_validated(monkeypatch):
+    for key, raw, message in (
+        ("KINDI_SLOTS", "0", "slots must be between 1 and 8"),
+        ("KINDI_SLOTS", "9", "slots must be between 1 and 8"),
+        ("KINDI_TURN_SAVE", "2", "turn_save must be between 0 and 1"),
+        ("KINDI_TURN_KEEP", "-1", "turn_keep must be at least 0"),
+        ("KINDI_TURN_DISK_MB", "-1", "turn_disk_mb must be at least 0"),
+        ("KINDI_TURN_MIN", "-1", "turn_min must be at least 0"),
+        ("KINDI_REPEAT_STOP", "2", "repeat_stop must be between 0 and 1"),
+        ("KINDI_DRAFT_K", "0", "draft_k must be at least 1"),
+    ):
+        monkeypatch.setenv(key, raw)
+        with pytest.raises(SystemExit, match=message):
+            config.load()
+        monkeypatch.delenv(key)
 
 
 def test_tandem_memory_limits_must_be_non_negative(monkeypatch):

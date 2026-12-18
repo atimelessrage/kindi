@@ -26,7 +26,6 @@ the container if it does not pass. KINDI_DOWNLOAD=0 refuses downloads (air-gappe
 Copyright (c) 2026 Amir Husain. SPDX-License-Identifier: AGPL-3.0-only. See LICENSE and COMMERCIAL-LICENSE.md.
 """
 import ctypes
-import fcntl
 import glob
 import json
 import os
@@ -34,6 +33,11 @@ import shutil
 import sys
 import time
 from typing import Any, cast
+
+try:
+    import fcntl
+except ImportError:  # Windows import path: container entry is POSIX, but tests and tools import this module
+    fcntl = None
 
 PREPARE_FOR = ("serve", "verify", "bench", "kld", "calibrate", "chat", "info", "fast-head")
 SIDE = ".kindi-container.json"
@@ -54,8 +58,49 @@ def _catalog():
 
 
 def _free_bytes(path):
-    st = os.statvfs(path)
+    try:
+        st = os.statvfs(path)
+    except AttributeError:
+        return shutil.disk_usage(path).free
     return st.f_bavail * st.f_frsize
+
+
+def _lock_file(lock, blocking):
+    """Take an exclusive lock on `lock`; False when a non-blocking try is busy."""
+    if fcntl is not None:
+        flags = fcntl.LOCK_EX | (0 if blocking else fcntl.LOCK_NB)
+        try:
+            fcntl.flock(lock, flags)
+            return True
+        except OSError:
+            if not blocking:
+                return False
+            raise
+    try:
+        import msvcrt
+    except ImportError:
+        return True
+    lock.seek(0)
+    try:
+        msvcrt.locking(lock.fileno(), msvcrt.LK_LOCK if blocking else msvcrt.LK_NBLCK, 1)
+        return True
+    except OSError:
+        return False
+
+
+def _unlock_file(lock):
+    if fcntl is not None:
+        fcntl.flock(lock, fcntl.LOCK_UN)
+        return
+    try:
+        import msvcrt
+    except ImportError:
+        return
+    lock.seek(0)
+    try:
+        msvcrt.locking(lock.fileno(), msvcrt.LK_UNLCK, 1)
+    except OSError:
+        pass
 
 
 def _manifest(pack):
@@ -175,11 +220,11 @@ def prepare(spec, data="/data"):
         log("model %s: pack %s is ready" % (name, pack))
         return pack
     lock = open(os.path.join(packs, ".%s.lock" % name), "w")
-    try:
-        fcntl.flock(lock, fcntl.LOCK_EX | fcntl.LOCK_NB)
-    except OSError:
+    if not _lock_file(lock, blocking=False):
         log("model %s: another container is preparing it; waiting" % name)
-        fcntl.flock(lock, fcntl.LOCK_EX)
+        if not _lock_file(lock, blocking=True):
+            lock.close()
+            raise OSError("cannot lock %s" % pack)
     try:
         if m and not os.path.isfile(gguf):
             _download(name, m, gguf, log)
@@ -216,7 +261,7 @@ def prepare(spec, data="/data"):
         log("model %s: pack ready in %.0f s (%s)" % (name, time.time() - t0, pack))
         return pack
     finally:
-        fcntl.flock(lock, fcntl.LOCK_UN)
+        _unlock_file(lock)
         lock.close()
 
 
@@ -253,9 +298,9 @@ def _opt(args, name):
 
 
 def qwen_target(args, spec, data):
-    """the command runs a model of the PyTorch engines (qwen family, or the dense families of kindi_dense): such a GGUF
-    (KINDI_MODEL or kindi convert) or a pack with the kindi_qwen4exp / kindi_dense backend (--pack or KINDI_PACK). Anything that cannot be read stays on the CuPy path, which
-    reports its own error."""
+    """the command runs a Qwen4exp PyTorch model: such a GGUF (KINDI_MODEL or kindi convert)
+    or a pack with the kindi_qwen4exp backend (--pack or KINDI_PACK). Anything that cannot be read
+    stays on the CuPy path, which reports its own error."""
     try:
         from .gguf import GGUF
         from .qwen4exp_cli import is_qwen4exp
@@ -268,12 +313,9 @@ def qwen_target(args, spec, data):
             if not os.path.isfile(gguf):
                 return False
             g = GGUF(gguf)
-            if is_qwen4exp(g):
-                return True
-            from .convert import choose_backend        # the dense-family engine (kindi_dense) runs on PyTorch too
-            return choose_backend(g) == "dense"
+            return is_qwen4exp(g)
         man = _manifest(_opt(args, "--pack") or os.environ.get("KINDI_PACK", "/data/pack")) or {}
-        return man.get("backend") in ("kindi_qwen4exp", "kindi_dense")
+        return man.get("backend") == "kindi_qwen4exp"
     except Exception:                             # noqa: BLE001
         return False
 

@@ -22,7 +22,7 @@ today.
 the three built-in families with a server-specific generation path (Nanbeige, Lightning and
 Gemma 4), and each of those has a registry adapter so `kindi verify`/`kindi bench` resolve the same
 engine family. A manifest for Cascade 2, DeepSeek V4.1 or an external `KINDI_BACKEND_MODULES`
-family is refused at startup with an actionable message rather than falling into the dense branch
+family is refused at startup with an actionable message rather than falling into the dense branch. The upstream `kindi_dense` and `kindi_vulkan` engines are present as modules in this fork but are not wired into `kindi convert` or `kindi serve`.
 and failing in tokenizer setup. Adding a backend module therefore makes it resolvable by the engine
 gateway, not automatically servable over HTTP; an HTTP integration must supply the prompt cache,
 chat template, streaming and metrics contract this server uses. `kindi/dsv41_server.py` remains a

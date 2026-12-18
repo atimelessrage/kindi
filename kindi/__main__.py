@@ -376,7 +376,9 @@ def cmd_serve(cfg, a):
         os.environ["KINDI_TURBO"] = "1"          # the DeepSeek engines read it from the environment
         turbo.apply("serve", log=log, cfg=cfg)
     _setup_gpu_env(cfg)
-    if getattr(a, "slots", None):
+    if getattr(a, "slots", None) is not None:
+        if a.slots < 1:
+            raise SystemExit("kindi: slots must be at least 1 (got %r)" % a.slots)
         cfg["slots"] = a.slots
     if int(cfg.get("slots") or 1) > 1:                  # decode slots: the engine reads KINDI_SLOTS (kindi/slots.py)
         os.environ["KINDI_SLOTS"] = str(int(cfg["slots"]))
@@ -1032,6 +1034,7 @@ def _build_parser():
     s.add_argument("--turbo", action="store_true",
                    help="faster settings with slightly different output (kindi turbo lists them)")
     s.add_argument("--explain", action="store_true", help="with --turbo: print what turbo changes and exit")
+    s.add_argument("--slots", type=int, help="requests written at the same time (decode slots; one card, KINDI_TC=1)")
     # docs/LORA.md and the 0.9 CHANGELOG write `kindi serve --lora ...`: the same option after the
     # subcommand (its own dest, since a subparser's default would overwrite the value given before it)
     s.add_argument("--lora", action="append", dest="serve_lora", metavar="[NAME=]FILE[:SCALE]",
