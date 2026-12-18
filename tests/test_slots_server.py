@@ -1134,33 +1134,43 @@ def test_slot_state_guard_serializes_with_other_slot_passes(monkeypatch):
     monkeypatch.setattr(slots, "cp", types.SimpleNamespace(
         cuda=types.SimpleNamespace(Device=Device)))
     calls = []
+    import kindi.spec as spec
+    monkeypatch.setattr(spec, "argmaxes", lambda eng, m: [0] * m)
 
     class SS:
         lock = threading.RLock()
         views = [{"M": None, "conv": None, "Kc": None, "Vc": None}] * 2
         s = types.SimpleNamespace(card=3, chunk={"T": 8})
+        batch = {1: types.SimpleNamespace(
+            plan=types.SimpleNamespace(rv=types.SimpleNamespace(set=lambda arr: None)),
+            launch=lambda vals=None: None)}
 
         def activate(self, k):
+            self.active = k
             calls.append(k)
 
     ss = SS()
-    ss.eng = types.SimpleNamespace(chunk_ok=False)
+    ss.active = 0
+    ss.eng = types.SimpleNamespace(chunk_ok=False, ctx=32)
     slot = slots.Slot(ss, None, 1)
     acquired = threading.Event()
+    result = []
 
     def contender():
-        with ss.lock:
-            acquired.set()
+        result.append(slots.SlotSet.step(ss, {0: (1, 0)}))
+        acquired.set()
 
     with slot.state_guard():
+        assert ss.active == 1
         t = threading.Thread(target=contender, daemon=True)
         t.start()
         time.sleep(0.05)
         assert not acquired.is_set(), "another slot pass ran during the state barrier"
         assert calls == [1]
     t.join(2.0)
-    assert acquired.is_set()
-    assert entered == [3] and exited == [3]
+    assert acquired.is_set() and result == [{0: 0}]
+    assert calls == [1, 0] and ss.active == 0
+    assert entered == [3, 3] and exited == [3, 3]
 
 
 def test_slot_state_hooks_run_with_the_slot_active(monkeypatch):

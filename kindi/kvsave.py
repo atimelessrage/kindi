@@ -21,6 +21,7 @@ another build is refused (409), never loaded. Settings: KINDI_KV_RAM_MB (default
 import collections
 import contextlib
 import hashlib
+import inspect
 import json
 import math
 import os
@@ -648,6 +649,16 @@ def add_routes(app, K, cfg, auth, err, engine_thread, log=print, read_body=None,
     async def _engine(fn, *a):
         return await _call(engine_thread, fn, *a)
 
+    async def _wait_cancelled(future):
+        """Wait for a shielded future after cancellation, ignoring further cancellations."""
+        while not future.done():
+            try:
+                await asyncio.shield(future)
+            except asyncio.CancelledError:
+                continue
+            except BaseException:  # noqa: BLE001 - the caller is cancelled; only completion matters
+                break
+
     async def _engine_job(fn, *a):
         """Run an engine mutation and, if the request is cancelled, wait for it before returning.
 
@@ -658,13 +669,7 @@ def add_routes(app, K, cfg, auth, err, engine_thread, log=print, read_body=None,
         try:
             return await asyncio.shield(future)
         except asyncio.CancelledError:
-            while not future.done():
-                try:
-                    await asyncio.shield(future)
-                except asyncio.CancelledError:
-                    continue
-                except BaseException:  # noqa: BLE001 - the route is already cancelled; finish cleanup
-                    break
+            await _wait_cancelled(future)
             raise
 
     async def _io(fn, *a):
@@ -683,26 +688,29 @@ def add_routes(app, K, cfg, auth, err, engine_thread, log=print, read_body=None,
             return None, None
         loop = asyncio.get_event_loop()
         cancel = threading.Event()
-        do_checkout: Any = checkout
+        try:
+            params = list(inspect.signature(checkout).parameters.values())
+        except (TypeError, ValueError):
+            accepts_cancel = False
+        else:
+            accepts_cancel = (
+                any(p.kind is inspect.Parameter.VAR_POSITIONAL for p in params)
+                or sum(p.kind in (inspect.Parameter.POSITIONAL_ONLY,
+                                  inspect.Parameter.POSITIONAL_OR_KEYWORD)
+                       for p in params) >= 2
+            )
 
         def acquire():
-            try:
-                return do_checkout(slot, cancel)
-            except TypeError:
-                return do_checkout(slot)
+            if accepts_cancel:
+                return checkout(slot, cancel)
+            return checkout(slot)
 
         future = loop.run_in_executor(None, acquire)
         try:
             V = await asyncio.shield(future)
         except asyncio.CancelledError:
             cancel.set()
-            while not future.done():
-                try:
-                    await asyncio.shield(future)
-                except asyncio.CancelledError:
-                    continue
-                except BaseException:  # noqa: BLE001 - route already cancelled; finish cleanup
-                    break
+            await _wait_cancelled(future)
             if future.done() and not future.cancelled():
                 try:
                     acquired = future.result()
