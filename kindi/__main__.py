@@ -377,8 +377,8 @@ def cmd_serve(cfg, a):
         turbo.apply("serve", log=log, cfg=cfg)
     _setup_gpu_env(cfg)
     if getattr(a, "slots", None) is not None:
-        if a.slots < 1:
-            raise SystemExit("kindi: slots must be at least 1 (got %r)" % a.slots)
+        if not 1 <= a.slots <= 8:
+            raise SystemExit("kindi: slots must be between 1 and 8 (got %r)" % a.slots)
         cfg["slots"] = a.slots
     if int(cfg.get("slots") or 1) > 1:                  # decode slots: the engine reads KINDI_SLOTS (kindi/slots.py)
         os.environ["KINDI_SLOTS"] = str(int(cfg["slots"]))

@@ -846,6 +846,8 @@ def test_cancelled_queued_relay_releases_the_gate():
 
 def test_slot_state_hooks_run_with_the_slot_active(monkeypatch):
     calls = []
+    monkeypatch.setattr(slots, "cp", types.SimpleNamespace(
+        cuda=types.SimpleNamespace(Device=lambda card: contextlib.nullcontext())))
 
     class _Base(object):
         chunk_ok = False
@@ -863,7 +865,7 @@ def test_slot_state_hooks_run_with_the_slot_active(monkeypatch):
             self.views = [{"M": [], "conv": [], "Kc": [], "Vc": []},
                           {"M": [], "conv": [], "Kc": [], "Vc": []}]
             self.eng = _Base()
-            self.s = types.SimpleNamespace(chunk={"T": 8})
+            self.s = types.SimpleNamespace(chunk={"T": 8}, card=0)
 
         def activate(self, k):
             self.active = k

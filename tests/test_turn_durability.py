@@ -8,6 +8,7 @@ uvicorn's SIGINT path killed the daemon writer mid-write. The 12:44 review added
 failed write left behind, and the eviction delete under the condition lock.
 """
 import collections
+import contextlib
 import os
 import threading
 import time
@@ -25,12 +26,30 @@ def bare_turns():
     t = Turns.__new__(Turns)
     t.jobs, t.busy = collections.deque(), False
     t.cv = threading.Condition()
+    t._closed, t._writer_thread = False, None
     t.log = lambda *a, **k: None
     return t
 
 
 def job(*tokens):
     return {"tokens": list(tokens), "blocks": [], "new_blocks": {}, "tail": None, "state": None}
+
+
+def test_drop_survives_a_cache_lock_failure(tmp_path, monkeypatch):
+    import kindi.cache as cache
+
+    turns = bare_turns()
+    turns.root = str(tmp_path)
+    turns.entries = {"k": {"p": 1, "used": 1.0, "blocks": [], "tokens": [1], "bytes": 1}}
+
+    @contextlib.contextmanager
+    def busy(root):
+        raise cache.CacheLockError("lock unavailable")
+        yield
+
+    monkeypatch.setattr(cache, "_cache_lock", busy)
+    turns.drop("k")                         # must not raise or delete a valid turn on a busy lock
+    assert "k" not in turns.entries
 
 
 def test_turn_state_is_a_pure_predicate_and_does_not_complete_the_checkpoint():

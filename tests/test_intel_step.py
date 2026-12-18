@@ -733,6 +733,17 @@ def test_attn_split_env_is_opt_in(monkeypatch):
         assert intel_step._attn_split_k() == want
 
 
+def test_gemv_pub_never_exceeds_the_device_workgroup_limit():
+    class Dev:
+        def __init__(self, limit):
+            self.max_work_group = limit
+
+    assert intel_step._gemv_pub(Dev(64), 200) == 1       # parts larger than max_work_group
+    assert intel_step._gemv_pub(Dev(128), 64) == 2
+    assert intel_step._gemv_pub(Dev(256), 32) == 8
+    assert intel_step._gemv_pub(Dev(512), 0) == 1
+
+
 def test_attn_split_auto_picks_the_measured_k_per_head_count():
     """Auto gives K=32 to 8 and 24 heads, K=16 to 16 heads and other >=17-head packs.
 

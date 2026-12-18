@@ -40,3 +40,13 @@ def test_serve_checks_the_pack_before_setting_up_the_gpu(monkeypatch):
     monkeypatch.setattr(kindi.server, "serve", lambda cfg, log: calls.append("serve"))
     assert cli.cmd_serve({}, None) == 0
     assert calls == ["pack", "gpu", "serve"]
+
+
+def test_serve_cli_validates_the_slots_range(monkeypatch):
+    from types import SimpleNamespace
+
+    monkeypatch.setattr(cli, "_require_pack", lambda cfg: None)
+    monkeypatch.setattr(cli, "_setup_gpu_env", lambda cfg: None)
+    for bad in (0, 9):
+        with pytest.raises(SystemExit, match="slots must be between 1 and 8"):
+            cli.cmd_serve({}, SimpleNamespace(slots=bad))

@@ -34,10 +34,7 @@ import sys
 import time
 from typing import Any, cast
 
-try:
-    import fcntl
-except ImportError:  # Windows import path: container entry is POSIX, but tests and tools import this module
-    fcntl = None
+from . import statefile
 
 PREPARE_FOR = ("serve", "verify", "bench", "kld", "calibrate", "chat", "info", "fast-head")
 SIDE = ".kindi-container.json"
@@ -66,41 +63,35 @@ def _free_bytes(path):
 
 
 def _lock_file(lock, blocking):
-    """Take an exclusive lock on `lock`; False when a non-blocking try is busy."""
+    """Take an exclusive lock on `lock`; False when a non-blocking try is busy.
+
+    The blocking path and unlock reuse `statefile.lock_fd`/`unlock_fd`, so POSIX and Windows
+    share the same retry semantics as the other durable-state stores.
+    """
+    if blocking:
+        statefile.lock_fd(lock.fileno())
+        return True
+    try:
+        import fcntl
+    except ImportError:
+        fcntl = None
     if fcntl is not None:
-        flags = fcntl.LOCK_EX | (0 if blocking else fcntl.LOCK_NB)
         try:
-            fcntl.flock(lock, flags)
+            fcntl.flock(lock, fcntl.LOCK_EX | fcntl.LOCK_NB)
             return True
         except OSError:
-            if not blocking:
-                return False
-            raise
+            return False
     try:
         import msvcrt
-    except ImportError:
+        lock.seek(0)
+        msvcrt.locking(lock.fileno(), msvcrt.LK_NBLCK, 1)
         return True
-    lock.seek(0)
-    try:
-        msvcrt.locking(lock.fileno(), msvcrt.LK_LOCK if blocking else msvcrt.LK_NBLCK, 1)
-        return True
-    except OSError:
+    except (ImportError, OSError):
         return False
 
 
 def _unlock_file(lock):
-    if fcntl is not None:
-        fcntl.flock(lock, fcntl.LOCK_UN)
-        return
-    try:
-        import msvcrt
-    except ImportError:
-        return
-    lock.seek(0)
-    try:
-        msvcrt.locking(lock.fileno(), msvcrt.LK_UNLCK, 1)
-    except OSError:
-        pass
+    statefile.unlock_fd(lock.fileno())
 
 
 def _manifest(pack):
@@ -214,8 +205,9 @@ def prepare(spec, data="/data"):
     try:
         os.makedirs(packs, exist_ok=True)
     except OSError as e:
+        getuid, getgid = getattr(os, "getuid", lambda: -1), getattr(os, "getgid", lambda: -1)
         raise Stop("cannot write %s (%s). The container user (%d:%d) must own the volume: use a named volume, "
-                   "or set user: in compose to the owner of the folder" % (packs, e, os.getuid(), os.getgid()))
+                   "or set user: in compose to the owner of the folder" % (packs, e, getuid(), getgid()))
     if os.path.isfile(gguf) and _current(pack, gguf, sha):
         log("model %s: pack %s is ready" % (name, pack))
         return pack

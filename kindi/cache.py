@@ -1365,9 +1365,14 @@ class Turns(object):
     def drop(self, key):
         with self.cv:
             self.entries.pop(key, None)
-        with _cache_lock(self.root):
-            shutil.rmtree(os.path.join(self.root, "turns", key), ignore_errors=True)
-        self._gc()
+        try:
+            with _cache_lock(self.root):
+                shutil.rmtree(os.path.join(self.root, "turns", key), ignore_errors=True)
+                self._gc()
+        except OSError as e:
+            # A lock failure must not turn cache fallback into a request failure; the entry is
+            # gone from memory and the files are retried by a later startup scan/GC.
+            self.log("could not drop saved turn %s: %s" % (key, e))
 
     def wait(self, timeout=60.0):
         """until every queued write is on disk (tests, shutdown); True when the queue drained"""
@@ -1404,8 +1409,11 @@ class Turns(object):
                 self.log("could not save the turn: %s" % e)
                 # The block files were already published; without this they stay outside the
                 # entries/`_held` accounting until a later successful write happens to GC them.
-                with _cache_lock(self.root):
-                    self._gc()
+                try:
+                    with _cache_lock(self.root):
+                        self._gc()
+                except OSError as lock_err:
+                    self.log("could not lock the turn cache for cleanup: %s" % lock_err)
             finally:
                 with self.cv:
                     self.busy = False
@@ -2085,6 +2093,14 @@ class Runner(object):
             try:
                 p, Ms, Cs = (self.turns.load(turn[0], eng=self.eng) if getattr(self, "_shared_turns", False)
                              else self.turns.load(turn[0]))
+            except CacheLockError as e:
+                self.cache_errors += 1
+                self.last_cache_error = "saved turn lock: %s" % e
+                self.log("saved turn %s could not be locked (%s): trying an opening or the prompt"
+                         % (turn[0], e))
+                self.eng.reset()                  # keep the saved entry: only the lock was unavailable
+                self.tokens, self.ckpt, start = [], {}, 0
+                hit = None if off else self.openings.best(T, 0, len(T) - 1)
             except Exception as e:  # noqa: BLE001 - a missing or damaged turn: try the opening, else read the prompt
                 self.cache_errors += 1
                 self.last_cache_error = "saved turn %s: %s" % (turn[0], e)
