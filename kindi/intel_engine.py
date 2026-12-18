@@ -453,11 +453,22 @@ class ArcEngine(object):
             return
         self._closed = True
         step, self.step_impl = self.step_impl, None
-        if step is not None:
-            try:
-                step.close()
-            except Exception:  # noqa: BLE001 - close is best-effort, as on the CPU engine
-                pass
+        try:
+            if step is not None:
+                try:
+                    step.close()
+                except Exception:  # noqa: BLE001 - close is best-effort, as on the CPU engine
+                    pass
+        finally:
+            # A saved-turn writer or another retained helper can keep this adapter alive.
+            # Drop its host views and vocabulary too; a closed engine is never served again.
+            self.vocab = None
+            self.man = None
+            self.ylog = None
+            self.logits = None
+            self._host_dirty = False
+            self._kv_dirty = False
+            self._restoring = False
 
     def __del__(self):
         try:

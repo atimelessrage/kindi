@@ -15,6 +15,7 @@ included; that pins the K/V mirror upload in `_unpark`.  The HTTP test boots the
 app and checks that a streamed reply equals the non-stream reply and that
 `/health` and `/metrics` count the requests; it covers the M4 2B path.
 """
+import gc
 import json
 import os
 
@@ -29,6 +30,22 @@ pytestmark = [pytest.mark.hardware,
 
 def _quiet(*args, **kwargs):
     pass
+
+
+def _close_engine(eng):
+    """Close an ArcEngine after dropping test method spies that would form a cycle."""
+    step = getattr(eng, "step_impl", None)
+    if step is not None:
+        vars(step).pop("prefill_batch", None)
+    eng.close()
+
+
+@pytest.fixture(autouse=True)
+def _collect_engine_memory():
+    """Return cyclic garbage after each hardware test so host memory stays bounded."""
+    yield
+    gc.collect()
+
 
 
 def _require_trit_pack(eng):
@@ -46,8 +63,8 @@ def _require_trit_pack(eng):
     assert str(got) == str(expected), "pack layout is %r, expected %r" % (got, expected)
 
 
-@pytest.fixture(scope="module")
-def arc_app(tmp_path_factory):
+@pytest.fixture
+def arc_app(tmp_path):
     """The real HTTP app over the Arc engine, so M4's stream/metrics claims are pinned."""
     from fastapi.testclient import TestClient
 
@@ -64,11 +81,20 @@ def arc_app(tmp_path_factory):
     try:
         cfg = dict(DEFAULTS)
         cfg.update(pack=PACK, model_name=PACK_NAME, ctx=1024, host="127.0.0.1",
-                   port=8094, api_key="", state_dir=str(tmp_path_factory.mktemp("arc-state")),
+                   port=8094, api_key="", state_dir=str(tmp_path / "arc-state"),
                    head="exact", max_tokens=8, temperature=0.0, top_p=1.0, top_k=0)
         app = server.create_app(cfg, log=_quiet)
-        with TestClient(app) as client:
-            yield client
+        try:
+            with TestClient(app) as client:
+                yield client
+        finally:
+            # TestClient does not run kindi.server.serve()'s teardown, so close the real
+            # engine (its host pack mapping and device buffers) before the next test.
+            kindi = getattr(getattr(app, "state", None), "kindi", None)
+            if kindi is not None and hasattr(kindi, "close"):
+                kindi.close()
+            if getattr(app, "state", None) is not None:
+                app.state.kindi = None
     finally:
         for name, value in saved.items():
             if value is None:
@@ -164,7 +190,7 @@ def test_the_arc_token_axis_prefill_is_token_exact():
         assert got == want, (got, want)
         np.testing.assert_allclose(eng.ylog, ref.logits, atol=2e-3, rtol=2e-3)
     finally:
-        eng.close()
+        _close_engine(eng)
         ref.close()
 
 
@@ -201,7 +227,7 @@ def test_the_arc_5_trit_token_axis_prefill_is_token_exact():
         assert got == want, (got, want)
         np.testing.assert_allclose(got_logits, eng.ylog, atol=2e-3, rtol=2e-3)
     finally:
-        eng.close()
+        _close_engine(eng)
 
 
 def test_the_arc_feed_batch_restores_a_checkpoint_between_chunks(tmp_path):
@@ -221,6 +247,7 @@ def test_the_arc_feed_batch_restores_a_checkpoint_between_chunks(tmp_path):
            "turn_save": 0, "turn_keep": 0, "turn_disk_mb": 1, "turn_min": 64}
     first = [128, 2562, 2027, 31823, 500, 600, 700, 800, 900, 1000]
     boundary = len(first) - 1
+    runner = None
     try:
         calls = []
         orig = eng.step_impl.prefill_batch
@@ -242,7 +269,9 @@ def test_the_arc_feed_batch_restores_a_checkpoint_between_chunks(tmp_path):
         assert nxt == want, (nxt, want)
         np.testing.assert_allclose(eng.ylog, ref.logits, atol=2e-3, rtol=2e-3)
     finally:
-        eng.close()
+        if runner is not None:
+            runner.openings.close()
+        _close_engine(eng)
         ref.close()
 
 
@@ -291,7 +320,7 @@ def test_the_arc_server_path_is_token_exact_and_resumes_a_saved_opening(tmp_path
         assert got == want
         np.testing.assert_allclose(eng.ylog, ref.logits, atol=2e-3, rtol=2e-3)
     finally:
-        eng.close()
+        _close_engine(eng)
         ref.close()
 
 
@@ -304,6 +333,7 @@ def test_the_arc_server_branch_restores_the_boundary_checkpoint(tmp_path):
     cfg = {"checkpoint_every": 16, "park_max": 0, "prefix_max": 2, "prefix_min": 1,
            "checkpoint_budget_mb": 0, "state_dir": str(tmp_path / "state"),
            "turn_save": 0, "turn_keep": 0, "turn_disk_mb": 1, "turn_min": 64}
+    runner = None
     try:
         runner = cache.Runner(eng, cfg, PACK_NAME, _quiet)
         first = [128, 2562, 2027, 31823]
@@ -318,7 +348,9 @@ def test_the_arc_server_branch_restores_the_boundary_checkpoint(tmp_path):
         assert nxt == want, (nxt, want)
         np.testing.assert_allclose(eng.ylog, ref.logits, atol=2e-3, rtol=2e-3)
     finally:
-        eng.close()
+        if runner is not None:
+            runner.openings.close()
+        _close_engine(eng)
         ref.close()
 
 
@@ -333,6 +365,7 @@ def test_the_arc_server_park_resume_reuploads_the_parked_kv(tmp_path):
     cfg = {"checkpoint_every": 16, "park_max": 2, "prefix_max": 2, "prefix_min": 1,
            "checkpoint_budget_mb": 0, "state_dir": str(tmp_path / "state"),
            "turn_save": 0, "turn_keep": 0, "turn_disk_mb": 1, "turn_min": 64}
+    runner = None
     try:
         runner = cache.Runner(eng, cfg, PACK_NAME, _quiet)
         first = [128, 2562, 2027, 31823]
@@ -349,5 +382,7 @@ def test_the_arc_server_park_resume_reuploads_the_parked_kv(tmp_path):
         assert nxt == want, (nxt, want)
         np.testing.assert_allclose(eng.ylog, ref.logits, atol=2e-3, rtol=2e-3)
     finally:
-        eng.close()
+        if runner is not None:
+            runner.openings.close()
+        _close_engine(eng)
         ref.close()

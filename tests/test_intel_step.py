@@ -10,6 +10,7 @@ consistent with the whole, and `_rms_rows` mirrors kcpu.c's rms_rows (mean squar
 import ctypes
 import inspect
 import os
+import weakref
 from types import SimpleNamespace
 
 import numpy as np
@@ -285,7 +286,12 @@ def test_arc_step_releases_the_device_when_setup_raises(tmp_path, monkeypatch, w
 
     monkeypatch.setattr(intel_step, "_Device", _Dev)
 
+    host_refs = []
+
     def fail(self):
+        host = np.zeros(4, dtype=np.float32)
+        host_refs.append(weakref.ref(host))
+        self.dpm16 = host
         raise ValueError("setup failed")
 
     if where == "load":
@@ -301,6 +307,7 @@ def test_arc_step_releases_the_device_when_setup_raises(tmp_path, monkeypatch, w
     with pytest.raises(ValueError, match="setup failed"):
         intel_step.ArcStep(str(tmp_path), ctx=16)
     assert released == [True]
+    assert host_refs and host_refs[0]() is None
 
 
 def test_gates_transcription_matches_vectorized_host_math():
@@ -2354,3 +2361,65 @@ def test_gdn_split_env_knobs_use_defaults_and_cache_inside_a_step(monkeypatch):
     step._step_env = None
     step._step_gdn_slices = None
     assert step._gdn_slices() == 0 and step._gdn_rows() == 8
+
+
+def test_close_releases_host_pack_and_state_memory(tmp_path):
+    """A retained ArcStep must drop its GB host mirrors when closed, even in a cycle."""
+    step = intel_step.ArcStep.__new__(intel_step.ArcStep)
+    calls = []
+    step.finish = lambda: calls.append("finish")
+    step.dev = SimpleNamespace(release=lambda: calls.append("release"))
+    path = tmp_path / "bcodes.bin"
+    path.write_bytes(b"0123")
+    bcodes = np.memmap(path, dtype=np.uint8, mode="r")
+    dpm = np.zeros(16, dtype=np.float16)
+    state = np.zeros(4, dtype=np.float32)
+    kv = np.zeros((2, 2), dtype=np.float16)
+    refs = [weakref.ref(bcodes), weakref.ref(dpm), weakref.ref(state), weakref.ref(kv)]
+    step.bcodes, step.dpm16 = bcodes, dpm
+    step.M, step.Kc = {0: state}, {0: kv}
+    step._conv_zeros, step._M_zeros = np.zeros(8, np.float32), np.zeros(8, np.float32)
+    step._mtp_heads, step._attn_split_bufs = {"m": 1}, {"a": 2}
+    step._step_env = {"KINDI_INTEL_PARTS": "20"}
+    step.argmax_partial = object()
+    del bcodes, dpm, state, kv
+    step.close()
+    assert calls == ["finish", "release"]
+    assert all(getattr(step, name, None) is None
+               for name in ("bcodes", "dpm16", "M", "Kc", "_conv_zeros", "_M_zeros",
+                            "_mtp_heads", "_attn_split_bufs", "_step_env", "argmax_partial"))
+    assert all(ref() is None for ref in refs)
+    step.close()
+    assert calls == ["finish", "release"]
+
+
+def test_close_releases_host_memory_when_finish_or_release_raises(tmp_path):
+    """Nested cleanup must drop the host arrays even when drain or device release fails."""
+    for where in ("finish", "release"):
+        step = intel_step.ArcStep.__new__(intel_step.ArcStep)
+        calls = []
+
+        def fail_finish(calls=calls, where=where):
+            calls.append("finish")
+            if where == "finish":
+                raise RuntimeError("drain failed")
+
+        def fail_release(calls=calls, where=where):
+            calls.append("release")
+            if where == "release":
+                raise RuntimeError("release failed")
+
+        step.finish, step.dev = fail_finish, SimpleNamespace(release=fail_release)
+        host = np.zeros(4, dtype=np.float32)
+        ref = weakref.ref(host)
+        step.M, step._xn_cache = {0: host}, host
+        step._mtp_heads = {"m": 1}
+        del host
+        with pytest.raises(RuntimeError, match="failed"):
+            step.close()
+        assert ref() is None
+        assert not hasattr(step, "M") and not hasattr(step, "_xn_cache")
+        assert not hasattr(step, "_mtp_heads")
+        before = list(calls)
+        step.close()
+        assert calls == before

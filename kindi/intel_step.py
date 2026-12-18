@@ -2536,8 +2536,12 @@ class ArcStep(object):
             self.reset()
         except BaseException:
             # The device owns the OpenCL context, queue, programs and buffers.  A bad pack must
-            # not leave them behind just because this constructor never returned an object.
-            self.dev.release()
+            # not leave them or any host mappings behind just because this constructor never
+            # returned an object.
+            try:
+                self.dev.release()
+            finally:
+                self._release_host_state()
             raise
 
     # -- pack and device setup --
@@ -4673,11 +4677,35 @@ class ArcStep(object):
         _finish(self.dev.lib, self.dev.queue, self.report, "clFinish")
 
     def close(self):
-        """Drain the queue, then free the device's buffers, kernels, programs, queue and context."""
+        """Drain the queue, free OpenCL objects and drop the host pack/state copies.
+
+        Tests and cache helpers can keep a reference to this object (a spy closure, a
+        traceback or a stored runner) after the engine closes.  Clearing the multi-GB
+        host copies here releases that memory immediately instead of waiting for the
+        cyclic collector to drop the object.  Idempotent.
+        """
+        if getattr(self, "_closed", False):
+            return
+        self._closed = True
         try:
             self.finish()
         finally:
-            self.dev.release()
+            try:
+                self.dev.release()
+            finally:
+                self._release_host_state()
+
+    def _release_host_state(self):
+        """Drop host pack mappings, weight copies, state mirrors and runtime caches."""
+        for name in ("bcodes", "dpm16", "f32bin", "signs", "bc", "f32_index",
+                     "cos", "sin", "_conv_zeros", "_M_zeros",
+                     "M", "conv", "Kc", "Vc", "Ks", "Vs",
+                     "pf_x", "pf_y", "pf_partial", "argmax_partial"):
+            self.__dict__.pop(name, None)
+        # All `_...` attributes except `_closed` are per-run scratch/cache state; keeping
+        # `_closed` preserves idempotence while new caches cannot silently keep memory alive.
+        for name in [k for k in self.__dict__ if k.startswith("_") and k != "_closed"]:
+            self.__dict__.pop(name, None)
 
 
 def run_step(pack_dir, prefix_ids, nsteps, loader=None, opener=None, device=0, device_name=None,

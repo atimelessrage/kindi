@@ -139,6 +139,16 @@ def _cfg(tmp_path, keep=0):
     }
 
 
+def test_close_releases_the_engine_host_views(tmp_path):
+    step = _FakeStep()
+    eng = _engine(tmp_path, step)
+    eng.close()
+    assert step.closed
+    assert eng.step_impl is None
+    assert eng.vocab is None and eng.man is None
+    assert eng.ylog is None and eng.logits is None
+
+
 def test_the_host_view_is_synced_from_the_device_state(tmp_path):
     step = _FakeStep()
     eng = _engine(tmp_path, step)
