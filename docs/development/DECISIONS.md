@@ -303,3 +303,39 @@ Use this shape:
   a short pause for avoiding concurrent engine-state mutation and slot leaks; direct release
   also means a second cancellation cannot drop a queued release job. Direct
   `Sessions.save`/`restore` and non-slot servers keep their existing behavior.
+
+## DEC-0016: CPU and Arc decode slots use one engine per slot
+
+- Status: accepted
+- Date: 2026-12-18
+- Requirements: [REQ-0038](requirements/REQ-0038.md)
+- Context: The saved-session slot guard needed hardware validation on the CPU and Arc engines,
+  but those engines have no shared batched plan (`SlotSet` requires the CUDA tensor-core plan
+  engine). The user asked to validate concurrent slots, KV save/restore and cancellation on
+  Arc and CPU hardware.
+- Decision: Add `slots.EngineSlots` for independent CPU/Arc engines (one engine and state per
+  slot), with NumPy batcher buffers, per-slot engine state forwarding, and the same
+  `EngineSlots.lock` used by `Slot.state_guard()` and `EngineSlots.step()`. `Kindi` creates
+  extra engines when `KINDI_SLOTS>1` on those engines (with tandem off) and stores them in
+  `eng.slots`. The CUDA `SlotSet`, its tensor-core plans and its GPU batched pass are
+  unchanged.
+- Consequences: `KINDI_SLOTS>1` now works on CPU and Arc with separate weight copies and
+  explicit memory cost, while the CPU/Arc greedy result stays per-slot exact. Shared weight
+  reads remain a CUDA plan-engine property. Engines without slot support still log that the
+  setting is ignored, and CUDA plan-engine hardware concurrency remains open.
+
+## DEC-0017: Prompt-cache restores use the slot state barrier
+
+- Status: accepted
+- Date: 2026-12-18
+- Requirements: [REQ-0038](requirements/REQ-0038.md)
+- Context: The saved-session KV barrier left the prompt-cache restore path outside the slot
+  guard: loading an opening or saved turn, restoring a checkpoint, or unparking a conversation
+  replaced slot engine state directly while another slot could be running a batched pass.
+- Decision: `kindi.cache` wraps engine-state replacement in `_engine_guard(eng)`, which holds
+  `eng.state_guard()` when the view provides it. `Openings.load`, `Turns.load`,
+  `Runner._set_state` and `Runner._unpark` (including the parked K/V upload) use it; read-only
+  snapshots and captures keep the side-stream path unlocked.
+- Consequences: prompt-cache restores serialize with passes on the same slot barrier and may
+  wait for one pass; non-slot engines are unchanged. CPU, Arc and CUDA slot views follow one
+  invariant for all state replacements that can mutate the engine's state.

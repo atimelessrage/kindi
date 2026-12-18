@@ -784,10 +784,11 @@ class Kindi(GrammarPrewarm):
                 if os.path.exists(cl_path):
                     clusters = dict(np.load(cl_path, allow_pickle=False))
             from . import lora as _lora
+            lora = _lora.resolve(cfg.get("lora", ""), pack, log=log)
             self.eng = make_engine(pack, ctx=cfg["ctx"], clusters=clusters, log=log, tandem=tandem,
                                    cpu_layers=cfg.get("tandem_cpu_layers"),
                                    gpu=cfg.get("tandem_gpu"),
-                                   lora=_lora.resolve(cfg.get("lora", ""), pack, log=log))
+                                   lora=lora)
             self.tok = Tok(self.eng.vocab, os.path.join(pack, "merges.txt"))
             if tandem != "off":
                 from .tandem import TandemRunner
@@ -795,6 +796,30 @@ class Kindi(GrammarPrewarm):
             else:
                 self.runner = Runner(self.eng, cfg, self.pack_id, log, progress=self.busy)
             self.sample = Sampler(self.eng)
+            # CPU and Arc engines have no shared batched plan; when slots are requested, each
+            # slot gets its own engine and state and the slot guard still serializes copies
+            # with passes.
+            if (tandem == "off" and getattr(self.eng, "slots", None) is None
+                    and type(self.eng).__module__ in ("kindi.cpu", "kindi.intel_engine")):
+                from . import slots as _slots
+                n = _slots.wanted()
+                if n > 1:
+                    if n > 8:
+                        getattr(self.eng, "close", lambda: None)()
+                        raise SystemExit("kindi: at most 8 slots")
+                    log("decode slots: %d CPU/Arc engines, one full model copy each (memory scales with slots)" % n)
+                    extras = []
+                    try:
+                        for _ in range(n - 1):
+                            extras.append(make_engine(pack, ctx=cfg["ctx"], clusters=clusters, log=log,
+                                                      tandem=tandem, cpu_layers=cfg.get("tandem_cpu_layers"),
+                                                      gpu=cfg.get("tandem_gpu"), lora=lora))
+                        self.eng.slots = _slots.EngineSlots([self.eng] + extras, log=log)
+                    except BaseException:
+                        for e in extras:
+                            getattr(e, "close", lambda: None)()
+                        getattr(self.eng, "close", lambda: None)()
+                        raise
         self.supports_logprobs = self.variant == "gemma4"
         self.supports_json_grammar = self.variant in ("qwen35", "bonsai27", "gemma4", "nanbeige", "lightning")   # these paths carry the JSON automaton
         # The dense Runner or a served backend that implements the optional turn_end hook owns saved turns.

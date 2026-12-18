@@ -11,7 +11,7 @@ state_dir = ~/.kindi/state
 # --- server
 host = 127.0.0.1
 port = 8093
-# slots = 1   # requests written at the same time, plan engine with KINDI_TC=1 (kindi serve --slots N)
+# slots = 1   # requests at the same time; CPU/Arc use one full engine copy per slot (kindi serve --slots N)
 # api_key = choose-a-long-random-string
 model_name = auto
 # largest request body accepted (MiB) and requests allowed to wait behind the active one

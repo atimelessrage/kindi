@@ -31,7 +31,7 @@ DEFAULTS = {
     "turbo": "0",                       # 1: the faster settings with slightly different output (kindi turbo lists them)
     # engine
     "ctx": "24576",                     # requested context; each backend clamps it to available device memory
-    "slots": "1",                       # requests written at the same time (decode slots, plan engine with KINDI_TC=1)
+    "slots": "1",                       # requests at the same time (plan engine shares a batched pass; CPU/Arc engines use one engine per slot)
     "lora": "",                         # LoRA adapter: a PEFT folder / file, or the hash of one converted into the pack
     "head": "exact",                    # exact | fast (shortlist head, ~15% faster, approximate)
     "mmproj_place": "ram",              # vision projector (mmproj-*.gguf): ram (host RAM, off the card) | vram | auto (ram)

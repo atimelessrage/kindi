@@ -56,10 +56,16 @@ q8_0 remains the default and its kernels and arithmetic are untouched.
   `Slot.state_guard()` (`SlotSet.lock` + device context, restoring the previous active slot),
   serialize with other slot passes, and shield checkout and engine jobs so cancellation waits
   for them and releases any checked-out view directly. `Kindi.checkout_slot` accepts a cancel
-  event. `tests/test_slots_server.py` adds guard, property-based round-trip, integration and
+  event.   `tests/test_slots_server.py` adds guard, property-based round-trip, integration and
   save/checkout/restore cancellation tests; focused slot/KV/session suites pass (46 passed,
-  1 skipped; 10 passed; broader focused 313 passed, 3 skipped). No GPU hardware run; full-suite
-  and hardware concurrency remain open.
+  1 skipped; 10 passed; broader focused 313 passed, 3 skipped). **Hardware validation
+  2026-12-18:** `slots.EngineSlots` gives CPU/Arc one engine per slot; `tests/test_slots_hardware.py`
+  passes on CPU and Arc A770 (Bonsai 2B): two concurrent slots match baseline outputs, KV
+  save/restore wait for an active pass with zero copy/pass overlap, cancelled KV jobs and a
+  streaming disconnect release slots with no leak. Prompt-cache restores (`Openings.load`,
+  `Turns.load`, `Runner._set_state`, `Runner._unpark`) now also hold `Slot.state_guard()`
+  while replacing engine state; `tests/test_cache_decisions.py` passes (50 passed, 2 skipped).
+  CUDA plan-engine hardware concurrency and the full-suite run remain open.
 
 - **4K Arc attention fast path ([REQ-0037](development/requirements/REQ-0037.md), done
   2026-12-10):** `ATTN_WG_MAX` 2,048 -> 4,096 keeps a 4K context on the work-group attention
@@ -390,6 +396,21 @@ q8_0 remains the default and its kernels and arithmetic are untouched.
   decode gate for the tandem (a decode loss is a documented no-go). First target is built-in
   Arc; UHD/Iris Xe is the second tier; pre-11th-gen (incl. this host's UHD 630) is excluded.
   No backend code; matrix rows are `not measured`.
+
+### Ranked follow-ups after saved-session slot safety (2026-12-18)
+
+Ranked by value. Rows marked **unavoidable** are correctness fixes or verification gates that
+must close before the multi-slot work is complete; feature rows stay unstarted.
+
+| rank | follow-up | kind | status and gate |
+|---|---|---|---|
+| 1 | Guard prompt-cache state restores with the slot barrier | **unavoidable fix** | **done 2026-12-18:** `Openings.load`, `Turns.load`, `Runner._set_state` and `Runner._unpark` hold the view's `state_guard()` while they replace engine state; read-only side-stream copies keep their unlocked path. `Openings.load` releases the cache lock before waiting for the slot barrier. New guard/failure tests in `tests/test_cache_decisions.py` pass (`tests/test_cache_decisions.py -q` -> 50 passed, 2 skipped). |
+| 2 | CUDA plan-engine slot hardware gate | **unavoidable verification** | **open, blocked on hardware:** on a CUDA card with `KINDI_TC=1` and `KINDI_SLOTS=2`, repeat the CPU/Arc hardware checks (concurrent token-exact replies, KV save/restore barrier, cancelled KV jobs, streaming disconnect) and close [REQ-0038](development/requirements/REQ-0038.md) A8 for CUDA. No CUDA device is on this host. |
+| 3 | `Kindi.close()` shutdown order for active slot work (HI-2 first half) | **unavoidable fix** | **open:** cancel/drain active slot workers and streams before closing the shared `Openings`/`Turns` stores; today the stores close before stream cancellation and `SlotScheduler.close` (see `AUDIT-TRIAGE-20261128.md` HI-2), so a busy slot can lose a turn/opening or spend the 5 s close budget. |
+| 4 | CPU/Arc slot memory preflight | **unavoidable fix** | **open:** `KINDI_SLOTS>1` loads one full model copy per slot on CPU/Arc and currently only warns. Gate: before loading an extra engine, read available host RAM (`hostram.available()`) or card free memory and refuse startup when it is below the extra engine's estimated footprint (weights + state + context buffers), with the requested slots and missing bytes in one message; pin the decision with fake memory reports. Weight sharing is row 7. |
+| 5 | Full CPU suite after slot/cache changes | **unavoidable verification** | **open:** focused slot/cache/KV/docs tests pass; gate: `python -m pytest tests/ -q` completes with the results (pass/skip/fail counts) recorded here and in `AGENTS.md` before calling the multi-slot work closed. |
+| 6 | Remove global environment and `MODEL_SAMPLING` mutation (HI-2 second half) | **deferred audit fix (not a slot-safety gate)** | **open:** config load and Arc/Qwen4 generation still mutate `os.environ` and module globals, so reloading configs or serving two models in one process can cross-contaminate state (tracked from `AUDIT-TRIAGE-20261128.md` HI-2); schedule as a separate cleanup, not a prerequisite for the slot work. |
+| 7 | Shared CPU/Arc slot weights and batched host pass | **feature (not started)** | **proposed:** share read-only weights across CPU/Arc slots instead of one full engine copy per slot, and add a batched pass only if a paired A/B wins; needs a design and a measured gate, no code started. |
 
 ## Long-term model goals
 

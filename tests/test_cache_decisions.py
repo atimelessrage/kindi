@@ -132,6 +132,120 @@ class _FakeOpeningEngine(object):
         self.Vc = [_CupyLikeKv((ctx, 2, 2), 4)]
 
 
+def _attach_state_guard(eng):
+    state = {"depth": 0, "max": 0}
+
+    @contextlib.contextmanager
+    def state_guard():
+        state["depth"] += 1
+        state["max"] = max(state["max"], state["depth"])
+        try:
+            yield
+        finally:
+            state["depth"] -= 1
+
+    eng.state_guard = state_guard
+    return state
+
+
+def _track_guard_depth(monkeypatch, state):
+    seen = []
+
+    def tracked(fn):
+        def wrapper(*a, **k):
+            seen.append(state["depth"])
+            return fn(*a, **k)
+        return wrapper
+
+    monkeypatch.setattr(cache, "_set_host", tracked(cache._set_host))
+    monkeypatch.setattr(cache, "_to_dev", tracked(cache._to_dev))
+    return seen
+
+
+def test_saved_opening_load_holds_the_slot_state_guard(tmp_path, monkeypatch):
+    eng = _FakeOpeningEngine()
+    state = _attach_state_guard(eng)
+    hooks = []
+    eng.begin_restore = lambda: hooks.append(("begin", state["depth"]))
+    eng.state_restored = lambda n=None: hooks.append(("restored", state["depth"], n))
+    openings = cache.Openings(eng, str(tmp_path / "openings"), 4, lambda *a: None)
+    tokens = [11, 12, 13]
+    openings.save(tokens, [np.array([7], dtype=np.float32)], [np.array([8], dtype=np.float32)])
+    seen = _track_guard_depth(monkeypatch, state)
+    p, Ms, Cs = openings.load(openings.key_of(tokens), eng=eng)
+    assert p == 3 and Ms[0][0] == 7 and Cs[0][0] == 8
+    assert seen == [1, 1, 1, 1] and state == {"depth": 0, "max": 1}
+    assert hooks == [("begin", 1), ("restored", 1, 3)]
+
+
+def test_saved_opening_load_failure_runs_restore_failed_inside_the_guard(tmp_path, monkeypatch):
+    eng = _FakeOpeningEngine()
+    state = _attach_state_guard(eng)
+    failed = []
+    eng.restore_failed = lambda: failed.append(state["depth"])
+    openings = cache.Openings(eng, str(tmp_path / "openings"), 4, lambda *a: None)
+    tokens = [11, 12, 13]
+    openings.save(tokens, [np.array([7], dtype=np.float32)], [np.array([8], dtype=np.float32)])
+
+    def fail_copy(dst, pos, src):
+        raise RuntimeError("K/V copy failed")
+
+    monkeypatch.setattr(cache, "_to_dev", fail_copy)
+    with pytest.raises(RuntimeError, match="K/V copy failed"):
+        openings.load(openings.key_of(tokens), eng=eng)
+    assert failed == [1] and state["depth"] == 0
+
+
+def test_saved_turn_load_holds_the_slot_state_guard(tmp_path, monkeypatch):
+    eng = SimpleNamespace(
+        ctx=8,
+        M=[np.zeros((1, 1), dtype=np.float32)], conv=[np.zeros((1, 1), dtype=np.float32)],
+        Kc=[np.zeros((8, 2), dtype=np.float32)], Vc=[np.zeros((8, 2), dtype=np.float32)])
+    state = _attach_state_guard(eng)
+    turns = cache.Turns(eng, str(tmp_path / "turns"), keep=4, disk_mb=8, log=lambda *a, **k: None)
+    turns.B = 4
+    tokens = [1, 2, 3]
+    try:
+        assert turns.capture(tokens) is True and turns.wait(5.0) is True
+        for a in eng.Kc + eng.Vc:
+            a[:] = -1
+        eng.M[0][:] = -2
+        eng.conv[0][:] = -3
+        seen = _track_guard_depth(monkeypatch, state)
+        p, Ms, Cs = turns.load(turns.key_of(tokens), eng=eng)
+        assert p == 3 and Ms[0].shape == (1, 1) and Cs[0].shape == (1, 1)
+        assert seen == [1, 1, 1, 1] and state == {"depth": 0, "max": 1}
+    finally:
+        turns.close(5.0)
+
+
+def test_runner_state_restores_hold_the_slot_state_guard(monkeypatch):
+    r = bare_runner()
+    eng = SimpleNamespace(
+        ctx=8,
+        M=[np.zeros((1, 1), dtype=np.float32)], conv=[np.zeros((1, 1), dtype=np.float32)],
+        Kc=[np.zeros((8, 2), dtype=np.float32)], Vc=[np.zeros((8, 2), dtype=np.float32)])
+    state = _attach_state_guard(eng)
+    r.eng, r.slot, r.log = eng, None, lambda *a, **k: None
+    seen = _track_guard_depth(monkeypatch, state)
+    r._set_state([np.array([[5.0]], dtype=np.float32)], [np.array([[6.0]], dtype=np.float32)], n=1)
+    assert eng.M[0][0, 0] == 5.0 and eng.conv[0][0, 0] == 6.0
+    assert seen == [1, 1] and state == {"depth": 0, "max": 1}
+    r.parked = [{
+        "tokens": [1, 2],
+        "end": ([np.array([[7.0]], dtype=np.float32)], [np.array([[8.0]], dtype=np.float32)]),
+        "ckpt": {}, "block_keys": (),
+        "tail": (("K", [np.full((2, 2), 9.0, dtype=np.float32)]),
+                 ("V", [np.full((2, 2), 10.0, dtype=np.float32)])),
+    }]
+    r.tokens, r.ckpt, r._kv_blocks = [], {}, {}
+    seen.clear()
+    r._unpark(0, 2)
+    assert eng.M[0][0, 0] == 7.0 and eng.conv[0][0, 0] == 8.0
+    assert np.all(eng.Kc[0][:2] == 9.0) and np.all(eng.Vc[0][:2] == 10.0)
+    assert seen == [1, 1, 1, 1] and state == {"depth": 0, "max": 1}
+
+
 def test_saved_opening_restores_kv_prefix_through_the_cupy_set_path(tmp_path):
     """The disk restore must use CuPy's in-place ``.set`` path for K/V, not ``dst[:p] = host``.
 

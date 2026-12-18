@@ -36,6 +36,7 @@ import numpy as np
 
 from . import http_guard, statefile
 from .cache import Openings, _private_dir, _private_file
+from .slots import engine_guard
 
 KEY_RE = re.compile(r"^(?!\.{1,2}$)[A-Za-z0-9._-]{1,128}$")
 _ARRAY_RE = re.compile(r"^[A-Za-z0-9_]+$")
@@ -311,18 +312,6 @@ class Store(object):
 
 
 # ------------------------------------------------------------------ the engines
-@contextlib.contextmanager
-def _state_guard(V):
-    """Serialize a saved-session state copy with other slot engine passes when the view provides a guard."""
-    guard = getattr(getattr(V, "eng", None), "state_guard", None)
-    if callable(guard):
-        cm: Any = guard()
-        with cm:
-            yield
-    else:
-        yield
-
-
 def _backend(K):
     """the object with state_export / state_import for this server, or None"""
     nb = getattr(K, "nanbeige", None)
@@ -503,7 +492,7 @@ class Sessions(object):
             raise NotSupported("saved sessions are not available on this engine (%s) yet" % getattr(V, "variant", "?"))
         t0 = time.time()
         with V.lock:
-            with _state_guard(V):
+            with engine_guard(getattr(V, "eng", None)):
                 blob = b.state_export()
         if blob is None:
             raise ValueError("nothing to save: the engine holds no prompt yet")
@@ -571,7 +560,7 @@ class Sessions(object):
         self._validate_blob(blob)
         t1 = time.time()
         with V.lock:
-            with _state_guard(V):
+            with engine_guard(getattr(V, "eng", None)):
                 b.state_import(blob)
         load_s = time.time() - t1
         self.log("restored session %s: %d tokens from %s (%.2fs read, %.2fs load)" % (

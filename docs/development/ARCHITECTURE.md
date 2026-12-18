@@ -78,12 +78,17 @@ Configuration precedence is built-in default < config file < environment < CLI f
   server pins are separate CI lanes. Do not make the runtime lane install the modern test
   requirements; keep its pins matched to `requirements-runtime.txt` and its tests on the shared
   TestClient surface.
-- **Saved-session slot copies share the slot engine barrier and cancellation cleanup.** A KV
+- **Slot state restores share the slot engine barrier and cancellation cleanup.** A KV
   save/restore on a decode slot runs `Slot.state_guard()` inside the view lock, so its host
-  copy/import cannot overlap a batched slot pass; the guard also restores the previous active
-  slot on exit. Checkout accepts a cancel event, and the `/v1/kv` routes shield checkout and
-  engine jobs from cancellation, releasing any checked-out view directly before cancellation
-  finishes. A cancelled request does not leak the slot. See [REQ-0038](requirements/REQ-0038.md).
+  copy/import cannot overlap a batched slot pass; prompt-cache restores (`Openings.load`,
+  `Turns.load`, `Runner._set_state`, `Runner._unpark`) hold the same guard while replacing
+  engine state, while read-only side-stream snapshots keep their unlocked path. The guard
+  also restores the previous active slot on exit. Checkout accepts a cancel event, and the
+  `/v1/kv` routes shield checkout and engine jobs from cancellation, releasing any checked-out
+  view directly before cancellation finishes. A cancelled request does not leak the slot. CPU
+  and Arc engines expose the same contract through `slots.EngineSlots` (one engine per slot,
+  NumPy buffers, shared lock); the CUDA plan engine keeps its shared batched graph. See
+  [REQ-0038](requirements/REQ-0038.md).
 
 ## Requirement map
 

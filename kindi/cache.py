@@ -36,6 +36,7 @@ import numpy as np
 
 from . import statefile
 from .jsonio import load_json
+from .slots import engine_guard
 
 cp: Any = None
 try:
@@ -900,15 +901,44 @@ class Openings(object):
                 job = None                  # release the finished snapshot before waiting for the next one
 
     def load(self, key, eng=None):
-        """Read one opening under the cache lock, so a concurrent save or GC cannot remove
-        its files between meta.json and state.npz.  The engine restore runs under the same
-        lock; that serializes a save with a load, which is the cache's existing contract."""
-        with _cache_lock(self.root):
-            return self._load_locked(key, eng)
-
-    def _load_locked(self, key, eng=None):
+        """Read one opening under the cache lock, then restore its engine state under the slot
+        barrier.  Releasing the cache lock before waiting for a slot pass keeps disk cache
+        reads, saves and GC moving while another slot is mid-pass."""
         t0 = time.time()
         eng = self.eng if eng is None else eng
+        with _cache_lock(self.root):
+            d, p, meta, Ms, Cs, Ks, Vs = self._read_locked(key, eng)
+        with engine_guard(eng):
+            _restore_begin(eng)
+            try:
+                for a, h in zip(eng.M, Ms, strict=False):
+                    _set_host(a, h)
+                for a, h in zip(eng.conv, Cs, strict=False):
+                    _set_host(a, h)
+                for i in range(len(eng.Kc)):
+                    _to_dev(eng.Kc[i], p, Ks[i])
+                    _to_dev(eng.Vc[i], p, Vs[i])
+            except BaseException:
+                _restore_failed(eng)
+                raise
+            _state_restored(eng, p)
+            if hasattr(eng, "kv_changed"):
+                eng.kv_changed()
+        with self._index_lock:
+            if key in self.entries:
+                self.entries[key]["used"] = time.time()
+        try:
+            meta["used"] = time.time()
+            with _cache_lock(self.root):
+                _dump_json(os.path.join(d, "meta.json"), meta, durable=False)
+        except OSError:  # the lock file cannot be opened: the entry is already usable
+            pass
+        except Exception:  # noqa: BLE001 - the stamp is best-effort; the entry is already usable
+            pass
+        self.log("loaded a saved opening of %d tokens (%.1fs)" % (p, time.time() - t0))
+        return p, Ms, Cs
+
+    def _read_locked(self, key, eng):
         d = os.path.join(self.root, key)
         p = self.entries[key]["p"]
         if not isinstance(p, int) or isinstance(p, bool) or not 0 <= p < eng.ctx:
@@ -948,34 +978,7 @@ class Openings(object):
                 if tuple(h.shape) != expected_shape:
                     raise ValueError("saved opening %s %s%d shape %s does not match engine prefix shape %s"
                                      % (key, label, i, tuple(h.shape), expected_shape))
-        _restore_begin(eng)
-        try:
-            for a, h in zip(eng.M, Ms, strict=False):
-                _set_host(a, h)
-            for a, h in zip(eng.conv, Cs, strict=False):
-                _set_host(a, h)
-            for i in range(len(eng.Kc)):
-                _to_dev(eng.Kc[i], p, Ks[i])
-                _to_dev(eng.Vc[i], p, Vs[i])
-        except BaseException:
-            _restore_failed(eng)
-            raise
-        _state_restored(eng, p)
-        if hasattr(eng, "kv_changed"):
-            eng.kv_changed()
-        with self._index_lock:
-            if key in self.entries:
-                self.entries[key]["used"] = time.time()
-        try:
-            meta["used"] = time.time()
-            # load() holds the cache lock, so this recency stamp cannot race a save.
-            _dump_json(os.path.join(d, "meta.json"), meta, durable=False)
-        except OSError:  # the lock file cannot be opened: the entry is already usable
-            pass
-        except Exception:  # noqa: BLE001 - the stamp is best-effort; the entry is already usable
-            pass
-        self.log("loaded a saved opening of %d tokens (%.1fs)" % (p, time.time() - t0))
-        return p, Ms, Cs
+        return d, p, meta, Ms, Cs, Ks, Vs
 
 
 def _kv_block_keys(T, B=1024):
@@ -1270,22 +1273,23 @@ class Turns(object):
             with np.load(os.path.join(d, "state.npz"), allow_pickle=False) as f:
                 z = {name: f[name] for name in f.files}
             self._check_turn(key, p, parts, tail, z, eng)
-        _restore_begin(eng)
-        try:
-            Ms = [z["M%d" % i] for i in range(len(eng.M))]
-            Cs = [z["C%d" % i] for i in range(len(eng.conv))]
-            for name, dst in (("K", eng.Kc), ("V", eng.Vc)):
-                for i in range(len(dst)):
-                    rows = [b["%s%d" % (name, i)] for b in parts] + ([tail["%s%d" % (name, i)]] if tail is not None else [])
-                    _to_dev(dst[i], p, np.concatenate(rows) if len(rows) > 1 else rows[0])
-            for a, h in zip(eng.M, Ms, strict=False):
-                _set_host(a, h)
-            for a, h in zip(eng.conv, Cs, strict=False):
-                _set_host(a, h)
-        except BaseException:
-            _restore_failed(eng)
-            raise
-        _state_restored(eng, p)
+        with engine_guard(eng):
+            _restore_begin(eng)
+            try:
+                Ms = [z["M%d" % i] for i in range(len(eng.M))]
+                Cs = [z["C%d" % i] for i in range(len(eng.conv))]
+                for name, dst in (("K", eng.Kc), ("V", eng.Vc)):
+                    for i in range(len(dst)):
+                        rows = [b["%s%d" % (name, i)] for b in parts] + ([tail["%s%d" % (name, i)]] if tail is not None else [])
+                        _to_dev(dst[i], p, np.concatenate(rows) if len(rows) > 1 else rows[0])
+                for a, h in zip(eng.M, Ms, strict=False):
+                    _set_host(a, h)
+                for a, h in zip(eng.conv, Cs, strict=False):
+                    _set_host(a, h)
+            except BaseException:
+                _restore_failed(eng)
+                raise
+            _state_restored(eng, p)
         with self.cv:                  # stamped after the state is in place: a failed load keeps its old age
             e["used"] = used
         try:   # and on disk: without the stamp there, a restart evicts the turn it just resumed
@@ -1887,6 +1891,10 @@ class Runner(object):
         self._set_state(*st, notify=notify, n=n)
 
     def _set_state(self, Ms, Cs, notify=True, n=None):
+        with engine_guard(self.eng):
+            self._set_state_unlocked(Ms, Cs, notify=notify, n=n)
+
+    def _set_state_unlocked(self, Ms, Cs, notify=True, n=None):
         _restore_begin(self.eng)
         try:
             for a, h in zip(self.eng.M, Ms, strict=False):
@@ -1964,14 +1972,17 @@ class Runner(object):
         # the entry (and its blocks) parked until the restore and upload succeed, so
         # a device failure does not lose a conversation that could be retried.
         Ks, Vs = self._parked_kv(P)
-        self._restore(P["end"] if pos == len(P["tokens"]) else P["ckpt"][pos], notify=False)
-        for l in range(len(self.eng.Kc)):
-            _to_dev(self.eng.Kc[l], pos, Ks[l])
-            _to_dev(self.eng.Vc[l], pos, Vs[l])
-        # On the Arc resident path the rows above are the host mirror; the device
-        # cache still holds the conversation that was active.  Upload the just
-        # restored K/V (and the M/conv state) before the next token.
-        _state_restored(self.eng, pos)
+        st = P["end"] if pos == len(P["tokens"]) else P["ckpt"][pos]
+        with engine_guard(self.eng):
+            if self.slot is None or not self.slot.restore(st):
+                self._set_state_unlocked(*st, notify=False)
+            for l in range(len(self.eng.Kc)):
+                _to_dev(self.eng.Kc[l], pos, Ks[l])
+                _to_dev(self.eng.Vc[l], pos, Vs[l])
+            # On the Arc resident path the rows above are the host mirror; the device
+            # cache still holds the conversation that was active.  Upload the just
+            # restored K/V (and the M/conv state) before the next token.
+            _state_restored(self.eng, pos)
         if not share:
             self.parked.pop(i)
             self._release_blocks(P)

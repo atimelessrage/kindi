@@ -16,8 +16,12 @@ import contextlib
 import os
 import threading
 import time
+import types
 
-import cupy as cp
+try:
+    import cupy as cp
+except ImportError:                     # CPU-only installs still import EngineSlots
+    cp = None
 import numpy as np
 
 STATE = ("M", "conv", "Kq", "Kd", "Vq", "Vd")
@@ -41,10 +45,23 @@ def state_bytes(s):
     return sum(int(a.nbytes) for a in s.M) + sum(int(a.nbytes) for a in s.conv)
 
 
+@contextlib.contextmanager
+def engine_guard(eng):
+    """Hold a slot view's state barrier around an engine-state replacement, if it has one."""
+    guard = getattr(eng, "state_guard", None)
+    if callable(guard):
+        with guard():
+            yield
+    else:
+        yield
+
+
 class SlotSet(object):
     """N slots of one engine on one card. Slot 0 is the engine's own state and plans."""
 
     def __init__(self, eng, n, log=print):
+        if cp is None:
+            raise SystemExit("kindi: the plan engine decode slots need CuPy")
         from . import chunk as _chunk
         from . import spec as _spec
         from . import tp as _tp
@@ -187,6 +204,88 @@ class SlotSet(object):
         return s.tcb["YH"][k * s.R_head:(k + 1) * s.R_head]
 
 
+class EngineSlots(object):
+    """N independent CPU/Arc engines presented through the same slot interface.
+
+    The plan engine shares one weight set and one batched graph across slots.  The CPU and
+    Arc engines have no batched slot plans, so each slot owns a complete engine and state;
+    a batched pass steps each writing engine under the shared lock.  Slot state copies and
+    imports hold that same lock through Slot.state_guard, so they cannot overlap a pass.
+    """
+
+    host_arrays = True
+
+    def __init__(self, engines, log=print):
+        self.engines = list(engines)
+        self.n = len(self.engines)
+        if self.n < 2:
+            raise ValueError("decode slots need at least two engines")
+        if self.n > 8:
+            raise SystemExit("kindi: at most 8 slots")
+        self.eng = self.engines[0]
+        self.log = log
+        self.lock = threading.RLock()
+        self.active = 0
+        self._closed = False
+        vocab = int(getattr(self.eng, "ylog_n", 0) or len(getattr(self.eng, "ylog", ()) or ()))
+        if not vocab:
+            raise ValueError("decode slots need an engine with a logits row")
+        self.s = types.SimpleNamespace(card=None, R_head=vocab, chunk={"T": 8})
+
+    def device_context(self, k=None):
+        return contextlib.nullcontext()
+
+    def activate(self, k):
+        if not 0 <= int(k) < self.n:
+            raise ValueError("no slot %s" % (k,))
+        self.active = int(k)
+
+    def step(self, rows, keep=None):
+        if not rows:
+            return {}
+        if max(rows) >= self.n or min(rows) < 0:
+            raise ValueError("slot index outside 0..%d" % (self.n - 1))
+        previous = self.active
+        out = {}
+        with self.lock:
+            try:
+                for k in sorted(rows):
+                    tok, pos = rows[k]
+                    eng = self.engines[k]
+                    pos = int(pos)
+                    if pos < 0 or pos >= eng.ctx:
+                        raise OverflowError("position %d is past the context (%d)" % (pos, eng.ctx))
+                    self.activate(k)
+                    got = int(eng.step(int(tok), pos))
+                    out[k] = got
+                    if keep is not None:
+                        dst = keep[0][k]
+                        src = np.asarray(eng.ylog[:dst.size], dtype=np.float32)
+                        if src.size != dst.size:
+                            raise RuntimeError("slot %d logits row is %d, expected %d" % (k, src.size, dst.size))
+                        dst[:] = src
+                        keep[1][k][0] = got
+            finally:
+                self.active = previous
+        return out
+
+    def logits(self, k):
+        return self.engines[int(k)].ylog
+
+    def close(self):
+        with self.lock:
+            if self._closed:
+                return
+            self._closed = True
+            for eng in self.engines[1:]:
+                close = getattr(eng, "close", None)
+                if close is not None:
+                    try:
+                        close()
+                    except Exception as e:  # noqa: BLE001 - teardown continues to the base engine close
+                        self.log("decode slot engine close failed: %s" % e)
+
+
 class Batcher(object):
     """Collects the slots' decode steps into batched passes. A slot thread calls step(k, tok, pos) and waits; the
     first waiting thread runs a pass once every writing slot has handed in its token, or after wait_ms."""
@@ -202,10 +301,14 @@ class Batcher(object):
         self.debug = {} if os.environ.get("KINDI_SLOTS_DEBUG") == "1" else None
         self.log = getattr(ss, "log", print)
         s = ss.s
-        with cp.cuda.Device(s.card):
-            # each slot's logits row and best token, copied after every pass (the sampler reads them, see Slot.ylog)
-            self.ylog = [cp.zeros(s.R_head, dtype=cp.float32) for _ in range(ss.n)]
-            self.aout = [cp.zeros(1, dtype=cp.int32) for _ in range(ss.n)]
+        if getattr(ss, "host_arrays", False):
+            self.ylog = [np.zeros(s.R_head, dtype=np.float32) for _ in range(ss.n)]
+            self.aout = [np.zeros(1, dtype=np.int32) for _ in range(ss.n)]
+        else:
+            with cp.cuda.Device(s.card):
+                # each slot's logits row and best token, copied after every pass (the sampler reads them, see Slot.ylog)
+                self.ylog = [cp.zeros(s.R_head, dtype=cp.float32) for _ in range(ss.n)]
+                self.aout = [cp.zeros(1, dtype=cp.int32) for _ in range(ss.n)]
 
     def step(self, k, tok, pos):
         t_in = time.time()
@@ -282,11 +385,16 @@ class Slot(object):
 
     def __init__(self, ss, batcher, k):
         self._ss, self._b, self.slot = ss, batcher, k
-        self._eng = ss.eng
-        v = ss.views[k]
-        self.M, self.conv, self.Kc, self.Vc = v["M"], v["conv"], v["Kc"], v["Vc"]
+        engines = getattr(ss, "engines", None)
+        if engines is not None:
+            self._eng = engines[k]
+        else:
+            self._eng = ss.eng
+            v = ss.views[k]
+            self.M, self.conv, self.Kc, self.Vc = v["M"], v["conv"], v["Kc"], v["Vc"]
         s = ss.s
-        self._T = s.chunk["T"] if getattr(ss.eng, "chunk_ok", False) else 8
+        engine = self._eng if engines is not None else ss.eng
+        self._T = s.chunk["T"] if getattr(engine, "chunk_ok", False) else 8
         self._best = 0
 
     def __getattr__(self, name):
@@ -301,7 +409,9 @@ class Slot(object):
     @contextlib.contextmanager
     def state_guard(self):
         """Hold the slot engine lock and restore the previous active slot afterward."""
-        with cp.cuda.Device(self._ss.s.card):
+        device_context = getattr(self._ss, "device_context", None)
+        cm = device_context(self.slot) if device_context is not None else cp.cuda.Device(self._ss.s.card)
+        with cm:
             with self._ss.lock:
                 previous = getattr(self._ss, "active", None)
                 self._ss.activate(self.slot)
@@ -318,9 +428,14 @@ class Slot(object):
         self._run(self._eng.feed, tok, pos)
 
     def feed_batch(self, toks, pos):
+        batch = getattr(self._eng, "feed_batch", None)
+        if batch is None:                         # CPU engine: one feed per token across the chunk
+            for i, tok in enumerate(toks):
+                self._run(self._eng.feed, tok, pos + i)
+            return
         T = self._T
         for i in range(0, len(toks), T):          # one chunk per engine turn: the other slots' passes go in between
-            self._run(self._eng.feed_batch, toks[i:i + T], pos + i)
+            self._run(batch, toks[i:i + T], pos + i)
 
     def state_restored(self, n=None):
         hook = getattr(self._eng, "state_restored", None)
