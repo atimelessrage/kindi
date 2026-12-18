@@ -88,7 +88,9 @@ CLEAR_ENV = (
     "KINDI_DEVICE", "KINDI_TC", "KINDI_TP", "KINDI_SPEC", "KINDI_MTP_HEAD",
     "KINDI_SPEC_PACK", "KINDI_SPEC_DRAFT_HEAD", "KINDI_DSPINE", "KINDI_TANDEM",
     "KINDI_KV", "KINDI_INTEL_RESIDENT", "KINDI_INTEL_ATTN",
-    "KINDI_INTEL_ATTN_SPLIT",
+    "KINDI_INTEL_ATTN_SPLIT", "KINDI_INTEL_ATTN_FUSED", "KINDI_INTEL_ATTN_GROUPN",
+    "KINDI_INTEL_PARTS", "KINDI_INTEL_FOLD_LANES", "KINDI_INTEL_GDN_SPLIT",
+    "KINDI_INTEL_GDN_ROWS", "KINDI_INTEL_PREFILL",
     "KINDI_INTEL_SERVER_RESIDENT", "KINDI_INTEL_GATES", "KINDI_INTEL_DELTA",
     "KINDI_INTEL_FUSE", "KINDI_INTEL_ARGMAX", "KINDI_INTEL_DEVICE_NAME",
     "KINDI_ARC_PACK", "KINDI_ARC_CTX", "KINDI_PROMPT_CACHE",
@@ -389,6 +391,7 @@ def _run_bonsai(check, pack, ctx, prefix, n_new, args):
             assert expected is not None
             expected_ids = list(expected)
         result = compare_ids(expected_ids, got)
+        engine_report = getattr(engine, "report", None) or {}
         checks = {
             "generated_n": len(got) == n_new,
             "ids_exact": bool(result["ok"]),
@@ -411,13 +414,12 @@ def _run_bonsai(check, pack, ctx, prefix, n_new, args):
             "first_diff": result["first_diff"],
             "ids_sha256": ids_sha256(got),
             "max_abs_dlogit": (max(dlogits) if dlogits else None),
-            "attn_split": int((getattr(engine, "report", None) or {}).get(
-                "attn_split", 0)),
+            "attn_split": int(engine_report.get("attn_split", 0)),
             "attn_split_requested": str(args.attn_split),
-            "attn_split_auto": bool((getattr(engine, "report", None) or {}).get(
-                "attn_split_auto", False)),
-            "attn_split_calls": int((getattr(engine, "report", None) or {}).get(
-                "attn_split_calls", 0)),
+            "attn_split_auto": bool(engine_report.get("attn_split_auto", False)),
+            "attn_split_calls": int(engine_report.get("attn_split_calls", 0)),
+            "attn_split_modes": list(engine_report.get("attn_split_modes", [])),
+            "gemv_f16_scales": bool(engine_report.get("gemv_f16_scales", False)),
             "logits_file": logits_file,
             "timings": {
                 "wall_s": round(wall_s, 6),

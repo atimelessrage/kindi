@@ -2321,6 +2321,7 @@ def test_split_attention_prefers_groupn_for_six_heads(monkeypatch):
     assert built == ["attn_split_groupN", "attn_split_combine"]
     assert launched == [("clEnqueueAttnSplit", 4 * 4 * 256, 256),
                        ("clEnqueueAttnSplitCombine", 24 * 256, 256)]
+    assert step.report["attn_split_modes"] == ["groupN"]
 
     launched.clear(), built.clear()
     monkeypatch.setenv("KINDI_INTEL_ATTN_GROUPN", "0")
@@ -2328,6 +2329,7 @@ def test_split_attention_prefers_groupn_for_six_heads(monkeypatch):
     assert built == ["attn_split_group", "attn_split_combine"]
     assert launched == [("clEnqueueAttnSplit", 12 * 4 * 256, 256),
                        ("clEnqueueAttnSplitCombine", 24 * 256, 256)]
+    assert step.report["attn_split_modes"] == ["groupN", "group"]
 
     launched.clear(), built.clear()
     monkeypatch.delenv("KINDI_INTEL_ATTN_GROUPN", raising=False)
@@ -2335,6 +2337,7 @@ def test_split_attention_prefers_groupn_for_six_heads(monkeypatch):
     assert built == ["attn_split_group", "attn_split_combine"]
     assert launched == [("clEnqueueAttnSplit", 4 * 4 * 256, 256),
                        ("clEnqueueAttnSplitCombine", 8 * 256, 256)]
+    assert step.report["attn_split_modes"] == ["groupN", "group"]
 
 
 def test_gdn_split_env_knobs_use_defaults_and_cache_inside_a_step(monkeypatch):

@@ -2205,10 +2205,10 @@ class _Device(object):
         self.fold = self._kernel(self.rms_program, b"fold_sign")
         self.norm_fold = (self._kernel(self.rms_program, b"norm_fold")
                           if self.fused else None)
-        gemv_program = self._build(
-            GEMV_SOURCE, "pack_gemv4",
-            options=b"-DKINDI_F16_SCALES=1 -DWG_MAX_BLOCKS=%d -DWG_MAX_PARTS=%d"
-                     % (GEMV_WG_BLOCKS, GEMV_WG_PARTS))
+        gemv_options = (b"-DKINDI_F16_SCALES=1 -DWG_MAX_BLOCKS=%d -DWG_MAX_PARTS=%d"
+                        % (GEMV_WG_BLOCKS, GEMV_WG_PARTS))
+        report["gemv_f16_scales"] = b"-DKINDI_F16_SCALES=1" in gemv_options
+        gemv_program = self._build(GEMV_SOURCE, "pack_gemv4", options=gemv_options)
         self.gemv_program = gemv_program
         self.gemv4 = self._kernel(gemv_program, b"pack_gemv4")
         self.gemv5 = self._kernel(gemv_program, b"pack_gemv5")
@@ -2529,6 +2529,7 @@ class ArcStep(object):
             self.report["attn_split"] = int(self.attn_split)
             self.report["attn_split_auto"] = bool(auto_split)
             self.report["attn_split_calls"] = 0
+            self.report["attn_split_modes"] = []
             inv = np.float64(self.rope_base) ** (-2.0 * np.arange(self.rh) / self.rope_dim)
             th = np.arange(self.ctx, dtype=np.float64)[:, None] * inv[None, :]
             self.cos, self.sin = np.cos(th).astype(np.float32), np.sin(th).astype(np.float32)
@@ -4066,6 +4067,9 @@ class ArcStep(object):
             pair = (split, combine, mode)
             cache[(il, K, tuple(modes))] = pair
         split, combine, mode = pair
+        modes_used = self.report.setdefault("attn_split_modes", [])
+        if mode not in modes_used:
+            modes_used.append(mode)
         self.report["attn_split_calls"] = int(self.report.get("attn_split_calls", 0)) + 1
         _set_arg(lib, split, 11, ctypes.c_uint32(n))
         if mode == "groupN":

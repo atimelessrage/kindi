@@ -133,6 +133,21 @@ def test_split_zero_is_written_out_so_auto_cannot_take_over():
     assert H.split_setting(" 4 ") == "4"
 
 
+def test_env_clean_clears_attention_and_gdn_tuning(monkeypatch):
+    names = ("KINDI_INTEL_ATTN_GROUPN", "KINDI_INTEL_ATTN_FUSED", "KINDI_INTEL_PARTS",
+             "KINDI_INTEL_FOLD_LANES", "KINDI_INTEL_GDN_SPLIT", "KINDI_INTEL_GDN_ROWS",
+             "KINDI_INTEL_PREFILL")
+    for name in names:
+        monkeypatch.setenv(name, "0")
+    saved = H._env_saved()
+    try:
+        H._env_clean()
+        assert all(name not in os.environ for name in names)
+        assert os.environ["KINDI_INTEL_SERVER_RESIDENT"] == "1"
+    finally:
+        H._env_restore(saved)
+
+
 def test_extract_json_ignores_leading_log_lines():
     assert H.extract_json('hot-set load\n{"tokens": [1, 2]}\n') == {"tokens": [1, 2]}
     with pytest.raises(H.SetupError):
