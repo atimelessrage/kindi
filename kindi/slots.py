@@ -12,6 +12,7 @@ position (ctx, one row past the context) and its attention reads one position.
 
 Copyright (c) 2026 Amir Husain. SPDX-License-Identifier: AGPL-3.0-only. See LICENSE and COMMERCIAL-LICENSE.md.
 """
+import contextlib
 import os
 import threading
 import time
@@ -298,6 +299,14 @@ class Slot(object):
             with self._ss.lock:
                 self._ss.activate(self.slot)
                 return fn(*a)
+
+    @contextlib.contextmanager
+    def state_guard(self):
+        """Hold the shared slot engine lock while a saved-session copy reads or writes this slot."""
+        with cp.cuda.Device(self._ss.s.card):
+            with self._ss.lock:
+                self._ss.activate(self.slot)
+                yield
 
     def reset(self):
         self._run(self._eng.reset)

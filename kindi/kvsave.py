@@ -310,6 +310,18 @@ class Store(object):
 
 
 # ------------------------------------------------------------------ the engines
+@contextlib.contextmanager
+def _state_guard(V):
+    """Serialize a saved-session state copy with other slot engine passes when the view provides a guard."""
+    guard = getattr(getattr(V, "eng", None), "state_guard", None)
+    if callable(guard):
+        cm: Any = guard()
+        with cm:
+            yield
+    else:
+        yield
+
+
 def _backend(K):
     """the object with state_export / state_import for this server, or None"""
     nb = getattr(K, "nanbeige", None)
@@ -490,7 +502,8 @@ class Sessions(object):
             raise NotSupported("saved sessions are not available on this engine (%s) yet" % getattr(V, "variant", "?"))
         t0 = time.time()
         with V.lock:
-            blob = b.state_export()
+            with _state_guard(V):
+                blob = b.state_export()
         if blob is None:
             raise ValueError("nothing to save: the engine holds no prompt yet")
         blob["meta"] = dict(blob["meta"], fp=self.fp, tokens=len(blob["tokens"]))
@@ -557,7 +570,8 @@ class Sessions(object):
         self._validate_blob(blob)
         t1 = time.time()
         with V.lock:
-            b.state_import(blob)
+            with _state_guard(V):
+                b.state_import(blob)
         load_s = time.time() - t1
         self.log("restored session %s: %d tokens from %s (%.2fs read, %.2fs load)" % (
             key, len(blob["tokens"]), tier, read_s, load_s))
@@ -634,6 +648,25 @@ def add_routes(app, K, cfg, auth, err, engine_thread, log=print, read_body=None,
     async def _engine(fn, *a):
         return await _call(engine_thread, fn, *a)
 
+    async def _engine_job(fn, *a):
+        """Run an engine mutation and, if the request is cancelled, wait for it before returning.
+
+        The executor future is shielded from the request task so a queued/running engine job keeps
+        its slot checked out until the job finishes (the route's finally then releases the view).
+        """
+        future = asyncio.ensure_future(_engine(fn, *a))
+        try:
+            return await asyncio.shield(future)
+        except asyncio.CancelledError:
+            while not future.done():
+                try:
+                    await asyncio.shield(future)
+                except asyncio.CancelledError:
+                    continue
+                except BaseException:  # noqa: BLE001 - the route is already cancelled; finish cleanup
+                    break
+            raise
+
     async def _io(fn, *a):
         return await _call(io_thread, fn, *a)
 
@@ -690,10 +723,12 @@ def add_routes(app, K, cfg, auth, err, engine_thread, log=print, read_body=None,
             if error is not None:
                 return error
             try:
-                exported = await _engine(S.export, str(b["key"]), slot)
+                exported = await _engine_job(S.export, str(b["key"]), slot)
             finally:
                 if V is not None:
-                    await _engine(K.release_slot, V)
+                    # Direct: Slot.release only updates the batcher (no GPU work), and a second
+                    # cancel must not kill a queued release job and leak this slot.
+                    K.release_slot(V)
             if not (isinstance(exported, tuple) and len(exported) == 3):
                 return exported              # an error response from the engine call
             key, blob, copy_s = exported
@@ -722,7 +757,7 @@ def add_routes(app, K, cfg, auth, err, engine_thread, log=print, read_body=None,
             if error is not None:
                 return error
             try:
-                prepared = await _engine(S.prepare_restore, str(b["key"]), slot)
+                prepared = await _engine_job(S.prepare_restore, str(b["key"]), slot)
                 if not (isinstance(prepared, tuple) and len(prepared) == 3):
                     return prepared          # an error response from the engine call
                 key, V, backend = prepared
@@ -730,10 +765,10 @@ def add_routes(app, K, cfg, auth, err, engine_thread, log=print, read_body=None,
                 if not (isinstance(loaded, tuple) and len(loaded) == 3):
                     return loaded
                 blob, tier, read_s = loaded
-                return await _engine(S.apply_restore, V, backend, key, blob, tier, read_s)
+                return await _engine_job(S.apply_restore, V, backend, key, blob, tier, read_s)
             finally:
                 if held is not None:
-                    await _engine(K.release_slot, held)
+                    K.release_slot(held)
         finally:
             _end_kv(tracked)
 

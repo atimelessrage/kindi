@@ -688,6 +688,106 @@ def test_kv_save_waits_for_the_named_slot_and_uses_that_views_state(slot_app):
         save.shutdown(wait=True)
 
 
+def test_kv_save_and_restore_hold_the_slot_state_guard(slot_app, monkeypatch):
+    from kindi import kvsave
+
+    client, K = slot_app
+    v0 = K.slot_views[0]
+    state = {"depth": 0, "max": 0}
+
+    @contextlib.contextmanager
+    def guard():
+        state["depth"] += 1
+        state["max"] = max(state["max"], state["depth"])
+        try:
+            yield
+        finally:
+            state["depth"] -= 1
+
+    v0.eng.state_guard = guard
+    seen = []
+    real_export = kvsave._Dense.state_export
+    real_import = kvsave._Dense.state_import
+
+    def observed_export(self):
+        seen.append(("export", state["depth"]))
+        return real_export(self)
+
+    def observed_import(self, blob):
+        seen.append(("import", state["depth"]))
+        return real_import(self, blob)
+
+    monkeypatch.setattr(kvsave._Dense, "state_export", observed_export)
+    monkeypatch.setattr(kvsave._Dense, "state_import", observed_import)
+    v0.eng.M[0][:] = 42.0
+    r = client.post("/v1/kv/save", json={"key": "guarded", "slot": 0, "where": "ram"})
+    assert r.status_code == 200, r.text
+    r = client.post("/v1/kv/restore", json={"key": "guarded", "slot": 0})
+    assert r.status_code == 200, r.text
+    assert seen == [("export", 1), ("import", 1)]
+    assert state == {"depth": 0, "max": 1}
+    assert len(K.slot_free) == 2
+    assert v0.eng.release_count == 2 and K.slot_views[1].eng.release_count == 0
+
+
+def test_cancelled_kv_save_still_releases_its_slot(slot_app, monkeypatch):
+    """A cancel during the engine release wait must not cancel the release job itself."""
+    client, K = slot_app
+    entered, release = threading.Event(), threading.Event()
+    original = K.kv_sessions.export
+
+    def slow_export(key, slot=0):
+        entered.set()
+        assert release.wait(5.0)
+        return original(key, slot)
+
+    monkeypatch.setattr(K.kv_sessions, "export", slow_export)
+    blocker_done = threading.Event()
+    blocker_started = threading.Event()
+    raw = json.dumps({"key": "cancelled", "slot": 0, "where": "ram"}).encode()
+
+    async def scenario():
+        async def receive():
+            return {"type": "http.request", "body": raw, "more_body": False}
+
+        async def send(message):
+            pass
+
+        scope = {"type": "http", "asgi": {"version": "3.0"}, "http_version": "1.1",
+                 "method": "POST", "scheme": "http", "path": "/v1/kv/save",
+                 "raw_path": b"/v1/kv/save", "query_string": b"", "root_path": "",
+                 "headers": [(b"content-type", b"application/json"),
+                             (b"content-length", str(len(raw)).encode())],
+                 "client": ("127.0.0.1", 12345), "server": ("127.0.0.1", 8000)}
+        task = asyncio.ensure_future(client.app(scope, receive, send))
+        for _ in range(500):
+            if entered.is_set():
+                break
+            await asyncio.sleep(0.01)
+        assert entered.is_set(), "KV save never reached the engine export"
+        queued = server.GPU_THREAD.submit(lambda: (blocker_started.set(), blocker_done.wait(5.0)))
+        task.cancel()
+        await asyncio.sleep(0.05)
+        release.set()
+        assert blocker_started.wait(5.0)
+        await asyncio.sleep(0.05)
+        task.cancel()                      # second cancel: must not cancel a queued release
+        with pytest.raises(asyncio.CancelledError):
+            await asyncio.wait_for(task, 5)
+        blocker_done.set()
+        queued.result(timeout=5)
+
+    loop = asyncio.new_event_loop()
+    try:
+        loop.run_until_complete(scenario())
+    finally:
+        loop.close()
+    assert K.slot_views[0]._checked_out is False
+    assert K.slot_views[0] in K.slot_free and len(K.slot_free) == 2
+    assert K.slot_views[0].eng.release_count == 1
+    assert K._turn_saves == 0
+
+
 def test_real_batcher_steps_two_slot_threads_in_one_batch(monkeypatch):
     """Real Batcher + Slot: an overlapping second slot joins one pass and keeps its own row."""
     class _CP(object):
@@ -842,6 +942,53 @@ def test_cancelled_queued_relay_releases_the_gate():
     finally:
         loop.close()
     assert gate.admitted == 0 and gate.waiting == 0
+
+
+def test_slot_state_guard_serializes_with_other_slot_passes(monkeypatch):
+    entered, exited = [], []
+
+    class Device:
+        def __init__(self, card):
+            self.card = card
+
+        def __enter__(self):
+            entered.append(self.card)
+            return self
+
+        def __exit__(self, *a):
+            exited.append(self.card)
+            return False
+
+    monkeypatch.setattr(slots, "cp", types.SimpleNamespace(
+        cuda=types.SimpleNamespace(Device=Device)))
+    calls = []
+
+    class SS:
+        lock = threading.RLock()
+        views = [{"M": None, "conv": None, "Kc": None, "Vc": None}] * 2
+        s = types.SimpleNamespace(card=3, chunk={"T": 8})
+
+        def activate(self, k):
+            calls.append(k)
+
+    ss = SS()
+    ss.eng = types.SimpleNamespace(chunk_ok=False)
+    slot = slots.Slot(ss, None, 1)
+    acquired = threading.Event()
+
+    def contender():
+        with ss.lock:
+            acquired.set()
+
+    with slot.state_guard():
+        t = threading.Thread(target=contender, daemon=True)
+        t.start()
+        time.sleep(0.05)
+        assert not acquired.is_set(), "another slot pass ran during the state barrier"
+        assert calls == [1]
+    t.join(2.0)
+    assert acquired.is_set()
+    assert entered == [3] and exited == [3]
 
 
 def test_slot_state_hooks_run_with_the_slot_active(monkeypatch):

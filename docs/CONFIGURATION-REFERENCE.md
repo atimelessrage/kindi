@@ -407,9 +407,9 @@ direct sites.
 | `KINDI_KQ_SELFCHECK` | `1` | `kindi/kq_gen.py:153` |
 | `KINDI_KV` | (empty) or `q8_0` | `kindi/cpu.py:99` (+9 more) |
 | `KINDI_KV_CACHE` | (unset) | `kindi/nanbeige.py:298` (+1 more) |
-| `KINDI_KV_DISK_MB` | `16384` | `kindi/kvsave.py:475` |
+| `KINDI_KV_DISK_MB` | `16384` | `kindi/kvsave.py:487` |
 | `KINDI_KV_EXPERIMENTAL` | `0` | `kindi/intel_step.py:416` (+6 more) |
-| `KINDI_KV_RAM_MB` | `2048` | `kindi/kvsave.py:474` |
+| `KINDI_KV_RAM_MB` | `2048` | `kindi/kvsave.py:486` |
 | `KINDI_LEGACY_ENGINE_PATH` | (unset) | `kindi/engine.py:1177` |
 | `KINDI_LFM_PCHUNK` | `256` | `kindi/lfm3.py:214` |
 | `KINDI_LITTLE_CORES` | (unset) | `kindi/cores.py:164` (+1 more) |
@@ -695,9 +695,9 @@ direct sites.
 | `KINDI_ROWS_PREFETCH` | `1` | `kindi/qwen4exp_ref.py:30` |
 | `KINDI_SAMPLER_ORDER` | `llama` | `kindi/sampling.py:22` |
 | `KINDI_SLOTS` | `1` | `kindi/__main__.py:384` (+3 more) |
-| `KINDI_SLOTS_DEBUG` | (unset) | `kindi/slots.py:201` |
+| `KINDI_SLOTS_DEBUG` | (unset) | `kindi/slots.py:202` |
 | `KINDI_SLOTS_ROWS` | `1` | `kindi/spec.py:673` |
-| `KINDI_SLOTS_WAIT_MS` | `2` | `kindi/slots.py:195` |
+| `KINDI_SLOTS_WAIT_MS` | `2` | `kindi/slots.py:196` |
 | `KINDI_SM2` | (empty) | `kindi/spec.py:787` |
 | `KINDI_SPEC` | `0` | `kindi/__main__.py:253` (+17 more) |
 | `KINDI_SPEC_B0_K2_MAX` | `1024` | `kindi/spec.py:76` |
@@ -745,7 +745,7 @@ direct sites.
 | `KINDI_TP` | (empty) | `kindi/engine.py:1291` (+2 more) |
 | `KINDI_TP_SPLIT` | `equal` or `auto` | `kindi/tp.py:1063` (+1 more) |
 | `KINDI_TURBO` | (unset) | `kindi/__main__.py:376` (+3 more) |
-| `KINDI_URL` | `http://127.0.0.1:8080` | `kindi/kvsave.py:777` |
+| `KINDI_URL` | `http://127.0.0.1:8080` | `kindi/kvsave.py:812` |
 | `KINDI_VERIFY_CACHE` | `~/.kindi/verified.json` | `kindi/fingerprint.py:632` |
 | `KINDI_VERIFY_ON_START` | (unset) | `kindi/container.py:402` |
 | `KINDI_VK_NDISP` | `1000000` | `kindi/vk/vkc.py:412` |

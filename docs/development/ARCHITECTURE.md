@@ -78,6 +78,11 @@ Configuration precedence is built-in default < config file < environment < CLI f
   server pins are separate CI lanes. Do not make the runtime lane install the modern test
   requirements; keep its pins matched to `requirements-runtime.txt` and its tests on the shared
   TestClient surface.
+- **Saved-session slot copies share the slot engine barrier.** A KV save/restore on a decode
+  slot runs `Slot.state_guard()` inside the view lock, so its host copy/import cannot overlap a
+  batched slot pass. The `/v1/kv` routes shield engine jobs from cancellation and release the
+  checked-out view directly in `finally`; a cancelled request waits for its engine job and never
+  leaks the slot. See [REQ-0038](requirements/REQ-0038.md).
 
 ## Requirement map
 
@@ -99,6 +104,7 @@ Configuration precedence is built-in default < config file < environment < CLI f
 | [REQ-0032](requirements/REQ-0032.md) | `pyproject.toml`, `kindi/__init__.py`, `kindi/__main__.py`, packaging tests |
 | [REQ-0033](requirements/REQ-0033.md) | `.github/workflows/ci.yml`, `tests/requirements-runtime-server.txt`, shared-client server tests |
 | [REQ-0034](requirements/REQ-0034.md) | `tests/coverage_floors.json`, `tools/check_coverage.py`, coverage requirement tests |
+| [REQ-0038](requirements/REQ-0038.md) | `kindi/slots.py`, `kindi/kvsave.py`, slot KV tests |
 
 ## Changing the architecture
 

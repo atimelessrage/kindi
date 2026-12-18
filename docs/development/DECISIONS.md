@@ -281,3 +281,21 @@ Use this shape:
   stays draft at 3/4 exactness. The two Intel PRs remain the 1.0 starting points. Revisit
   after #87 review or a maintainer request; a later rebase would move heads without a
   required behavior change.
+
+## DEC-0015: Saved-session slot copies use the shared slot engine barrier
+
+- Status: accepted
+- Date: 2026-12-18
+- Requirements: [REQ-0038](requirements/REQ-0038.md)
+- Context: With decode slots, a free slot view can be checked out for `/v1/kv/save` or
+  `/v1/kv/restore` while other slot worker threads run batched passes on the shared plan
+  engine. The view lock alone does not stop those passes, and cancelling a KV request while
+  its engine job or release is queued can leave a slot checked out.
+- Decision: `Slot.state_guard()` takes the device context, `SlotSet.lock` and slot activation;
+  `Sessions.export` and `Sessions.apply_restore` hold it inside `V.lock`. KV routes run engine
+  jobs through a cancellation-shielded wait and release the view with `K.release_slot(V)`
+  directly in `finally` (slot release updates only the batcher, not the GPU).
+- Consequences: a save/restore pauses other slot passes while it copies or imports the slot
+  state. This trades a short decode pause for avoiding concurrent engine-state mutation; the
+  direct release also means a second cancellation cannot drop a queued release job. Direct
+  `Sessions.save`/`restore` and non-slot servers keep their existing behavior.

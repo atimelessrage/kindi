@@ -51,6 +51,14 @@ q8_0 remains the default and its kernels and arithmetic are untouched.
 
 ## Live work
 
+- **Slot-safe saved sessions ([REQ-0038](development/requirements/REQ-0038.md), done
+  2026-12-18):** `/v1/kv/save` and `/v1/kv/restore` now run slot state copies/imports under
+  `Slot.state_guard()` (`SlotSet.lock` + device context), serialize with other slot passes, and
+  shield their engine jobs so cancellation waits for the job and releases the checked-out view
+  directly in `finally`. `tests/test_slots_server.py` adds guard, integration and cancellation
+  tests; focused slot/KV/session suites pass (43 passed, 1 skipped; 10 passed). No GPU hardware
+  run; full-suite and hardware concurrency remain open.
+
 - **4K Arc attention fast path ([REQ-0037](development/requirements/REQ-0037.md), done
   2026-12-10):** `ATTN_WG_MAX` 2,048 -> 4,096 keeps a 4K context on the work-group attention
   kernel.  The one-work-item-per-head fallback cost **467 ms/token** after 2,048 keys.  Paired
