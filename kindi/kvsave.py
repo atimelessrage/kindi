@@ -683,12 +683,13 @@ def add_routes(app, K, cfg, auth, err, engine_thread, log=print, read_body=None,
             return None, None
         loop = asyncio.get_event_loop()
         cancel = threading.Event()
+        do_checkout: Any = checkout
 
         def acquire():
             try:
-                return checkout(slot, cancel)
+                return do_checkout(slot, cancel)
             except TypeError:
-                return checkout(slot)
+                return do_checkout(slot)
 
         future = loop.run_in_executor(None, acquire)
         try:

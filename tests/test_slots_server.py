@@ -16,7 +16,8 @@ from concurrent.futures import ThreadPoolExecutor
 import numpy as np
 import pytest
 from fastapi.testclient import TestClient
-from hypothesis import given, settings, strategies as st
+from hypothesis import given, settings
+from hypothesis import strategies as st
 
 from kindi import cache, kvsave, server, slots
 
@@ -918,9 +919,9 @@ def test_slot_state_guard_round_trips_random_saved_state(tokens, seed):
             pass
 
         def _set_state(self, Ms, Cs):
-            for dst, src in zip(self.eng.M, Ms):
+            for dst, src in zip(self.eng.M, Ms, strict=True):
                 np.copyto(dst, src)
-            for dst, src in zip(self.eng.conv, Cs):
+            for dst, src in zip(self.eng.conv, Cs, strict=True):
                 np.copyto(dst, src)
 
     eng = _Eng()
