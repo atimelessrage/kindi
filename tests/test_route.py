@@ -39,7 +39,7 @@ class FakeWriter(object):
 
 def run_handle(router, reader):
     writer = FakeWriter()
-    asyncio.get_event_loop().run_until_complete(router._handle(reader, writer))
+    asyncio.run(router._handle(reader, writer))
     head, _, body = writer.data.partition(b"\r\n\r\n")
     return int(head.split()[1]), json.loads(body.decode())
 

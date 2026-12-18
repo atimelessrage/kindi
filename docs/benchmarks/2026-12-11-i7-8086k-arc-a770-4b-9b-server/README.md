@@ -27,9 +27,9 @@ stream/metrics check.
 | Bonsai 2 9B | **6 passed, 1 skipped** | **208.23 s** |
 
 The skipped test is `test_the_arc_5_trit_token_axis_prefill_is_token_exact`, which
-skips on any 4-trit pack, including these two. The full logs are
-[`4b-server-tests.log`](4b-server-tests.log) and
-[`9b-server-tests.log`](9b-server-tests.log).
+skips on any 4-trit pack, including these two. The run logs
+(`4b-server-tests.log`, `9b-server-tests.log`) were local and are not tracked;
+the benchmark JSON and the rerun commands are in this directory.
 
 The gate run is a **capability** result: it proves the server/cache contract
 works on these packs. The decode/TTFT block below is a separate measurement.

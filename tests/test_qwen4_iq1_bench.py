@@ -68,11 +68,13 @@ def test_write_reproduces_the_tracked_file_byte_for_byte(tmp_path):
     path = os.path.join(dest, "results-2k.json")
     with open(path, "rb") as handle:
         before = handle.read()
-    assert b"\r\n" not in before                  # the tracked file uses LF
+    expected = before.replace(b"\r\n", b"\n")  # Windows checkouts may turn tracked LF into CRLF
     os.remove(path)
     assert bench.main(["--root", dest, "--write"]) == 0
     with open(path, "rb") as handle:
-        assert handle.read() == before
+        after = handle.read()
+    assert b"\r\n" not in after
+    assert after == expected
 
 
 # ---- a drift must fail the check ------------------------------------------------

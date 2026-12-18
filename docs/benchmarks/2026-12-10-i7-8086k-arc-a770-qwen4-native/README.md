@@ -117,8 +117,9 @@ The first combined run gave **63 passed / 1 failed**: the CLI JSON test ran afte
 real-file reference test and resolved the real `kindi.qwen4exp_ref` package attribute.
 This was a test isolation defect, not an Arc failure. The test now replaces both
 `sys.modules["kindi.qwen4exp_ref"]` and `kindi.qwen4exp_ref`; the order-dependent
-reproduction and the full suite both pass. The before-fix traceback is in
-[`tests-before-fix.log`](tests-before-fix.log).
+reproduction and the full suite both pass. The before-fix exit status is in
+[`tests-before-fix.exit.txt`](tests-before-fix.exit.txt); the raw before-fix log was local
+and is not tracked.
 
 ## What this does and does not show
 
@@ -139,7 +140,7 @@ reproduction and the full suite both pass. The before-fix traceback is in
 - [`summary.json`](summary.json): derived cold/warm medians and ranges.
 - [`tests.txt`](tests.txt): 64-pass focused log.
 - [`support-tests.txt`](support-tests.txt): 4-pass support log.
-- [`tests-before-fix.log`](tests-before-fix.log): the one order-dependent failure.
+- [`tests-before-fix.exit.txt`](tests-before-fix.exit.txt): exit status of the one order-dependent failure.
 - [`intel-support.json`](intel-support.json): metadata-only device and fit report.
 
 No source or model file changed on the card. This page and the test-isolation fix are
