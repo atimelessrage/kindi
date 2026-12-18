@@ -1,0 +1,55 @@
+{
+  "pack": "bonsai-2b",
+  "ctx": 8192,
+  "fill": 512,
+  "arms": {
+    "def": {
+      "median_ms": 6.257,
+      "mean_ms": 6.284,
+      "min_ms": 6.225,
+      "tok_s": 159.81
+    },
+    "p48_16": {
+      "median_ms": 6.594,
+      "mean_ms": 6.603,
+      "min_ms": 6.551,
+      "tok_s": 151.66
+    },
+    "p48_20": {
+      "median_ms": 6.614,
+      "mean_ms": 6.66,
+      "min_ms": 6.57,
+      "tok_s": 151.19
+    },
+    "p48_24": {
+      "median_ms": 6.263,
+      "mean_ms": 6.268,
+      "min_ms": 6.229,
+      "tok_s": 159.67
+    },
+    "p48_28": {
+      "median_ms": 6.266,
+      "mean_ms": 6.277,
+      "min_ms": 6.244,
+      "tok_s": 159.59
+    },
+    "p48_32": {
+      "median_ms": 6.253,
+      "mean_ms": 6.255,
+      "min_ms": 6.217,
+      "tok_s": 159.93
+    },
+    "p16_8": {
+      "median_ms": 7.041,
+      "mean_ms": 7.053,
+      "min_ms": 7.01,
+      "tok_s": 142.03
+    },
+    "p16_12": {
+      "median_ms": 7.073,
+      "mean_ms": 7.082,
+      "min_ms": 7.046,
+      "tok_s": 141.39
+    }
+  }
+}

@@ -89,8 +89,21 @@ SOURCE = """
            + (g4 - 1.0f) * x[(c) + 4];                                    \\
 } while (0)
 
+/* The engine can build this source with -DKINDI_F16_SCALES=1 and upload the pack's
+   own fp16 scales; the widen to float is exact, so every row is bit-identical to the
+   float-scale path while the scale traffic halves (2 bytes per 32 code bytes).  The
+   pack probe leaves the define unset and keeps its float32 scale buffers. */
+#ifdef KINDI_F16_SCALES
+#pragma OPENCL EXTENSION cl_khr_fp16 : enable
+typedef half scale_t;
+#define SCALE_AT(p, i) ((float)(p)[(i)])
+#else
+typedef float scale_t;
+#define SCALE_AT(p, i) ((p)[(i)])
+#endif
+
 __kernel void pack_gemv4(__global const uchar *codes,
-                         __global const float *scales,
+                         __global const scale_t *scales,
                          __global const float *x,
                          __global float *partial,
                          uint rows, uint cols, uint parts, ulong coff, ulong soff) {
@@ -123,10 +136,10 @@ __kernel void pack_gemv4(__global const uchar *codes,
             }
         }
         ulong sb = soff + (ulong)ph * rows + r0;
-        t0 += d0 * scales[sb];
-        if (r0 + 1u < rows) { t1 += d1 * scales[sb + 1u]; }
-        if (r0 + 2u < rows) { t2 += d2 * scales[sb + 2u]; }
-        if (r0 + 3u < rows) { t3 += d3 * scales[sb + 3u]; }
+        t0 += d0 * SCALE_AT(scales, sb);
+        if (r0 + 1u < rows) { t1 += d1 * SCALE_AT(scales, sb + 1u); }
+        if (r0 + 2u < rows) { t2 += d2 * SCALE_AT(scales, sb + 2u); }
+        if (r0 + 3u < rows) { t3 += d3 * SCALE_AT(scales, sb + 3u); }
     }
     ulong pb = (ulong)part * rows + r0;
     partial[pb] = t0;
@@ -138,7 +151,7 @@ __kernel void pack_gemv4(__global const uchar *codes,
 /* 5-trit pack: 24 bytes of five trits (columns 0..119) then two 4-trit bytes (120..127).  Same
    arguments and phase split as pack_gemv4, but a phase is 26 slots instead of 32. */
 __kernel void pack_gemv5(__global const uchar *codes,
-                         __global const float *scales,
+                         __global const scale_t *scales,
                          __global const float *x,
                          __global float *partial,
                          uint rows, uint cols, uint parts, ulong coff, ulong soff) {
@@ -187,10 +200,10 @@ __kernel void pack_gemv5(__global const uchar *codes,
             }
         }
         ulong sb = soff + (ulong)ph * rows + r0;
-        t0 += d0 * scales[sb];
-        if (r0 + 1u < rows) { t1 += d1 * scales[sb + 1u]; }
-        if (r0 + 2u < rows) { t2 += d2 * scales[sb + 2u]; }
-        if (r0 + 3u < rows) { t3 += d3 * scales[sb + 3u]; }
+        t0 += d0 * SCALE_AT(scales, sb);
+        if (r0 + 1u < rows) { t1 += d1 * SCALE_AT(scales, sb + 1u); }
+        if (r0 + 2u < rows) { t2 += d2 * SCALE_AT(scales, sb + 2u); }
+        if (r0 + 3u < rows) { t3 += d3 * SCALE_AT(scales, sb + 3u); }
     }
     ulong pb = (ulong)part * rows + r0;
     partial[pb] = t0;
@@ -205,7 +218,7 @@ __kernel void pack_gemv5(__global const uchar *codes,
    `out[t*rows + r]` make a chunk of prompt tokens one launch per matrix instead of one
    launch (and one full weight read) per token. */
 __kernel void pack_gemv4_T(__global const uchar *codes,
-                           __global const float *scales,
+                           __global const scale_t *scales,
                            __global const float *x,
                            __global float *out,
                            uint rows, uint cols, uint T, ulong coff, ulong soff) {
@@ -240,10 +253,10 @@ __kernel void pack_gemv4_T(__global const uchar *codes,
                 }
             }
             ulong sb = soff + (ulong)ph * rows + r0;
-            t0 += d0 * scales[sb];
-            if (r0 + 1u < rows) { t1 += d1 * scales[sb + 1u]; }
-            if (r0 + 2u < rows) { t2 += d2 * scales[sb + 2u]; }
-            if (r0 + 3u < rows) { t3 += d3 * scales[sb + 3u]; }
+            t0 += d0 * SCALE_AT(scales, sb);
+            if (r0 + 1u < rows) { t1 += d1 * SCALE_AT(scales, sb + 1u); }
+            if (r0 + 2u < rows) { t2 += d2 * SCALE_AT(scales, sb + 2u); }
+            if (r0 + 3u < rows) { t3 += d3 * SCALE_AT(scales, sb + 3u); }
         }
         ulong ob = (ulong)t * rows + r0;
         out[ob] = t0;
@@ -254,7 +267,7 @@ __kernel void pack_gemv4_T(__global const uchar *codes,
 }
 
 __kernel void pack_gemv5_T(__global const uchar *codes,
-                           __global const float *scales,
+                           __global const scale_t *scales,
                            __global const float *x,
                            __global float *out,
                            uint rows, uint cols, uint T, ulong coff, ulong soff) {
@@ -305,10 +318,10 @@ __kernel void pack_gemv5_T(__global const uchar *codes,
                 }
             }
             ulong sb = soff + (ulong)ph * rows + r0;
-            t0 += d0 * scales[sb];
-            if (r0 + 1u < rows) { t1 += d1 * scales[sb + 1u]; }
-            if (r0 + 2u < rows) { t2 += d2 * scales[sb + 2u]; }
-            if (r0 + 3u < rows) { t3 += d3 * scales[sb + 3u]; }
+            t0 += d0 * SCALE_AT(scales, sb);
+            if (r0 + 1u < rows) { t1 += d1 * SCALE_AT(scales, sb + 1u); }
+            if (r0 + 2u < rows) { t2 += d2 * SCALE_AT(scales, sb + 2u); }
+            if (r0 + 3u < rows) { t3 += d3 * SCALE_AT(scales, sb + 3u); }
         }
         ulong ob = (ulong)t * rows + r0;
         out[ob] = t0;
@@ -322,7 +335,7 @@ __kernel void pack_gemv5_T(__global const uchar *codes,
    tokens and writes one partial per token, so the pack bytes are read once per part (not
    once per token) while the card still gets `parts` times the row-block parallelism. */
 __kernel void pack_gemv4_T_split(__global const uchar *codes,
-                                 __global const float *scales,
+                                 __global const scale_t *scales,
                                  __global const float *x,
                                  __global float *partial,
                                  uint rows, uint cols, uint T, uint parts,
@@ -359,10 +372,10 @@ __kernel void pack_gemv4_T_split(__global const uchar *codes,
                 }
             }
             ulong sb = soff + (ulong)ph * rows + r0;
-            t0 += d0 * scales[sb];
-            if (r0 + 1u < rows) { t1 += d1 * scales[sb + 1u]; }
-            if (r0 + 2u < rows) { t2 += d2 * scales[sb + 2u]; }
-            if (r0 + 3u < rows) { t3 += d3 * scales[sb + 3u]; }
+            t0 += d0 * SCALE_AT(scales, sb);
+            if (r0 + 1u < rows) { t1 += d1 * SCALE_AT(scales, sb + 1u); }
+            if (r0 + 2u < rows) { t2 += d2 * SCALE_AT(scales, sb + 2u); }
+            if (r0 + 3u < rows) { t3 += d3 * SCALE_AT(scales, sb + 3u); }
         }
         ulong pb = ((ulong)t * parts + part) * rows + r0;
         partial[pb] = t0;
@@ -373,7 +386,7 @@ __kernel void pack_gemv4_T_split(__global const uchar *codes,
 }
 
 __kernel void pack_gemv5_T_split(__global const uchar *codes,
-                                 __global const float *scales,
+                                 __global const scale_t *scales,
                                  __global const float *x,
                                  __global float *partial,
                                  uint rows, uint cols, uint T, uint parts,
@@ -426,10 +439,10 @@ __kernel void pack_gemv5_T_split(__global const uchar *codes,
                 }
             }
             ulong sb = soff + (ulong)ph * rows + r0;
-            t0 += d0 * scales[sb];
-            if (r0 + 1u < rows) { t1 += d1 * scales[sb + 1u]; }
-            if (r0 + 2u < rows) { t2 += d2 * scales[sb + 2u]; }
-            if (r0 + 3u < rows) { t3 += d3 * scales[sb + 3u]; }
+            t0 += d0 * SCALE_AT(scales, sb);
+            if (r0 + 1u < rows) { t1 += d1 * SCALE_AT(scales, sb + 1u); }
+            if (r0 + 2u < rows) { t2 += d2 * SCALE_AT(scales, sb + 2u); }
+            if (r0 + 3u < rows) { t3 += d3 * SCALE_AT(scales, sb + 3u); }
         }
         ulong pb = ((ulong)t * parts + part) * rows + r0;
         partial[pb] = t0;
@@ -472,7 +485,7 @@ __kernel void pack_gemv_T_reduce(__global const float *partial, __global float *
    its rows start in `partial`.  Both pack buffers are 8-byte aligned in a Kindi pack, so the vload8
    on the row axis is safe. */
 __kernel void pack_gemv_persist(__global const uchar *codes,
-                                __global const float *scales,
+                                __global const scale_t *scales,
                                 __global const float *x,
                                 __global float *partial,
                                 __global const uint *mrows,
@@ -527,14 +540,14 @@ __kernel void pack_gemv_persist(__global const uchar *codes,
                 }
             }
             ulong sb = soff + (ulong)ph * rows + r0;
-            t0 += d0 * scales[sb];
-            if (1u < nrows) { t1 += d1 * scales[sb + 1u]; }
-            if (2u < nrows) { t2 += d2 * scales[sb + 2u]; }
-            if (3u < nrows) { t3 += d3 * scales[sb + 3u]; }
-            if (4u < nrows) { t4 += d4 * scales[sb + 4u]; }
-            if (5u < nrows) { t5 += d5 * scales[sb + 5u]; }
-            if (6u < nrows) { t6 += d6 * scales[sb + 6u]; }
-            if (7u < nrows) { t7 += d7 * scales[sb + 7u]; }
+            t0 += d0 * SCALE_AT(scales, sb);
+            if (1u < nrows) { t1 += d1 * SCALE_AT(scales, sb + 1u); }
+            if (2u < nrows) { t2 += d2 * SCALE_AT(scales, sb + 2u); }
+            if (3u < nrows) { t3 += d3 * SCALE_AT(scales, sb + 3u); }
+            if (4u < nrows) { t4 += d4 * SCALE_AT(scales, sb + 4u); }
+            if (5u < nrows) { t5 += d5 * SCALE_AT(scales, sb + 5u); }
+            if (6u < nrows) { t6 += d6 * SCALE_AT(scales, sb + 6u); }
+            if (7u < nrows) { t7 += d7 * SCALE_AT(scales, sb + 7u); }
         }
         ulong pb = (ulong)ppref[mi] + r0;
         partial[pb] = t0;
@@ -575,7 +588,7 @@ __kernel void pack_gemv_reduce(__global const float *partial,
 #define WG_MAX_BLOCKS 8
 #endif
 __kernel void pack_gemv4_wg(__global const uchar *codes,
-                            __global const float *scales,
+                            __global const scale_t *scales,
                             __global const float *x,
                             __global float *y,
                             uint rows, uint cols, uint parts, ulong coff, ulong soff) {
@@ -607,10 +620,10 @@ __kernel void pack_gemv4_wg(__global const uchar *codes,
                 }
             }
             ulong sb = soff + (ulong)ph * rows + r0;
-            t0 += d0 * scales[sb];
-            if (r0+1u < rows) { t1 += d1 * scales[sb+1u]; }
-            if (r0+2u < rows) { t2 += d2 * scales[sb+2u]; }
-            if (r0+3u < rows) { t3 += d3 * scales[sb+3u]; }
+            t0 += d0 * SCALE_AT(scales, sb);
+            if (r0+1u < rows) { t1 += d1 * SCALE_AT(scales, sb+1u); }
+            if (r0+2u < rows) { t2 += d2 * SCALE_AT(scales, sb+2u); }
+            if (r0+3u < rows) { t3 += d3 * SCALE_AT(scales, sb+3u); }
         }
     }
     sums[0][slot]=t0; sums[1][slot]=t1; sums[2][slot]=t2; sums[3][slot]=t3;
@@ -629,7 +642,7 @@ __kernel void pack_gemv4_wg(__global const uchar *codes,
 }
 
 __kernel void pack_gemv5_wg(__global const uchar *codes,
-                            __global const float *scales,
+                            __global const scale_t *scales,
                             __global const float *x,
                             __global float *y,
                             uint rows, uint cols, uint parts, ulong coff, ulong soff) {
@@ -675,10 +688,10 @@ __kernel void pack_gemv5_wg(__global const uchar *codes,
                 }
             }
             ulong sb = soff + (ulong)ph * rows + r0;
-            t0 += d0 * scales[sb];
-            if (r0+1u < rows) { t1 += d1 * scales[sb+1u]; }
-            if (r0+2u < rows) { t2 += d2 * scales[sb+2u]; }
-            if (r0+3u < rows) { t3 += d3 * scales[sb+3u]; }
+            t0 += d0 * SCALE_AT(scales, sb);
+            if (r0+1u < rows) { t1 += d1 * SCALE_AT(scales, sb+1u); }
+            if (r0+2u < rows) { t2 += d2 * SCALE_AT(scales, sb+2u); }
+            if (r0+3u < rows) { t3 += d3 * SCALE_AT(scales, sb+3u); }
         }
     }
     sums[0][slot]=t0; sums[1][slot]=t1; sums[2][slot]=t2; sums[3][slot]=t3;
@@ -696,7 +709,7 @@ __kernel void pack_gemv5_wg(__global const uchar *codes,
     }
 }
 
-inline void gemv4_item(__global const uchar *codes, __global const float *scales,
+inline void gemv4_item(__global const uchar *codes, __global const scale_t *scales,
                        __global const float *x, __global float *y,
                        uint rows, uint part, uint parts, uint r0, uint cols,
                        ulong coff, ulong soff, __local float *sums, uint slot) {
@@ -723,10 +736,10 @@ inline void gemv4_item(__global const uchar *codes, __global const float *scales
                 }
             }
             ulong sb = soff + (ulong)ph * rows + r0;
-            t0 += d0 * scales[sb];
-            if (r0+1u < rows) { t1 += d1 * scales[sb+1u]; }
-            if (r0+2u < rows) { t2 += d2 * scales[sb+2u]; }
-            if (r0+3u < rows) { t3 += d3 * scales[sb+3u]; }
+            t0 += d0 * SCALE_AT(scales, sb);
+            if (r0+1u < rows) { t1 += d1 * SCALE_AT(scales, sb+1u); }
+            if (r0+2u < rows) { t2 += d2 * SCALE_AT(scales, sb+2u); }
+            if (r0+3u < rows) { t3 += d3 * SCALE_AT(scales, sb+3u); }
         }
     }
     uint stride = WG_MAX_BLOCKS * WG_MAX_PARTS;
@@ -734,7 +747,7 @@ inline void gemv4_item(__global const uchar *codes, __global const float *scales
     sums[2u*stride+slot]=t2; sums[3u*stride+slot]=t3;
 }
 
-inline void gemv5_item(__global const uchar *codes, __global const float *scales,
+inline void gemv5_item(__global const uchar *codes, __global const scale_t *scales,
                        __global const float *x, __global float *y,
                        uint rows, uint part, uint parts, uint r0, uint cols,
                        ulong coff, ulong soff, __local float *sums, uint slot) {
@@ -775,10 +788,10 @@ inline void gemv5_item(__global const uchar *codes, __global const float *scales
                 }
             }
             ulong sb = soff + (ulong)ph * rows + r0;
-            t0 += d0 * scales[sb];
-            if (r0+1u < rows) { t1 += d1 * scales[sb+1u]; }
-            if (r0+2u < rows) { t2 += d2 * scales[sb+2u]; }
-            if (r0+3u < rows) { t3 += d3 * scales[sb+3u]; }
+            t0 += d0 * SCALE_AT(scales, sb);
+            if (r0+1u < rows) { t1 += d1 * SCALE_AT(scales, sb+1u); }
+            if (r0+2u < rows) { t2 += d2 * SCALE_AT(scales, sb+2u); }
+            if (r0+3u < rows) { t3 += d3 * SCALE_AT(scales, sb+3u); }
         }
     }
     uint stride = WG_MAX_BLOCKS * WG_MAX_PARTS;
@@ -787,13 +800,13 @@ inline void gemv5_item(__global const uchar *codes, __global const float *scales
 }
 
 __kernel void pack_gemv4_group(
-    __global const uchar *c0, __global const float *s0, __global float *y0,
+    __global const uchar *c0, __global const scale_t *s0, __global float *y0,
     uint rows0, ulong coff0, ulong soff0,
-    __global const uchar *c1, __global const float *s1, __global float *y1,
+    __global const uchar *c1, __global const scale_t *s1, __global float *y1,
     uint rows1, ulong coff1, ulong soff1,
-    __global const uchar *c2, __global const float *s2, __global float *y2,
+    __global const uchar *c2, __global const scale_t *s2, __global float *y2,
     uint rows2, ulong coff2, ulong soff2,
-    __global const uchar *c3, __global const float *s3, __global float *y3,
+    __global const uchar *c3, __global const scale_t *s3, __global float *y3,
     uint rows3, ulong coff3, ulong soff3,
     uint items, uint cols, uint parts, uint b0, uint b1, uint b2, uint b3,
     __global const float *x) {
@@ -835,13 +848,13 @@ __kernel void pack_gemv4_group(
 }
 
 __kernel void pack_gemv5_group(
-    __global const uchar *c0, __global const float *s0, __global float *y0,
+    __global const uchar *c0, __global const scale_t *s0, __global float *y0,
     uint rows0, ulong coff0, ulong soff0,
-    __global const uchar *c1, __global const float *s1, __global float *y1,
+    __global const uchar *c1, __global const scale_t *s1, __global float *y1,
     uint rows1, ulong coff1, ulong soff1,
-    __global const uchar *c2, __global const float *s2, __global float *y2,
+    __global const uchar *c2, __global const scale_t *s2, __global float *y2,
     uint rows2, ulong coff2, ulong soff2,
-    __global const uchar *c3, __global const float *s3, __global float *y3,
+    __global const uchar *c3, __global const scale_t *s3, __global float *y3,
     uint rows3, ulong coff3, ulong soff3,
     uint items, uint cols, uint parts, uint b0, uint b1, uint b2, uint b3,
     __global const float *x) {

@@ -377,7 +377,7 @@ def _launch(lib, queue, kernel, total, local, report, key):
     wait = (ctypes.c_void_p * 1)(event) if event is not None else None
     code = int(lib.clEnqueueNDRangeKernel(queue, kernel, 1, None, global_size, local_size,
                                           0, None, wait))
-    report["returncodes"][key] = _hex(code)
+    report["returncodes"][key] = "0x0" if code == CL_SUCCESS else _hex(code)
     if code != CL_SUCCESS:
         raise ValueError("%s returned %s" % (key, _hex(code)))
     if wait is not None:

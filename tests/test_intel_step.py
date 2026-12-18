@@ -8,6 +8,7 @@ is the bug that made `pack_gemv4` return garbage on real activations), the split
 consistent with the whole, and `_rms_rows` mirrors kcpu.c's rms_rows (mean square, not sum).
 """
 import ctypes
+import inspect
 import os
 from types import SimpleNamespace
 
@@ -1309,8 +1310,8 @@ def test_the_scalar_kv_loads_cast_the_ushort_cache_to_half():
     """``vload_half`` takes ``const __global half *``, and the cache is ``ushort`` storage: an
     uncast call is a type error on every driver (the half8 path already casts)."""
     src = intel_step.GATES_SOURCE
-    assert src.count("vload_half(") == 12                 # 8 existing + 2 split-K + 2 grouped
-    assert src.count("(const __global half *)") == 21     # 12 scalar + 9 half8 loads
+    assert src.count("vload_half(") == 14                 # + 2 scalar loads in attn_split_groupN
+    assert src.count("(const __global half *)") == 24     # scalar + half8 loads (incl. groupN)
     assert "vload_half(base + j, Kdev)" not in src
     assert "vload_half(base + j, Vdev)" not in src
 
@@ -2209,3 +2210,147 @@ def test_norm_fold_rejects_a_device_below_the_reduction_lane_count(monkeypatch):
     step.xn, step.xp = 3, 4
     with pytest.raises(ValueError, match="work-group of at least"):
         step._norm_fold_resident("w", 100)
+
+
+def test_groupn_and_multi_workgroup_argmax_sources_use_tie_safe_init():
+    """The new Arc kernels are present and initialize from -inf, not a finite sentinel."""
+    src = intel_step.GATES_SOURCE
+    assert "__kernel void attn_split_groupN" in src
+    assert "ARGMAX_MAX_WGS 64" in src
+    part = src[src.index("__kernel void argmax_part"):src.index("__kernel void argmax_reduce")]
+    reduce = src[src.index("__kernel void argmax_reduce"):src.index("__kernel void argmax_row")]
+    assert "as_float(0xff800000u)" in part and "as_float(0xff800000u)" in reduce
+    # ties keep the lower index in both kernels
+    assert "v == gv && i < gi" in part and "v == gv && i < gi" in reduce
+
+
+def test_fp16_gemv_scales_are_compiled_and_uploaded_raw():
+    """The resident GEMV uses the fp16 scale path end to end."""
+    assert "#ifdef KINDI_F16_SCALES" in intel_step.GEMV_SOURCE
+    assert "typedef half scale_t;" in intel_step.GEMV_SOURCE
+    assert "SCALE_AT(scales" in intel_step.GEMV_SOURCE
+    assert "-DKINDI_F16_SCALES=1" in inspect.getsource(intel_step._Device._setup)
+    alloc_src = inspect.getsource(intel_step.ArcStep._allocate)
+    assert "dpm_view(self.dpm16, tensor).reshape(-1)" in alloc_src
+    assert "dpm_view(self.dpm16, tensor).astype(np.float32)" not in alloc_src
+
+
+def test_multi_workgroup_argmax_dispatches_and_falls_back(monkeypatch):
+    """Up to 64 work-groups scan the logits row; missing kernels fall back to argmax_row."""
+    launched, built = [], []
+
+    class _Dev(object):
+        lib, queue = object(), 77
+        gates_program = object()
+        argmax_part, argmax_reduce, argmax = object(), object(), object()
+        enqueues = 0
+
+        def cached_kernel(self, program, name, args):
+            built.append(name)
+            if name in getattr(self, "missing", ()):
+                return None
+            return object()
+
+        def buffer(self, arr, flags, label):
+            return 555
+
+    monkeypatch.setattr(intel_step, "_launch",
+                        lambda lib, queue, kernel, total, local, report, key:
+                        launched.append((key, total, local)))
+    monkeypatch.setattr(intel_step, "_read_back",
+                        lambda lib, queue, buf, n, report, key:
+                        np.array([7, 0], dtype=np.uint32).tobytes())
+
+    step = intel_step.ArcStep.__new__(intel_step.ArcStep)
+    step.dev = _Dev()
+    step.report = {"returncodes": {}}
+    step.tokbuf = 42
+    tok, logits = step._argmax_device(99, 248320)
+    assert tok == 7 and logits is None
+    assert built == ["argmax_part", "argmax_reduce"]
+    assert launched == [("clEnqueueArgmax", 64 * 256, 256),
+                       ("clEnqueueArgmaxReduce", 1, 1)]
+    assert step.dev.enqueues == 3
+
+    launched.clear(), built.clear()
+    fallback = intel_step.ArcStep.__new__(intel_step.ArcStep)
+    dev = _Dev()
+    dev.missing = ("argmax_part", "argmax_reduce")
+    fallback.dev = dev
+    fallback.report = {"returncodes": {}}
+    fallback.tokbuf = 43
+    tok, _ = fallback._argmax_device(99, 4096)
+    assert tok == 7
+    assert built == ["argmax_part", "argmax_reduce", "argmax_row"]
+    assert launched == [("clEnqueueArgmax", 256, 256)]
+    assert dev.enqueues == 2
+
+
+def test_split_attention_prefers_groupn_for_six_heads(monkeypatch):
+    """The 6-head 27B group runs groupN by default, group by env off, and plain for 4 heads."""
+    launched, built = [], []
+
+    class _Dev(object):
+        lib, queue = object(), 77
+        gates_program = object()
+        enqueues = 0
+
+        def cached_kernel(self, program, name, args):
+            built.append(name)
+            return object()
+
+    step = intel_step.ArcStep.__new__(intel_step.ArcStep)
+    step.dev = _Dev()
+    step.report = {"returncodes": {}}
+    step.qr, step.res = 101, 102
+    step._attn_split_buffers = lambda NH, K, HD: (10, 11, 12)
+    monkeypatch.setattr(intel_step, "_set_arg", lambda *a: None)
+    monkeypatch.setattr(intel_step, "_launch",
+                        lambda lib, queue, kernel, total, local, report, key:
+                        launched.append((key, total, local)))
+    monkeypatch.delenv("KINDI_INTEL_ATTN_GROUPN", raising=False)
+
+    assert step._attn_split_resident(0, 24, 4, 128, 6, 0, 20, 21, 22, 64, 4)
+    assert built == ["attn_split_groupN", "attn_split_combine"]
+    assert launched == [("clEnqueueAttnSplit", 4 * 4 * 256, 256),
+                       ("clEnqueueAttnSplitCombine", 24 * 256, 256)]
+
+    launched.clear(), built.clear()
+    monkeypatch.setenv("KINDI_INTEL_ATTN_GROUPN", "0")
+    assert step._attn_split_resident(1, 24, 4, 128, 6, 0, 20, 21, 22, 64, 4)
+    assert built == ["attn_split_group", "attn_split_combine"]
+    assert launched == [("clEnqueueAttnSplit", 12 * 4 * 256, 256),
+                       ("clEnqueueAttnSplitCombine", 24 * 256, 256)]
+
+    launched.clear(), built.clear()
+    monkeypatch.delenv("KINDI_INTEL_ATTN_GROUPN", raising=False)
+    assert step._attn_split_resident(2, 8, 2, 128, 4, 0, 20, 21, 22, 64, 4)
+    assert built == ["attn_split_group", "attn_split_combine"]
+    assert launched == [("clEnqueueAttnSplit", 4 * 4 * 256, 256),
+                       ("clEnqueueAttnSplitCombine", 8 * 256, 256)]
+
+
+def test_gdn_split_env_knobs_use_defaults_and_cache_inside_a_step(monkeypatch):
+    """GDN split/rows default to 4/4, accept the documented arms, and stay fixed per step."""
+    monkeypatch.delenv("KINDI_INTEL_GDN_SPLIT", raising=False)
+    monkeypatch.delenv("KINDI_INTEL_GDN_ROWS", raising=False)
+    step = intel_step.ArcStep.__new__(intel_step.ArcStep)
+    assert step._gdn_slices() == 4 and step._gdn_rows() == 4
+    monkeypatch.setenv("KINDI_INTEL_GDN_SPLIT", "2")
+    monkeypatch.setenv("KINDI_INTEL_GDN_ROWS", "8")
+    assert step._gdn_slices() == 2 and step._gdn_rows() == 8
+    for raw in ("0", "1", "3", "x"):
+        monkeypatch.setenv("KINDI_INTEL_GDN_SPLIT", raw)
+        assert step._gdn_slices() == 0
+    for raw in ("", "3", "x"):
+        monkeypatch.setenv("KINDI_INTEL_GDN_ROWS", raw)
+        assert step._gdn_rows() == 4
+    step._step_env = {"KINDI_INTEL_GDN_SPLIT": "2", "KINDI_INTEL_GDN_ROWS": "1"}
+    step._step_gdn_slices = None
+    assert step._gdn_slices() == 2 and step._gdn_rows() == 1
+    monkeypatch.setenv("KINDI_INTEL_GDN_SPLIT", "0")
+    monkeypatch.setenv("KINDI_INTEL_GDN_ROWS", "8")
+    assert step._gdn_slices() == 2 and step._gdn_rows() == 1
+    step._step_env = None
+    step._step_gdn_slices = None
+    assert step._gdn_slices() == 0 and step._gdn_rows() == 8

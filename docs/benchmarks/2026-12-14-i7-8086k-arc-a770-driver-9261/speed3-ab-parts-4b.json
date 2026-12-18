@@ -1,0 +1,67 @@
+{
+  "pack": "bonsai-4b",
+  "ctx": 8192,
+  "fill": 512,
+  "arms": {
+    "def": {
+      "median_ms": 9.559,
+      "mean_ms": 9.559,
+      "min_ms": 9.477,
+      "tok_s": 104.62
+    },
+    "p20_16": {
+      "median_ms": 10.823,
+      "mean_ms": 10.812,
+      "min_ms": 10.739,
+      "tok_s": 92.4
+    },
+    "p20_20": {
+      "median_ms": 9.584,
+      "mean_ms": 9.597,
+      "min_ms": 9.514,
+      "tok_s": 104.34
+    },
+    "p32_16": {
+      "median_ms": 10.035,
+      "mean_ms": 10.067,
+      "min_ms": 9.991,
+      "tok_s": 99.65
+    },
+    "p32_24": {
+      "median_ms": 9.965,
+      "mean_ms": 10.017,
+      "min_ms": 9.909,
+      "tok_s": 100.35
+    },
+    "p32_32": {
+      "median_ms": 9.58,
+      "mean_ms": 9.579,
+      "min_ms": 9.518,
+      "tok_s": 104.39
+    },
+    "p72_24": {
+      "median_ms": 9.807,
+      "mean_ms": 9.826,
+      "min_ms": 9.774,
+      "tok_s": 101.97
+    },
+    "p72_28": {
+      "median_ms": 9.819,
+      "mean_ms": 9.818,
+      "min_ms": 9.776,
+      "tok_s": 101.84
+    },
+    "p72_36": {
+      "median_ms": 9.578,
+      "mean_ms": 9.583,
+      "min_ms": 9.533,
+      "tok_s": 104.41
+    },
+    "head2": {
+      "median_ms": 11.137,
+      "mean_ms": 11.149,
+      "min_ms": 11.101,
+      "tok_s": 89.79
+    }
+  }
+}

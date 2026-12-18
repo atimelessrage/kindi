@@ -1,0 +1,23 @@
+{
+  "pack": "bonsai-2.5-27b",
+  "ctx": 8192,
+  "fill": 2048,
+  "steps_per_block": 4,
+  "rounds": 3,
+  "arms": {
+    "f16": {
+      "median_ms": 42.95,
+      "mean_ms": 42.979,
+      "min_ms": 42.825,
+      "n": 12,
+      "tok_s": 23.28
+    },
+    "f32": {
+      "median_ms": 43.282,
+      "mean_ms": 43.247,
+      "min_ms": 43.08,
+      "n": 12,
+      "tok_s": 23.1
+    }
+  }
+}

@@ -130,6 +130,11 @@ Measurements are in milliseconds per decode token.
 - `server-27b-5trit-2k.json`, `server-27b-5trit-2k-split0.json`, `server-27b-5trit-4k.json`:
   the served cells (K=16 at 2K, the same-day K=0 control, K=16 at 4K) and
   `server-27b-cells.log` for their start and exit times.
+- `speed2-*.json`, `speed3-*.json`, `speed4-final-*.json`: the 2026-12-15/16 Arc
+  decode speed pass paired sweeps, final profiles and regression records for 2B, 4B, 9B
+  and 27B. This pass is ported into `main`: `KINDI_INTEL_ATTN_GROUPN` (default 1, 6-head
+  groups), `KINDI_INTEL_GDN_SPLIT`/`KINDI_INTEL_GDN_ROWS` (default 4/4), raw fp16 GEMV
+  scales and multi-work-group argmax.
 - `perf_sweep.py`: the interleaved sweep tool (part arms, split arms, profile).
 - `driver-decode-5runs.json`: the five-run 2B and 9B decode values, the device
   properties and the 87.39 tok/s run taken while the installer was still running.

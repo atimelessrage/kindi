@@ -1,0 +1,37 @@
+{
+  "pack": "bonsai-9b",
+  "ctx": 8192,
+  "fill": 2048,
+  "steps_per_block": 4,
+  "rounds": 3,
+  "load_s": 2.14,
+  "prefill_s": 28.131,
+  "arms": {
+    "256": {
+      "median_ms": 15.777,
+      "tokens": [
+        123,
+        123,
+        123,
+        123
+      ],
+      "mean_ms": 15.773,
+      "min_ms": 15.698,
+      "n": 12,
+      "tok_s": 63.38
+    },
+    "auto": {
+      "median_ms": 14.08,
+      "tokens": [
+        123,
+        123,
+        123,
+        123
+      ],
+      "mean_ms": 14.097,
+      "min_ms": 14.022,
+      "n": 12,
+      "tok_s": 71.02
+    }
+  }
+}

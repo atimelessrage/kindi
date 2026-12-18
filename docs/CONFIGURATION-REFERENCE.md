@@ -383,19 +383,22 @@ direct sites.
 | `KINDI_INKLING_XT` | `1` | `kindi/inkling2_gpu.py:692` |
 | `KINDI_INKLING_XT_I` | `1` | `kindi/inkling2_gpu.py:707` |
 | `KINDI_INKLING_XT_NV_COMPACT` | (unset) | `kindi/inkling2_gpu.py:708` |
-| `KINDI_INTEL_ARGMAX` | `1` | `kindi/intel_step.py:2332` |
-| `KINDI_INTEL_ATTN` | `0` | `kindi/intel_step.py:2305` (+1 more) |
-| `KINDI_INTEL_ATTN_FUSED` | `0` | `kindi/intel_step.py:2316` |
+| `KINDI_INTEL_ARGMAX` | `1` | `kindi/intel_step.py:2492` |
+| `KINDI_INTEL_ATTN` | `0` | `kindi/intel_step.py:2465` (+1 more) |
+| `KINDI_INTEL_ATTN_FUSED` | `0` | `kindi/intel_step.py:2476` |
+| `KINDI_INTEL_ATTN_GROUPN` | `1` | `kindi/intel_step.py:4031` |
 | `KINDI_INTEL_ATTN_SPLIT` | (unset) | `kindi/intel_engine.py:136` (+1 more) |
-| `KINDI_INTEL_DELTA` | `1` | `kindi/intel_step.py:2286` |
+| `KINDI_INTEL_DELTA` | `1` | `kindi/intel_step.py:2446` |
 | `KINDI_INTEL_DEVICES` | (empty) | `kindi/intel_engine.py:41` |
 | `KINDI_INTEL_DEVICE_NAME` | (unset) | `kindi/intel_engine.py:96` |
-| `KINDI_INTEL_FOLD_LANES` | (unset) | `kindi/intel_step.py:2684` (+1 more) |
-| `KINDI_INTEL_FUSE` | `1` | `kindi/intel_step.py:2296` |
-| `KINDI_INTEL_GATES` | `1` | `kindi/intel_step.py:2285` |
-| `KINDI_INTEL_PARTS` | (unset) | `kindi/intel_step.py:2682` (+1 more) |
+| `KINDI_INTEL_FOLD_LANES` | (unset) | `kindi/intel_step.py:2846` (+1 more) |
+| `KINDI_INTEL_FUSE` | `1` | `kindi/intel_step.py:2456` |
+| `KINDI_INTEL_GATES` | `1` | `kindi/intel_step.py:2445` |
+| `KINDI_INTEL_GDN_ROWS` | (unset) | `kindi/intel_step.py:2850` (+1 more) |
+| `KINDI_INTEL_GDN_SPLIT` | (unset) | `kindi/intel_step.py:2848` (+1 more) |
+| `KINDI_INTEL_PARTS` | (unset) | `kindi/intel_step.py:2844` (+1 more) |
 | `KINDI_INTEL_PREFILL` | (empty) | `kindi/intel_engine.py:153` |
-| `KINDI_INTEL_PROFILE` | (empty) | `kindi/intel_step.py:2280` |
+| `KINDI_INTEL_PROFILE` | (empty) | `kindi/intel_step.py:2440` |
 | `KINDI_INTEL_RESIDENT` | `0` | `kindi/__main__.py:636` (+2 more) |
 | `KINDI_INTEL_SERVER_RESIDENT` | `1` | `kindi/intel_engine.py:67` |
 | `KINDI_IO_REPORT` | (unset) | `kindi/autotune.py:40` (+1 more) |
@@ -408,7 +411,7 @@ direct sites.
 | `KINDI_KV` | (empty) or `q8_0` | `kindi/cpu.py:99` (+9 more) |
 | `KINDI_KV_CACHE` | (unset) | `kindi/nanbeige.py:298` (+1 more) |
 | `KINDI_KV_DISK_MB` | `16384` | `kindi/kvsave.py:487` |
-| `KINDI_KV_EXPERIMENTAL` | `0` | `kindi/intel_step.py:416` (+6 more) |
+| `KINDI_KV_EXPERIMENTAL` | `0` | `kindi/intel_step.py:417` (+6 more) |
 | `KINDI_KV_RAM_MB` | `2048` | `kindi/kvsave.py:486` |
 | `KINDI_LEGACY_ENGINE_PATH` | (unset) | `kindi/engine.py:1177` |
 | `KINDI_LFM_PCHUNK` | `256` | `kindi/lfm3.py:214` |

@@ -109,6 +109,7 @@ def _gemv_pub(dev, parts):
 
 # The work-group attention rows are two float32 arrays of ATTN_WG_MAX entries.
 ATTN_WG_MAX = 8192
+ARGMAX_MAX_WGS = 64               # keep in sync with the argmax_part #define
 if 2 * 4 * ATTN_WG_MAX > LOCAL_MEM_BYTES:
     raise ValueError("ATTN_WG_MAX %d needs %d bytes of local memory; the device budget is %d"
                      % (ATTN_WG_MAX, 2 * 4 * ATTN_WG_MAX, LOCAL_MEM_BYTES))
@@ -592,7 +593,7 @@ def _launch_2d_local(lib, queue, kernel, dim0, dim1, loc0, loc1, report, key):
     wait = (ctypes.c_void_p * 1)(event) if event is not None else None
     code = int(lib.clEnqueueNDRangeKernel(queue, kernel, 2, None, global_size, local_size,
                                           0, None, wait))
-    report["returncodes"][key] = _hex(code)
+    report["returncodes"][key] = "0x0" if code == CL_SUCCESS else _hex(code)
     if code != CL_SUCCESS:
         raise ValueError("%s returned %s" % (key, _hex(code)))
     if wait is not None:
@@ -1346,11 +1347,29 @@ __kernel void qk_norm_rope_wg(__global const float *qn, __global const float *kr
     __local float rcp_l;
     if (j == 0) {
         float sum = 0.0f, c = 0.0f;
-        for (uint e = 0; e < HD; e++) {
-            float y = src[e] * src[e] - c;
-            float t = sum + y;
-            c = (t - sum) - y;
-            sum = t;
+        /* Eight independent loads per turn hide the global-load latency; the Kahan
+           updates still run in ascending e order, so the sum is bit-identical. */
+        if ((HD & 7u) == 0u) {
+            for (uint e = 0; e < HD; e += 8u) {
+                float s0 = src[e], s1 = src[e + 1u], s2 = src[e + 2u], s3 = src[e + 3u];
+                float s4 = src[e + 4u], s5 = src[e + 5u], s6 = src[e + 6u], s7 = src[e + 7u];
+                float y, t;
+                y = s0 * s0 - c; t = sum + y; c = (t - sum) - y; sum = t;
+                y = s1 * s1 - c; t = sum + y; c = (t - sum) - y; sum = t;
+                y = s2 * s2 - c; t = sum + y; c = (t - sum) - y; sum = t;
+                y = s3 * s3 - c; t = sum + y; c = (t - sum) - y; sum = t;
+                y = s4 * s4 - c; t = sum + y; c = (t - sum) - y; sum = t;
+                y = s5 * s5 - c; t = sum + y; c = (t - sum) - y; sum = t;
+                y = s6 * s6 - c; t = sum + y; c = (t - sum) - y; sum = t;
+                y = s7 * s7 - c; t = sum + y; c = (t - sum) - y; sum = t;
+            }
+        } else {
+            for (uint e = 0; e < HD; e++) {
+                float y = src[e] * src[e] - c;
+                float t = sum + y;
+                c = (t - sum) - y;
+                sum = t;
+            }
         }
         rcp_l = 1.0f / sqrt(sum / (float)HD + 1e-6f);
     }
@@ -1680,6 +1699,86 @@ __kernel void attn_split_group(__global const float *qr,
     }
 }
 
+/// `attn_split_groupN` shares one K/V slice across the whole GQA group (host-guarded
+/// to 6 query heads): the G*len scores are spread over all 256 lanes (task =
+/// key*G + head), so each thread computes one head's dot product; softmax runs per
+/// head in lanes 0..G-1; the V pass loads each V element once for all G heads.  The
+/// per-head dot, softmax and V accumulation orders match `attn_split_group`.
+__kernel void attn_split_groupN(__global const float *qr,
+                                __global const ushort *Kdev, __global const ushort *Vdev,
+                                uint moff, __global float *pmax, __global float *psum,
+                                __global float *pacc,
+                                uint NH, uint G, uint NKV, uint HD, uint n, uint K) {
+    uint gid = get_group_id(0), t = get_local_id(0);
+    uint wg = gid / K, slice = gid % K;
+    uint h0 = wg * G;
+    if (h0 >= NH) return;
+    uint kv = h0 / G;
+    uint start = (uint)(((ulong)slice * (ulong)n) / (ulong)K);
+    uint stop = (uint)(((ulong)(slice + 1u) * (ulong)n) / (ulong)K);
+    uint len = stop - start;
+    __local float sc[ATTN_WG_MAX];
+    uint total = len * G;
+    for (uint task = t; task < total; task += 256u) {
+        uint hh = task % G;
+        uint i = task / G;
+        uint tt = start + i;
+        __global const float *q = qr + (size_t)(h0 + hh) * HD;
+        size_t base = moff + ((size_t)tt * NKV + kv) * HD;
+        float a = 0.0f;
+        for (uint j = 0; j < HD;) {
+#if HAVE_HALF8
+            if (j + 8u <= HD) {
+                float8 kf = vload_half8((base + j) >> 3, (const __global half *)Kdev);
+                float8 pr = kf * vload8(0, q + j);
+                a += pr.s0; a += pr.s1; a += pr.s2; a += pr.s3;
+                a += pr.s4; a += pr.s5; a += pr.s6; a += pr.s7;
+                j += 8u;
+                continue;
+            }
+#endif
+            a += vload_half(base + j, (const __global half *)Kdev) * q[j];
+            j++;
+        }
+        sc[hh * len + i] = a * 0.0625f;
+    }
+    barrier(CLK_LOCAL_MEM_FENCE);
+    if (t < G) {
+        __local float *s = sc + t * len;
+        float mx = -1e30f;
+        for (uint i = 0; i < len; i++) mx = fmax(mx, s[i]);
+        float tot = 0.0f;
+        for (uint i = 0; i < len; i++) {
+            float e = exp(s[i] - mx);
+            s[i] = e;
+            tot += e;
+        }
+        uint hh = h0 + t;
+        pmax[hh * K + slice] = mx;
+        psum[hh * K + slice] = tot;
+    }
+    barrier(CLK_LOCAL_MEM_FENCE);
+    if (t < HD) {
+        float a0 = 0.0f, a1 = 0.0f, a2 = 0.0f, a3 = 0.0f, a4 = 0.0f, a5 = 0.0f;
+        for (uint i = 0; i < len; i++) {
+            size_t vb = moff + ((size_t)(start + i) * NKV + kv) * HD;
+            float v = vload_half(vb + t, (const __global half *)Vdev);
+            a0 += sc[i] * v;
+            if (G > 1u) a1 += sc[len + i] * v;
+            if (G > 2u) a2 += sc[2u * len + i] * v;
+            if (G > 3u) a3 += sc[3u * len + i] * v;
+            if (G > 4u) a4 += sc[4u * len + i] * v;
+            if (G > 5u) a5 += sc[5u * len + i] * v;
+        }
+        pacc[((size_t)h0 * K + slice) * HD + t] = a0;
+        if (G > 1u) pacc[((size_t)(h0 + 1u) * K + slice) * HD + t] = a1;
+        if (G > 2u) pacc[((size_t)(h0 + 2u) * K + slice) * HD + t] = a2;
+        if (G > 3u) pacc[((size_t)(h0 + 3u) * K + slice) * HD + t] = a3;
+        if (G > 4u) pacc[((size_t)(h0 + 4u) * K + slice) * HD + t] = a4;
+        if (G > 5u) pacc[((size_t)(h0 + 5u) * K + slice) * HD + t] = a5;
+    }
+}
+
 /// Combine the K partials of each head: lane 0 rescales each partial sum by
 /// exp(partial_max - global_max), lanes 0..HD-1 sum the weighted V the same way,
 /// then the gated output matches `attn_decode_wg`.
@@ -1844,6 +1943,64 @@ __kernel void attn_fused(__global const float *qn, __global const float *kr,
 /// 0 reduces the 256 locals with value-then-lower-index comparison so tied maxima always
 /// resolve to the lowest index regardless of stride order. The index lands in out[0];
 /// out[1] carries the value bits for debugging.
+/* Multi-work-group argmax for the 248,320-row head: one 256-lane work-group
+   streamed the whole 1 MiB row through one Xe core (~120 us).  argmax_part
+   spreads the same vectorized scan over up to 64 work-groups and writes one
+   (index, value) per group; argmax_reduce merges the partials with the same
+   smaller-index tie break as argmax_row, so the token is unchanged. */
+#define ARGMAX_MAX_WGS 64
+__kernel void argmax_part(__global const float *row, uint n,
+                          __global uint *part, uint wgs) {
+    uint lid = get_local_id(0), nloc = get_local_size(0);
+    uint wg = get_group_id(0);
+    __local float bestv[256];
+    __local uint besti[256];
+    float bv = as_float(0xff800000u);
+    uint bi = 0u;
+    uint total = nloc * wgs;
+    uint gid = wg * nloc + lid;
+    for (uint i = gid * 4u; i + 3u < n; i += total * 4u) {
+        float4 v = vload4(0, row + i);
+        if (v.s0 > bv) { bv = v.s0; bi = i; }
+        if (v.s1 > bv) { bv = v.s1; bi = i + 1u; }
+        if (v.s2 > bv) { bv = v.s2; bi = i + 2u; }
+        if (v.s3 > bv) { bv = v.s3; bi = i + 3u; }
+    }
+    if (wg == 0u) {
+        for (uint i = (n & ~3u) + lid; i < n; i += nloc) {
+            float v = row[i];
+            if (v > bv) { bv = v; bi = i; }
+        }
+    }
+    bestv[lid] = bv;
+    besti[lid] = bi;
+    barrier(CLK_LOCAL_MEM_FENCE);
+    if (lid == 0u) {
+        float gv = bestv[0];
+        uint gi = besti[0];
+        for (uint w = 1u; w < nloc; w++) {
+            float v = bestv[w];
+            uint i = besti[w];
+            if (v > gv || (v == gv && i < gi)) { gv = v; gi = i; }
+        }
+        part[wg] = gi;
+        part[wgs + wg] = as_uint(gv);
+    }
+}
+
+__kernel void argmax_reduce(__global const uint *part, uint wgs,
+                            __global uint *out) {
+    float gv = as_float(0xff800000u);
+    uint gi = 0u;
+    for (uint w = 0u; w < wgs; w++) {
+        float v = as_float(part[wgs + w]);
+        uint i = part[w];
+        if (v > gv || (v == gv && i < gi)) { gv = v; gi = i; }
+    }
+    out[0] = gi;
+    out[1] = as_uint(gv);
+}
+
 __kernel void argmax_row(__global const float *row, uint n, __global uint *out) {
     uint lid = get_local_id(0);
     uint nloc = get_local_size(0);
@@ -2048,9 +2205,10 @@ class _Device(object):
         self.fold = self._kernel(self.rms_program, b"fold_sign")
         self.norm_fold = (self._kernel(self.rms_program, b"norm_fold")
                           if self.fused else None)
-        gemv_program = self._build(GEMV_SOURCE, "pack_gemv4",
-                                   options=b"-DWG_MAX_BLOCKS=%d -DWG_MAX_PARTS=%d"
-                                   % (GEMV_WG_BLOCKS, GEMV_WG_PARTS))
+        gemv_program = self._build(
+            GEMV_SOURCE, "pack_gemv4",
+            options=b"-DKINDI_F16_SCALES=1 -DWG_MAX_BLOCKS=%d -DWG_MAX_PARTS=%d"
+                     % (GEMV_WG_BLOCKS, GEMV_WG_PARTS))
         self.gemv_program = gemv_program
         self.gemv4 = self._kernel(gemv_program, b"pack_gemv4")
         self.gemv5 = self._kernel(gemv_program, b"pack_gemv5")
@@ -2088,6 +2246,8 @@ class _Device(object):
         self.attndec_wg = self._kernel(gates_program, b"attn_decode_wg")
         self.attnfused = self._kernel(gates_program, b"attn_fused")
         self.argmax = self._kernel(gates_program, b"argmax_row")
+        self.argmax_part = self._kernel(gates_program, b"argmax_part")
+        self.argmax_reduce = self._kernel(gates_program, b"argmax_reduce")
         self.residual_add = self._kernel(gates_program, b"residual_add")
         self.gdn_mix = self._kernel(gates_program, b"gdn_mix")
         self.silu_fold = (self._kernel(gates_program, b"silu_fold")
@@ -2481,8 +2641,10 @@ class ArcStep(object):
             phases = int(entry["ne0"]) // 128
             tensor = {"rows": int(entry["rows"]), "phases": phases,
                       "dpm_off": int(entry["dpm_off"])}
+            # The GEMV is built with -DKINDI_F16_SCALES=1: upload the pack's fp16 scales
+            # directly (exact widen in the kernel) instead of widening them on the host.
             self.scales[name] = dev.buffer(
-                np.ascontiguousarray(dpm_view(self.dpm16, tensor).astype(np.float32).reshape(-1)),
+                np.ascontiguousarray(dpm_view(self.dpm16, tensor).reshape(-1)),
                 CL_MEM_READ_ONLY | CL_MEM_COPY_HOST_PTR, "clCreateBufferScales")
             entry["_phases"] = phases
         # The work-group GEMV reduces its parts in local memory; the old per-part partial
@@ -2682,6 +2844,10 @@ class ArcStep(object):
             return os.environ.get("KINDI_INTEL_PARTS")
         if name == "KINDI_INTEL_FOLD_LANES":
             return os.environ.get("KINDI_INTEL_FOLD_LANES")
+        if name == "KINDI_INTEL_GDN_SPLIT":
+            return os.environ.get("KINDI_INTEL_GDN_SPLIT")
+        if name == "KINDI_INTEL_GDN_ROWS":
+            return os.environ.get("KINDI_INTEL_GDN_ROWS")
         return None
 
     def _fold_lanes(self):
@@ -3305,14 +3471,17 @@ class ArcStep(object):
         p = "blk.%d." % il
         self._norm_fold_resident(p + "attn_norm.weight", self._pending)
         self._pending = None
-        slices, rows = 4, 4
-        split_ok = (self.use_fused and HK <= 128 and HK % slices == 0
-                    and HK // slices >= 32 and rows * (HK // slices) <= 256
+        slices = self._gdn_slices()
+        rows = self._gdn_rows()
+        split_ok = (self.use_fused and slices in (2, 4) and HK <= 128
+                    and HK % slices == 0 and HK // slices >= 32
+                    and (rows == 1 or rows * (HK // slices) <= 256)
                     and rows * (HK // slices) <= int(getattr(self.dev, "max_work_group", 256))
                     and self.HB % HK == 0 and self.HB // HK <= 64
                     and (NV * HK) % self.HB == 0
                     and getattr(self.dev, "gates_program", None) is not None
-                    and getattr(self.dev, "delta_l2_split_rows", None) is not None
+                    and getattr(self.dev, "delta_l2_split_rows" if rows > 1 else "delta_l2_split",
+                                None) is not None
                     and getattr(self.dev, "gdn_mix_fold_norm", None) is not None)
         if split_ok:
             bufs, _gate_rows = self._gdn_delta_split_launch(il, p, CC, NV, NK, HK, slices, rows)
@@ -3516,6 +3685,41 @@ class ArcStep(object):
                              self.report, "clEnqueueGdnDelta")
         dev.enqueues += 1
         return bufs, gate_rows
+
+    def _gdn_rows(self):
+        """Row-chunk lanes per delta column: 4 by default, 1 selects the old split kernel."""
+        raw = self._env("KINDI_INTEL_GDN_ROWS")
+        if raw in (None, ""):
+            return 4
+        try:
+            value = int(raw)
+        except ValueError:
+            return 4
+        return value if value in (1, 2, 4, 8) else 4
+
+    def _gdn_slices(self):
+        """Column slices per GDN head for the split delta kernel; 0 keeps the old kernel.
+
+        `KINDI_INTEL_GDN_SPLIT=0/2/4` selects the arm for a paired A/B; unset uses the
+        measured default (4 slices: 2B 6.832 -> 6.744 ms, 27B 38.857 -> 38.645 ms).
+        Values other than 2 and 4 run the old kernel.
+        """
+        cached = getattr(self, "_step_gdn_slices", None)
+        if cached is not None:
+            return cached
+        raw = self._env("KINDI_INTEL_GDN_SPLIT")
+        if raw in (None, ""):
+            value = 4
+        else:
+            try:
+                value = int(raw)
+            except ValueError:
+                value = 0
+            if value not in (2, 4):
+                value = 0
+        if getattr(self, "_step_env", None) is not None:
+            self._step_gdn_slices = value
+        return value
 
     def _gdn_mix_fold_norm_resident(self, il, zv, width):
         """Mix/fold reading raw split-delta output, normalizing each source head."""
@@ -3817,40 +4021,56 @@ class ArcStep(object):
         pmax, psum, pacc = self._attn_split_buffers(NH, K, HD)
         cap = int(getattr(dev, "attn_cap", ATTN_WG_MAX))
         groups = NH // NKV if NKV else 0
-        grouped = (groups >= 2 and groups % 2 == 0 and groups * NKV == NH
-                   and HD <= 256 and 2 * ((n + K - 1) // K) <= cap)
+        maxlen = (n + K - 1) // K
+        modes = []
+        # The full-group kernel shares K/V across 6 heads (27B: measured -2.15% on the
+        # step); on 4-head groups (2B) its halved work-group count lost 1.6%, so only
+        # the 6-head shape opts in.
+        if (groups == 6 and groups * NKV == NH and HD <= 256
+                and groups * maxlen <= cap
+                and _env_on("KINDI_INTEL_ATTN_GROUPN", True)):
+            modes.append("groupN")
+        if (groups >= 2 and groups % 2 == 0 and groups * NKV == NH
+                and HD <= 256 and 2 * maxlen <= cap):
+            modes.append("group")
+        modes.append("plain")
         cache = self.__dict__.setdefault("_attn_split_kernels", {})
-        pair = cache.get((il, K, grouped))
+        pair = cache.get((il, K, tuple(modes)))
         if pair is None:
-            split = dev.cached_kernel(dev.gates_program,
-                                      "attn_split_group" if grouped else "attn_split", (
-                ctypes.c_void_p(int(self.qr)), ctypes.c_void_p(int(Kdev)),
-                ctypes.c_void_p(int(Vdev)), ctypes.c_uint32(moff),
-                ctypes.c_void_p(int(pmax)), ctypes.c_void_p(int(psum)),
-                ctypes.c_void_p(int(pacc)), ctypes.c_uint32(NH),
-                ctypes.c_uint32(G), ctypes.c_uint32(NKV), ctypes.c_uint32(HD),
-                None, ctypes.c_uint32(K)))
-            used_group = grouped
-            if split is None and grouped:
-                used_group = False
-                split = dev.cached_kernel(dev.gates_program, "attn_split", (
+            kname = {"groupN": "attn_split_groupN", "group": "attn_split_group",
+                     "plain": "attn_split"}
+            split = None
+            mode = None
+            for candidate in modes:
+                split = dev.cached_kernel(dev.gates_program, kname[candidate], (
                     ctypes.c_void_p(int(self.qr)), ctypes.c_void_p(int(Kdev)),
                     ctypes.c_void_p(int(Vdev)), ctypes.c_uint32(moff),
                     ctypes.c_void_p(int(pmax)), ctypes.c_void_p(int(psum)),
                     ctypes.c_void_p(int(pacc)), ctypes.c_uint32(NH),
                     ctypes.c_uint32(G), ctypes.c_uint32(NKV), ctypes.c_uint32(HD),
                     None, ctypes.c_uint32(K)))
+                if split is not None:
+                    mode = candidate
+                    break
             combine = dev.cached_kernel(dev.gates_program, "attn_split_combine", (
                 ctypes.c_void_p(int(pmax)), ctypes.c_void_p(int(psum)),
                 ctypes.c_void_p(int(pacc)), ctypes.c_void_p(int(qn)),
                 ctypes.c_void_p(int(self.res)), ctypes.c_uint32(NH),
                 ctypes.c_uint32(K), ctypes.c_uint32(HD)))
-            pair = (split, combine, used_group)
-            cache[(il, K, grouped)] = pair
-        split, combine, used_group = pair
+            if split is None:
+                return False
+            pair = (split, combine, mode)
+            cache[(il, K, tuple(modes))] = pair
+        split, combine, mode = pair
         self.report["attn_split_calls"] = int(self.report.get("attn_split_calls", 0)) + 1
         _set_arg(lib, split, 11, ctypes.c_uint32(n))
-        _launch(lib, dev.queue, split, (NH // 2 if used_group else NH) * K * 256, 256,
+        if mode == "groupN":
+            grid_groups = NKV
+        elif mode == "group":
+            grid_groups = NH // 2
+        else:
+            grid_groups = NH
+        _launch(lib, dev.queue, split, grid_groups * K * 256, 256,
                 self.report, "clEnqueueAttnSplit")
         _launch(lib, dev.queue, combine, NH * 256, 256, self.report,
                 "clEnqueueAttnSplitCombine")
@@ -4271,10 +4491,13 @@ class ArcStep(object):
             raise ValueError("kindi: position %d is outside the context (0..%d)" % (pos, self.ctx - 1))
         self._step_env = {
             "KINDI_INTEL_PARTS": os.environ.get("KINDI_INTEL_PARTS"),
+            "KINDI_INTEL_GDN_SPLIT": os.environ.get("KINDI_INTEL_GDN_SPLIT"),
             "KINDI_INTEL_FOLD_LANES": os.environ.get("KINDI_INTEL_FOLD_LANES"),
+            "KINDI_INTEL_GDN_ROWS": os.environ.get("KINDI_INTEL_GDN_ROWS"),
         }
         self._step_parts = {}
         self._step_fold_lanes = None
+        self._step_gdn_slices = None
         try:
             if self.use_resident:
                 return self._step_resident(tok, pos, head=head)
@@ -4299,6 +4522,7 @@ class ArcStep(object):
             self._step_env = None
             self._step_parts = None
             self._step_fold_lanes = None
+            self._step_gdn_slices = None
 
     def _mtp_eng(self):
         """The output-projection stub the blk.64 head needs: the pack's own head GEMV.
@@ -4386,19 +4610,50 @@ class ArcStep(object):
         Returns (token, None): the full logits row never comes back, so oracle dlogit
         comparison is skipped on this path and token identity is the gate."""
         dev, lib = self.dev, self.dev.lib
-        argmax = self.__dict__.get("_argmax_kernel")
-        if argmax is None and getattr(dev, "gates_program", None) is not None:
-            argmax = dev.cached_kernel(dev.gates_program, "argmax_row", (
-                ctypes.c_void_p(int(logits_buf)), ctypes.c_uint32(n),
-                ctypes.c_void_p(int(self.tokbuf))))
-            self._argmax_kernel = argmax
-        if argmax is None:
-            argmax = dev.argmax
-            _set_arg(lib, argmax, 0, ctypes.c_void_p(int(logits_buf)))
-            _set_arg(lib, argmax, 1, ctypes.c_uint32(n))
-            _set_arg(lib, argmax, 2, ctypes.c_void_p(int(self.tokbuf)))
-        _launch(lib, dev.queue, argmax, 256, 256, self.report, "clEnqueueArgmax")
-        dev.enqueues += 1
+        used = False
+        if (getattr(dev, "gates_program", None) is not None
+                and getattr(dev, "argmax_part", None) is not None):
+            wgs = min(ARGMAX_MAX_WGS, max(1, (n + 1023) // 1024))
+            part_buf = self.__dict__.get("argmax_partial")
+            if part_buf is None:
+                part_buf = dev.buffer(np.zeros(2 * ARGMAX_MAX_WGS, dtype=np.uint32),
+                                      CL_MEM_READ_WRITE, "clCreateBufferArgmaxPart")
+                self.argmax_partial = part_buf
+            cache = self.__dict__.setdefault("_argmax_kernels", {})
+            key = (logits_buf, n, wgs)
+            kernels = cache.get(key)
+            if kernels is None:
+                part = dev.cached_kernel(dev.gates_program, "argmax_part", (
+                    ctypes.c_void_p(int(logits_buf)), ctypes.c_uint32(n),
+                    ctypes.c_void_p(int(part_buf)), ctypes.c_uint32(wgs)))
+                reduce = dev.cached_kernel(dev.gates_program, "argmax_reduce", (
+                    ctypes.c_void_p(int(part_buf)), ctypes.c_uint32(wgs),
+                    ctypes.c_void_p(int(self.tokbuf))))
+                kernels = (part, reduce)
+                if part is not None and reduce is not None:
+                    cache[key] = kernels
+            part, reduce = kernels
+            if part is not None and reduce is not None:
+                _launch(lib, dev.queue, part, wgs * 256, 256, self.report,
+                        "clEnqueueArgmax")
+                _launch(lib, dev.queue, reduce, 1, 1, self.report,
+                        "clEnqueueArgmaxReduce")
+                dev.enqueues += 2
+                used = True
+        if not used:
+            argmax = self.__dict__.get("_argmax_kernel")
+            if argmax is None and getattr(dev, "gates_program", None) is not None:
+                argmax = dev.cached_kernel(dev.gates_program, "argmax_row", (
+                    ctypes.c_void_p(int(logits_buf)), ctypes.c_uint32(n),
+                    ctypes.c_void_p(int(self.tokbuf))))
+                self._argmax_kernel = argmax
+            if argmax is None:
+                argmax = dev.argmax
+                _set_arg(lib, argmax, 0, ctypes.c_void_p(int(logits_buf)))
+                _set_arg(lib, argmax, 1, ctypes.c_uint32(n))
+                _set_arg(lib, argmax, 2, ctypes.c_void_p(int(self.tokbuf)))
+            _launch(lib, dev.queue, argmax, 256, 256, self.report, "clEnqueueArgmax")
+            dev.enqueues += 1
         raw = _read_back(lib, dev.queue, int(self.tokbuf), 2, self.report,
                          "clEnqueueReadTok")
         # Counted like every other queue op (cf. `Device.read`): the 8-byte token read is

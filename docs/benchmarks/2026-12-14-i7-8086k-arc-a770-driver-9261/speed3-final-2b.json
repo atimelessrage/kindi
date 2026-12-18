@@ -1,0 +1,107 @@
+{
+  "pack": "bonsai-2b",
+  "ctx": 8192,
+  "fill": 2048,
+  "steps_per_block": 6,
+  "rounds": 3,
+  "load_s": 0.68,
+  "prefill_s": 13.277,
+  "profile_warm_s": 4.96,
+  "arms": {
+    "adaptive": {
+      "median_ms": 6.523,
+      "tokens": [
+        94,
+        94,
+        94,
+        94,
+        94,
+        94
+      ],
+      "mean_ms": 6.537,
+      "min_ms": 6.508,
+      "n": 18,
+      "tok_s": 153.31
+    }
+  },
+  "profile": {
+    "per_step_ms": 16.72,
+    "steps_profiled": 7,
+    "rows": [
+      {
+        "op": "clEnqueueGemv",
+        "ms": 61.6,
+        "calls": 2037,
+        "pct": 52.6
+      },
+      {
+        "op": "clEnqueueGdnDelta",
+        "ms": 15.86,
+        "calls": 378,
+        "pct": 13.6
+      },
+      {
+        "op": "clEnqueueNormFold",
+        "ms": 13.3,
+        "calls": 1029,
+        "pct": 11.4
+      },
+      {
+        "op": "clEnqueueAttnSplit",
+        "ms": 7.8,
+        "calls": 126,
+        "pct": 6.7
+      },
+      {
+        "op": "clEnqueueGdnMixFold",
+        "ms": 6.37,
+        "calls": 378,
+        "pct": 5.4
+      },
+      {
+        "op": "clEnqueueSiluFold",
+        "ms": 3.87,
+        "calls": 504,
+        "pct": 3.3
+      },
+      {
+        "op": "clEnqueueSsmGatesConv",
+        "ms": 3.37,
+        "calls": 378,
+        "pct": 2.9
+      },
+      {
+        "op": "clEnqueueAttnSplitCombine",
+        "ms": 1.73,
+        "calls": 126,
+        "pct": 1.5
+      },
+      {
+        "op": "clEnqueueQkNormRope",
+        "ms": 1.46,
+        "calls": 126,
+        "pct": 1.2
+      },
+      {
+        "op": "clEnqueueFoldResident",
+        "ms": 1.0,
+        "calls": 126,
+        "pct": 0.9
+      },
+      {
+        "op": "clEnqueueArgmax",
+        "ms": 0.49,
+        "calls": 21,
+        "pct": 0.4
+      },
+      {
+        "op": "clEnqueueArgmaxReduce",
+        "ms": 0.17,
+        "calls": 21,
+        "pct": 0.1
+      }
+    ]
+  },
+  "attn_split": 32,
+  "enqueues": null
+}
