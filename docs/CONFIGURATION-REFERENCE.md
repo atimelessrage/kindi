@@ -328,7 +328,7 @@ direct sites.
 | `KINDI_G4_PAD` | `1` | `kindi/gemma4.py:616` |
 | `KINDI_G4_PARK_MAX` | `4` | `kindi/gemma4_cache.py:33` |
 | `KINDI_G4_PLE_HOST` | `auto` | `kindi/gemma4.py:498` |
-| `KINDI_G4_PREFILL_BATCH` | `512` | `kindi/server.py:1178` |
+| `KINDI_G4_PREFILL_BATCH` | `512` | `kindi/server.py:1184` |
 | `KINDI_G4_PROMPT_CACHE` | `1` | `kindi/gemma4_cache.py:31` |
 | `KINDI_G4_Q5_DP4A` | `1` | `kindi/gemma4.py:86` |
 | `KINDI_G4_RESERVE_MB` | `1024` | `kindi/gemma4.py:560` |
@@ -745,7 +745,7 @@ direct sites.
 | `KINDI_TP` | (empty) | `kindi/engine.py:1291` (+2 more) |
 | `KINDI_TP_SPLIT` | `equal` or `auto` | `kindi/tp.py:1063` (+1 more) |
 | `KINDI_TURBO` | (unset) | `kindi/__main__.py:376` (+3 more) |
-| `KINDI_URL` | `http://127.0.0.1:8080` | `kindi/kvsave.py:812` |
+| `KINDI_URL` | `http://127.0.0.1:8080` | `kindi/kvsave.py:845` |
 | `KINDI_VERIFY_CACHE` | `~/.kindi/verified.json` | `kindi/fingerprint.py:632` |
 | `KINDI_VERIFY_ON_START` | (unset) | `kindi/container.py:402` |
 | `KINDI_VK_NDISP` | `1000000` | `kindi/vk/vkc.py:412` |

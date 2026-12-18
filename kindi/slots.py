@@ -295,18 +295,21 @@ class Slot(object):
         return getattr(self._eng, name)
 
     def _run(self, fn, *a):
-        with cp.cuda.Device(self._ss.s.card):
-            with self._ss.lock:
-                self._ss.activate(self.slot)
-                return fn(*a)
+        with self.state_guard():
+            return fn(*a)
 
     @contextlib.contextmanager
     def state_guard(self):
-        """Hold the shared slot engine lock while a saved-session copy reads or writes this slot."""
+        """Hold the slot engine lock and restore the previous active slot afterward."""
         with cp.cuda.Device(self._ss.s.card):
             with self._ss.lock:
+                previous = getattr(self._ss, "active", None)
                 self._ss.activate(self.slot)
-                yield
+                try:
+                    yield
+                finally:
+                    if previous is not None and previous != self.slot:
+                        self._ss.activate(previous)
 
     def reset(self):
         self._run(self._eng.reset)

@@ -291,11 +291,15 @@ Use this shape:
   `/v1/kv/restore` while other slot worker threads run batched passes on the shared plan
   engine. The view lock alone does not stop those passes, and cancelling a KV request while
   its engine job or release is queued can leave a slot checked out.
-- Decision: `Slot.state_guard()` takes the device context, `SlotSet.lock` and slot activation;
-  `Sessions.export` and `Sessions.apply_restore` hold it inside `V.lock`. KV routes run engine
-  jobs through a cancellation-shielded wait and release the view with `K.release_slot(V)`
-  directly in `finally` (slot release updates only the batcher, not the GPU).
+- Decision: `Slot.state_guard()` takes the device context, `SlotSet.lock`, slot activation and
+  restores the previous active slot on exit; `Slot._run` uses it too. `Sessions.export` and
+  `Sessions.apply_restore` hold it inside `V.lock`. `Kindi.checkout_slot(slot, cancel=None)`
+  accepts a cancel event, and `_checkout` shields its executor future, cancels a waiting
+  checkout, waits for it and releases any acquired view before propagating cancellation. KV
+  routes also shield engine jobs and release the view with `K.release_slot(V)` directly in
+  `finally` (slot release updates only the batcher, not the GPU).
 - Consequences: a save/restore pauses other slot passes while it copies or imports the slot
-  state. This trades a short decode pause for avoiding concurrent engine-state mutation; the
-  direct release also means a second cancellation cannot drop a queued release job. Direct
+  state, and cancellation can wait briefly for a checkout or engine job to finish. This trades
+  a short pause for avoiding concurrent engine-state mutation and slot leaks; direct release
+  also means a second cancellation cannot drop a queued release job. Direct
   `Sessions.save`/`restore` and non-slot servers keep their existing behavior.

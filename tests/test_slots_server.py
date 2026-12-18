@@ -16,8 +16,9 @@ from concurrent.futures import ThreadPoolExecutor
 import numpy as np
 import pytest
 from fastapi.testclient import TestClient
+from hypothesis import given, settings, strategies as st
 
-from kindi import cache, server, slots
+from kindi import cache, kvsave, server, slots
 
 
 class _SlotSS(object):
@@ -689,8 +690,6 @@ def test_kv_save_waits_for_the_named_slot_and_uses_that_views_state(slot_app):
 
 
 def test_kv_save_and_restore_hold_the_slot_state_guard(slot_app, monkeypatch):
-    from kindi import kvsave
-
     client, K = slot_app
     v0 = K.slot_views[0]
     state = {"depth": 0, "max": 0}
@@ -786,6 +785,178 @@ def test_cancelled_kv_save_still_releases_its_slot(slot_app, monkeypatch):
     assert K.slot_views[0] in K.slot_free and len(K.slot_free) == 2
     assert K.slot_views[0].eng.release_count == 1
     assert K._turn_saves == 0
+
+
+def test_cancelled_kv_save_during_checkout_releases_slot(slot_app):
+    """A cancel while a busy slot is being checked out must not leak the slot view."""
+    client, K = slot_app
+    holder = K.checkout_slot(0)
+    raw = json.dumps({"key": "cancelled-checkout", "slot": 0, "where": "ram"}).encode()
+
+    async def scenario():
+        async def receive():
+            return {"type": "http.request", "body": raw, "more_body": False}
+
+        async def send(message):
+            pass
+
+        scope = {"type": "http", "asgi": {"version": "3.0"}, "http_version": "1.1",
+                 "method": "POST", "scheme": "http", "path": "/v1/kv/save",
+                 "raw_path": b"/v1/kv/save", "query_string": b"", "root_path": "",
+                 "headers": [(b"content-type", b"application/json"),
+                             (b"content-length", str(len(raw)).encode())],
+                 "client": ("127.0.0.1", 12345), "server": ("127.0.0.1", 8000)}
+        task = asyncio.ensure_future(client.app(scope, receive, send))
+        for _ in range(500):
+            if K._turn_saves:
+                break
+            await asyncio.sleep(0.01)
+        assert K._turn_saves == 1, "KV save never began"
+        await asyncio.sleep(0.05)          # the request is waiting in checkout_slot
+        task.cancel()
+        with pytest.raises(asyncio.CancelledError):
+            await asyncio.wait_for(task, 5)
+        K.release_slot(holder)
+        await asyncio.sleep(0.15)          # the checkout thread must observe cancellation
+
+    loop = asyncio.new_event_loop()
+    try:
+        loop.run_until_complete(scenario())
+    finally:
+        loop.close()
+    assert K.slot_views[0]._checked_out is False
+    assert K.slot_views[0] in K.slot_free and len(K.slot_free) == 2
+    assert K.slot_views[0].eng.release_count == 1
+    assert K._turn_saves == 0
+
+
+def test_cancelled_kv_restore_waits_for_apply_and_releases_slot(slot_app, monkeypatch):
+    """A cancelled restore waits for apply_restore and still returns its checked-out slot."""
+    client, K = slot_app
+    assert K.kv_sessions.save("restore-cancel", where="ram", slot=0)["tokens"] >= 1
+    before = K.slot_views[0].eng.release_count
+    entered, release = threading.Event(), threading.Event()
+    original = K.kv_sessions.apply_restore
+
+    def slow_apply(*a):
+        entered.set()
+        assert release.wait(5.0)
+        return original(*a)
+
+    monkeypatch.setattr(K.kv_sessions, "apply_restore", slow_apply)
+    raw = json.dumps({"key": "restore-cancel", "slot": 0}).encode()
+
+    async def scenario():
+        async def receive():
+            return {"type": "http.request", "body": raw, "more_body": False}
+
+        async def send(message):
+            pass
+
+        scope = {"type": "http", "asgi": {"version": "3.0"}, "http_version": "1.1",
+                 "method": "POST", "scheme": "http", "path": "/v1/kv/restore",
+                 "raw_path": b"/v1/kv/restore", "query_string": b"", "root_path": "",
+                 "headers": [(b"content-type", b"application/json"),
+                             (b"content-length", str(len(raw)).encode())],
+                 "client": ("127.0.0.1", 12345), "server": ("127.0.0.1", 8000)}
+        task = asyncio.ensure_future(client.app(scope, receive, send))
+        for _ in range(500):
+            if entered.is_set():
+                break
+            await asyncio.sleep(0.01)
+        assert entered.is_set(), "KV restore never reached apply_restore"
+        task.cancel()
+        await asyncio.sleep(0.05)
+        assert not task.done(), "cancelled restore left apply_restore running without cleanup"
+        release.set()
+        with pytest.raises(asyncio.CancelledError):
+            await asyncio.wait_for(task, 5)
+
+    loop = asyncio.new_event_loop()
+    try:
+        loop.run_until_complete(scenario())
+    finally:
+        loop.close()
+        release.set()
+    assert K.slot_views[0]._checked_out is False
+    assert K.slot_views[0] in K.slot_free and len(K.slot_free) == 2
+    assert K.slot_views[0].eng.release_count == before + 1
+    assert K._turn_saves == 0
+
+
+@settings(max_examples=25, deadline=None)
+@given(st.lists(st.integers(0, 255), min_size=1, max_size=8),
+       st.floats(min_value=-50.0, max_value=50.0, width=32, allow_nan=False, allow_infinity=False))
+def test_slot_state_guard_round_trips_random_saved_state(tokens, seed):
+    """For arbitrary token lists and state values, guarded export/import restores the slot exactly."""
+    guard_state = {"depth": 0, "max": 0}
+
+    class _Eng(object):
+        ctx = 16
+
+        def __init__(self):
+            self.M = [np.zeros((2, 2), dtype=np.float32)]
+            self.conv = [np.zeros((2, 2), dtype=np.float32)]
+            self.Kc = [np.zeros((16, 4), dtype=np.float32)]
+            self.Vc = [np.zeros((16, 4), dtype=np.float32)]
+
+        @contextlib.contextmanager
+        def state_guard(self):
+            guard_state["depth"] += 1
+            guard_state["max"] = max(guard_state["max"], guard_state["depth"])
+            try:
+                yield
+            finally:
+                guard_state["depth"] -= 1
+
+    class _Run(object):
+        def __init__(self, eng):
+            self.eng, self.tokens = eng, list(tokens)
+            self.ckpt, self._boundary, self._turn_saved = {}, None, None
+
+        def _park(self):
+            pass
+
+        def _set_state(self, Ms, Cs):
+            for dst, src in zip(self.eng.M, Ms):
+                np.copyto(dst, src)
+            for dst, src in zip(self.eng.conv, Cs):
+                np.copyto(dst, src)
+
+    eng = _Eng()
+    eng.M[0][:] = np.arange(4, dtype=np.float32).reshape(2, 2) + seed
+    eng.conv[0][:] = np.arange(4, dtype=np.float32).reshape(2, 2) * 0.5 + seed
+    for i in range(len(tokens)):
+        row = np.arange(4, dtype=np.float32) + seed + i
+        eng.Kc[0][i] = row
+        eng.Vc[0][i] = row + 100.0
+    run = _Run(eng)
+    view = types.SimpleNamespace(eng=eng, runner=run, lock=threading.RLock())
+    fake_k = types.SimpleNamespace(nanbeige=None, runner=run, slot_views=[view])
+    sessions = kvsave.Sessions.__new__(kvsave.Sessions)
+    sessions.K, sessions.fp, sessions.log = fake_k, {"test": True}, lambda *a: None
+    saved_m = eng.M[0].copy()
+    saved_c = eng.conv[0].copy()
+    saved_k = eng.Kc[0][:len(tokens)].copy()
+    saved_v = eng.Vc[0][:len(tokens)].copy()
+
+    key, blob, _ = sessions.export("random", 0)
+    assert key == "random" and blob["tokens"] == tokens
+    assert guard_state == {"depth": 0, "max": 1}
+    eng.M[0][:] = -7.0
+    eng.conv[0][:] = -8.0
+    eng.Kc[0][:] = -9.0
+    eng.Vc[0][:] = -10.0
+    run.tokens = [999]
+
+    backend = kvsave._backend(view)
+    result = sessions.apply_restore(view, backend, key, blob, "ram", 0.0)
+    assert result["tokens"] == len(tokens)
+    assert run.tokens == tokens
+    assert np.array_equal(eng.M[0], saved_m) and np.array_equal(eng.conv[0], saved_c)
+    assert np.array_equal(eng.Kc[0][:len(tokens)], saved_k)
+    assert np.array_equal(eng.Vc[0][:len(tokens)], saved_v)
+    assert guard_state == {"depth": 0, "max": 1}
 
 
 def test_real_batcher_steps_two_slot_threads_in_one_batch(monkeypatch):

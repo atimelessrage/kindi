@@ -878,8 +878,12 @@ class Kindi(GrammarPrewarm):
                     return v
                 cv.wait(0.05)
 
-    def checkout_slot(self, slot):
-        """Wait for one named slot view (KV save/restore uses this)."""
+    def checkout_slot(self, slot, cancel=None):
+        """Wait for one named slot view (KV save/restore uses this).
+
+        When `cancel` is an Event that becomes set while this waits, return None without
+        checking the view out so a cancelled request cannot leak the slot.
+        """
         views = list(getattr(self, "slot_views", None) or [])
         if not views:
             raise ValueError("this server has no decode slots")
@@ -889,6 +893,8 @@ class Kindi(GrammarPrewarm):
         target = views[slot]
         with self.slot_cv:
             while True:
+                if cancel is not None and cancel.is_set():
+                    return None
                 if getattr(self, "_closed", False) or getattr(self, "_closing", False):
                     raise RuntimeError("server is shutting down")
                 if (not getattr(target, "_checked_out", False)

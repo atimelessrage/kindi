@@ -673,16 +673,49 @@ def add_routes(app, K, cfg, auth, err, engine_thread, log=print, read_body=None,
     checkout = getattr(K, "checkout_slot", None) if getattr(K, "slot_views", None) else None
 
     async def _checkout(slot):
-        """Hold a named slot view while a KV operation touches it (decode slots only)."""
+        """Hold a named slot view while a KV operation touches it (decode slots only).
+
+        If the request is cancelled while the checkout thread waits for a busy slot, signal it to
+        stop and wait for the thread. If it still acquired a view, release that view before
+        propagating cancellation so the slot cannot leak.
+        """
         if checkout is None:
             return None, None
         loop = asyncio.get_event_loop()
+        cancel = threading.Event()
+
+        def acquire():
+            try:
+                return checkout(slot, cancel)
+            except TypeError:
+                return checkout(slot)
+
+        future = loop.run_in_executor(None, acquire)
         try:
-            V = await loop.run_in_executor(None, checkout, slot)
+            V = await asyncio.shield(future)
+        except asyncio.CancelledError:
+            cancel.set()
+            while not future.done():
+                try:
+                    await asyncio.shield(future)
+                except asyncio.CancelledError:
+                    continue
+                except BaseException:  # noqa: BLE001 - route already cancelled; finish cleanup
+                    break
+            if future.done() and not future.cancelled():
+                try:
+                    acquired = future.result()
+                except BaseException:  # noqa: BLE001 - checkout failed; nothing to release
+                    acquired = None
+                if acquired is not None:
+                    K.release_slot(acquired)
+            raise
         except ValueError as e:
             return None, err(400, str(e))
         except RuntimeError as e:
             return None, err(503, str(e), "server_error")
+        if V is None:
+            return None, err(503, "request cancelled", "server_error")
         return V, None
 
     def _begin_kv():
